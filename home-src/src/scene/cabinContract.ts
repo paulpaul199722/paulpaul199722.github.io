@@ -26,7 +26,7 @@ export interface BoundsXZSpec {
 
 export type AreaId = 'living' | 'study' | 'wellness' | 'loft' | 'deck';
 
-export type PropNodeName =
+export type LegacyPropNodeName =
   | 'Prop_Front_Door'
   | 'Prop_Patio_Door'
   | 'Prop_Fireplace'
@@ -40,6 +40,16 @@ export type PropNodeName =
   | 'Prop_Dumbbells'
   | 'Prop_Garden_Lights'
   | 'Prop_Weather_Station';
+
+export type V2PropNodeName =
+  | 'Prop_Atrium_Pendant'
+  | 'Prop_Espresso_Bar'
+  | 'Prop_Wall_Clock'
+  | 'Prop_Terrace_Tub'
+  | 'Prop_Wellness_Mirror'
+  | 'Prop_String_Lights';
+
+export type PropNodeName = LegacyPropNodeName | V2PropNodeName;
 
 export type StructuralGroupName =
   | 'Cabin_Static'
@@ -61,7 +71,13 @@ export type PropActionType =
   | 'toggle_light'
   | 'toggle_blinds'
   | 'toggle_garden_lights'
-  | 'inspect_weather';
+  | 'inspect_weather'
+  | 'toggle_pendant'
+  | 'brew_espresso'
+  | 'inspect_clock'
+  | 'toggle_soaking_tub'
+  | 'cycle_mirror_halo'
+  | 'toggle_string_lights';
 
 export type PropAnimationKind =
   | 'rotate'
@@ -69,6 +85,9 @@ export type PropAnimationKind =
   | 'rotate_slats'
   | 'emissive_toggle'
   | 'emissive_and_particles'
+  | 'emissive_and_sway'
+  | 'emissive_cycle'
+  | 'clock_hands'
   | 'continuous_spin';
 
 export type AxisName = 'x' | 'y' | 'z';
@@ -401,6 +420,12 @@ export interface PropAnimationSpec {
   readonly durationMs: number;
 }
 
+export interface PropInspectPoseSpec {
+  readonly inspectCameraPos: Vec3Tuple;
+  readonly inspectCameraTarget: Vec3Tuple;
+  readonly fov?: number;
+}
+
 export interface CabinPropSpec {
   readonly nodeName: PropNodeName;
   readonly areaId: AreaId;
@@ -413,6 +438,7 @@ export interface CabinPropSpec {
   readonly promptZh: string;
   readonly animation: PropAnimationSpec;
   readonly portals: readonly PortalLinkSpec[];
+  readonly inspectPose?: PropInspectPoseSpec;
 }
 
 export interface StructuralGroupSpec {
@@ -431,7 +457,7 @@ export interface LightmapChannelSpec {
 export interface LightmapSpec {
   readonly uvLayerName: 'UV2';
   readonly gltfTexCoord: 'TEXCOORD_1';
-  readonly threeAttribute: 'uv2';
+  readonly threeAttribute: 'uv1';
   readonly resolution: readonly [number, number];
   readonly colorSpace: 'linear';
   readonly channels: {
@@ -1147,6 +1173,8 @@ export const CABIN_ARCHITECTURE: CabinArchitectureSpec = {
     { id: 'Furn_Living_Sofa_Chaise', areaId: 'living', walkable: false, min: [-1.8, 0.28, -0.6], max: [-1.05, 1.04, 0.0] },
     { id: 'Furn_Living_CoffeeTable', areaId: 'living', walkable: false, min: [-2.85, 0.28, -0.55], max: [-2.15, 0.68, 0.15] },
     { id: 'Furn_Living_VinylConsole', areaId: 'living', walkable: false, min: [-3.65, 0.28, -2.92], max: [-2.45, 1.06, -2.42] },
+    { id: 'Furn_Living_EspressoBar', areaId: 'living', walkable: false, min: [-2.0, 0.28, -2.94], max: [-1.24, 1.06, -2.44] },
+    { id: 'Furn_Living_Houseplant_Tall', areaId: 'living', walkable: false, min: [-1.13, 0.28, -2.87], max: [-0.71, 1.32, -2.45] },
     { id: 'Furn_Study_Desk', areaId: 'study', walkable: false, min: [3.26, 0.28, -2.4], max: [4.1, 1.03, -0.4] },
     { id: 'Furn_Study_Chair', areaId: 'study', walkable: false, min: [2.56, 0.28, -1.72], max: [3.12, 1.2, -1.08] },
     { id: 'Furn_Study_Bookshelf', areaId: 'study', walkable: false, min: [1.7, 0.28, -2.94], max: [3.1, 2.48, -2.56] },
@@ -1157,7 +1185,9 @@ export const CABIN_ARCHITECTURE: CabinArchitectureSpec = {
     { id: 'Furn_Loft_Nightstand_West', areaId: 'loft', walkable: false, min: [1.06, 3.28, -2.94], max: [1.48, 3.78, -2.56] },
     { id: 'Furn_Loft_Nightstand_East', areaId: 'loft', walkable: false, min: [3.44, 3.28, -2.94], max: [3.94, 3.78, -2.56] },
     { id: 'Furn_Loft_LedgeConsole', areaId: 'loft', walkable: false, min: [-1.36, 3.28, -1.62], max: [-0.76, 3.92, 0.32] },
-    { id: 'Furn_Terrace_LoungeChair', areaId: 'loft', walkable: false, min: [-3.65, 3.28, -2.45], max: [-2.75, 4.08, -1.55] },
+    { id: 'Furn_Terrace_Tub', areaId: 'loft', walkable: false, min: [-3.96, 3.28, -2.74], max: [-2.92, 3.92, -1.7] },
+    { id: 'Furn_Terrace_LoungeChair', areaId: 'loft', walkable: false, min: [-2.57, 3.28, -1.37], max: [-1.67, 4.08, -0.47] },
+    { id: 'Furn_Terrace_SideTable', areaId: 'loft', walkable: false, min: [-3.01, 3.28, -0.87], max: [-2.63, 3.72, -0.49] },
   ],
   soffitDownlights: [
     { id: 'Soffit_Main_01', position: [-4.2, 6.29, 2.62], group: 'Roof_Detachable', colorHex: '#ffb463', intensity: 1.35 },
@@ -1322,6 +1352,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 650,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [-2.35, 1.65, 4.45],
+      inspectCameraTarget: [-2.77, 1.48, 2.08],
+      fov: 44,
+    },
   },
   {
     nodeName: 'Prop_Patio_Door',
@@ -1341,6 +1376,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 700,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [2.25, 1.68, 4.55],
+      inspectCameraTarget: [1.85, 1.45, 2.08],
+      fov: 46,
+    },
   },
   {
     nodeName: 'Prop_Fireplace',
@@ -1360,6 +1400,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 900,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [-1.92, 1.35, 0.62],
+      inspectCameraTarget: [-3.68, 1.08, 0.5],
+      fov: 44,
+    },
   },
   {
     nodeName: 'Prop_Main_Dimmer',
@@ -1379,6 +1424,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 320,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [-0.48, 1.42, -1.48],
+      inspectCameraTarget: [0.46, 1.38, -1.52],
+      fov: 40,
+    },
   },
   {
     nodeName: 'Prop_Vinyl_Player',
@@ -1398,6 +1448,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 1800,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [-2.78, 1.56, -1.68],
+      inspectCameraTarget: [-3.05, 1.12, -2.67],
+      fov: 40,
+    },
   },
   {
     nodeName: 'Prop_Study_PC',
@@ -1430,6 +1485,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
         url: '/1takepass/',
       },
     ],
+    inspectPose: {
+      inspectCameraPos: [2.18, 1.56, -1.32],
+      inspectCameraTarget: [3.82, 1.36, -1.4],
+      fov: 42,
+    },
   },
   {
     nodeName: 'Prop_Desk_Lamp',
@@ -1449,6 +1509,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 300,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [2.45, 1.62, -1.65],
+      inspectCameraTarget: [3.78, 1.44, -2.18],
+      fov: 40,
+    },
   },
   {
     nodeName: 'Prop_Loft_Blinds',
@@ -1468,6 +1533,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 850,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [2.38, 4.55, -1.95],
+      inspectCameraTarget: [2.38, 4.6, 0.12],
+      fov: 48,
+    },
   },
   {
     nodeName: 'Prop_Bedside_Lamp',
@@ -1487,6 +1557,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 350,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [3.35, 4.28, -1.52],
+      inspectCameraTarget: [3.68, 3.96, -2.66],
+      fov: 40,
+    },
   },
   {
     nodeName: 'Prop_Pill_Box',
@@ -1513,6 +1588,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
         url: '/pillsreminder/',
       },
     ],
+    inspectPose: {
+      inspectCameraPos: [1.12, 4.24, -1.78],
+      inspectCameraTarget: [1.26, 3.84, -2.68],
+      fov: 38,
+    },
   },
   {
     nodeName: 'Prop_Dumbbells',
@@ -1539,6 +1619,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
         url: '/workout/',
       },
     ],
+    inspectPose: {
+      inspectCameraPos: [2.25, 1.38, 1.72],
+      inspectCameraTarget: [3.05, 0.76, 0.71],
+      fov: 42,
+    },
   },
   {
     nodeName: 'Prop_Garden_Lights',
@@ -1558,6 +1643,11 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 500,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [3.35, 1.25, 6.95],
+      inspectCameraTarget: [4.65, 0.52, 5.35],
+      fov: 44,
+    },
   },
   {
     nodeName: 'Prop_Weather_Station',
@@ -1577,8 +1667,161 @@ export const CABIN_PROPS: readonly CabinPropSpec[] = [
       durationMs: 2000,
     },
     portals: [],
+    inspectPose: {
+      inspectCameraPos: [-2.95, 1.65, 5.85],
+      inspectCameraTarget: [-4.55, 1.42, 4.55],
+      fov: 40,
+    },
+  },
+  {
+    nodeName: 'Prop_Atrium_Pendant',
+    areaId: 'living',
+    position: [-2.35, 3.45, 0.65],
+    interactionRadius: 2.6,
+    actionType: 'toggle_pendant',
+    labelEn: 'Atrium Brass Pendant',
+    labelZh: '中庭黃銅吊燈',
+    promptEn: 'Toggle Atrium Pendant',
+    promptZh: '開關中庭黃銅吊燈',
+    animation: {
+      kind: 'emissive_and_sway',
+      pivot: [-2.35, 3.45, 0.65],
+      axis: 'z',
+      range: [-0.035, 0.035],
+      durationMs: 1200,
+    },
+    portals: [],
+    inspectPose: {
+      inspectCameraPos: [-3.45, 2.65, 1.72],
+      inspectCameraTarget: [-2.35, 3.48, 0.65],
+      fov: 44,
+    },
+  },
+  {
+    nodeName: 'Prop_Espresso_Bar',
+    areaId: 'living',
+    position: [-1.62, 1.24, -2.69],
+    interactionRadius: 2.3,
+    actionType: 'brew_espresso',
+    labelEn: 'Walnut Espresso Bar',
+    labelZh: '胡桃木意式咖啡吧',
+    promptEn: 'Brew Nordic Espresso',
+    promptZh: '沖煮一杯意式濃縮咖啡',
+    animation: {
+      kind: 'emissive_and_particles',
+      pivot: [-1.62, 1.06, -2.69],
+      axis: 'y',
+      range: [0, 1],
+      durationMs: 3500,
+    },
+    portals: [],
+    inspectPose: {
+      inspectCameraPos: [-1.38, 1.54, -1.62],
+      inspectCameraTarget: [-1.62, 1.26, -2.68],
+      fov: 38,
+    },
+  },
+  {
+    nodeName: 'Prop_Wall_Clock',
+    areaId: 'study',
+    position: [0.745, 1.88, -0.68],
+    interactionRadius: 2.3,
+    actionType: 'inspect_clock',
+    labelEn: 'Architectural Brass Wall Clock',
+    labelZh: '黃銅極簡掛鐘',
+    promptEn: 'Inspect Live HK Time / Toggle Sweep',
+    promptZh: '查看香港實時時間／切換秒針模式',
+    animation: {
+      kind: 'clock_hands',
+      pivot: [0.745, 1.88, -0.68],
+      axis: 'x',
+      range: [0, 6.283],
+      durationMs: 1000,
+    },
+    portals: [],
+    inspectPose: {
+      inspectCameraPos: [2.05, 1.88, -0.68],
+      inspectCameraTarget: [0.745, 1.88, -0.68],
+      fov: 36,
+    },
+  },
+  {
+    nodeName: 'Prop_Terrace_Tub',
+    areaId: 'loft',
+    position: [-3.44, 3.72, -2.22],
+    interactionRadius: 2.6,
+    actionType: 'toggle_soaking_tub',
+    labelEn: 'Hinoki Cedar Soaking Tub',
+    labelZh: '檜木露天風呂木桶',
+    promptEn: 'Toggle Soaking Tub Steam & Glow',
+    promptZh: '開關檜木風呂暖光與蒸氣',
+    animation: {
+      kind: 'emissive_and_particles',
+      pivot: [-3.44, 3.28, -2.22],
+      axis: 'y',
+      range: [0, 1],
+      durationMs: 800,
+    },
+    portals: [],
+    inspectPose: {
+      inspectCameraPos: [-1.88, 4.78, -2.05],
+      inspectCameraTarget: [-3.44, 3.76, -2.22],
+      fov: 44,
+    },
+  },
+  {
+    nodeName: 'Prop_Wellness_Mirror',
+    areaId: 'wellness',
+    position: [3.1, 1.9, 0.538],
+    interactionRadius: 2.4,
+    actionType: 'cycle_mirror_halo',
+    labelEn: 'Backlit Halo Wellness Mirror',
+    labelZh: '背光氣氛訓練鏡',
+    promptEn: 'Cycle Mirror Halo (Off / Yoga / Training)',
+    promptZh: '切換背光鏡模式（關／瑜伽／訓練）',
+    animation: {
+      kind: 'emissive_cycle',
+      pivot: [3.1, 1.9, 0.538],
+      axis: 'z',
+      range: [0, 2],
+      durationMs: 400,
+    },
+    portals: [],
+    inspectPose: {
+      inspectCameraPos: [2.95, 1.86, 1.86],
+      inspectCameraTarget: [3.1, 1.9, 0.538],
+      fov: 54,
+    },
+  },
+  {
+    nodeName: 'Prop_String_Lights',
+    areaId: 'deck',
+    position: [0.82, 1.38, 2.22],
+    interactionRadius: 2.8,
+    actionType: 'toggle_string_lights',
+    labelEn: 'Deck Edison Festoon Lights',
+    labelZh: '露台愛迪生串燈',
+    promptEn: 'Toggle Deck String Lights',
+    promptZh: '開關露台愛迪生燈串',
+    animation: {
+      kind: 'emissive_and_sway',
+      pivot: [0.82, 1.38, 2.22],
+      axis: 'z',
+      range: [-0.025, 0.025],
+      durationMs: 600,
+    },
+    portals: [],
+    inspectPose: {
+      inspectCameraPos: [2.45, 1.75, 5.15],
+      inspectCameraTarget: [0.65, 2.28, 2.65],
+      fov: 48,
+    },
   },
 ];
+
+export const CABIN_PROP_NAMES: readonly PropNodeName[] = CABIN_PROPS.map(
+  (prop) => prop.nodeName,
+);
 
 export const CABIN_PROPS_BY_NAME: Readonly<Record<PropNodeName, CabinPropSpec>> = {
   Prop_Front_Door: CABIN_PROPS[0]!,
@@ -1594,6 +1837,12 @@ export const CABIN_PROPS_BY_NAME: Readonly<Record<PropNodeName, CabinPropSpec>> 
   Prop_Dumbbells: CABIN_PROPS[10]!,
   Prop_Garden_Lights: CABIN_PROPS[11]!,
   Prop_Weather_Station: CABIN_PROPS[12]!,
+  Prop_Atrium_Pendant: CABIN_PROPS[13]!,
+  Prop_Espresso_Bar: CABIN_PROPS[14]!,
+  Prop_Wall_Clock: CABIN_PROPS[15]!,
+  Prop_Terrace_Tub: CABIN_PROPS[16]!,
+  Prop_Wellness_Mirror: CABIN_PROPS[17]!,
+  Prop_String_Lights: CABIN_PROPS[18]!,
 };
 
 export const STRUCTURAL_GROUPS: Readonly<Record<StructuralGroupName, StructuralGroupSpec>> = {
@@ -1665,7 +1914,7 @@ export const STRUCTURAL_GROUPS: Readonly<Record<StructuralGroupName, StructuralG
 export const LIGHTMAP_SPEC: LightmapSpec = {
   uvLayerName: 'UV2',
   gltfTexCoord: 'TEXCOORD_1',
-  threeAttribute: 'uv2',
+  threeAttribute: 'uv1',
   resolution: [2048, 2048],
   colorSpace: 'linear',
   channels: {
@@ -1834,7 +2083,7 @@ export const MINIMAP_SPEC: MinimapSpec = {
 };
 
 export const CABIN_LAYOUT: CabinLayoutContract = {
-  schemaVersion: '1.0.0',
+  schemaVersion: '2.0.0',
   project: 'Modern Nordic Dark-Timber & Glass Split-Level Cabin Diorama',
   routeBase: '/home/',
   coordinateSystem: COORDINATE_SYSTEM,

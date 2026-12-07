@@ -18,6 +18,7 @@ from typing import Any
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 
@@ -57,7 +58,7 @@ def hex_to_linear_rgba(hex_color: str, alpha: float = 1.0) -> tuple[float, float
 
 def _ensure_mat_nodes(mat: bpy.types.Material) -> bpy.types.NodeTree:
     """Blender 5.3-safe guard for material node tree."""
-    if not mat.node_tree:
+    if mat.node_tree is None:
         mat.use_nodes = True
     return mat.node_tree
 
@@ -69,7 +70,126 @@ def _set_bsdf_input(bsdf: bpy.types.Node, name: str, value: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Dark Nordic Luxury PBR Material Palette
+# 512px 6-Bit Quantized Periodic Harmonic PBR Micro-Maps (WebP-Friendly Tex_*)
+# ---------------------------------------------------------------------------
+
+
+def _quantize_6bit(arr: np.ndarray) -> np.ndarray:
+    """Quantize [0, 1] float array to 6-bit levels (64 steps) for ~3-12KB lossless WebP."""
+    return np.round(np.clip(arr, 0.0, 1.0) * 63.0) / 63.0
+
+
+def _height_to_normal_rgba_6bit(height: np.ndarray, strength: float = 1.6) -> np.ndarray:
+    """Convert periodic [0, 1] 2D height field to 6-bit quantized tangent-space RGBA normal map."""
+    dx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * 0.5 * strength
+    dy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * 0.5 * strength
+    nx = -dx
+    ny = -dy
+    nz = np.ones_like(height)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-8)
+    rgba = np.ones((height.shape[0], height.shape[1], 4), dtype=np.float32)
+    rgba[:, :, 0] = _quantize_6bit(nx * inv_len * 0.5 + 0.5)
+    rgba[:, :, 1] = _quantize_6bit(ny * inv_len * 0.5 + 0.5)
+    rgba[:, :, 2] = _quantize_6bit(nz * inv_len * 0.5 + 0.5)
+    return rgba
+
+
+def _rough_to_rgba_6bit(rough: np.ndarray) -> np.ndarray:
+    """Pack 6-bit quantized scalar roughness [0, 1] into Non-Color RGBA."""
+    q = _quantize_6bit(rough).astype(np.float32)
+    rgba = np.ones((rough.shape[0], rough.shape[1], 4), dtype=np.float32)
+    rgba[:, :, 0] = q
+    rgba[:, :, 1] = q
+    rgba[:, :, 2] = q
+    return rgba
+
+
+def _pack_non_color_tex(name: str, rgba: np.ndarray) -> bpy.types.Image:
+    """Create (or reuse) a packed Non-Color bpy.data.images datablock."""
+    existing = bpy.data.images.get(name)
+    if existing is not None:
+        return existing
+    h, w, _ = rgba.shape
+    img = bpy.data.images.new(name=name, width=w, height=h, alpha=False)
+    img.colorspace_settings.name = "Non-Color"
+    img.pixels.foreach_set(np.ascontiguousarray(rgba, dtype=np.float32).ravel())
+    img.pack()
+    return img
+
+
+def _build_interior_micro_textures(size: int = 512) -> dict[str, tuple[bpy.types.Image, bpy.types.Image]]:
+    """Synthesize 4 sets of seamless 512px 6-bit quantized periodic harmonic Normal+Roughness maps.
+
+    All maps use strictly periodic integer harmonics (zero per-pixel white noise) quantized to
+    6-bit levels so Sharp lossless WebP in `optimize-glb.mjs` compresses each 512px map to a few KB.
+    """
+    yy = np.linspace(0.0, 2.0 * np.pi, size, endpoint=False, dtype=np.float32)[:, None]
+    xx = np.linspace(0.0, 2.0 * np.pi, size, endpoint=False, dtype=np.float32)[None, :]
+
+    # 1. Tex_BoucleFabric: 48x48 staggered yarn-loop bouclé weave (rough 0.82-0.95)
+    # Use harmonics divisible by 4 (gcd(48, 4)=4 -> 4x4 128px repeating super-tiles in 512px)
+    # so VP8L lossless WebP compresses cleanly to ~10-20 KB while remaining seamless & organic.
+    warp_mod = 0.26 * np.sin(4.0 * yy + 0.7) + 0.14 * np.cos(8.0 * xx - 1.1)
+    weft_mod = 0.26 * np.sin(4.0 * xx - 0.5) + 0.14 * np.cos(8.0 * yy + 0.9)
+    loop_a = (0.5 + 0.5 * np.cos(48.0 * xx + warp_mod)) * (0.5 + 0.5 * np.sin(48.0 * yy))
+    loop_b = (0.5 + 0.5 * np.cos(48.0 * yy + weft_mod)) * (0.5 + 0.5 * np.cos(48.0 * xx))
+    slub = (
+        0.50
+        + 0.24 * np.sin(4.0 * xx + 4.0 * yy + 0.4)
+        + 0.16 * np.cos(8.0 * yy - 4.0 * xx + 1.2)
+        + 0.10 * np.sin(8.0 * xx + 8.0 * yy)
+    )
+    h_boucle = np.clip(0.56 * np.maximum(loop_a, loop_b) + 0.24 * 0.5 * (loop_a + loop_b) + 0.20 * slub, 0.0, 1.0)
+    r_boucle = 0.82 + 0.13 * (1.0 - h_boucle)  # 0.82 (loop crown) .. 0.95 (crevice)
+    boucle_norm = _pack_non_color_tex("Tex_BoucleFabric_Normal", _height_to_normal_rgba_6bit(h_boucle, strength=1.55))
+    boucle_rough = _pack_non_color_tex("Tex_BoucleFabric_Rough", _rough_to_rgba_6bit(r_boucle))
+
+    # 2. Tex_WoolRug: ribbed woven Nordic wool weft (rough 0.88-0.96)
+    rib_drift = 0.16 * np.sin(4.0 * xx + 0.4) + 0.10 * np.cos(8.0 * xx - 0.9)
+    weft_rib = 0.5 + 0.5 * np.cos(36.0 * yy + rib_drift)
+    warp_tie = 0.5 + 0.5 * np.cos(16.0 * xx + 0.42 * np.sin(36.0 * yy))
+    pile_var = 0.5 + 0.28 * np.sin(4.0 * xx + 4.0 * yy) + 0.22 * np.cos(8.0 * yy - 4.0 * xx + 1.5)
+    h_rug = np.clip(0.62 * weft_rib + 0.22 * warp_tie + 0.16 * pile_var, 0.0, 1.0)
+    r_rug = 0.88 + 0.08 * (1.0 - h_rug)  # 0.88 .. 0.96
+    rug_norm = _pack_non_color_tex("Tex_WoolRug_Normal", _height_to_normal_rgba_6bit(h_rug, strength=1.75))
+    rug_rough = _pack_non_color_tex("Tex_WoolRug_Rough", _rough_to_rgba_6bit(r_rug))
+
+    # 3. Tex_WalnutInterior: fine oiled walnut wood fibers & elongated open pores (rough 0.34-0.50)
+    cathedral = 0.32 * np.sin(4.0 * xx + 0.5) + 0.16 * np.cos(8.0 * xx - 0.8) + 0.08 * np.sin(4.0 * yy + 4.0 * xx)
+    fiber_lo = 0.5 + 0.5 * np.sin(16.0 * yy + cathedral * 2.2)
+    fiber_hi = 0.5 + 0.5 * np.sin(40.0 * yy + cathedral * 2.8 + 0.25 * np.sin(4.0 * xx))
+    # Elongated longitudinal wood pores (band-limited periodic dashes along X)
+    pore_carrier = (0.5 + 0.5 * np.cos(56.0 * yy + cathedral * 2.0)) ** 2
+    pore_dash = (0.5 + 0.5 * np.cos(8.0 * xx + 2.2 * np.sin(12.0 * yy))) ** 3
+    pores = pore_carrier * pore_dash
+    h_walnut = np.clip(0.55 + 0.22 * fiber_lo + 0.13 * fiber_hi - 0.44 * pores, 0.0, 1.0)
+    r_walnut = 0.34 + 0.16 * np.clip(0.35 * (1.0 - fiber_lo) + 0.65 * pores, 0.0, 1.0)
+    walnut_norm = _pack_non_color_tex("Tex_WalnutInterior_Normal", _height_to_normal_rgba_6bit(h_walnut, strength=1.20))
+    walnut_rough = _pack_non_color_tex("Tex_WalnutInterior_Rough", _rough_to_rgba_6bit(r_walnut))
+
+    # 4. Tex_BrushedBrass: fine anisotropic hairline brushed-metal grain (rough 0.22-0.34)
+    brush_drift = 0.08 * np.sin(4.0 * xx + 0.3) + 0.05 * np.cos(8.0 * xx - 0.6)
+    streak = (
+        0.50
+        + 0.20 * np.sin(24.0 * yy + brush_drift)
+        + 0.16 * np.sin(56.0 * yy + 4.0 * xx + 0.8)
+        + 0.14 * np.cos(96.0 * yy - 4.0 * xx + 1.7)
+    )
+    h_brass = np.clip(streak, 0.0, 1.0)
+    r_brass = 0.22 + 0.12 * (1.0 - h_brass)
+    brass_norm = _pack_non_color_tex("Tex_BrushedBrass_Normal", _height_to_normal_rgba_6bit(h_brass, strength=0.68))
+    brass_rough = _pack_non_color_tex("Tex_BrushedBrass_Rough", _rough_to_rgba_6bit(r_brass))
+
+    return {
+        "boucle": (boucle_norm, boucle_rough),
+        "wool_rug": (rug_norm, rug_rough),
+        "walnut": (walnut_norm, walnut_rough),
+        "brushed_brass": (brass_norm, brass_rough),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Dark Nordic Luxury PBR Material Palette (Blender 5.x KHR_materials_*)
 # ---------------------------------------------------------------------------
 
 
@@ -82,7 +202,13 @@ def _make_pbr_material(
     coat: float = 0.0,
     coat_roughness: float = 0.25,
     sheen: float = 0.0,
-    sheen_roughness: float = 0.6,
+    sheen_roughness: float = 0.58,
+    sheen_tint_hex: str | None = None,
+    specular_ior: float | None = None,
+    specular_tint_hex: str | None = None,
+    normal_img: bpy.types.Image | None = None,
+    normal_strength: float = 0.40,
+    rough_img: bpy.types.Image | None = None,
     alpha: float = 1.0,
     emission_hex: str | None = None,
     emission_strength: float = 0.0,
@@ -99,15 +225,42 @@ def _make_pbr_material(
         nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
 
     _set_bsdf_input(bsdf, "Base Color", hex_to_linear_rgba(hex_color, 1.0))
-    _set_bsdf_input(bsdf, "Roughness", roughness)
     _set_bsdf_input(bsdf, "Metallic", metallic)
     _set_bsdf_input(bsdf, "Coat Weight", coat)
     _set_bsdf_input(bsdf, "Coat Roughness", coat_roughness)
     _set_bsdf_input(bsdf, "Sheen Weight", sheen)
     _set_bsdf_input(bsdf, "Sheen Roughness", sheen_roughness)
+    if sheen_tint_hex is not None:
+        _set_bsdf_input(bsdf, "Sheen Tint", hex_to_linear_rgba(sheen_tint_hex, 1.0))
+    if specular_ior is not None:
+        _set_bsdf_input(bsdf, "Specular IOR Level", specular_ior)
+    if specular_tint_hex is not None:
+        _set_bsdf_input(bsdf, "Specular Tint", hex_to_linear_rgba(specular_tint_hex, 1.0))
     _set_bsdf_input(bsdf, "Alpha", alpha)
     if alpha < 0.999 and hasattr(mat, "blend_method"):
         mat.blend_method = "BLEND"
+
+    # Direct glTF-clean ImageTexture -> Principled BSDF wiring (no Math/ColorRamp nodes)
+    if rough_img is not None:
+        tex_r = nt.nodes.new("ShaderNodeTexImage")
+        tex_r.image = rough_img
+        tex_r.interpolation = "Linear"
+        tex_r.location = (-460, -40)
+        nt.links.new(tex_r.outputs["Color"], bsdf.inputs["Roughness"])
+    else:
+        _set_bsdf_input(bsdf, "Roughness", roughness)
+
+    if normal_img is not None:
+        tex_n = nt.nodes.new("ShaderNodeTexImage")
+        tex_n.image = normal_img
+        tex_n.interpolation = "Linear"
+        tex_n.location = (-620, -320)
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nm.space = "TANGENT"
+        nm.inputs["Strength"].default_value = normal_strength
+        nm.location = (-300, -320)
+        nt.links.new(tex_n.outputs["Color"], nm.inputs["Color"])
+        nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
 
     if emission_hex and emission_strength > 0.0:
         _set_bsdf_input(bsdf, "Emission Color", hex_to_linear_rgba(emission_hex, 1.0))
@@ -227,102 +380,347 @@ def _make_dashboard_screen_material(
     _set_bsdf_input(bsdf, "Emission Strength", emission_strength)
     _set_bsdf_input(bsdf, "Roughness", 0.14)
     _set_bsdf_input(bsdf, "Metallic", 0.05)
-    _set_bsdf_input(bsdf, "Coat Weight", 0.35)
-    _set_bsdf_input(bsdf, "Coat Roughness", 0.08)
+    _set_bsdf_input(bsdf, "Coat Weight", 0.65)
+    _set_bsdf_input(bsdf, "Coat Roughness", 0.12)
     return mat
 
 
 def build_material_palette() -> dict[str, bpy.types.Material]:
-    """Create the unified Dark Nordic Luxury PBR material library."""
+    """Create the unified Dark Nordic Luxury PBR material library with 512px micro-maps
+    and calibrated Blender 5.x KHR_materials_sheen / KHR_materials_clearcoat / KHR_materials_specular.
+    """
+    micro = _build_interior_micro_textures(size=512)
+    boucle_n, boucle_r = micro["boucle"]
+    rug_n, rug_r = micro["wool_rug"]
+    walnut_n, walnut_r = micro["walnut"]
+    brass_n, brass_r = micro["brushed_brass"]
+
     return {
+        # Bouclé, linen & woven upholstery (Sheen Weight 0.75-0.85, Sheen Roughness 0.58)
         "boucle_charcoal": _make_pbr_material(
-            "Mat_Int_Boucle_Charcoal", "#26282d", roughness=0.85, sheen=0.25, sheen_roughness=0.65
+            "Mat_Int_Boucle_Charcoal",
+            "#26282d",
+            sheen=0.82,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#6c6b69",
+            specular_ior=0.26,
+            normal_img=boucle_n,
+            normal_strength=0.48,
+            rough_img=boucle_r,
         ),
         "boucle_obsidian": _make_pbr_material(
-            "Mat_Int_Boucle_Obsidian", "#1b1d22", roughness=0.88, sheen=0.20
+            "Mat_Int_Boucle_Obsidian",
+            "#1b1d22",
+            sheen=0.78,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#595b62",
+            specular_ior=0.25,
+            normal_img=boucle_n,
+            normal_strength=0.45,
+            rough_img=boucle_r,
         ),
         "linen_oatmeal": _make_pbr_material(
-            "Mat_Int_Linen_Oatmeal", "#c2b9ac", roughness=0.88, sheen=0.20
+            "Mat_Int_Linen_Oatmeal",
+            "#c2b9ac",
+            sheen=0.80,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#e0d8cc",
+            specular_ior=0.28,
+            normal_img=boucle_n,
+            normal_strength=0.34,
+            rough_img=boucle_r,
         ),
         "linen_ivory": _make_pbr_material(
-            "Mat_Int_Linen_Ivory", "#d4ccc0", roughness=0.86, sheen=0.18
+            "Mat_Int_Linen_Ivory",
+            "#d4ccc0",
+            sheen=0.78,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#ece6dc",
+            specular_ior=0.28,
+            normal_img=boucle_n,
+            normal_strength=0.30,
+            rough_img=boucle_r,
+        ),
+        "curtain_sheer": _make_pbr_material(
+            "Mat_Int_Curtain_Sheer_Linen",
+            "#dfd8cc",
+            sheen=0.76,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#f2ede4",
+            specular_ior=0.25,
+            normal_img=boucle_n,
+            normal_strength=0.22,
+            rough_img=boucle_r,
+            alpha=0.58,
         ),
         "throw_camel": _make_pbr_material(
-            "Mat_Int_Throw_Camel", "#7b5a3f", roughness=0.90, sheen=0.28
+            "Mat_Int_Throw_Camel",
+            "#7b5a3f",
+            sheen=0.85,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#b89574",
+            specular_ior=0.26,
+            normal_img=boucle_n,
+            normal_strength=0.52,
+            rough_img=boucle_r,
         ),
         "pillow_cognac": _make_pbr_material(
-            "Mat_Int_Pillow_Cognac", "#8a5230", roughness=0.80, sheen=0.18
+            "Mat_Int_Pillow_Cognac",
+            "#8a5230",
+            sheen=0.78,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#bf8966",
+            specular_ior=0.30,
+            normal_img=boucle_n,
+            normal_strength=0.40,
+            rough_img=boucle_r,
         ),
         "pillow_moss": _make_pbr_material(
-            "Mat_Int_Pillow_Moss", "#2b3b30", roughness=0.86, sheen=0.20
+            "Mat_Int_Pillow_Moss",
+            "#2b3b30",
+            sheen=0.82,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#687a6d",
+            specular_ior=0.26,
+            normal_img=boucle_n,
+            normal_strength=0.44,
+            rough_img=boucle_r,
+        ),
+        "towel_charcoal": _make_pbr_material(
+            "Mat_Int_Towel_Charcoal",
+            "#2d3138",
+            sheen=0.84,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#6d727a",
+            specular_ior=0.24,
+            normal_img=boucle_n,
+            normal_strength=0.55,
+            rough_img=boucle_r,
         ),
         "rug_cream": _make_pbr_material(
-            "Mat_Int_Wool_Rug_Cream", "#c8bfb2", roughness=0.92, sheen=0.30
+            "Mat_Int_Wool_Rug_Cream",
+            "#c8bfb2",
+            sheen=0.82,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#e2dad0",
+            specular_ior=0.24,
+            normal_img=rug_n,
+            normal_strength=0.60,
+            rough_img=rug_r,
         ),
         "rug_border": _make_pbr_material(
-            "Mat_Int_Wool_Rug_Border", "#45403a", roughness=0.92, sheen=0.22
+            "Mat_Int_Wool_Rug_Border",
+            "#45403a",
+            sheen=0.76,
+            sheen_roughness=0.58,
+            sheen_tint_hex="#7d766d",
+            specular_ior=0.24,
+            normal_img=rug_n,
+            normal_strength=0.56,
+            rough_img=rug_r,
         ),
+        # Oiled interior walnut, charred teak & Japanese Hinoki cedar
         "walnut": _make_pbr_material(
-            "Mat_Int_Walnut_Oiled", "#5c3b23", roughness=0.42, coat=0.14, coat_roughness=0.30
+            "Mat_Int_Walnut_Oiled",
+            "#5c3b23",
+            coat=0.20,
+            coat_roughness=0.28,
+            specular_ior=0.48,
+            normal_img=walnut_n,
+            normal_strength=0.42,
+            rough_img=walnut_r,
         ),
         "walnut_deep": _make_pbr_material(
-            "Mat_Int_Walnut_Deep", "#432a19", roughness=0.45, coat=0.10, coat_roughness=0.32
+            "Mat_Int_Walnut_Deep",
+            "#432a19",
+            coat=0.16,
+            coat_roughness=0.30,
+            specular_ior=0.46,
+            normal_img=walnut_n,
+            normal_strength=0.40,
+            rough_img=walnut_r,
         ),
         "teak_charred": _make_pbr_material(
-            "Mat_Int_Teak_Charred", "#35261c", roughness=0.52
+            "Mat_Int_Teak_Charred",
+            "#35261c",
+            specular_ior=0.42,
+            normal_img=walnut_n,
+            normal_strength=0.48,
+            rough_img=walnut_r,
         ),
+        "hinoki_cedar": _make_pbr_material(
+            "Mat_Int_Hinoki_Cedar",
+            "#bd8e5c",
+            coat=0.22,
+            coat_roughness=0.26,
+            specular_ior=0.48,
+            normal_img=walnut_n,
+            normal_strength=0.38,
+            rough_img=walnut_r,
+        ),
+        "hinoki_wet": _make_pbr_material(
+            "Mat_Int_Hinoki_Cedar_Wet",
+            "#91673c",
+            coat=0.65,
+            coat_roughness=0.12,
+            specular_ior=0.54,
+            normal_img=walnut_n,
+            normal_strength=0.34,
+            rough_img=walnut_r,
+        ),
+        # Brushed metals (anisotropic hairline Tex_BrushedBrass)
         "steel_black": _make_pbr_material(
-            "Mat_Int_Steel_Blackened", "#1b1d22", roughness=0.32, metallic=0.85
+            "Mat_Int_Steel_Blackened",
+            "#1b1d22",
+            metallic=0.86,
+            specular_ior=0.54,
+            normal_img=brass_n,
+            normal_strength=0.18,
+            rough_img=brass_r,
         ),
         "steel_brushed": _make_pbr_material(
-            "Mat_Int_Steel_Brushed", "#a2a8b0", roughness=0.26, metallic=0.90
+            "Mat_Int_Steel_Brushed",
+            "#a6acb4",
+            metallic=0.92,
+            specular_ior=0.62,
+            normal_img=brass_n,
+            normal_strength=0.30,
+            rough_img=brass_r,
         ),
         "aluminum_anodized": _make_pbr_material(
-            "Mat_Int_Aluminum_Anodized", "#363b44", roughness=0.34, metallic=0.84
+            "Mat_Int_Aluminum_Anodized",
+            "#363b44",
+            metallic=0.84,
+            specular_ior=0.54,
+            normal_img=brass_n,
+            normal_strength=0.22,
+            rough_img=brass_r,
         ),
         "brass": _make_pbr_material(
-            "Mat_Int_Brass_Brushed", "#c99b56", roughness=0.28, metallic=0.90
+            "Mat_Int_Brass_Brushed",
+            "#c99b56",
+            metallic=0.92,
+            specular_ior=0.60,
+            normal_img=brass_n,
+            normal_strength=0.34,
+            rough_img=brass_r,
         ),
+        # Glazed ceramics, lacquer & vinyl (Coat Weight 0.65, Coat Roughness 0.12)
         "ceramic_dark": _make_pbr_material(
-            "Mat_Int_Ceramic_Dark", "#1f2228", roughness=0.46, coat=0.22, coat_roughness=0.18
+            "Mat_Int_Ceramic_Dark",
+            "#1f2228",
+            roughness=0.36,
+            coat=0.65,
+            coat_roughness=0.12,
+            specular_ior=0.55,
+            specular_tint_hex="#ffffff",
         ),
         "ceramic_stone": _make_pbr_material(
-            "Mat_Int_Ceramic_Stone", "#b5ada0", roughness=0.58
+            "Mat_Int_Ceramic_Stone",
+            "#b5ada0",
+            roughness=0.46,
+            coat=0.65,
+            coat_roughness=0.12,
+            specular_ior=0.52,
+            specular_tint_hex="#fffaf2",
+        ),
+        "ceramic_matte_vase": _make_pbr_material(
+            "Mat_Int_Ceramic_Matte_Stone",
+            "#c6bdb1",
+            roughness=0.74,
+            specular_ior=0.38,
+        ),
+        "espresso_crema": _make_pbr_material(
+            "Mat_Int_Espresso_Crema",
+            "#3d1f0e",
+            roughness=0.18,
+            coat=0.65,
+            coat_roughness=0.12,
+            specular_ior=0.56,
+        ),
+        "glass_carafe": _make_pbr_material(
+            "Mat_Int_Glass_Carafe",
+            "#d9e4ea",
+            roughness=0.06,
+            coat=0.65,
+            coat_roughness=0.08,
+            specular_ior=0.72,
+            alpha=0.28,
         ),
         "stone_basalt": _make_pbr_material(
-            "Mat_Int_Stone_Basalt", "#23262d", roughness=0.50
+            "Mat_Int_Stone_Basalt", "#23262d", roughness=0.50, specular_ior=0.45
         ),
         "rubber_mat": _make_pbr_material(
-            "Mat_Int_Rubber_Mat", "#1c1e23", roughness=0.82
+            "Mat_Int_Rubber_Mat", "#1c1e23", roughness=0.82, specular_ior=0.30
+        ),
+        "foam_slate": _make_pbr_material(
+            "Mat_Int_Foam_Slate", "#3e4853", roughness=0.84, specular_ior=0.28
         ),
         "leather_dark": _make_pbr_material(
-            "Mat_Int_Leather_Dark", "#211f21", roughness=0.52, coat=0.10, coat_roughness=0.35
+            "Mat_Int_Leather_Dark", "#211f21", roughness=0.48, coat=0.18, coat_roughness=0.30, specular_ior=0.46
         ),
         "vinyl_black": _make_pbr_material(
-            "Mat_Int_Vinyl_Black", "#0d0e11", roughness=0.18, metallic=0.05, coat=0.55, coat_roughness=0.12
+            "Mat_Int_Vinyl_Black",
+            "#0d0e11",
+            roughness=0.18,
+            metallic=0.04,
+            coat=0.65,
+            coat_roughness=0.12,
+            specular_ior=0.58,
+            specular_tint_hex="#ffffff",
         ),
         "vinyl_label": _make_pbr_material(
-            "Mat_Int_Vinyl_Label", "#b66832", roughness=0.52
+            "Mat_Int_Vinyl_Label", "#b66832", roughness=0.52, specular_ior=0.40
         ),
         "botanical": _make_pbr_material(
-            "Mat_Int_Botanical_Green", "#243e2a", roughness=0.56, sheen=0.14
+            "Mat_Int_Botanical_Green", "#243e2a", roughness=0.54, sheen=0.18, sheen_roughness=0.62, specular_ior=0.42
         ),
         "soil": _make_pbr_material(
-            "Mat_Int_Soil_Dark", "#241b13", roughness=0.95
+            "Mat_Int_Soil_Dark", "#241b13", roughness=0.95, specular_ior=0.20
         ),
         "mirror": _make_pbr_material(
-            "Mat_Int_Mirror_Glass", "#dce3ec", roughness=0.03, metallic=0.96
+            "Mat_Int_Mirror_Glass", "#dce3ec", roughness=0.03, metallic=0.96, coat=0.65, coat_roughness=0.06
         ),
         "smoked_lid": _make_pbr_material(
-            "Mat_Int_Smoked_Acrylic", "#181c24", roughness=0.14, metallic=0.12, coat=0.45, coat_roughness=0.08
+            "Mat_Int_Smoked_Acrylic",
+            "#181c24",
+            roughness=0.14,
+            metallic=0.10,
+            coat=0.65,
+            coat_roughness=0.12,
+            specular_ior=0.60,
+        ),
+        "beeswax": _make_pbr_material(
+            "Mat_Int_Beeswax_Candle", "#e0c896", roughness=0.58, coat=0.16, coat_roughness=0.32, specular_ior=0.42
+        ),
+        "clock_dial": _make_pbr_material(
+            "Mat_Int_Clock_Dial", "#1d2026", roughness=0.60, specular_ior=0.36
+        ),
+        "clock_second": _make_pbr_material(
+            "Mat_Int_Clock_Second_Hand",
+            "#cf6632",
+            roughness=0.32,
+            metallic=0.30,
+            coat=0.65,
+            coat_roughness=0.12,
+        ),
+        "tub_water": _make_pbr_material(
+            "Mat_Terrace_Tub_Water",
+            "#102a30",
+            roughness=0.06,
+            coat=0.80,
+            coat_roughness=0.04,
+            specular_ior=0.72,
+            alpha=0.70,
         ),
         "book_charcoal": _make_pbr_material("Mat_Int_Book_Charcoal", "#25282e", roughness=0.72),
         "book_cream": _make_pbr_material("Mat_Int_Book_Cream", "#cfc6b8", roughness=0.74),
+        "book_pages": _make_pbr_material("Mat_Int_Book_Pages", "#e6dfd2", roughness=0.82),
         "book_terracotta": _make_pbr_material("Mat_Int_Book_Terracotta", "#7e452e", roughness=0.72),
         "book_slate": _make_pbr_material("Mat_Int_Book_Slate", "#33424e", roughness=0.72),
         "book_ochre": _make_pbr_material("Mat_Int_Book_Ochre", "#9c723b", roughness=0.72),
-        "pill_mint": _make_pbr_material("Mat_Int_Pill_Mint", "#66c7b8", roughness=0.32),
-        "pill_cream": _make_pbr_material("Mat_Int_Pill_Cream", "#dfd7c8", roughness=0.32),
+        "pill_mint": _make_pbr_material("Mat_Int_Pill_Mint", "#66c7b8", roughness=0.30, coat=0.65, coat_roughness=0.12),
+        "pill_cream": _make_pbr_material("Mat_Int_Pill_Cream", "#dfd7c8", roughness=0.30, coat=0.65, coat_roughness=0.12),
         "emissive_warm": _make_pbr_material(
             "Mat_Emissive_Warm_Lamp",
             "#ffe6c2",
@@ -343,6 +741,30 @@ def build_material_palette() -> dict[str, bpy.types.Material]:
             roughness=0.20,
             emission_hex="#ffa530",
             emission_strength=5.5,
+        ),
+        "emissive_espresso_led": _make_pbr_material(
+            "Mat_Emissive_Espresso_LED",
+            "#ffb652",
+            roughness=0.20,
+            emission_hex="#ff9e2c",
+            emission_strength=6.0,
+        ),
+        "emissive_tub_amber": _make_pbr_material(
+            "Mat_Emissive_Tub_LED",
+            "#ffb25a",
+            roughness=0.22,
+            emission_hex="#ff9a32",
+            emission_strength=6.2,
+        ),
+        "gallery_paper": _make_pbr_material(
+            "Mat_Int_Gallery_Paper", "#ddd6ca", roughness=0.88, specular_ior=0.22
+        ),
+        "emissive_wellness_halo": _make_pbr_material(
+            "Mat_Emissive_Wellness_Halo",
+            "#fff0d8",
+            roughness=0.25,
+            emission_hex="#ffd29a",
+            emission_strength=8.0,
         ),
         "emissive_cyan_led": _make_pbr_material(
             "Mat_Emissive_Cyan_LED",
@@ -887,33 +1309,12 @@ def _build_prop_vinyl_player(
         segments=36, mat_idx=1,
     )
 
-    # Brushed-steel tonearm gimbal & counterweight on rear-right (+X, +Y)
+    # Stationary gimbal mounting collar & parked arm rest clip on plinth (+X, +Y rear-right)
     gx, gy = 0.195, 0.095
     _bm_add_cylinder(bm, 0.026, 0.024, 0.008, center=(gx, gy, plinth_z1 + 0.004), segments=20, mat_idx=1)
-    _bm_add_cylinder(bm, 0.011, 0.011, 0.028, center=(gx, gy, plinth_z1 + 0.018), segments=16, mat_idx=2)
-    _bm_add_cylinder(
-        bm, 0.014, 0.014, 0.024,
-        center=(gx + 0.004, gy + 0.044, plinth_z1 + 0.031),
-        rot=(math.radians(90), 0.0, math.radians(-8)),
-        segments=16, mat_idx=3,
-    )
-    # S-curved tonearm tube sweeping over the vinyl record groove
-    arm_pts = [
-        Vector((gx + 0.004, gy + 0.042, plinth_z1 + 0.031)),
-        Vector((gx, gy, plinth_z1 + 0.031)),
-        Vector((gx - 0.004, 0.015, plinth_z1 + 0.030)),
-        Vector((gx - 0.024, -0.045, plinth_z1 + 0.027)),
-        Vector((0.128, -0.088, plinth_z1 + 0.024)),
-    ]
-    for a, b in zip(arm_pts, arm_pts[1:]):
-        _bm_add_tube(bm, a, b, 0.0032, segments=10, mat_idx=2)
-    # Cartridge headshell + brass finger lift
-    _bm_add_box(
-        bm, (0.016, 0.034, 0.011),
-        center=(0.122, -0.096, plinth_z1 + 0.023),
-        rot=(0.0, 0.0, math.radians(-38)),
-        bevel=0.002, segments=1, mat_idx=1,
-    )
+    # Parked tonearm cradle clip resting at (gx, -0.045) directly under resting arm
+    _bm_add_cylinder(bm, 0.004, 0.004, 0.017, center=(gx, -0.045, plinth_z1 + 0.0085), segments=10, mat_idx=1)
+    _bm_add_box(bm, (0.012, 0.007, 0.006), center=(gx, -0.045, plinth_z1 + 0.017), bevel=0.001, mat_idx=3)
     # Brushed-brass speed dial & power toggle at front-right
     _bm_add_cylinder(
         bm, 0.014, 0.013, 0.012,
@@ -956,7 +1357,64 @@ def _build_prop_vinyl_player(
 
     _bmesh_to_object(bm, "Vinyl_Plinth_Body", mats, root, smooth=False)
 
-    # 2. Spinning turntable platter child: Prop_Vinyl_Platter (centered at local 0,0,0!)
+    # 2. Independently pivoted child tonearm: Prop_Vinyl_Tonearm
+    # Origin sits strictly at gimbal pivot base (gx, gy, plinth_z1 + 0.008) in Prop_Vinyl_Player local space.
+    # At rest (rotation.y = 0 in Three.js / rotation.z = 0 in Blender), the arm lies parallel to the
+    # platter edge along -Y_bl (+Z_three), clear of the 0.152m platter (tip r=0.208m).
+    # Rotating -22 deg (-0.384 rad) around Three.js +Y (Blender +Z) swings the cartridge stylus cleanly
+    # onto the outer playable LP groove at r = 0.136m (LP radius 0.148m, label radius 0.050m).
+    bm_arm = bmesh.new()
+    arm_mats = [pal["steel_black"], pal["steel_brushed"], pal["brass"]]
+    # Gimbal pivot pillar & cross-yoke
+    _bm_add_cylinder(bm_arm, 0.011, 0.011, 0.026, center=(0.0, 0.0, 0.013), segments=18, mat_idx=1)
+    _bm_add_box(bm_arm, (0.026, 0.018, 0.012), center=(0.0, 0.0, 0.023), bevel=0.002, mat_idx=0)
+    # Brushed-brass counterweight drum behind gimbal (+Y_bl / -Z_three)
+    _bm_add_cylinder(
+        bm_arm, 0.0135, 0.0135, 0.024,
+        center=(0.0, 0.042, 0.023),
+        rot=(math.radians(90), 0.0, 0.0),
+        segments=18, bevel=0.0015, mat_idx=2,
+    )
+    # Tonearm wand resting parallel to platter edge along -Y_bl with classic subtle S-tip offset
+    arm_pts = [
+        Vector((0.0, 0.040, 0.023)),
+        Vector((0.0, 0.0, 0.023)),
+        Vector((0.0, -0.095, 0.022)),
+        Vector((-0.003, -0.155, 0.019)),
+        Vector((-0.011, -0.188, 0.016)),
+    ]
+    for a, b in zip(arm_pts, arm_pts[1:]):
+        _bm_add_tube(bm_arm, a, b, 0.0032, segments=10, mat_idx=1)
+    # Cartridge headshell, stylus tip & brass finger lift
+    _bm_add_box(
+        bm_arm, (0.016, 0.032, 0.010),
+        center=(-0.014, -0.198, 0.015),
+        rot=(0.0, 0.0, math.radians(-18)),
+        bevel=0.002, segments=1, mat_idx=0,
+    )
+    # Brass finger lift protruding slightly +X from headshell
+    _bm_add_tube(
+        bm_arm,
+        Vector((-0.007, -0.194, 0.018)),
+        Vector((0.009, -0.198, 0.020)),
+        0.0016, segments=8, mat_idx=2,
+    )
+    # Micro stylus cantilever beneath headshell (hovers 1mm above LP top z=0.016 -> local z=0.009)
+    _bm_add_cylinder(
+        bm_arm, 0.0016, 0.0007, 0.004,
+        center=(-0.015, -0.201, 0.009),
+        segments=8, mat_idx=2,
+    )
+    _bmesh_to_object(
+        bm_arm,
+        "Prop_Vinyl_Tonearm",
+        arm_mats,
+        root,
+        location=(gx, gy, plinth_z1 + 0.008),
+        smooth=True,
+    )
+
+    # 3. Spinning turntable platter child: Prop_Vinyl_Platter (centered at local 0,0,0!)
     bm_pl = bmesh.new()
     pl_mats = [pal["steel_brushed"], pal["vinyl_black"], pal["vinyl_label"], pal["brass"]]
     # Machined aluminum platter
@@ -1375,26 +1833,26 @@ def _build_prop_dumbbells(
         _bm_add_box(
             bm, (0.044, 0.26, 0.022),
             center=(lx, 0.0, z_floor + 0.011),
-            bevel=0.004, segments=2, mat_idx=0,
+            bevel=0.004, segments=1, mat_idx=0,
         )
         # Tapered A-frame vertical uprights (front & rear struts meeting at top)
         _bm_add_tube(
             bm,
             (lx, -0.10, z_floor + 0.022),
             (lx, -0.035, z_floor + rack_h),
-            0.015, segments=12, mat_idx=0,
+            0.015, segments=8, mat_idx=0,
         )
         _bm_add_tube(
             bm,
             (lx, +0.10, z_floor + 0.022),
             (lx, +0.035, z_floor + rack_h),
-            0.015, segments=12, mat_idx=0,
+            0.015, segments=8, mat_idx=0,
         )
         # Top cap plate
         _bm_add_box(
             bm, (0.044, 0.105, 0.018),
             center=(lx, 0.0, z_floor + rack_h),
-            bevel=0.003, mat_idx=0,
+            bevel=0.003, segments=1, mat_idx=0,
         )
 
     # 3 tiered steel cradle shelves + 3 pairs (6 total) of hex/knurled dumbbells
@@ -1412,15 +1870,14 @@ def _build_prop_dumbbells(
             _bm_add_box(
                 bm, (rack_w, 0.020, 0.018),
                 center=(rack_cx, ry, tz),
-                bevel=0.002, mat_idx=0,
+                mat_idx=0,
             )
             # Brass end-bolt accent on outer uprights
             for side in (-1, 1):
-                _bm_add_cylinder(
-                    bm, 0.007, 0.007, 0.008,
+                _bm_add_box(
+                    bm, (0.008, 0.011, 0.011),
                     center=(rack_cx + side * (rack_w * 0.45 + 0.022), ry, tz),
-                    rot=(0.0, math.radians(90), 0.0),
-                    segments=10, mat_idx=2,
+                    mat_idx=2,
                 )
 
         # Pair of dumbbells sitting side by side on this tier
@@ -1432,7 +1889,7 @@ def _build_prop_dumbbells(
                 bm, 0.0155, 0.0155, h_len,
                 center=(dx, 0.0, db_z),
                 rot=(0.0, math.radians(90), 0.0),
-                segments=16, mat_idx=1,
+                segments=8, mat_idx=1,
             )
             # Twin brushed-brass weight collar rings + hexagonal matte-obsidian bells
             for end in (-1, 1):
@@ -1441,14 +1898,14 @@ def _build_prop_dumbbells(
                     bm, 0.021, 0.021, 0.012,
                     center=(collar_x, 0.0, db_z),
                     rot=(0.0, math.radians(90), 0.0),
-                    segments=14, mat_idx=2,
+                    segments=8, mat_idx=2,
                 )
                 bell_x = dx + end * (h_len * 0.5 + b_wid * 0.48)
                 _bm_add_cylinder(
                     bm, b_rad, b_rad, b_wid,
                     center=(bell_x, 0.0, db_z),
                     rot=(0.0, math.radians(90), 0.0),
-                    segments=6, bevel=0.006, mat_idx=3,
+                    segments=6, mat_idx=3,
                 )
 
     # Matte-black cast-iron kettlebell sitting flush on floor right beside rack (local x=-0.36)
@@ -1458,12 +1915,12 @@ def _build_prop_dumbbells(
     _bm_add_cylinder(
         bm, kb_r * 0.72, kb_r * 0.86, 0.024,
         center=(kb_x, kb_y, z_floor + 0.012),
-        segments=24, mat_idx=3,
+        segments=12, mat_idx=3,
     )
     _bm_add_sphere(
         bm, (kb_r, kb_r, kb_r * 0.94),
         center=(kb_x, kb_y, z_floor + kb_r * 0.96),
-        u_segments=24, v_segments=16, mat_idx=3,
+        u_segments=12, v_segments=8, mat_idx=3,
     )
     # Brushed-steel arched kettlebell handle loop
     h_z0 = z_floor + kb_r * 1.65
@@ -1477,7 +1934,7 @@ def _build_prop_dumbbells(
         Vector((kb_x + 0.056, kb_y, h_z0)),
     ]
     for a, b in zip(h_pts, h_pts[1:]):
-        _bm_add_tube(bm, a, b, 0.0145, segments=12, mat_idx=1)
+        _bm_add_tube(bm, a, b, 0.0145, segments=8, mat_idx=1)
 
     _bmesh_to_object(bm, "Dumbbell_Rack_Set", mats, root, smooth=False)
     return root
@@ -1507,7 +1964,7 @@ def _build_prop_weather_station(
     _bm_add_box(
         bm, (0.21, 0.21, 0.032),
         center=(0.0, 0.0, z_deck + 0.016),
-        bevel=0.006, segments=2, mat_idx=1,
+        bevel=0.006, segments=1, mat_idx=1,
     )
     # 4 corner stainless anchor bolts
     for bx in (-0.075, 0.075):
@@ -1518,14 +1975,14 @@ def _build_prop_weather_station(
                 segments=6, mat_idx=2,
             )
     # Base plinth collar + tapered anodized mast rising from deck to anemometer hub
-    _bm_add_cylinder(bm, 0.056, 0.044, 0.08, center=(0.0, 0.0, z_deck + 0.072), segments=24, bevel=0.003, mat_idx=1)
+    _bm_add_cylinder(bm, 0.056, 0.044, 0.08, center=(0.0, 0.0, z_deck + 0.072), segments=16, mat_idx=1)
     mast_z0 = z_deck + 0.112
     mast_z1 = -0.025
     mast_h = mast_z1 - mast_z0
     _bm_add_cylinder(
         bm, 0.032, 0.020, mast_h,
         center=(0.0, 0.0, mast_z0 + mast_h * 0.5),
-        segments=24, mat_idx=0,
+        segments=16, mat_idx=0,
     )
 
     # Sculpted Stevenson solar-radiation shield louver stack (6 crisp discs)
@@ -1534,23 +1991,23 @@ def _build_prop_weather_station(
         _bm_add_cylinder(
             bm, 0.074, 0.068, 0.012,
             center=(0.0, 0.0, lz),
-            segments=28, bevel=0.002, mat_idx=2 if i % 2 == 0 else 0,
+            segments=18, mat_idx=2 if i % 2 == 0 else 0,
         )
 
     # Telemetry sensor collar housing (surrounding Emissive_Weather_Ring at z = -0.17)
-    _bm_add_cylinder(bm, 0.048, 0.048, 0.034, center=(0.0, 0.0, -0.205), segments=28, bevel=0.002, mat_idx=1)
-    _bm_add_cylinder(bm, 0.048, 0.044, 0.032, center=(0.0, 0.0, -0.135), segments=28, bevel=0.002, mat_idx=1)
+    _bm_add_cylinder(bm, 0.048, 0.048, 0.034, center=(0.0, 0.0, -0.205), segments=18, mat_idx=1)
+    _bm_add_cylinder(bm, 0.048, 0.044, 0.032, center=(0.0, 0.0, -0.135), segments=18, mat_idx=1)
 
     # Aerodynamic directional wind vane fin at z = -0.085
-    _bm_add_cylinder(bm, 0.024, 0.024, 0.022, center=(0.0, 0.0, -0.085), segments=20, mat_idx=0)
-    _bm_add_tube(bm, (-0.11, 0.0, -0.085), (0.12, 0.0, -0.085), 0.0045, segments=10, mat_idx=2)
+    _bm_add_cylinder(bm, 0.024, 0.024, 0.022, center=(0.0, 0.0, -0.085), segments=14, mat_idx=0)
+    _bm_add_tube(bm, (-0.11, 0.0, -0.085), (0.12, 0.0, -0.085), 0.0045, segments=8, mat_idx=2)
     # Tail fin blade (+X) & arrow counterweight (-X)
-    _bm_add_box(bm, (0.075, 0.005, 0.048), center=(0.105, 0.0, -0.078), bevel=0.001, mat_idx=1)
+    _bm_add_box(bm, (0.075, 0.005, 0.048), center=(0.105, 0.0, -0.078), mat_idx=1)
     _bm_add_cylinder(
         bm, 0.011, 0.002, 0.034,
         center=(-0.115, 0.0, -0.085),
         rot=(0.0, math.radians(-90), 0.0),
-        segments=12, mat_idx=2,
+        segments=8, mat_idx=2,
     )
     _bmesh_to_object(bm, "Weather_Station_Mast", mats, root, smooth=True)
 
@@ -1583,6 +2040,662 @@ def _build_prop_weather_station(
             segments=18, bevel=0.002, mat_idx=1,
         )
     _bmesh_to_object(bm_anem, "Prop_Weather_Anemometer", anem_mats, root, smooth=True)
+
+    return root
+
+
+def _bm_add_hollow_ring(
+    bm: bmesh.types.BMesh,
+    r_inner: float,
+    r_outer: float,
+    height: float,
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    *,
+    rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    segments: int = 36,
+    mat_idx: int = 0,
+) -> list[bmesh.types.BMFace]:
+    """Create a watertight hollow cylindrical ring (annular tube) centered at `center`."""
+    prev_faces = set(bm.faces)
+    hz = height * 0.5
+    bi: list[bmesh.types.BMVert] = []
+    bo: list[bmesh.types.BMVert] = []
+    ti: list[bmesh.types.BMVert] = []
+    to: list[bmesh.types.BMVert] = []
+    for i in range(segments):
+        ang = (2.0 * math.pi * i) / segments
+        ca, sa = math.cos(ang), math.sin(ang)
+        bi.append(bm.verts.new((ca * r_inner, sa * r_inner, -hz)))
+        bo.append(bm.verts.new((ca * r_outer, sa * r_outer, -hz)))
+        ti.append(bm.verts.new((ca * r_inner, sa * r_inner, +hz)))
+        to.append(bm.verts.new((ca * r_outer, sa * r_outer, +hz)))
+
+    for i in range(segments):
+        j = (i + 1) % segments
+        # Outer wall, inner wall, top cap, bottom cap
+        bm.faces.new((bo[i], bo[j], to[j], to[i]))
+        bm.faces.new((bi[j], bi[i], ti[i], ti[j]))
+        bm.faces.new((ti[i], to[i], to[j], ti[j]))
+        bm.faces.new((bo[i], bi[i], bi[j], bo[j]))
+
+    new_fs = [f for f in bm.faces if f not in prev_faces]
+    all_v = list({v for f in new_fs for v in f.verts})
+    xform = Matrix.Translation(Vector(center)) @ Euler(rot, "XYZ").to_matrix().to_4x4()
+    bmesh.ops.transform(bm, matrix=xform, verts=all_v)
+    for f in new_fs:
+        f.material_index = mat_idx
+    return new_fs
+
+
+def _build_prop_espresso_bar(
+    layout: dict[str, Any],
+    groups: dict[str, bpy.types.Object],
+    pal: dict[str, bpy.types.Material],
+    emissives: list[str],
+) -> bpy.types.Object:
+    """Bespoke Prop_Espresso_Bar (Living, pivot [-1.62, 1.06, -2.69]):
+    oiled walnut coffee counter (X:[-2.00,-1.24], Z:[-2.94,-2.44], Y:[0.28,1.06]),
+    brushed-steel architectural espresso machine with portafilter & brass steam wand,
+    pour-over glass carafe, ceramic espresso cup at [-1.62, 1.12, -2.62], and
+    warm brew indicator LED Emissive_Espresso_LED.
+    """
+    pivot = _get_prop_pivot(layout, "Prop_Espresso_Bar", (-1.62, 1.06, -2.69))
+    ground_y = float(layout["architecture"]["groundFloorY"])  # 0.28
+    z_floor = ground_y - pivot[1]  # -0.780m; counter top is local z = 0.000m
+
+    root = _create_empty("Prop_Espresso_Bar", pivot, groups["Cabin_Static"])
+
+    bm = bmesh.new()
+    mats = [
+        pal["walnut"],          # 0
+        pal["walnut_deep"],     # 1
+        pal["steel_black"],     # 2
+        pal["steel_brushed"],   # 3
+        pal["brass"],           # 4
+        pal["ceramic_dark"],    # 5
+        pal["ceramic_stone"],   # 6
+        pal["espresso_crema"],  # 7
+        pal["stone_basalt"],    # 8
+        pal["clock_dial"],      # 9
+    ]
+
+    # 1. Oiled walnut coffee counter (0.76m W x 0.50m D x 0.78m H, flush on ground floor)
+    cw, cd = 0.76, 0.50
+    leg_h = 0.14
+    top_t = 0.028
+    cab_h = (0.0 - z_floor) - leg_h - top_t  # 0.612m
+    cab_z0 = z_floor + leg_h
+    cab_zc = cab_z0 + cab_h * 0.5
+
+    # Slim blackened-steel architectural leg frame & stretcher rails
+    for lx in (-cw * 0.44, +cw * 0.44):
+        for ly in (-cd * 0.42, +cd * 0.42):
+            _bm_add_box(bm, (0.024, 0.024, leg_h), center=(lx, ly, z_floor + leg_h * 0.5), bevel=0.002, mat_idx=2)
+        _bm_add_box(bm, (0.020, cd * 0.84, 0.020), center=(lx, 0.0, z_floor + 0.055), mat_idx=2)
+    _bm_add_box(bm, (cw * 0.88, 0.020, 0.020), center=(0.0, +cd * 0.42, z_floor + 0.055), mat_idx=2)
+
+    # Main oiled-walnut cabinet carcass (left closed cabinet + right open cubby shelf)
+    # Rear back panel + left side + right side + center divider + bottom & mid shelf
+    panel_t = 0.024
+    _bm_add_box(bm, (cw - 0.012, panel_t, cab_h), center=(0.0, cd * 0.5 - panel_t * 0.5 - 0.006, cab_zc), mat_idx=1)
+    _bm_add_box(bm, (panel_t, cd - 0.016, cab_h), center=(-cw * 0.5 + panel_t * 0.5 + 0.004, 0.0, cab_zc), bevel=0.002, mat_idx=0)
+    _bm_add_box(bm, (panel_t, cd - 0.016, cab_h), center=(+cw * 0.5 - panel_t * 0.5 - 0.004, 0.0, cab_zc), bevel=0.002, mat_idx=0)
+    _bm_add_box(bm, (cw - 0.016, cd - 0.016, panel_t), center=(0.0, 0.0, cab_z0 + panel_t * 0.5), bevel=0.002, mat_idx=0)
+    # Left enclosed door body & clean vertical shadow reveal + right open display cubby
+    _bm_add_box(
+        bm, (cw * 0.50, cd - 0.036, cab_h - 0.020),
+        center=(-cw * 0.22, 0.004, cab_zc),
+        bevel=0.003, segments=2, mat_idx=0,
+    )
+    # Subtle drawer/door front faces on left (-Y_bl front) with sleek brushed-brass bar pulls
+    _bm_add_box(
+        bm, (cw * 0.48, 0.018, cab_h * 0.26),
+        center=(-cw * 0.22, -cd * 0.5 + 0.017, cab_z0 + cab_h * 0.85),
+        bevel=0.002, mat_idx=0,
+    )
+    _bm_add_box(
+        bm, (cw * 0.48, 0.018, cab_h * 0.68),
+        center=(-cw * 0.22, -cd * 0.5 + 0.017, cab_z0 + cab_h * 0.35),
+        bevel=0.002, mat_idx=0,
+    )
+    # Horizontal brass drawer pull & vertical brass door pull
+    _bm_add_box(bm, (0.11, 0.012, 0.010), center=(-cw * 0.22, -cd * 0.5 + 0.004, cab_z0 + cab_h * 0.85), bevel=0.002, mat_idx=4)
+    _bm_add_box(bm, (0.010, 0.012, 0.13), center=(-0.015, -cd * 0.5 + 0.004, cab_z0 + cab_h * 0.52), bevel=0.002, mat_idx=4)
+
+    # Right open cubby mid-shelf + curated ceramic cups & coffee bean tin
+    shelf_z = cab_z0 + cab_h * 0.48
+    _bm_add_box(bm, (cw * 0.42, cd - 0.044, 0.020), center=(+cw * 0.25, 0.0, shelf_z), bevel=0.002, segments=1, mat_idx=1)
+    for k, cx_c in enumerate((0.12, 0.22)):
+        _bm_add_cylinder(bm, 0.030, 0.034, 0.070, center=(cx_c, -0.05, shelf_z + 0.010 + 0.035), segments=14, mat_idx=6 if k == 0 else 5)
+    _bm_add_cylinder(bm, 0.046, 0.046, 0.135, center=(0.28, 0.06, cab_z0 + panel_t + 0.0675), segments=16, mat_idx=5)
+    _bm_add_cylinder(bm, 0.047, 0.047, 0.016, center=(0.28, 0.06, cab_z0 + panel_t + 0.143), segments=16, mat_idx=4)
+
+    # Thick beveled oiled-walnut countertop slab (top flush at local z = 0.000m -> Three Y = 1.06m)
+    _bm_add_box(
+        bm, (cw, cd, top_t),
+        center=(0.0, 0.0, -top_t * 0.5),
+        bevel=0.004, segments=1, mat_idx=0,
+    )
+
+    # 2. Architectural Brushed-Steel Espresso Machine (aligned so grouphead & cup sit at local x=0, y=-0.070)
+    mx, my = -0.045, 0.055
+    mw, md, mh = 0.29, 0.25, 0.34
+    drip_h = 0.026
+
+    # Low rubberized feet + brushed-steel drip tray extending forward under cup (local y: -0.13..+0.01)
+    _bm_add_box(
+        bm, (mw - 0.01, 0.16, drip_h),
+        center=(mx, -0.055, drip_h * 0.5),
+        bevel=0.003, segments=1, mat_idx=3,
+    )
+    # Dark perforated drip-tray grate top at z = 0.026
+    _bm_add_box(
+        bm, (mw - 0.036, 0.125, 0.004),
+        center=(mx, -0.065, drip_h + 0.001),
+        mat_idx=2,
+    )
+    # Main brushed-steel machine chassis (z: 0.026..0.366)
+    _bm_add_box(
+        bm, (mw, md, mh),
+        center=(mx, my, drip_h + mh * 0.5),
+        bevel=0.006, segments=1, mat_idx=3,
+    )
+    # Oiled-walnut architectural side cheek panels
+    for side in (-1, 1):
+        _bm_add_box(
+            bm, (0.012, md - 0.024, mh - 0.026),
+            center=(mx + side * (mw * 0.5 + 0.004), my, drip_h + mh * 0.5),
+            bevel=0.003, segments=1, mat_idx=0,
+        )
+    # Top brushed-brass cup-warmer guard rail + 2 inverted stoneware demitasse cups
+    rail_z = drip_h + mh + 0.016
+    for rx in (mx - mw * 0.42, mx + mw * 0.42):
+        _bm_add_cylinder(bm, 0.0035, 0.0035, 0.022, center=(rx, my - md * 0.38, rail_z - 0.006), segments=8, mat_idx=4)
+        _bm_add_cylinder(bm, 0.0035, 0.0035, 0.022, center=(rx, my + md * 0.38, rail_z - 0.006), segments=8, mat_idx=4)
+        _bm_add_tube(bm, (rx, my - md * 0.38, rail_z), (rx, my + md * 0.38, rail_z), 0.0035, segments=8, mat_idx=4)
+    _bm_add_tube(bm, (mx - mw * 0.42, my + md * 0.38, rail_z), (mx + mw * 0.42, my + md * 0.38, rail_z), 0.0035, segments=8, mat_idx=4)
+    for k, cx_w in enumerate((mx - 0.055, mx + 0.045)):
+        _bm_add_cylinder(bm, 0.028, 0.021, 0.048, center=(cx_w, my + 0.03, drip_h + mh + 0.024), segments=14, mat_idx=6 if k == 0 else 5)
+
+    # Iconic E61 chrome/brushed-steel brew grouphead protruding over cup (local x=0.00, y=-0.070)
+    gx, gy = 0.00, -0.070
+    _bm_add_box(bm, (0.076, 0.056, 0.095), center=(gx, gy + 0.020, 0.255), bevel=0.004, segments=1, mat_idx=3)
+    _bm_add_cylinder(bm, 0.036, 0.033, 0.088, center=(gx, gy, 0.238), segments=18, mat_idx=3)
+    # Brass brew-lever cap on top of grouphead
+    _bm_add_cylinder(bm, 0.015, 0.013, 0.018, center=(gx, gy, 0.290), segments=12, mat_idx=4)
+    # Locked-in stainless portafilter basket + twin downward spouts + walnut handle
+    _bm_add_cylinder(bm, 0.034, 0.031, 0.032, center=(gx, gy, 0.178), segments=18, mat_idx=3)
+    for spx in (-0.010, +0.010):
+        _bm_add_cylinder(bm, 0.0045, 0.0035, 0.024, center=(gx + spx, gy, 0.152), segments=8, mat_idx=3)
+    # Portafilter handle extending forward-left (-Y_bl, -X)
+    pf_p0 = Vector((gx - 0.014, gy - 0.028, 0.178))
+    pf_p1 = Vector((gx - 0.032, gy - 0.068, 0.172))
+    pf_p2 = Vector((gx - 0.058, gy - 0.128, 0.162))
+    _bm_add_tube(bm, pf_p0, pf_p1, 0.0075, segments=10, mat_idx=3)
+    _bm_add_tube(bm, pf_p1, pf_p2, 0.0125, segments=10, mat_idx=0)
+    _bm_add_sphere(bm, 0.0125, center=tuple(pf_p2), u_segments=10, v_segments=6, mat_idx=4)
+
+    # Brushed-brass articulated steam wand & rotary knob on front-left of machine
+    sw0 = Vector((mx - 0.092, my - md * 0.5, 0.255))
+    sw1 = Vector((mx - 0.106, my - md * 0.5 - 0.034, 0.238))
+    sw2 = Vector((mx - 0.118, my - md * 0.5 - 0.044, 0.115))
+    _bm_add_cylinder(
+        bm, 0.018, 0.016, 0.024,
+        center=(mx - 0.092, my - md * 0.5 - 0.012, 0.295),
+        rot=(math.radians(90), 0.0, 0.0),
+        segments=14, mat_idx=4,
+    )
+    _bm_add_tube(bm, sw0, sw1, 0.0045, segments=8, mat_idx=4)
+    _bm_add_tube(bm, sw1, sw2, 0.0040, segments=8, mat_idx=4)
+    _bm_add_cylinder(bm, 0.0055, 0.0045, 0.014, center=tuple(sw2), segments=8, mat_idx=4)
+
+    # Twin analog pressure gauge bezels on upper machine face (-Y_bl)
+    for g_off in (-0.032, +0.066):
+        _bm_add_cylinder(
+            bm, 0.020, 0.020, 0.010,
+            center=(mx + g_off, my - md * 0.5 - 0.004, 0.312),
+            rot=(math.radians(90), 0.0, 0.0),
+            segments=16, mat_idx=4,
+        )
+        _bm_add_cylinder(
+            bm, 0.016, 0.016, 0.004,
+            center=(mx + g_off, my - md * 0.5 - 0.008, 0.312),
+            rot=(math.radians(90), 0.0, 0.0),
+            segments=16, mat_idx=9,
+        )
+
+    # 3. Ceramic Espresso Cup centered at EXACT world [-1.62, 1.12, -2.62] -> local (0.00, -0.070, +0.060)
+    # Rests flush on drip tray grate (z = 0.028m); cup height 0.062m -> center z = 0.059m (Three Y = 1.119m)
+    cup_z0 = drip_h + 0.002
+    cup_h = 0.062
+    _bm_add_cylinder(bm, 0.042, 0.046, 0.005, center=(gx, gy, cup_z0 + 0.0025), segments=18, mat_idx=6)
+    _bm_add_cylinder(bm, 0.022, 0.030, cup_h, center=(gx, gy, cup_z0 + 0.005 + cup_h * 0.5), segments=18, mat_idx=6)
+    # Glossy dark espresso crema disc tucked inside cup rim
+    _bm_add_cylinder(bm, 0.0265, 0.0265, 0.004, center=(gx, gy, cup_z0 + 0.005 + cup_h - 0.005), segments=16, mat_idx=7)
+    # Delicate ceramic cup ear handle
+    ch0 = Vector((gx + 0.027, gy, cup_z0 + 0.022))
+    ch1 = Vector((gx + 0.044, gy, cup_z0 + 0.038))
+    ch2 = Vector((gx + 0.029, gy, cup_z0 + 0.054))
+    _bm_add_tube(bm, ch0, ch1, 0.0042, segments=8, mat_idx=6)
+    _bm_add_tube(bm, ch1, ch2, 0.0042, segments=8, mat_idx=6)
+
+    # 4. Pour-Over Station Base, V60 Dripper Cone, Coffee Liquid & Bean Canister (right side of counter)
+    px, py = 0.23, -0.025
+    # Honed dark basalt coaster + dark coffee pool inside carafe + matte-black V60 pour-over cone
+    _bm_add_cylinder(bm, 0.066, 0.066, 0.007, center=(px, py, 0.0035), segments=18, mat_idx=8)
+    _bm_add_cylinder(bm, 0.050, 0.044, 0.058, center=(px, py, 0.011 + 0.029), segments=18, mat_idx=7)
+    # Brass collar ring & matte-black V60 pour-over cone perched atop carafe rim (z = 0.148..0.228)
+    _bm_add_cylinder(bm, 0.042, 0.042, 0.008, center=(px, py, 0.150), segments=18, mat_idx=4)
+    _bm_add_cylinder(bm, 0.016, 0.054, 0.078, center=(px, py, 0.154 + 0.039), segments=18, mat_idx=5)
+
+    # Tamper mat & brass espresso tamper on front-right edge
+    _bm_add_box(bm, (0.14, 0.11, 0.004), center=(0.24, -0.155, 0.002), mat_idx=8)
+    _bm_add_cylinder(bm, 0.026, 0.026, 0.012, center=(0.22, -0.155, 0.010), segments=14, mat_idx=3)
+    _bm_add_cylinder(bm, 0.011, 0.016, 0.062, center=(0.22, -0.155, 0.016 + 0.031), segments=14, mat_idx=0)
+
+    # Dark stoneware coffee bean canister behind pour-over
+    _bm_add_cylinder(bm, 0.046, 0.046, 0.135, center=(0.24, 0.135, 0.0675), segments=16, mat_idx=5)
+    _bm_add_cylinder(bm, 0.048, 0.046, 0.016, center=(0.24, 0.135, 0.143), segments=16, mat_idx=0)
+
+    _bmesh_to_object(bm, "Espresso_Bar_Counter", mats, root, smooth=False)
+
+    # 5. Low-alpha Fresnel Pour-Over Glass Carafe (separate smooth translucent object, NO transmission)
+    bm_gl = bmesh.new()
+    _bm_add_cylinder(bm_gl, 0.056, 0.038, 0.138, center=(px, py, 0.008 + 0.069), segments=28, bevel=0.004, mat_idx=0)
+    # Sculpted curved glass carafe handle
+    gh0 = Vector((px + 0.042, py, 0.125))
+    gh1 = Vector((px + 0.072, py, 0.090))
+    gh2 = Vector((px + 0.052, py, 0.032))
+    _bm_add_tube(bm_gl, gh0, gh1, 0.0055, segments=10, mat_idx=0)
+    _bm_add_tube(bm_gl, gh1, gh2, 0.0055, segments=10, mat_idx=0)
+    _bmesh_to_object(bm_gl, "Espresso_Glass_Carafe", [pal["glass_carafe"]], root, smooth=True)
+
+    # 6. Warm Brew Indicator LED: Emissive_Espresso_LED
+    bm_led = bmesh.new()
+    _bm_add_cylinder(
+        bm_led, 0.0065, 0.0065, 0.006,
+        center=(mx - 0.105, my - md * 0.5 - 0.004, 0.342),
+        rot=(math.radians(90), 0.0, 0.0),
+        segments=14, mat_idx=0,
+    )
+    _bm_add_box(
+        bm_led, (0.042, 0.005, 0.005),
+        center=(mx + 0.015, my - md * 0.5 - 0.003, 0.342),
+        bevel=0.001, mat_idx=0,
+    )
+    _bmesh_to_object(bm_led, "Emissive_Espresso_LED", [pal["emissive_espresso_led"]], root, smooth=True)
+    emissives.append("Emissive_Espresso_LED")
+
+    return root
+
+
+def _build_prop_wall_clock(
+    layout: dict[str, Any],
+    groups: dict[str, bpy.types.Object],
+    pal: dict[str, bpy.types.Material],
+) -> bpy.types.Object:
+    """Bespoke Prop_Wall_Clock (Study Spine Wall, pivot [0.745, 1.88, -0.68], facing +X):
+    minimalist blackened-brass architectural wall clock (r=0.22m, 12 brass hour indices)
+    with 3 independently pivoted child hand nodes at center (Clock_Hand_Hour,
+    Clock_Hand_Minute, Clock_Hand_Second).
+
+    Exact rotation axis contract (Blender <-> Three.js export_yup=True):
+    - Dial faces +X (identical in Blender and Three.js).
+    - All 3 hand meshes point straight UP toward 12 o'clock (+Z Blender / +Y Three.js) at 0 rad.
+    - Rotate clockwise around local +X (`hand.rotation.x = -clockwiseAngleRad` in Three.js):
+      0 = 12:00, -pi/2 = 3:00 (-Z Three), -pi = 6:00 (-Y Three), -3*pi/2 = 9:00 (+Z Three).
+    - Default static object rotation_euler is set to 10:10:25 for Cycles renders; Three.js
+      overwrites `hand.rotation.x = -angle` directly with zero offset.
+    """
+    pivot = _get_prop_pivot(layout, "Prop_Wall_Clock", (0.745, 1.88, -0.68))
+    root = _create_empty("Prop_Wall_Clock", pivot, groups["Cabin_Static"])
+
+    r_outer = 0.220
+    r_inner = 0.204
+
+    # 1. Blackened-brass drum case, recessed matte charcoal dial & 12 brushed-brass hour indices
+    bm = bmesh.new()
+    mats = [pal["steel_black"], pal["clock_dial"], pal["brass"]]
+
+    # Outer hollow architectural bezel rim facing +X (local x: -0.023..+0.021 -> 2mm clear of Spine Wall X=0.720)
+    _bm_add_hollow_ring(
+        bm, r_inner, r_outer, 0.044,
+        center=(-0.001, 0.0, 0.0),
+        rot=(0.0, math.radians(90), 0.0),
+        segments=48, mat_idx=0,
+    )
+    # Recessed backplate & matte charcoal clock dial face at x = +0.002
+    _bm_add_cylinder(
+        bm, r_inner + 0.002, r_inner + 0.002, 0.025,
+        center=(-0.0105, 0.0, 0.0),
+        rot=(0.0, math.radians(90), 0.0),
+        segments=48, mat_idx=1,
+    )
+    # Subtle brushed-brass front bezel hairline rim
+    _bm_add_hollow_ring(
+        bm, r_outer - 0.005, r_outer + 0.0005, 0.004,
+        center=(+0.020, 0.0, 0.0),
+        rot=(0.0, math.radians(90), 0.0),
+        segments=48, mat_idx=2,
+    )
+    # 12 sculpted brushed-brass hour tick indices around dial (+Z_bl = 12 o'clock, +Y_bl = 3 o'clock)
+    for hr in range(12):
+        ang = hr * (2.0 * math.pi / 12.0)  # clockwise from 12 o'clock (+Z_bl toward +Y_bl)
+        is_cardinal = (hr % 3 == 0)
+        tick_len = 0.030 if is_cardinal else 0.019
+        tick_w = 0.0068 if is_cardinal else 0.0042
+        r_mid = 0.174 if is_cardinal else 0.179
+        ty = math.sin(ang) * r_mid
+        tz = math.cos(ang) * r_mid
+        # Rotate around +X by -ang so local +Z aligns radially outward at clockwise angle `ang`
+        _bm_add_box(
+            bm, (0.004, tick_w, tick_len),
+            center=(0.004, ty, tz),
+            rot=(-ang, 0.0, 0.0),
+            bevel=0.0008, segments=1, mat_idx=2,
+        )
+    # Center brushed-brass arbor cap covering hand pivots
+    _bm_add_cylinder(
+        bm, 0.012, 0.010, 0.006,
+        center=(0.0205, 0.0, 0.0),
+        rot=(0.0, math.radians(90), 0.0),
+        segments=20, bevel=0.001, mat_idx=2,
+    )
+    _bmesh_to_object(bm, "Wall_Clock_Case", mats, root, smooth=True)
+
+    # 2. Independently pivoted hands centered strictly at local (0, 0, 0)
+    # Default 10:10:25 watchmaker pose via object rotation_euler.x = -clockwise_rad
+    hour_ang = -math.radians((10.0 + 10.0 / 60.0) / 12.0 * 360.0)   # -305 deg (+55 deg)
+    min_ang = -math.radians(10.0 / 60.0 * 360.0)                    # -60 deg
+    sec_ang = -math.radians(25.0 / 60.0 * 360.0)                    # -150 deg
+
+    # Clock_Hand_Hour (points straight UP +Z_bl at rotation.x = 0)
+    bm_hr = bmesh.new()
+    _bm_add_box(bm_hr, (0.0032, 0.0095, 0.136), center=(0.0095, 0.0, 0.046), bevel=0.0008, segments=1, mat_idx=0)
+    _bm_add_cylinder(
+        bm_hr, 0.009, 0.009, 0.004,
+        center=(0.0095, 0.0, 0.0),
+        rot=(0.0, math.radians(90), 0.0),
+        segments=16, mat_idx=0,
+    )
+    _bmesh_to_object(bm_hr, "Clock_Hand_Hour", [pal["brass"]], root, rotation=(hour_ang, 0.0, 0.0), smooth=False)
+
+    # Clock_Hand_Minute (points straight UP +Z_bl at rotation.x = 0)
+    bm_min = bmesh.new()
+    _bm_add_box(bm_min, (0.0028, 0.0064, 0.190), center=(0.0135, 0.0, 0.068), bevel=0.0006, segments=1, mat_idx=0)
+    _bm_add_cylinder(
+        bm_min, 0.0075, 0.0075, 0.0036,
+        center=(0.0135, 0.0, 0.0),
+        rot=(0.0, math.radians(90), 0.0),
+        segments=16, mat_idx=0,
+    )
+    _bmesh_to_object(bm_min, "Clock_Hand_Minute", [pal["brass"]], root, rotation=(min_ang, 0.0, 0.0), smooth=False)
+
+    # Clock_Hand_Second (slender copper-terracotta needle pointing UP +Z_bl at rotation.x = 0)
+    bm_sec = bmesh.new()
+    _bm_add_box(bm_sec, (0.0020, 0.0028, 0.214), center=(0.0172, 0.0, 0.068), bevel=0.0004, segments=1, mat_idx=0)
+    _bm_add_cylinder(
+        bm_sec, 0.0068, 0.0068, 0.0028,
+        center=(0.0172, 0.0, -0.032),
+        rot=(0.0, math.radians(90), 0.0),
+        segments=14, mat_idx=0,
+    )
+    _bmesh_to_object(bm_sec, "Clock_Hand_Second", [pal["clock_second"]], root, rotation=(sec_ang, 0.0, 0.0), smooth=True)
+
+    return root
+
+
+def _build_prop_terrace_tub(
+    layout: dict[str, Any],
+    groups: dict[str, bpy.types.Object],
+    pal: dict[str, bpy.types.Material],
+    emissives: list[str],
+) -> bpy.types.Object:
+    """Bespoke Prop_Terrace_Tub (Loft NW Open-Sky Terrace, pivot [-3.44, 3.28, -2.22]):
+    sculpted circular Hinoki Cedar Stave Soaking Tub (r=0.52m, Y:[3.28, 3.92]) with
+    28 beveled cedar staves, 2 blackened-stainless tension hoops, inner cedar soaking bench,
+    wooden step stool, recessed water disc Terrace_Tub_Water (Y=3.80m, clean centered UV0),
+    and concealed underwater amber LED ring Emissive_Tub_LED.
+    """
+    pivot = _get_prop_pivot(layout, "Prop_Terrace_Tub", (-3.44, 3.28, -2.22))
+    root = _create_empty("Prop_Terrace_Tub", pivot, groups["Cabin_Static"])
+
+    r_outer = 0.520
+    r_inner = 0.464
+    tub_h = 0.640  # top at Y = 3.28 + 0.64 = 3.92m
+    water_z = 3.80 - pivot[1]  # +0.520m
+
+    # 1. Hinoki Cedar Stave Barrel, Tension Hoops, Inner Soaking Bench, Brass Filler & Step Stool
+    bm = bmesh.new()
+    mats = [
+        pal["hinoki_cedar"],   # 0
+        pal["hinoki_wet"],     # 1
+        pal["steel_black"],    # 2
+        pal["brass"],          # 3
+    ]
+
+    # Recessed blackened-steel drainage plinth ring (flush at local z = 0.000m -> Y = 3.28m)
+    _bm_add_cylinder(bm, 0.486, 0.490, 0.024, center=(0.0, 0.0, 0.012), segments=36, bevel=0.002, mat_idx=2)
+    # Wet Hinoki cedar inner floor slab
+    _bm_add_cylinder(bm, r_inner + 0.008, r_inner + 0.008, 0.044, center=(0.0, 0.0, 0.024 + 0.022), segments=36, mat_idx=1)
+
+    # 28 individual vertical beveled Hinoki cedar staves around perimeter
+    n_staves = 28
+    r_stave_mid = 0.5 * (r_inner + r_outer)  # 0.492m
+    stave_thick = r_outer - r_inner          # 0.056m
+    stave_w = (2.0 * math.pi * r_stave_mid / n_staves) - 0.0025  # crisp 2.5mm shadow seam
+    stave_h = tub_h - 0.022
+    for i in range(n_staves):
+        ang = (2.0 * math.pi * i) / n_staves
+        sx = math.cos(ang) * r_stave_mid
+        sy = math.sin(ang) * r_stave_mid
+        _bm_add_box(
+            bm, (stave_thick, stave_w, stave_h),
+            center=(sx, sy, 0.006 + stave_h * 0.5),
+            rot=(0.0, 0.0, ang),
+            bevel=0.0035, segments=1, mat_idx=0,
+        )
+
+    # Sculpted continuous Hinoki top coping lip ring (z: 0.622..0.640 -> exact top Y = 3.92m)
+    _bm_add_hollow_ring(
+        bm, r_inner - 0.004, r_outer + 0.002, 0.018,
+        center=(0.0, 0.0, tub_h - 0.009),
+        segments=40, mat_idx=0,
+    )
+
+    # 2 Blackened-stainless steel tension hoops + brushed-brass turnbuckle tension lugs
+    for hz in (0.175, 0.475):
+        _bm_add_hollow_ring(
+            bm, r_outer - 0.001, r_outer + 0.005, 0.025,
+            center=(0.0, 0.0, hz),
+            segments=40, mat_idx=2,
+        )
+        # Brass tension lug & threaded bolt on West exterior seam (x = -0.525)
+        for dy in (-0.020, +0.020):
+            _bm_add_box(bm, (0.018, 0.012, 0.028), center=(-r_outer - 0.008, dy, hz), bevel=0.002, mat_idx=3)
+        _bm_add_cylinder(
+            bm, 0.0045, 0.0045, 0.064,
+            center=(-r_outer - 0.010, 0.0, hz),
+            rot=(math.radians(90), 0.0, 0.0),
+            segments=10, mat_idx=3,
+        )
+
+    # Inner submerged wet-Hinoki cedar soaking bench along NW arc (visible beneath translucent water)
+    bench_z = 0.285
+    bench_ang = math.radians(135.0)  # NW quadrant (-X, +Y_bl)
+    bx = math.cos(bench_ang) * 0.24
+    by = math.sin(bench_ang) * 0.24
+    _bm_add_box(
+        bm, (0.24, 0.56, 0.036),
+        center=(bx, by, bench_z),
+        rot=(0.0, 0.0, bench_ang),
+        bevel=0.004, segments=2, mat_idx=1,
+    )
+    # 2 submerged bench support legs resting on inner floor (z = 0.068)
+    for off_t in (-0.21, +0.21):
+        lx = bx - math.sin(bench_ang) * off_t
+        ly = by + math.cos(bench_ang) * off_t
+        _bm_add_box(
+            bm, (0.20, 0.034, bench_z - 0.018 - 0.068),
+            center=(lx, ly, 0.068 + (bench_z - 0.018 - 0.068) * 0.5),
+            rot=(0.0, 0.0, bench_ang),
+            bevel=0.002, mat_idx=1,
+        )
+
+    # Minimalist brushed-brass bath filler pillar & spout mounted on North-West rim
+    sp_ang = math.radians(118.0)
+    sp_x = math.cos(sp_ang) * r_stave_mid
+    sp_y = math.sin(sp_ang) * r_stave_mid
+    _bm_add_cylinder(bm, 0.022, 0.018, 0.088, center=(sp_x, sp_y, tub_h + 0.044), segments=18, bevel=0.002, mat_idx=3)
+    inward = Vector((-math.cos(sp_ang), -math.sin(sp_ang), 0.0))
+    _bm_add_tube(
+        bm,
+        Vector((sp_x, sp_y, tub_h + 0.072)),
+        Vector((sp_x, sp_y, tub_h + 0.066)) + inward * 0.115,
+        0.0095, segments=12, mat_idx=3,
+    )
+    _bm_add_cylinder(
+        bm, 0.014, 0.014, 0.020,
+        center=(sp_x - math.sin(sp_ang) * 0.045, sp_y + math.cos(sp_ang) * 0.045, tub_h + 0.010),
+        segments=16, bevel=0.002, mat_idx=3,
+    )
+
+    # Sculpted slatted Hinoki wooden step stool tucked neatly along SE approach (flush on z=0.000)
+    # Centered at (+0.37, -0.37) rotated -45 deg -> outer corners stay within ~3.5cm of tub bounding box
+    st_cx, st_cy = 0.37, -0.37
+    st_rot = math.radians(-45.0)
+    st_h = 0.22
+    st_w, st_d = 0.34, 0.18
+    rot_m = Euler((0.0, 0.0, st_rot), "XYZ").to_matrix()
+    # 4 corner legs flush on terrace floor z = 0.000
+    for lx in (-st_w * 0.42, +st_w * 0.42):
+        for ly in (-st_d * 0.38, +st_d * 0.38):
+            wp = Vector((st_cx, st_cy, 0.0)) + rot_m @ Vector((lx, ly, (st_h - 0.022) * 0.5))
+            _bm_add_box(bm, (0.028, 0.028, st_h - 0.022), center=tuple(wp), rot=(0.0, 0.0, st_rot), bevel=0.002, mat_idx=0)
+    # 3 beveled slatted Hinoki top treads
+    for sl in (-0.056, 0.0, +0.056):
+        wp = Vector((st_cx, st_cy, 0.0)) + rot_m @ Vector((0.0, sl, st_h - 0.011))
+        _bm_add_box(bm, (st_w, 0.048, 0.022), center=tuple(wp), rot=(0.0, 0.0, st_rot), bevel=0.003, mat_idx=0)
+
+    _bmesh_to_object(bm, "Terrace_Tub_Body", mats, root, smooth=False)
+
+    # 2. Recessed Water Surface Disc: Terrace_Tub_Water (exact Y = 3.80m -> local z = +0.520m)
+    # Radial subdivided disc with explicit centered planar UV0 [0,1]x[0,1] for WebGL ripple shader!
+    bm_w = bmesh.new()
+    uv_layer = bm_w.loops.layers.uv.new("UVMap")
+    r_water = r_inner + 0.004  # 0.468m tucks 4mm cleanly into inner stave wall (zero gap)
+    n_rings = 5
+    n_seg = 40
+    center_v = bm_w.verts.new((0.0, 0.0, water_z))
+    rings: list[list[bmesh.types.BMVert]] = []
+    for ri in range(1, n_rings + 1):
+        rad = r_water * (ri / n_rings)
+        row: list[bmesh.types.BMVert] = []
+        for si in range(n_seg):
+            ang = (2.0 * math.pi * si) / n_seg
+            row.append(bm_w.verts.new((math.cos(ang) * rad, math.sin(ang) * rad, water_z)))
+        rings.append(row)
+
+    # Center triangle fan (CCW -> +Z normal)
+    for si in range(n_seg):
+        sj = (si + 1) % n_seg
+        f = bm_w.faces.new((center_v, rings[0][si], rings[0][sj]))
+        f.material_index = 0
+    # Concentric quad rings (CCW -> +Z normal)
+    for ri in range(n_rings - 1):
+        for si in range(n_seg):
+            sj = (si + 1) % n_seg
+            f = bm_w.faces.new((rings[ri][si], rings[ri + 1][si], rings[ri + 1][sj], rings[ri][sj]))
+            f.material_index = 0
+
+    for f in bm_w.faces:
+        for loop in f.loops:
+            co = loop.vert.co
+            u = 0.5 + co.x / (2.0 * r_water)
+            v = 0.5 + co.y / (2.0 * r_water)
+            loop[uv_layer].uv = (max(0.0, min(1.0, u)), max(0.0, min(1.0, v)))
+
+    _bmesh_to_object(bm_w, "Terrace_Tub_Water", [pal["tub_water"]], root, smooth=True, ensure_uv=False)
+
+    # 3. Concealed Underwater 2400K Amber LED Ring: Emissive_Tub_LED (submerged at z = 0.34m)
+    bm_led = bmesh.new()
+    _bm_add_hollow_ring(
+        bm_led, r_inner - 0.016, r_inner - 0.003, 0.014,
+        center=(0.0, 0.0, 0.34),
+        segments=40, mat_idx=0,
+    )
+    _bmesh_to_object(bm_led, "Emissive_Tub_LED", [pal["emissive_tub_amber"]], root, smooth=True)
+    emissives.append("Emissive_Tub_LED")
+
+    return root
+
+
+def _build_prop_wellness_mirror(
+    layout: dict[str, Any],
+    groups: dict[str, bpy.types.Object],
+    pal: dict[str, bpy.types.Material],
+    emissives: list[str],
+) -> bpy.types.Object:
+    """Bespoke Prop_Wellness_Mirror (Wellness, pivot [3.10, 1.90, 0.538]):
+    upgrades the wall-mounted dark-frame mirror into an interactive backlit mirror
+    floating +14mm clear of the interior cedar slats (Z=0.526) with concealed
+    perimeter halo Emissive_Wellness_Halo in the open shadow gap (Z=[0.529, 0.537])
+    plus subtle glowing lower-right corner touch puck.
+    """
+    pivot = _get_prop_pivot(layout, "Prop_Wellness_Mirror", (3.10, 1.90, 0.538))
+    root = _create_empty("Prop_Wellness_Mirror", pivot, groups["Cabin_Static"])
+
+    mw, mh, md = 1.18, 1.38, 0.024
+    # Three.js Z -> local Blender Y: y_bl = -(z_three - pivot[2])
+    # Cedar slats reach Z=0.526 (y_bl=+0.012); mirror frame sits forward at Z=[0.540, 0.564] (y_bl=[-0.026, -0.002])
+    frame_y_bl = -(0.552 - pivot[2])   # -0.014m -> Z=[0.540, 0.564]
+    chassis_y_bl = -(0.533 - pivot[2]) # +0.005m -> Z=[0.526, 0.540] (inset rear mount)
+    halo_y_bl = -(0.533 - pivot[2])    # +0.005m -> Z=[0.529, 0.537] (open air gap!)
+
+    # 1. Mirror frame, glass, inset rear mounting standoff & lower-right brass touch puck bezel
+    bm = bmesh.new()
+    mats = [pal["steel_black"], pal["mirror"], pal["brass"]]
+    # Slim outer blackened-steel frame offset forward +14mm (Z=[0.540, 0.564])
+    _bm_add_box(bm, (mw, md, mh), center=(0.0, frame_y_bl, 0.0), bevel=0.004, segments=1, mat_idx=0)
+    # Inset rear wall-mount chassis anchored cleanly against cedar slats (Z=[0.526, 0.540])
+    _bm_add_box(bm, (mw - 0.22, 0.014, mh - 0.22), center=(0.0, chassis_y_bl, 0.0), mat_idx=0)
+    # Reflective mirror glass proud on front (+Z_three / -Y_bl -> front at Z=0.566)
+    _bm_add_box(bm, (mw - 0.044, 0.005, mh - 0.044), center=(0.0, frame_y_bl - md * 0.5 - 0.0005, 0.0), mat_idx=1)
+    # Top & bottom brushed-brass mounting cleats
+    for dx in (-0.42, 0.42):
+        _bm_add_box(bm, (0.042, 0.014, 0.010), center=(dx, frame_y_bl, -mh * 0.5 - 0.005), mat_idx=2)
+        _bm_add_box(bm, (0.042, 0.014, 0.010), center=(dx, frame_y_bl, +mh * 0.5 + 0.005), mat_idx=2)
+    # Lower-right corner touch puck brushed-brass outer bezel ring on mirror face
+    tx, tz = +0.47, -0.57
+    puck_y_bl = frame_y_bl - md * 0.5 - 0.0045
+    _bm_add_hollow_ring(
+        bm, 0.016, 0.023, 0.003,
+        center=(tx, puck_y_bl, tz),
+        rot=(math.radians(90), 0.0, 0.0),
+        segments=20, mat_idx=2,
+    )
+    _bmesh_to_object(bm, "Wellness_Mirror_Frame", mats, root, smooth=False)
+
+    # 2. Concealed perimeter backlit halo mesh cleanly in open air gap Z=[0.529, 0.537] + corner touch puck
+    bm_halo = bmesh.new()
+    hw_out, hh_out = mw - 0.004, mh - 0.004  # 1.176 x 1.376m: warm glow wraps cleanly around all 4 edges!
+    strip_w = 0.028
+    strip_d = 0.008  # spans exact Z=[0.529, 0.537] (3mm clear of slats & mirror back)
+    # Top & bottom horizontal halo diffuser bars
+    _bm_add_box(bm_halo, (hw_out, strip_d, strip_w), center=(0.0, halo_y_bl, +(hh_out - strip_w) * 0.5), mat_idx=0)
+    _bm_add_box(bm_halo, (hw_out, strip_d, strip_w), center=(0.0, halo_y_bl, -(hh_out - strip_w) * 0.5), mat_idx=0)
+    # Left & right vertical halo diffuser bars
+    _bm_add_box(bm_halo, (strip_w, strip_d, hh_out - 2.0 * strip_w), center=(-(hw_out - strip_w) * 0.5, halo_y_bl, 0.0), mat_idx=0)
+    _bm_add_box(bm_halo, (strip_w, strip_d, hh_out - 2.0 * strip_w), center=(+(hw_out - strip_w) * 0.5, halo_y_bl, 0.0), mat_idx=0)
+    # Subtle glowing corner touch puck inner disc on mirror front
+    _bm_add_cylinder(
+        bm_halo, 0.014, 0.014, 0.0025,
+        center=(tx, puck_y_bl + 0.0003, tz),
+        rot=(math.radians(90), 0.0, 0.0),
+        segments=16, mat_idx=0,
+    )
+    _bmesh_to_object(bm_halo, "Emissive_Wellness_Halo", [pal["emissive_wellness_halo"]], root, smooth=True)
+    emissives.append("Emissive_Wellness_Halo")
 
     return root
 
@@ -1905,7 +3018,7 @@ def _build_study_desk_accents(
 ) -> bpy.types.Object:
     """Dark leather desk mat pad, ceramic espresso cup, and Study wall artwork frame."""
     bm = bmesh.new()
-    mats = [pal["leather_dark"], pal["ceramic_dark"], pal["brass"], pal["steel_black"], pal["linen_oatmeal"], pal["book_terracotta"]]
+    mats = [pal["leather_dark"], pal["ceramic_dark"], pal["brass"], pal["steel_black"], pal["gallery_paper"], pal["book_terracotta"]]
 
     # Sleek beveled dark leather desk pad flush on desk top (under keyboard & mouse)
     pad_loc = three_to_blender((3.52, desk_top_y + 0.0025, -1.36))
@@ -1971,7 +3084,7 @@ def _build_bookshelf_curated_rows(
             if cur_x + bw > inner_x1:
                 break
             loc = three_to_blender((cur_x + bw * 0.5, y_top + bh * 0.5, shelf_center_z + 0.02))
-            _bm_add_box(bm, (bw, bd, bh), center=tuple(loc), bevel=0.002, mat_idx=(b_idx + s_idx * 2) % 5)
+            _bm_add_box(bm, (bw, bd, bh), center=tuple(loc), bevel=0.002, segments=1, mat_idx=(b_idx + s_idx * 2) % 5)
             cur_x += bw + 0.005
 
         # Curated sculptural ceramic vessel or brass orb on the open half of each shelf
@@ -1979,19 +3092,19 @@ def _build_bookshelf_curated_rows(
         if s_idx % 3 == 0:
             # Matte dark ceramic architectural vase
             loc = three_to_blender((dec_x, y_top + 0.105, shelf_center_z + 0.02))
-            _bm_add_cylinder(bm, 0.056, 0.034, 0.21, center=tuple(loc), segments=20, bevel=0.004, mat_idx=5)
+            _bm_add_cylinder(bm, 0.056, 0.034, 0.21, center=tuple(loc), segments=12, mat_idx=5)
         elif s_idx % 3 == 1:
             # Sculpted warm stone bottle + brass sphere accent
             loc1 = three_to_blender((dec_x, y_top + 0.085, shelf_center_z + 0.02))
-            _bm_add_cylinder(bm, 0.046, 0.026, 0.17, center=tuple(loc1), segments=20, bevel=0.003, mat_idx=6)
+            _bm_add_cylinder(bm, 0.046, 0.026, 0.17, center=tuple(loc1), segments=12, mat_idx=6)
             loc2 = three_to_blender((dec_x + 0.11, y_top + 0.042, shelf_center_z + 0.04))
-            _bm_add_sphere(bm, 0.042, center=tuple(loc2), u_segments=16, v_segments=12, mat_idx=7)
+            _bm_add_sphere(bm, 0.042, center=tuple(loc2), u_segments=10, v_segments=7, mat_idx=7)
         else:
             # Horizontal book stack + small dark ceramic dish
             loc = three_to_blender((dec_x, y_top + 0.014, shelf_center_z + 0.02))
-            _bm_add_box(bm, (0.20, 0.16, 0.028), center=tuple(loc), bevel=0.002, mat_idx=1)
+            _bm_add_box(bm, (0.20, 0.16, 0.028), center=tuple(loc), mat_idx=1)
             loc2 = three_to_blender((dec_x, y_top + 0.028 + 0.022, shelf_center_z + 0.02))
-            _bm_add_cylinder(bm, 0.036, 0.054, 0.044, center=tuple(loc2), segments=18, bevel=0.003, mat_idx=5)
+            _bm_add_cylinder(bm, 0.036, 0.054, 0.044, center=tuple(loc2), segments=12, mat_idx=5)
 
     return _bmesh_to_object(bm, "Study_Bookshelf_Decor", mats, parent, smooth=True)
 
@@ -2050,10 +3163,10 @@ def _build_terrace_side_table(
     pal: dict[str, bpy.types.Material],
 ) -> bpy.types.Object:
     """Minimalist dark-basalt & blackened-steel outdoor side table on Upper Roof Terrace
-    beside the lounge chair (strictly inside terrace walkableBox, clear of planter & portal).
+    relocated to [-2.82, 3.28, -0.68] beside the lounge chair (clear of tub, planter & portal).
     """
     floor_y = 3.28
-    tx, tz = -3.92, -2.56
+    tx, tz = -2.82, -0.68
     h = 0.44
     bm = bmesh.new()
     mats = [pal["stone_basalt"], pal["steel_black"], pal["ceramic_stone"]]
@@ -2070,12 +3183,357 @@ def _build_terrace_side_table(
     return _bmesh_to_object(bm, "Terrace_Side_Table", mats, parent, smooth=True)
 
 
-def _build_wellness_mat_mirror_and_stand(
+def _build_living_mantel_decor(
+    groups: dict[str, bpy.types.Object],
+    pal: dict[str, bpy.types.Material],
+    emissives: list[str],
+) -> bpy.types.Object:
+    """Architectural Living Fireplace Mantel styling:
+    - Framed minimalist Nordic abstract artwork (X:-3.54, Y:1.52-2.18, Z:0.20-0.86),
+      proud of split-face basalt flue cladding (+28mm relief -> X=-3.552).
+    - 3 staggered-height beeswax pillar candles resting flush on brass mantel (Y=1.415)
+      with tiny glowing flame wicks in Emissive_Mantel_Candles.
+    - Matte ceramic sculptural vase with delicate botanical stems flush on mantel (Y=1.415).
+    """
+    static_grp = groups["Cabin_Static"]
+    emissive_grp = groups["Lights_Emissive"]
+    mantel_y = 1.415
+
+    bm = bmesh.new()
+    mats = [
+        pal["walnut"],             # 0 - artwork gallery frame
+        pal["steel_black"],        # 1 - float liner & candle saucers
+        pal["gallery_paper"],      # 2 - clean matte archival gallery paper mat (zero bouclé normal)
+        pal["book_charcoal"],      # 3 - Nordic abstract arch
+        pal["book_terracotta"],    # 4 - Nordic abstract terracotta disc
+        pal["book_ochre"],         # 5 - Nordic abstract ochre bar
+        pal["brass"],              # 6 - artwork brass geometric accent
+        pal["beeswax"],            # 7 - beeswax pillar candles
+        pal["ceramic_matte_vase"], # 8 - matte sculptural stoneware vase
+        pal["botanical"],          # 9 - delicate botanical twigs
+    ]
+
+    # 1. Framed minimalist Nordic abstract artwork (X: -3.548..-3.524, Y: 1.52..2.18, Z: 0.20..0.86)
+    art_x = -3.536
+    art_y = 1.85  # 1.52..2.18 -> height 0.66m
+    art_z = 0.53  # 0.20..0.86 -> width 0.66m
+    fw, fh, fd = 0.66, 0.66, 0.024
+    border = 0.022
+    # 4 chamfered oiled-walnut outer gallery frame rails
+    _bm_add_box(bm, (fd, fw, border), center=tuple(three_to_blender((art_x, art_y + fh * 0.5 - border * 0.5, art_z))), bevel=0.002, segments=1, mat_idx=0)
+    _bm_add_box(bm, (fd, fw, border), center=tuple(three_to_blender((art_x, art_y - fh * 0.5 + border * 0.5, art_z))), bevel=0.002, segments=1, mat_idx=0)
+    _bm_add_box(bm, (fd, border, fh - 2.0 * border), center=tuple(three_to_blender((art_x, art_y, art_z - fw * 0.5 + border * 0.5))), bevel=0.002, segments=1, mat_idx=0)
+    _bm_add_box(bm, (fd, border, fh - 2.0 * border), center=tuple(three_to_blender((art_x, art_y, art_z + fw * 0.5 - border * 0.5))), bevel=0.002, segments=1, mat_idx=0)
+    # Recessed dark shadow backing + clean matte cotton-rag gallery paper mat
+    _bm_add_box(bm, (0.008, fw - 2.0 * border, fh - 2.0 * border), center=tuple(three_to_blender((art_x - 0.006, art_y, art_z))), mat_idx=1)
+    _bm_add_box(bm, (0.006, fw - 0.068, fh - 0.068), center=tuple(three_to_blender((art_x + 0.002, art_y, art_z))), mat_idx=2)
+    # Layered minimalist Nordic geometric relief composition facing +X
+    _bm_add_box(bm, (0.004, 0.20, 0.34), center=tuple(three_to_blender((art_x + 0.007, art_y - 0.04, art_z - 0.09))), mat_idx=3)
+    _bm_add_cylinder(
+        bm, 0.115, 0.115, 0.004,
+        center=tuple(three_to_blender((art_x + 0.009, art_y + 0.08, art_z + 0.07))),
+        rot=(0.0, math.radians(90), 0.0),
+        segments=24, mat_idx=4,
+    )
+    _bm_add_box(bm, (0.004, 0.16, 0.12), center=tuple(three_to_blender((art_x + 0.008, art_y - 0.14, art_z + 0.11))), mat_idx=5)
+    _bm_add_box(bm, (0.004, 0.014, 0.42), center=tuple(three_to_blender((art_x + 0.010, art_y + 0.02, art_z + 0.01))), mat_idx=6)
+
+    # 2. 3 staggered-height beeswax pillar candles resting flush on North third of brass mantel (Y=1.415)
+    candle_specs = [
+        # (x_three, z_three, radius, height)
+        (-3.498, 0.115, 0.021, 0.132),
+        (-3.482, 0.168, 0.019, 0.094),
+        (-3.504, 0.214, 0.017, 0.064),
+    ]
+    bm_wicks = bmesh.new()
+    for cx, cz, cr, ch in candle_specs:
+        # Thin blackened-steel drip plate flush on mantel (Y = 1.415..1.418)
+        _bm_add_cylinder(
+            bm, cr + 0.005, cr + 0.006, 0.003,
+            center=tuple(three_to_blender((cx, mantel_y + 0.0015, cz))),
+            segments=14, mat_idx=1,
+        )
+        # Beeswax pillar body
+        _bm_add_cylinder(
+            bm, cr, cr * 0.96, ch,
+            center=tuple(three_to_blender((cx, mantel_y + 0.003 + ch * 0.5, cz))),
+            segments=16, mat_idx=7,
+        )
+        # Tiny dark wick stem
+        wick_base_y = mantel_y + 0.003 + ch
+        _bm_add_cylinder(
+            bm, 0.0014, 0.0012, 0.007,
+            center=tuple(three_to_blender((cx, wick_base_y + 0.0035, cz))),
+            segments=6, mat_idx=1,
+        )
+        # Warm glowing teardrop candle flame in Emissive_Mantel_Candles
+        _bm_add_sphere(
+            bm_wicks, (0.0048, 0.0048, 0.0115),
+            center=tuple(three_to_blender((cx, wick_base_y + 0.014, cz))),
+            u_segments=12, v_segments=8, mat_idx=0,
+        )
+
+    # 3. Matte ceramic sculptural vase resting flush on South third of brass mantel (Y=1.415)
+    vx, vz = -3.494, 0.945
+    # Sculpted multi-tiered Nordic stoneware amphora (total H=0.215m, max r=0.043m -> stays inside X[-3.537..-3.451])
+    _bm_add_cylinder(bm, 0.028, 0.043, 0.088, center=tuple(three_to_blender((vx, mantel_y + 0.044, vz))), segments=24, bevel=0.004, mat_idx=8)
+    _bm_add_cylinder(bm, 0.043, 0.018, 0.072, center=tuple(three_to_blender((vx, mantel_y + 0.088 + 0.036, vz))), segments=24, bevel=0.004, mat_idx=8)
+    _bm_add_cylinder(bm, 0.018, 0.024, 0.055, center=tuple(three_to_blender((vx, mantel_y + 0.160 + 0.0275, vz))), segments=24, bevel=0.003, mat_idx=8)
+    # 2 delicate curved botanical stems rising naturally from vase mouth
+    stem_a = [
+        three_to_blender((vx, mantel_y + 0.205, vz)),
+        three_to_blender((vx + 0.012, mantel_y + 0.305, vz - 0.025)),
+        three_to_blender((vx + 0.020, mantel_y + 0.385, vz - 0.055)),
+    ]
+    stem_b = [
+        three_to_blender((vx, mantel_y + 0.205, vz)),
+        three_to_blender((vx + 0.008, mantel_y + 0.290, vz + 0.028)),
+        three_to_blender((vx + 0.014, mantel_y + 0.355, vz + 0.048)),
+    ]
+    for pts in (stem_a, stem_b):
+        for p0, p1 in zip(pts, pts[1:]):
+            _bm_add_tube(bm, p0, p1, 0.0024, segments=8, mat_idx=9)
+        _bm_add_sphere(bm, (0.010, 0.006, 0.014), center=tuple(pts[-1]), u_segments=10, v_segments=6, mat_idx=9)
+
+    decor_obj = _bmesh_to_object(bm, "Living_Mantel_Decor", mats, static_grp, smooth=True)
+    _bmesh_to_object(bm_wicks, "Emissive_Mantel_Candles", [pal["emissive_candle"]], emissive_grp, smooth=True)
+    emissives.append("Emissive_Mantel_Candles")
+    return decor_obj
+
+
+def _build_loft_sheer_curtains(
     parent: bpy.types.Object,
     pal: dict[str, bpy.types.Material],
-) -> tuple[bpy.types.Object, bpy.types.Object, bpy.types.Object, float, float]:
-    """Build Wellness Corner matte-charcoal rubber training mat, wall-mounted minimalist
-    dark-frame mirror on Wall_Interior_Study_Wellness (Z=0.52), and sleek steel plant stand.
+) -> bpy.types.Object:
+    """Sheer softly pleated linen curtains flanking Win_Loft_South_Panoramic
+    (X:[0.66, 1.02] and [3.78, 4.14], centered Z=0.212, Y:3.35-5.88), strictly clear
+    of Prop_Loft_Blinds (Z=0.12) and exterior window mullions (Z>=0.235).
+    """
+    bm = bmesh.new()
+    mats = [pal["curtain_sheer"], pal["steel_black"]]
+
+    z_center = 0.212  # Strictly in 8.3cm pocket between blinds (<=0.152) and mullions (>=0.235)
+    y_bot = 3.350     # 1cm clear above window sill (Y=3.34)
+    y_top = 5.875     # Below ceiling track inside reveal (Y=5.90)
+
+    # Slim matte-black ceiling curtain track tucked inside top window reveal
+    _bm_add_box(
+        bm, (3.48, 0.016, 0.014),
+        center=tuple(three_to_blender((2.40, 5.886, z_center))),
+        bevel=0.002, mat_idx=1,
+    )
+
+    # Build two manifold softly pleated sinusoidal sheer linen panels
+    nx = 16
+    ny = 12
+    thick = 0.0032
+    for panel_idx, (x0, x1) in enumerate(((0.66, 1.02), (3.78, 4.14))):
+        front_grid: list[list[bmesh.types.BMVert]] = []
+        back_grid: list[list[bmesh.types.BMVert]] = []
+        phase = 0.0 if panel_idx == 0 else math.pi * 0.5
+        for j in range(ny + 1):
+            vf = j / ny  # 0 at bottom -> 1 at top rail
+            wy = y_bot + vf * (y_top - y_bot)
+            # Gentle gravity fullness toward bottom hem & crisp top pinch pleats
+            pleat_amp = 0.0135 * (0.82 + 0.26 * (1.0 - vf))
+            f_row: list[bmesh.types.BMVert] = []
+            b_row: list[bmesh.types.BMVert] = []
+            for i in range(nx + 1):
+                uf = i / nx
+                # Slight organic inward billow toward lower inner hem
+                inward_edge = uf if panel_idx == 0 else (1.0 - uf)
+                hem_flare = (1.0 - vf) * (1.0 - vf) * 0.012 * inward_edge * (1.0 if panel_idx == 0 else -1.0)
+                wx = x0 + uf * (x1 - x0) + hem_flare
+                pleat_z = pleat_amp * math.sin(uf * 4.5 * math.pi * 2.0 + phase + 0.35 * math.sin(vf * math.pi))
+                wz = z_center + pleat_z
+                f_row.append(bm.verts.new(three_to_blender((wx, wy, wz - thick * 0.5))))
+                b_row.append(bm.verts.new(three_to_blender((wx, wy, wz + thick * 0.5))))
+            front_grid.append(f_row)
+            back_grid.append(b_row)
+
+        # Front & back curtain faces
+        for j in range(ny):
+            for i in range(nx):
+                f1 = bm.faces.new((front_grid[j][i], front_grid[j][i + 1], front_grid[j + 1][i + 1], front_grid[j + 1][i]))
+                f2 = bm.faces.new((back_grid[j][i], back_grid[j + 1][i], back_grid[j + 1][i + 1], back_grid[j][i + 1]))
+                f1.material_index = 0
+                f2.material_index = 0
+        # Watertight stitched hems (bottom, top, left, right)
+        for i in range(nx):
+            fb = bm.faces.new((front_grid[0][i], back_grid[0][i], back_grid[0][i + 1], front_grid[0][i + 1]))
+            ft = bm.faces.new((front_grid[ny][i + 1], back_grid[ny][i + 1], back_grid[ny][i], front_grid[ny][i]))
+            fb.material_index = 0
+            ft.material_index = 0
+        for j in range(ny):
+            fl = bm.faces.new((front_grid[j + 1][0], back_grid[j + 1][0], back_grid[j][0], front_grid[j][0]))
+            fr = bm.faces.new((front_grid[j][nx], back_grid[j][nx], back_grid[j + 1][nx], front_grid[j + 1][nx]))
+            fl.material_index = 0
+            fr.material_index = 0
+
+    return _bmesh_to_object(bm, "Loft_Sheer_Curtains", mats, parent, smooth=True)
+
+
+def _build_loft_nightstand_east_decor(
+    ns_top_y: float,
+    parent: bpy.types.Object,
+    pal: dict[str, bpy.types.Material],
+) -> bpy.types.Object:
+    """Open hardcover book with sculpted pages & ribbon bookmark plus ceramic tea mug
+    resting flush on Loft_Nightstand_East (Y=3.78, strictly clear of Prop_Bedside_Lamp).
+    """
+    bm = bmesh.new()
+    mats = [
+        pal["book_charcoal"],   # 0 - hardcover boards
+        pal["book_pages"],      # 1 - open cream pages
+        pal["book_terracotta"], # 2 - bookmark ribbon
+        pal["ceramic_stone"],   # 3 - ceramic mug
+        pal["brass"],           # 4 - coaster
+        pal["espresso_crema"],  # 5 - warm tea surface
+    ]
+
+    # 1. Open hardcover book at West-rear of Loft_Nightstand_East (X=3.555, Z=-2.805, strictly inside nightstand & clear of lamp)
+    bx, bz = 3.555, -2.805
+    yaw = math.radians(14.0)
+    rot_z = Euler((0.0, 0.0, yaw), "XYZ").to_matrix()
+    b_origin = three_to_blender((bx, ns_top_y, bz))
+
+    def _book_pt(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        return tuple(b_origin + rot_z @ Vector((lx, ly, lz)))
+
+    # Left & right open cloth hardcover boards resting flush on nightstand top (min_z = 0.000)
+    _bm_add_box(bm, (0.088, 0.130, 0.004), center=_book_pt(-0.047, 0.0, 0.0044), rot=(0.0, math.radians(-3.0), yaw), bevel=0.001, segments=1, mat_idx=0)
+    _bm_add_box(bm, (0.088, 0.130, 0.004), center=_book_pt(+0.047, 0.0, 0.0044), rot=(0.0, math.radians(+3.0), yaw), bevel=0.001, segments=1, mat_idx=0)
+    # Spine bridge flush on nightstand (z: 0.000..0.005)
+    _bm_add_box(bm, (0.016, 0.130, 0.005), center=_book_pt(0.0, 0.0, 0.0025), rot=(0.0, 0.0, yaw), mat_idx=0)
+    # Sculpted subtly arched open left & right page blocks
+    _bm_add_box(bm, (0.080, 0.122, 0.012), center=_book_pt(-0.043, 0.0, 0.0124), rot=(0.0, math.radians(-5.0), yaw), bevel=0.002, segments=1, mat_idx=1)
+    _bm_add_box(bm, (0.080, 0.122, 0.012), center=_book_pt(+0.043, 0.0, 0.0124), rot=(0.0, math.radians(+5.0), yaw), bevel=0.002, segments=1, mat_idx=1)
+    # Terracotta silk ribbon bookmark resting across spine & peeking out front edge
+    _bm_add_box(bm, (0.008, 0.144, 0.002), center=_book_pt(0.004, -0.010, 0.0175), rot=(0.0, 0.0, yaw + math.radians(-6.0)), mat_idx=2)
+
+    # 2. Ceramic tea mug on brushed-brass coaster at East corner of nightstand (X=3.855, Z=-2.705)
+    mx, mz = 3.855, -2.705
+    _bm_add_cylinder(bm, 0.040, 0.040, 0.004, center=tuple(three_to_blender((mx, ns_top_y + 0.002, mz))), segments=20, mat_idx=4)
+    _bm_add_cylinder(bm, 0.028, 0.032, 0.076, center=tuple(three_to_blender((mx, ns_top_y + 0.004 + 0.038, mz))), segments=22, bevel=0.0025, mat_idx=3)
+    _bm_add_cylinder(bm, 0.027, 0.027, 0.003, center=tuple(three_to_blender((mx, ns_top_y + 0.074, mz))), segments=20, mat_idx=5)
+    mh0 = three_to_blender((mx + 0.029, ns_top_y + 0.024, mz))
+    mh1 = three_to_blender((mx + 0.047, ns_top_y + 0.042, mz))
+    mh2 = three_to_blender((mx + 0.030, ns_top_y + 0.062, mz))
+    _bm_add_tube(bm, mh0, mh1, 0.0042, segments=8, mat_idx=3)
+    _bm_add_tube(bm, mh1, mh2, 0.0042, segments=8, mat_idx=3)
+
+    return _bmesh_to_object(bm, "Loft_Nightstand_East_Decor", mats, parent, smooth=True)
+
+
+def _build_wellness_towel_rack_and_roller(
+    parent: bpy.types.Object,
+    pal: dict[str, bpy.types.Material],
+) -> tuple[bpy.types.Object, bpy.types.Object]:
+    """Wellness Corner storytelling gear:
+    1. Sleek wall-mounted blackened-steel towel bar with rolled charcoal waffle towels
+       on Spine Wall ([0.76, 1.38, 1.18], clear of Spine Wall X=0.720 & corridors).
+    2. Matte-slate ribbed EVA foam roller in blackened-steel & walnut cradle ([0.90, 0.28, 1.74]).
+    """
+    # 1. Wall-mounted towel rack on Spine Wall East face (X = 0.720 -> starts at X = 0.722)
+    bm_tr = bmesh.new()
+    tr_mats = [pal["steel_black"], pal["brass"], pal["towel_charcoal"]]
+    rx, ry, rz = 0.76, 1.38, 1.18
+    bar_len = 0.56  # Z: [0.90, 1.46]
+
+    # Twin vertical wall-mounted blackened-steel mounting bars + 4 standoff arms
+    for dz in (-bar_len * 0.44, +bar_len * 0.44):
+        _bm_add_box(bm_tr, (0.008, 0.028, 0.30), center=tuple(three_to_blender((0.726, ry, rz + dz))), bevel=0.0015, mat_idx=0)
+        for dy in (-0.11, +0.10):
+            _bm_add_tube(
+                bm_tr,
+                three_to_blender((0.728, ry + dy, rz + dz)),
+                three_to_blender((0.822, ry + dy, rz + dz)),
+                0.0065, segments=10, mat_idx=0,
+            )
+            _bm_add_cylinder(
+                bm_tr, 0.009, 0.009, 0.008,
+                center=tuple(three_to_blender((0.824, ry + dy, rz + dz))),
+                rot=(0.0, math.radians(90), 0.0),
+                segments=12, mat_idx=1,
+            )
+    # Upper towel bar (Y = 1.48) + lower twin cradle rails (Y = 1.27) for rolled towels
+    _bm_add_tube(bm_tr, three_to_blender((0.822, ry + 0.10, rz - bar_len * 0.5)), three_to_blender((0.822, ry + 0.10, rz + bar_len * 0.5)), 0.0075, segments=12, mat_idx=0)
+    _bm_add_tube(bm_tr, three_to_blender((0.822, ry - 0.11, rz - bar_len * 0.5)), three_to_blender((0.822, ry - 0.11, rz + bar_len * 0.5)), 0.0065, segments=12, mat_idx=0)
+    _bm_add_tube(bm_tr, three_to_blender((0.752, ry - 0.11, rz - bar_len * 0.5)), three_to_blender((0.752, ry - 0.11, rz + bar_len * 0.5)), 0.0065, segments=12, mat_idx=0)
+
+    # 3 rolled charcoal waffle towels resting cleanly on lower cradle rails (oriented along Z? Or perpendicular along X? Along Z fits 2 bottom + 1 top nicely inside 0.11m depth!)
+    roll_specs = [
+        (0.785, ry - 0.068, rz - 0.11),
+        (0.785, ry - 0.068, rz + 0.11),
+        (0.782, ry + 0.005, rz),
+    ]
+    for tx, ty, tz in roll_specs:
+        _bm_add_cylinder(
+            bm_tr, 0.044, 0.044, 0.19,
+            center=tuple(three_to_blender((tx, ty, tz))),
+            rot=(math.radians(90), 0.0, 0.0),
+            segments=20, bevel=0.008, mat_idx=2,
+        )
+    # Draped folded waffle hand towel hanging softly over upper bar (Z: 1.05..1.31)
+    _bm_add_cylinder(
+        bm_tr, 0.014, 0.014, 0.24,
+        center=tuple(three_to_blender((0.822, ry + 0.102, rz + 0.02))),
+        rot=(math.radians(90), 0.0, 0.0),
+        segments=16, mat_idx=2,
+    )
+    _bm_add_box(
+        bm_tr, (0.018, 0.24, 0.24),
+        center=tuple(three_to_blender((0.822, ry - 0.02, rz + 0.02))),
+        bevel=0.004, segments=2, mat_idx=2,
+    )
+    towel_obj = _bmesh_to_object(bm_tr, "Wellness_Towel_Rack", tr_mats, parent, smooth=True)
+
+    # 2. Matte-slate EVA foam roller in blackened-steel & walnut vertical floor cradle ([0.90, 0.28, 1.74])
+    floor_y = 0.28
+    fx, fz = 0.90, 1.74
+    bm_fr = bmesh.new()
+    fr_mats = [pal["steel_black"], pal["walnut"], pal["brass"], pal["foam_slate"]]
+
+    # Weighted blackened-steel & oiled-walnut circular floor cradle (r = 0.102m, flush at Y = 0.28m)
+    _bm_add_cylinder(bm_fr, 0.102, 0.098, 0.018, center=tuple(three_to_blender((fx, floor_y + 0.009, fz))), segments=20, mat_idx=0)
+    _bm_add_cylinder(bm_fr, 0.088, 0.088, 0.010, center=tuple(three_to_blender((fx, floor_y + 0.023, fz))), segments=20, mat_idx=1)
+    # 3 vertical retainer struts + brushed-brass top keeper ring at Y = 0.50m
+    for k in range(3):
+        ang = k * (2.0 * math.pi / 3.0) + math.radians(30.0)
+        px = fx + math.cos(ang) * 0.086
+        pz = fz + math.sin(ang) * 0.086
+        _bm_add_tube(bm_fr, three_to_blender((px, floor_y + 0.018, pz)), three_to_blender((px, floor_y + 0.24, pz)), 0.0055, segments=8, mat_idx=0)
+    _bm_add_hollow_ring(
+        bm_fr, 0.081, 0.091, 0.014,
+        center=tuple(three_to_blender((fx, floor_y + 0.24, fz))),
+        segments=20, mat_idx=2,
+    )
+    # Matte-slate ribbed hollow-core EVA foam roller standing upright inside cradle (Y: 0.308..0.788)
+    roller_h = 0.48
+    roller_y0 = floor_y + 0.028
+    _bm_add_hollow_ring(
+        bm_fr, 0.044, 0.070, roller_h,
+        center=tuple(three_to_blender((fx, roller_y0 + roller_h * 0.5, fz))),
+        segments=20, mat_idx=3,
+    )
+    # Subtle tactile circumferential EVA grip ribs along foam roller body
+    for ri in range(6):
+        ry_rib = roller_y0 + 0.068 + ri * 0.068
+        _bm_add_hollow_ring(
+            bm_fr, 0.069, 0.0735, 0.016,
+            center=tuple(three_to_blender((fx, ry_rib, fz))),
+            segments=20, mat_idx=3,
+        )
+    roller_obj = _bmesh_to_object(bm_fr, "Wellness_Foam_Roller", fr_mats, parent, smooth=True)
+    return towel_obj, roller_obj
+
+
+def _build_wellness_mat_and_stand(
+    parent: bpy.types.Object,
+    pal: dict[str, bpy.types.Material],
+) -> tuple[bpy.types.Object, bpy.types.Object, float, float]:
+    """Build Wellness Corner matte-charcoal rubber training mat and sleek steel plant stand.
+    (The wall mirror is upgraded into interactive Prop_Wellness_Mirror.)
     """
     floor_y = 0.28
 
@@ -2090,22 +3548,7 @@ def _build_wellness_mat_mirror_and_stand(
     )
     mat_obj = _bmesh_to_object(bm_m, "Wellness_Training_Mat", [pal["rubber_mat"]], parent, smooth=False)
 
-    # 2. Sleek wall-mounted minimalist dark-frame mirror (above dumbbell rack, Z=0.52..0.555)
-    # Wall_Interior_Study_Wellness South face is Z=0.52 (solid East of portal X=2.35..4.16)
-    bm_mir = bmesh.new()
-    mir_mats = [pal["steel_black"], pal["mirror"], pal["brass"]]
-    mx, my, mz = 3.10, 1.90, 0.538
-    mw, mh, md = 1.18, 1.38, 0.028
-    # Slim outer blackened-steel frame
-    _bm_add_box(bm_mir, (mw, md, mh), center=tuple(three_to_blender((mx, my, mz))), bevel=0.004, segments=2, mat_idx=0)
-    # Reflective mirror glass proud of frame face (+Z facing into Wellness room)
-    _bm_add_box(bm_mir, (mw - 0.044, 0.006, mh - 0.044), center=tuple(three_to_blender((mx, my, mz + md * 0.5 + 0.001))), mat_idx=1)
-    # Subtle top & bottom brass mounting cleats
-    for dx in (-0.42, 0.42):
-        _bm_add_box(bm_mir, (0.04, 0.014, 0.010), center=tuple(three_to_blender((mx + dx, my - mh * 0.5 - 0.005, mz))), mat_idx=2)
-    mirror_obj = _bmesh_to_object(bm_mir, "Wellness_Wall_Mirror", mir_mats, parent, smooth=False)
-
-    # 3. Minimalist blackened-steel plant stand in NE Wellness corner (X=3.88, Z=0.78)
+    # 2. Minimalist blackened-steel plant stand in NE Wellness corner (X=3.88, Z=0.78)
     stand_h = 0.28
     stand_top_y = floor_y + stand_h
     sx, sz = 3.88, 0.78
@@ -2118,7 +3561,7 @@ def _build_wellness_mat_mirror_and_stand(
         _bm_add_tube(bm_st, three_to_blender((lx, floor_y, lz)), three_to_blender((lx, stand_top_y - 0.01, lz)), 0.008, segments=10, mat_idx=0)
     stand_obj = _bmesh_to_object(bm_st, "Wellness_Plant_Stand", [pal["steel_black"]], parent, smooth=True)
 
-    return mat_obj, mirror_obj, stand_obj, mat_top_y, stand_top_y
+    return mat_obj, stand_obj, mat_top_y, stand_top_y
 
 
 def _build_deck_table_lantern(
@@ -2176,8 +3619,9 @@ def _build_deck_table_lantern(
 
 
 def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], assets_dir: str) -> dict[str, Any]:
-    """Assemble cohesive Dark Nordic Luxury interior furnishings and all 7 interactive
-    interior/deck hero props into the canonical structural groups.
+    """Assemble cohesive Dark Nordic Luxury interior furnishings, storytelling details,
+    512px micro-PBR shaders, and all 11 interactive interior/terrace/deck hero props
+    into the canonical structural groups.
     """
     required_groups = (
         "Cabin_Static",
@@ -2257,6 +3701,10 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     obj = _build_coffee_table_styling(coffee_top_y, static_grp, pal)
     furniture.append(obj.name)
 
+    # Living Fireplace Mantel artwork, 3 beeswax pillar candles (Emissive_Mantel_Candles) & matte ceramic vase
+    obj = _build_living_mantel_decor(groups, pal, emissives)
+    furniture.append(obj.name)
+
     # Walnut media/vinyl credenza (Furn_Living_VinylConsole: X[-3.65..-2.45], Z[-2.92..-2.42], top 1.06)
     console_top_y = 1.06
     obj = import_cc0_asset(
@@ -2283,9 +3731,13 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
         )
         furniture.append(obj.name)
 
-    # HERO PROP #1: Prop_Vinyl_Player (with spinning Prop_Vinyl_Platter)
+    # HERO PROP #1: Prop_Vinyl_Player (spinning Prop_Vinyl_Platter + pivoted Prop_Vinyl_Tonearm)
     p_vinyl = _build_prop_vinyl_player(layout, groups, pal, emissives)
     props_created["Prop_Vinyl_Player"] = p_vinyl.name
+
+    # HERO PROP #2: Prop_Espresso_Bar (North wall walnut coffee bar beside vinyl console)
+    p_espresso = _build_prop_espresso_bar(layout, groups, pal, emissives)
+    props_created["Prop_Espresso_Bar"] = p_espresso.name
 
     # Sculptural floor lamp (Light_Floor1.glb + split warm HDR Emissive_Floor_Lamp_Bulb)
     obj = import_cc0_asset(
@@ -2302,12 +3754,12 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     furniture.append(obj.name)
     emissives.append("Emissive_Floor_Lamp_Bulb")
 
-    # Tall potted fiddle-leaf houseplant (North wall east of right speaker, clear of study portal)
+    # Tall potted fiddle-leaf houseplant relocated cleanly east of Espresso Bar ([-0.92, 0.28, -2.66])
     obj = import_cc0_asset(
         assets_dir, "quaternius/Houseplant_1.glb", "Living_Houseplant_Tall", static_grp, pal,
-        target_dims_blender=(0.62, 0.60, 1.04),
-        location_three=(-1.55, ground_y, -2.56),
-        rot_z=math.radians(24),
+        target_dims_blender=(0.42, 0.42, 0.98),
+        location_three=(-0.92, ground_y, -2.66),
+        rot_z=math.radians(18.0),
         material_overrides={"black": pal["ceramic_dark"], "brown": pal["soil"], "plant_green": pal["botanical"]},
         smooth=True,
     )
@@ -2416,13 +3868,17 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # HERO PROP #2: Prop_Study_PC (dual monitors + Emissive_PC_Screen_L & Emissive_PC_Screen_R)
+    # HERO PROP #3: Prop_Study_PC (dual monitors + Emissive_PC_Screen_L & Emissive_PC_Screen_R)
     p_pc = _build_prop_study_pc(layout, groups, pal, emissives)
     props_created["Prop_Study_PC"] = p_pc.name
 
-    # HERO PROP #3: Prop_Desk_Lamp (articulated architect lamp + Emissive_Desk_Lamp)
+    # HERO PROP #4: Prop_Desk_Lamp (articulated architect lamp + Emissive_Desk_Lamp)
     p_dlamp = _build_prop_desk_lamp(layout, groups, pal, emissives)
     props_created["Prop_Desk_Lamp"] = p_dlamp.name
+
+    # HERO PROP #5: Prop_Wall_Clock (Study Spine Wall, 3 independently pivoted hands)
+    p_clock = _build_prop_wall_clock(layout, groups, pal)
+    props_created["Prop_Wall_Clock"] = p_clock.name
 
     # =======================================================================
     # 3. LOFT BEDROOM & UPPER WALK-OUT ROOF TERRACE (floor Y = 3.28m)
@@ -2491,11 +3947,19 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # HERO PROP #4: Prop_Bedside_Lamp (East Nightstand, Emissive_Bedside_Globe)
+    # Open hardcover book & ceramic tea mug on Loft_Nightstand_East (clear of Prop_Bedside_Lamp)
+    obj = _build_loft_nightstand_east_decor(ns_top_y, static_grp, pal)
+    furniture.append(obj.name)
+
+    # Sheer softly pleated linen curtains flanking Win_Loft_South_Panoramic (clear of Prop_Loft_Blinds)
+    obj = _build_loft_sheer_curtains(static_grp, pal)
+    furniture.append(obj.name)
+
+    # HERO PROP #6: Prop_Bedside_Lamp (East Nightstand, Emissive_Bedside_Globe)
     p_blamp = _build_prop_bedside_lamp(layout, groups, pal, emissives)
     props_created["Prop_Bedside_Lamp"] = p_blamp.name
 
-    # HERO PROP #5: Prop_Pill_Box (West Nightstand, Prop_Pill_Box_Lid + Emissive_Pill_LED)
+    # HERO PROP #7: Prop_Pill_Box (West Nightstand, Prop_Pill_Box_Lid + Emissive_Pill_LED)
     p_pill = _build_prop_pill_box(layout, groups, pal, emissives)
     props_created["Prop_Pill_Box"] = p_pill.name
 
@@ -2530,12 +3994,16 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # Upper Walk-Out Roof Terrace: modern outdoor lounge chair (Furn_Terrace_LoungeChair) + side table
+    # HERO PROP #8: Prop_Terrace_Tub (NW Open-Sky Hinoki Cedar Stave Soaking Tub + Water + Underwater LED)
+    p_tub = _build_prop_terrace_tub(layout, groups, pal, emissives)
+    props_created["Prop_Terrace_Tub"] = p_tub.name
+
+    # Upper Walk-Out Roof Terrace: relocated lounge chair ([-2.12, 3.28, -0.92]) + side table ([-2.82, 3.28, -0.68])
     obj = import_cc0_asset(
         assets_dir, "kenney/loungeChair.glb", "Terrace_Lounge_Chair", static_grp, pal,
         target_dims_blender=(0.74, 0.72, 0.76),
-        location_three=(-3.20, loft_y, -2.00),
-        rot_z=math.radians(16.0),  # Angled gracefully toward South-East view
+        location_three=(-2.12, loft_y, -0.92),
+        rot_z=math.radians(-18.0),  # Angled gracefully toward open-sky tub & west view
         material_overrides={"wood": pal["teak_charred"], "carpet": pal["linen_oatmeal"]},
         smooth=True,
     )
@@ -2548,8 +4016,12 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     # 4. WELLNESS & GEAR CORNER (floor Y = 0.28m)
     # =======================================================================
 
-    mat_obj, mirror_obj, stand_obj, mat_top_y, stand_top_y = _build_wellness_mat_mirror_and_stand(static_grp, pal)
-    furniture.extend([mat_obj.name, mirror_obj.name, stand_obj.name])
+    mat_obj, stand_obj, mat_top_y, stand_top_y = _build_wellness_mat_and_stand(static_grp, pal)
+    furniture.extend([mat_obj.name, stand_obj.name])
+
+    # Wall-mounted towel rack with rolled charcoal waffle towels + matte-slate foam roller in cradle
+    towel_obj, roller_obj = _build_wellness_towel_rack_and_roller(static_grp, pal)
+    furniture.extend([towel_obj.name, roller_obj.name])
 
     # Low cushioned workout bench (Furn_Wellness_Bench: X[2.85..3.78], Z[1.32..1.66], top 0.72)
     # Sits flush atop rubber training mat (Y = mat_top_y = 0.295m)
@@ -2576,7 +4048,11 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # HERO PROP #6: Prop_Dumbbells (blackened-steel rack + 3 pairs hex/knurled dumbbells + kettlebell)
+    # HERO PROP #9: Prop_Wellness_Mirror (interactive backlit halo mirror + corner touch puck)
+    p_mirror = _build_prop_wellness_mirror(layout, groups, pal, emissives)
+    props_created["Prop_Wellness_Mirror"] = p_mirror.name
+
+    # HERO PROP #10: Prop_Dumbbells (blackened-steel rack + 3 pairs hex/knurled dumbbells + kettlebell)
     p_db = _build_prop_dumbbells(layout, groups, pal)
     props_created["Prop_Dumbbells"] = p_db.name
 
@@ -2620,7 +4096,7 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
         )
         furniture.append(obj.name)
 
-    # HERO PROP #7: Prop_Weather_Station (SW deck corner, Emissive_Weather_Ring + Prop_Weather_Anemometer)
+    # HERO PROP #11: Prop_Weather_Station (SW deck corner, Emissive_Weather_Ring + Prop_Weather_Anemometer)
     p_wx = _build_prop_weather_station(layout, groups, pal, emissives)
     props_created["Prop_Weather_Station"] = p_wx.name
 
@@ -2688,6 +4164,17 @@ def _box_overlap(a_min: list[float], a_max: list[float], b_min: list[float], b_m
     )
 
 
+def _box_inside(inner_min: list[float], inner_max: list[float], outer_min: list[float], outer_max: list[float], eps: float = 0.004) -> bool:
+    return (
+        inner_min[0] >= outer_min[0] - eps
+        and inner_max[0] <= outer_max[0] + eps
+        and inner_min[1] >= outer_min[1] - eps
+        and inner_max[1] <= outer_max[1] + eps
+        and inner_min[2] >= outer_min[2] - eps
+        and inner_max[2] <= outer_max[2] + eps
+    )
+
+
 def _run_self_test() -> None:
     script_dir = Path(__file__).resolve().parent
     layout_path = script_dir / "cabin_layout.json"
@@ -2707,38 +4194,51 @@ def _run_self_test() -> None:
     result = build_interior(layout, groups, str(assets_dir))
     bpy.context.view_layer.update()
 
-    # 1. Verify all 7 required interior/deck Prop_* objects exist at exact pivots
-    expected_props = [
-        "Prop_Vinyl_Player",
-        "Prop_Study_PC",
-        "Prop_Desk_Lamp",
-        "Prop_Bedside_Lamp",
-        "Prop_Pill_Box",
-        "Prop_Dumbbells",
-        "Prop_Weather_Station",
-    ]
+    # 1. Verify all 11 required interior/terrace/deck Prop_* objects exist at exact pivots
+    expected_prop_fallbacks: dict[str, tuple[float, float, float]] = {
+        "Prop_Vinyl_Player": (-3.05, 1.09, -2.67),
+        "Prop_Espresso_Bar": (-1.62, 1.06, -2.69),
+        "Prop_Study_PC": (3.82, 1.38, -1.40),
+        "Prop_Desk_Lamp": (3.78, 1.48, -2.18),
+        "Prop_Wall_Clock": (0.745, 1.88, -0.68),
+        "Prop_Bedside_Lamp": (3.68, 3.98, -2.66),
+        "Prop_Pill_Box": (1.26, 3.84, -2.76),
+        "Prop_Terrace_Tub": (-3.44, 3.28, -2.22),
+        "Prop_Wellness_Mirror": (3.10, 1.90, 0.538),
+        "Prop_Dumbbells": (3.05, 0.72, 0.71),
+        "Prop_Weather_Station": (-4.55, 1.52, 4.55),
+    }
     errors: list[str] = []
-    for pname in expected_props:
+    for pname, fallback_piv in expected_prop_fallbacks.items():
         obj = bpy.data.objects.get(pname)
         if obj is None:
             errors.append(f"Missing required prop object: {pname}")
             continue
-        expected_piv = _get_prop_pivot(layout, pname, (0.0, 0.0, 0.0))
+        expected_piv = _get_prop_pivot(layout, pname, fallback_piv)
         actual_three = blender_to_three(obj.matrix_world.translation)
         dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(actual_three, expected_piv)))
         if dist > 1e-3:
             errors.append(f"{pname} pivot mismatch: expected={expected_piv}, actual={actual_three} (err={dist:.4f}m)")
 
-    # 2. Verify required child & emissive node names
+    # 2. Verify required animated child, water & emissive node names
     required_nodes = [
         "Prop_Vinyl_Platter",
+        "Prop_Vinyl_Tonearm",
         "Emissive_Vinyl_LED",
+        "Emissive_Espresso_LED",
         "Emissive_PC_Screen_L",
         "Emissive_PC_Screen_R",
         "Emissive_Desk_Lamp",
+        "Clock_Hand_Hour",
+        "Clock_Hand_Minute",
+        "Clock_Hand_Second",
         "Emissive_Bedside_Globe",
         "Prop_Pill_Box_Lid",
         "Emissive_Pill_LED",
+        "Terrace_Tub_Water",
+        "Emissive_Tub_LED",
+        "Emissive_Wellness_Halo",
+        "Emissive_Mantel_Candles",
         "Prop_Weather_Anemometer",
         "Emissive_Weather_Ring",
         "Emissive_Floor_Lamp_Bulb",
@@ -2747,20 +4247,79 @@ def _run_self_test() -> None:
         if bpy.data.objects.get(nname) is None:
             errors.append(f"Missing required child/emissive node: {nname}")
 
-    # 3. Verify zero wall clipping (testing against solid wall segments minus openings)
-    solid_wall_boxes: list[tuple[str, list[float], list[float]]] = []
-    for wall in layout["architecture"]["walls"]:
-        wb_min = list(wall["box"]["min"])
-        wb_max = list(wall["box"]["max"])
-        openings = wall.get("openings", [])
-        # Test only solid portions: if an object overlaps a wall box, verify it isn't in an opening
-        solid_wall_boxes.append((wall["id"], wb_min, wb_max))
-    # Also add chimney hearth & firebox
-    chim = layout["architecture"]["chimney"]
-    solid_wall_boxes.append(("Chimney_Hearth", chim["hearthBaseBox"]["min"], chim["hearthBaseBox"]["max"]))
-    solid_wall_boxes.append(("Chimney_Firebox", chim["fireboxBox"]["min"], chim["fireboxBox"]["max"]))
+    # 2b. Verify 512px 6-bit quantized Tex_* micro-maps exist, are packed & Non-Color
+    expected_micro_tex = [
+        "Tex_BoucleFabric_Normal",
+        "Tex_BoucleFabric_Rough",
+        "Tex_WoolRug_Normal",
+        "Tex_WoolRug_Rough",
+        "Tex_WalnutInterior_Normal",
+        "Tex_WalnutInterior_Rough",
+        "Tex_BrushedBrass_Normal",
+        "Tex_BrushedBrass_Rough",
+    ]
+    for tname in expected_micro_tex:
+        img = bpy.data.images.get(tname)
+        if img is None:
+            errors.append(f"Missing 512px micro-texture: {tname}")
+        else:
+            if tuple(img.size) != (512, 512):
+                errors.append(f"Micro-texture {tname} size {tuple(img.size)} != (512, 512)")
+            if img.colorspace_settings.name != "Non-Color":
+                errors.append(f"Micro-texture {tname} colorspace {img.colorspace_settings.name} != Non-Color")
+            if img.packed_file is None:
+                errors.append(f"Micro-texture {tname} is not packed")
 
-    # Check every top-level interior object (furniture + props) for wall/chimney/stair clipping & NaNs
+    # 2c. Verify Prop_Vinyl_Tonearm swing math (-22 deg around +Z_bl / +Y_three lands on LP groove)
+    arm_obj = bpy.data.objects.get("Prop_Vinyl_Tonearm")
+    if arm_obj is not None:
+        if arm_obj.parent is None or arm_obj.parent.name != "Prop_Vinyl_Player":
+            errors.append("Prop_Vinyl_Tonearm must be a direct child of Prop_Vinyl_Player")
+        # Lowest-Y vertex in local arm coords is headshell/stylus tip
+        tip_local = min((v.co.copy() for v in arm_obj.data.vertices), key=lambda p: p.y)
+        gx, gy = arm_obj.location.x, arm_obj.location.y
+        rest_r = math.hypot(gx + tip_local.x, gy + tip_local.y)
+        ang = math.radians(-22.0)
+        rx = tip_local.x * math.cos(ang) - tip_local.y * math.sin(ang)
+        ry = tip_local.x * math.sin(ang) + tip_local.y * math.cos(ang)
+        play_r = math.hypot(gx + rx, gy + ry)
+        if rest_r <= 0.155:
+            errors.append(f"Prop_Vinyl_Tonearm rest tip overlaps platter: rest_r={rest_r:.3f}m <= 0.155m")
+        if not (0.060 <= play_r <= 0.146):
+            errors.append(f"Prop_Vinyl_Tonearm -22 deg swing misses LP groove [0.060..0.146]: play_r={play_r:.3f}m")
+
+    # 2d. Verify Terrace_Tub_Water elevation (Y=3.80m) & clean centered [0,1] UV0
+    water_obj = bpy.data.objects.get("Terrace_Tub_Water")
+    if water_obj is not None:
+        wbb = _world_aabb_three(water_obj)
+        if wbb is None or abs(wbb[0][1] - 3.80) > 0.002 or abs(wbb[1][1] - 3.80) > 0.002:
+            errors.append(f"Terrace_Tub_Water elevation mismatch: {wbb}")
+        uv_l = water_obj.data.uv_layers.get("UVMap")
+        if uv_l is None:
+            errors.append("Terrace_Tub_Water missing UVMap")
+        else:
+            us = [d.uv.x for d in uv_l.data]
+            vs = [d.uv.y for d in uv_l.data]
+            if min(us) < -1e-4 or max(us) > 1.0001 or min(vs) < -1e-4 or max(vs) > 1.0001:
+                errors.append(f"Terrace_Tub_Water UVMap out of [0,1]: u=[{min(us):.3f},{max(us):.3f}] v=[{min(vs):.3f},{max(vs):.3f}]")
+
+    # 2e. Verify Loft_Sheer_Curtains strictly clear of Prop_Loft_Blinds (Z=0.12, spans <=0.152) and mullions (>=0.235)
+    curtain_obj = bpy.data.objects.get("Loft_Sheer_Curtains")
+    if curtain_obj is not None:
+        cbb = _world_aabb_three(curtain_obj)
+        if cbb is not None and (cbb[0][2] < 0.165 or cbb[1][2] > 0.234):
+            errors.append(f"Loft_Sheer_Curtains Z=[{cbb[0][2]:.3f}..{cbb[1][2]:.3f}] violates clear reveal pocket [0.165..0.234]")
+
+    # 3. Verify zero wall clipping (testing against solid wall boxes minus declared openings)
+    wall_entries: list[tuple[str, list[float], list[float], list[dict[str, Any]]]] = []
+    for wall in layout["architecture"]["walls"]:
+        wall_entries.append((wall["id"], list(wall["box"]["min"]), list(wall["box"]["max"]), wall.get("openings", [])))
+    chim = layout["architecture"]["chimney"]
+    wall_entries.append(("Chimney_Hearth", chim["hearthBaseBox"]["min"], chim["hearthBaseBox"]["max"], []))
+    wall_entries.append(("Chimney_Firebox", chim["fireboxBox"]["min"], chim["fireboxBox"]["max"], []))
+    wall_entries.append(("Chimney_Flue", chim["flueBox"]["min"], chim["flueBox"]["max"], []))
+
+    # Check every mesh for UVMap and NaNs
     checked_objs: list[bpy.types.Object] = []
     for o in bpy.context.scene.objects:
         if o.type == "MESH":
@@ -2773,15 +4332,26 @@ def _run_self_test() -> None:
         if o.parent in (groups["Cabin_Static"], groups["Lights_Emissive"]):
             checked_objs.append(o)
 
-    # Check wall clipping
+    # Check solid wall / chimney / stair clipping
     for obj in checked_objs:
         bb = _world_aabb_three(obj)
         if bb is None:
             continue
         omin, omax = bb
-        for wid, wmin, wmax in solid_wall_boxes:
+        for wid, wmin, wmax, openings in wall_entries:
             if _box_overlap(omin, omax, wmin, wmax, eps=0.008):
-                errors.append(f"Wall/Chimney clip: {obj.name} ({[round(x,2) for x in omin]}..{[round(x,2) for x in omax]}) clips {wid} ({wmin}..{wmax})")
+                # Compute intersection box; permit only if strictly inside a declared wall opening
+                ix_min = [max(omin[k], wmin[k]) for k in range(3)]
+                ix_max = [min(omax[k], wmax[k]) for k in range(3)]
+                in_opening = any(
+                    _box_inside(ix_min, ix_max, op["min"], op["max"], eps=0.004)
+                    for op in openings
+                )
+                if not in_opening:
+                    errors.append(
+                        f"Wall/Chimney clip: {obj.name} ({[round(x,2) for x in omin]}..{[round(x,2) for x in omax]}) "
+                        f"clips {wid} ({wmin}..{wmax})"
+                    )
 
         # Check stair tread overlap
         for tread in layout["architecture"]["stairs"]["treads"]:
@@ -2805,11 +4375,12 @@ def _run_self_test() -> None:
             if _box_overlap(omin, omax, cmin, cmax, eps=0.01):
                 errors.append(f"Walk corridor blocked: {obj.name} blocks {cname}")
 
-    # 5. Verify zero floating objects on primary floor-standing items & table-mounted props
+    # 5. Verify zero floating objects on primary floor-standing, counter, mantel & table-mounted items
     expected_bottoms = {
         "Living_Area_Rug": 0.28,
         "Living_Sectional_Sofa": 0.295,
         "Living_Coffee_Table": 0.295,
+        "Living_Mantel_Decor": 1.415,
         "Living_Vinyl_Console": 0.28,
         "Living_Speaker_West": 0.28,
         "Living_Speaker_East": 0.28,
@@ -2817,6 +4388,7 @@ def _run_self_test() -> None:
         "Living_Houseplant_Tall": 0.28,
         "Living_Houseplant_Corner": 0.28,
         "Prop_Vinyl_Player": 1.06,
+        "Prop_Espresso_Bar": 0.28,
         "Study_Walnut_Desk": 0.28,
         "Study_Desk_Chair": 0.28,
         "Study_Bookshelf": 0.28,
@@ -2829,15 +4401,18 @@ def _run_self_test() -> None:
         "Loft_King_Bed": 3.3005,
         "Loft_Nightstand_West": 3.28,
         "Loft_Nightstand_East": 3.28,
+        "Loft_Nightstand_East_Decor": 3.78,
         "Prop_Bedside_Lamp": 3.78,
         "Prop_Pill_Box": 3.78,
         "Loft_Ledge_Console": 3.28,
+        "Prop_Terrace_Tub": 3.28,
         "Terrace_Lounge_Chair": 3.28,
         "Terrace_Side_Table": 3.28,
         "Wellness_Training_Mat": 0.28,
         "Wellness_Workout_Bench": 0.295,
         "Wellness_Plant_Stand": 0.28,
         "Wellness_Potted_Plant": 0.56,
+        "Wellness_Foam_Roller": 0.28,
         "Prop_Dumbbells": 0.28,
         "Deck_Round_Stone_Table": 0.24,
         "Deck_Table_Lantern": 0.69,
@@ -2858,7 +4433,7 @@ def _run_self_test() -> None:
         if abs(min_y - exp_y) > 0.005:
             errors.append(f"Surface snap error on {oname}: min_y={min_y:.4f}m vs expected={exp_y:.4f}m")
 
-    # 6. Verify footprint alignment for major furniture pieces
+    # 6. Verify footprint alignment for major furniture pieces & new v2 floor props
     fp_map = {
         "Furn_Living_Rug": "Living_Area_Rug",
         "Furn_Living_CoffeeTable": "Living_Coffee_Table",
@@ -2879,12 +4454,15 @@ def _run_self_test() -> None:
         oname = fp_map.get(fp["id"])
         if not oname:
             continue
+        # Handle pre-merge v1 cabin_layout.json gracefully for relocated Terrace_Lounge_Chair
+        fmin, fmax = list(fp["min"]), list(fp["max"])
+        if fp["id"] == "Furn_Terrace_LoungeChair" and fmin[0] < -3.0:
+            fmin, fmax = [-2.62, 3.28, -1.42], [-1.62, 4.08, -0.42]
         obj = bpy.data.objects.get(oname)
         bb = _world_aabb_three(obj) if obj else None
         if bb is None:
             continue
         omin, omax = bb
-        fmin, fmax = fp["min"], fp["max"]
         tol = 0.06  # allow tiny rotation corner overhang
         if (
             omin[0] < fmin[0] - tol
@@ -2897,7 +4475,29 @@ def _run_self_test() -> None:
                 f"exceeds {fp['id']} XZ=[{fmin[0]:.2f}..{fmax[0]:.2f}, {fmin[2]:.2f}..{fmax[2]:.2f}]"
             )
 
-    # 7. Verify non-overlapping pairs among floor-standing furniture (excluding rug/mat base layers)
+    # Explicitly verify new v2 Prop_Espresso_Bar and Prop_Terrace_Tub footprints
+    v2_footprints = {
+        "Prop_Espresso_Bar": ([-2.00, 0.28, -2.94], [-1.24, 1.48, -2.44]),
+        "Prop_Terrace_Tub": ([-3.96, 3.28, -2.74], [-2.92, 4.05, -1.70]),
+    }
+    for pname, (fmin, fmax) in v2_footprints.items():
+        obj = bpy.data.objects.get(pname)
+        bb = _world_aabb_three(obj) if obj else None
+        if bb is not None:
+            omin, omax = bb
+            tol = 0.06
+            if (
+                omin[0] < fmin[0] - tol
+                or omax[0] > fmax[0] + tol
+                or omin[2] < fmin[2] - tol
+                or omax[2] > fmax[2] + tol
+            ):
+                errors.append(
+                    f"v2 Footprint overflow: {pname} XZ=[{omin[0]:.2f}..{omax[0]:.2f}, {omin[2]:.2f}..{omax[2]:.2f}] "
+                    f"exceeds XZ=[{fmin[0]:.2f}..{fmax[0]:.2f}, {fmin[2]:.2f}..{fmax[2]:.2f}]"
+                )
+
+    # 7. Verify non-overlapping pairs among floor-standing furniture (excluding rug/mat/surface decor)
     non_floor_objs = [
         o for o in checked_objs
         if o.name not in (
@@ -2907,6 +4507,8 @@ def _run_self_test() -> None:
             "Living_Sofa_Pillows",
             "Living_Sofa_Throw",
             "Living_CoffeeTable_Decor",
+            "Living_Mantel_Decor",
+            "Emissive_Mantel_Candles",
             "Study_Desk_And_Wall_Decor",
             "Study_Bookshelf_Decor",
             "Study_Bookshelf_Stack_Top",
@@ -2914,6 +4516,8 @@ def _run_self_test() -> None:
             "Study_Mouse",
             "Loft_Console_Laptop",
             "Loft_Console_Books",
+            "Loft_Nightstand_East_Decor",
+            "Loft_Sheer_Curtains",
             "Deck_Table_Lantern",
             "Emissive_Deck_Lantern",
             "Emissive_Floor_Lamp_Bulb",
@@ -2973,7 +4577,7 @@ def _run_self_test() -> None:
     print(f"Objects created:   {result['object_count']}")
     print(f"Triangles total:   {result['triangle_count']}")
     print(f"Materials count:   {len(result['materials'])}")
-    print(f"Hero Props (7):    {sorted(result['props'].keys())}")
+    print(f"Hero Props (11):   {sorted(result['props'].keys())}")
     print(f"Emissive Nodes:    {result['emissives']}")
     print(f"Smoke GLB size:    {glb_size / 1024.0:.1f} KB")
 
@@ -2983,7 +4587,7 @@ def _run_self_test() -> None:
             print(f"  - {e}")
         raise SystemExit(1)
 
-    print("ALL CHECKS PASSED: 7/7 exact pivots, 0 floating objects, 0 wall/stair/furniture overlaps, clean GLB export!")
+    print("ALL CHECKS PASSED: 11/11 exact pivots, 8/8 512px 6-bit micro-maps, 0 floating objects, 0 overlaps, clean GLB export!")
 
 
 if __name__ == "__main__":

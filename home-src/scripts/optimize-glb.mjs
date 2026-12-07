@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * glTF / GLB Meshopt Optimization & Structural Integrity Pipeline
+ * glTF / GLB Meshopt Optimization & Structural Integrity Pipeline (v2)
  *
  * Compresses `home-src/blender/nordic_cabin_raw.glb` into
  * `home-src/public/models/nordic_cabin.glb` using `@gltf-transform` + `meshoptimizer`
- * while strictly preserving the 8 structural groups, 13 interactive `Prop_*`
- * node names/pivots, and `TEXCOORD_1` (`UV2`) lightmap coordinates.
+ * while strictly preserving the 8 structural groups, dynamic `Prop_*` nodes from
+ * `cabin_layout.json` (19 props in v2), animated child nodes, `1024px` WebP RGBA
+ * `Foliage_Botanical_Atlas`, `512px` procedural PBR maps, `TEXCOORD_0` on UV0 shader
+ * targets, and `TEXCOORD_1` (`UV2`) lightmap coordinates.
  */
 
 import fs from 'node:fs';
@@ -14,21 +16,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { Logger, NodeIO, Verbosity } from '@gltf-transform/core';
-import { ALL_EXTENSIONS, EXTMeshoptCompression, EXTTextureWebP } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, EXTMeshoptCompression, EXTTextureWebP, KHRTextureTransform } from '@gltf-transform/extensions';
 import {
   TextureResizeFilter,
   compressTexture,
   dedup,
   getBounds,
   getTextureColorSpace,
+  joinPrimitives,
   listTextureInfoByMaterial,
   listTextureSlots,
   prune,
   quantize,
   reorder,
+  simplifyPrimitive,
+  transformPrimitive,
   weld,
 } from '@gltf-transform/functions';
-import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
+import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const HOME_SRC_DIR = path.resolve(SCRIPT_DIR, '..');
@@ -44,15 +49,80 @@ const DEFAULT_DRY_TEST_INPUT = path.join(
 );
 
 const BYTES_PER_MB = 1_000_000;
+const BOTANICAL_ATLAS_PATTERN = /foliage|atlas/i;
+const BOTANICAL_WEBP_QUALITY = 86;
+const BOTANICAL_WEBP_ALPHA_QUALITY = 95;
+const PROCEDURAL_TEX_PATTERN = /^Tex_/i;
+const NORMAL_WEBP_QUALITY = 88;
+const ROUGHNESS_WEBP_QUALITY = 84;
+const LINEAR_RESIZE_THRESHOLD_BYTES = 35_000;
+const LINEAR_FALLBACK_CAP = 256;
 const STATIC_UV2_GROUPS = new Set(['Cabin_Static', 'Roof_Detachable', 'Tree_Trunks']);
+const STATIC_MERGE_GROUPS = new Set(['Cabin_Static', 'Roof_Detachable', 'Tree_Trunks', 'Snow_Overlay']);
+const PRESERVED_STATIC_NAMES = new Set([
+  'Dimmer_Backplate',
+  'Chimney_Flue_Stack',
+  'Terrace_Tub_Water',
+  'Col_Walkable',
+  'Terrace_Planter_Foliage',
+  'Snow_Cap_Roof_Main',
+  'Snow_Cap_Roof_Wellness',
+]);
 const NON_BAKED_GROUPS = new Set([
+  'Terrace_Tub_Water',
   'Lights_Emissive',
   'Window_Glass',
   'Foliage_Crowns',
   'Snow_Overlay',
   'Col_Walkable',
 ]);
+const PROTECTED_CHILD_EXACT = new Set([
+  'Prop_Vinyl_Tonearm',
+  'Prop_Vinyl_Platter',
+  'Prop_Pill_Box_Lid',
+  'Prop_Weather_Anemometer',
+  'Clock_Hand_Hour',
+  'Clock_Hand_Minute',
+  'Clock_Hand_Second',
+  'Terrace_Tub_Water',
+]);
+const PROTECTED_PIVOT_PREFIXES = ['Prop_', 'Blind_Slat_', 'Clock_Hand_'];
+const SIMPLIFY_PROTECTED_PREFIXES = ['Prop_', 'Emissive_', 'Clock_Hand_', 'Blind_Slat_', 'Col_'];
 const PIVOT_TOLERANCE_M = 1e-4;
+
+function isProtectedChildNodeName(name) {
+  if (!name) return false;
+  return PROTECTED_CHILD_EXACT.has(name) || name.startsWith('Blind_Slat_') || name.startsWith('Clock_Hand_');
+}
+
+function isGlassNodeName(name) {
+  return Boolean(name) && /glass/i.test(name) && !/frame|mullion/i.test(name);
+}
+
+function isTransparentGlass(name, ancestors, material) {
+  if (isGlassNodeName(name) || ancestors.some(isGlassNodeName)) return true;
+  if (!material) return false;
+  const matName = material.getName() || '';
+  if (/glass/i.test(matName)) return true;
+  return material.getAlphaMode() === 'BLEND' && /glass|carafe/i.test(`${name} ${matName}`);
+}
+
+function isUv0ProtectedPath(name, ancestors) {
+  return (
+    name === 'Foliage_Crowns' ||
+    ancestors.includes('Foliage_Crowns') ||
+    name === 'Terrace_Tub_Water' ||
+    ancestors.includes('Terrace_Tub_Water') ||
+    name.startsWith('Emissive_PC_Screen') ||
+    ancestors.some((a) => a.startsWith('Emissive_PC_Screen'))
+  );
+}
+
+function isPivotProtectedName(name, protectedNames) {
+  if (!name) return false;
+  if (protectedNames?.has(name)) return true;
+  return PROTECTED_PIVOT_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
 
 function printHelp() {
   console.log(`Usage: node home-src/scripts/optimize-glb.mjs [options] [input] [output]
@@ -65,7 +135,7 @@ Options:
       --max-procedural-tex <px>    Max procedural wood/stone map width/height (default: 512)
       --webp-quality <1-100>       WebP quality for sRGB color/emissive maps (default: 82)
       --max-size-mb <mb>           Fail threshold in decimal MB (default: 3.0)
-      --warn-size-mb <mb>          Warn threshold in decimal MB (default: 2.2)
+      --warn-size-mb <mb>          Warn threshold in decimal MB (default: 2.5)
       --dry-test                   Run self-test on CC0 sample GLB into /tmp and clean up
       --json                       Emit pure JSON audit report
   -h, --help                       Show this help message`);
@@ -80,7 +150,7 @@ function parseArgs(argv) {
     maxProceduralTexSize: 512,
     webpQuality: 82,
     maxSizeMb: 3.0,
-    warnSizeMb: 2.2,
+    warnSizeMb: 2.5,
     dryTest: false,
     json: false,
   };
@@ -151,8 +221,8 @@ function parseArgs(argv) {
 }
 
 /**
- * Loads the 8 canonical structural groups and 13 interactive Prop_* names
- * from cabin_layout.json.
+ * Loads the 8 canonical structural groups and dynamic interactive Prop_* names
+ * (19 in v2) from cabin_layout.json.
  */
 function loadLayoutContract(layoutPath) {
   if (!fs.existsSync(layoutPath)) {
@@ -160,37 +230,46 @@ function loadLayoutContract(layoutPath) {
   }
   const layout = JSON.parse(fs.readFileSync(layoutPath, 'utf8'));
   const structuralGroups = Object.keys(layout.structuralGroups ?? {});
-  const propNames = (layout.props ?? []).map((prop) => prop.nodeName).filter(Boolean);
+  const rawPropNames = (layout.props ?? []).map((prop) => prop.nodeName).filter(Boolean);
+  const propNames = [...new Set(rawPropNames)];
 
   if (structuralGroups.length !== 8) {
     throw new Error(
       `Expected 8 structuralGroups in ${layoutPath}, found ${structuralGroups.length}`,
     );
   }
-  if (propNames.length !== 13) {
-    throw new Error(`Expected 13 props in ${layoutPath}, found ${propNames.length}`);
+  if (propNames.length !== rawPropNames.length) {
+    throw new Error(`Duplicate prop nodeName detected in ${layoutPath}`);
+  }
+  if (propNames.length < 13) {
+    throw new Error(`Expected at least 13 props in ${layoutPath}, found ${propNames.length}`);
   }
   return { structuralGroups, propNames };
 }
 
 /**
- * Moves a directly attached mesh off any protected leaf node into a child node
- * so `quantize()` applies its centering/scale matrix to the child rather than
- * shifting the protected Prop_* or structuralGroup world pivot.
+ * Moves a directly attached mesh off any pivot-protected node (structural groups,
+ * Prop_*, Clock_Hand_*, Blind_Slat_*) into a child node so `quantize()` applies its
+ * centering/scale matrix to the child rather than shifting the protected pivot.
+ *
+ * Non-`Prop_` animated children (e.g. `Blind_Slat_*`, `Clock_Hand_*`) use a `Mesh_`
+ * prefix on the child node so `startsWith('Blind_Slat_')` / `startsWith('Clock_Hand_')`
+ * queries continue matching only the pivot node. `Terrace_Tub_Water` is intentionally
+ * left as a direct mesh node so runtime `THREE.Mesh` lookups keep working.
  */
 function preserveProtectedPivots(doc, protectedNames) {
   let wrappedCount = 0;
-  for (const node of doc.getRoot().listNodes()) {
+  const nodes = [...doc.getRoot().listNodes()];
+  for (const node of nodes) {
     const name = node.getName();
-    if (!name) continue;
-    const isProtected = protectedNames.has(name) || name.startsWith('Prop_');
-    if (!isProtected) continue;
-    if (node.listChildren().length > 0) continue;
+    if (!name || name.endsWith('_Mesh') || name.startsWith('Mesh_')) continue;
+    if (!isPivotProtectedName(name, protectedNames)) continue;
     const mesh = node.getMesh();
     if (!mesh) continue;
     if (node.getSkin() || node.getExtension('EXT_mesh_gpu_instancing')) continue;
 
-    const child = doc.createNode(`${name}_Mesh`).setMesh(mesh);
+    const childName = name.startsWith('Prop_') ? `${name}_Mesh` : `Mesh_${name}`;
+    const child = doc.createNode(childName).setMesh(mesh);
     node.setMesh(null);
     node.addChild(child);
     wrappedCount++;
@@ -200,15 +279,32 @@ function preserveProtectedPivots(doc, protectedNames) {
 
 /**
  * Strips unused `TEXCOORD_0` from primitives whose material references zero
- * textures (while strictly preserving `TEXCOORD_1` / `UV2` everywhere).
+ * textures, while strictly preserving `TEXCOORD_0` on `Foliage_Crowns`,
+ * `Terrace_Tub_Water` (custom UV0 water ripple shader), and `Emissive_PC_Screen*`,
+ * and strictly preserving `TEXCOORD_1` (`UV2`) everywhere.
  */
 function pruneUnusedTexcoord0(doc) {
+  const protectedUv0Meshes = new Set();
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    if (isUv0ProtectedPath(name, ancestors)) {
+      protectedUv0Meshes.add(mesh);
+    }
+  });
+
   let prunedCount = 0;
   for (const mesh of doc.getRoot().listMeshes()) {
+    const meshName = mesh.getName() || '';
+    const meshProtectedByName = /Terrace_Tub_Water|Foliage_Crowns|Emissive_PC_Screen/i.test(meshName);
     for (const prim of mesh.listPrimitives()) {
       const uv0 = prim.getAttribute('TEXCOORD_0');
       if (!uv0) continue;
+      if (protectedUv0Meshes.has(mesh) || meshProtectedByName) continue;
       const mat = prim.getMaterial();
+      const matName = mat?.getName() || '';
+      if (/Foliage|Atlas|Tub_Water|PC_Screen/i.test(matName)) continue;
       const hasTextures = mat ? listTextureInfoByMaterial(mat).length > 0 : false;
       if (!hasTextures) {
         prim.setAttribute('TEXCOORD_0', null);
@@ -219,11 +315,747 @@ function pruneUnusedTexcoord0(doc) {
   return prunedCount;
 }
 
+function mulMat4(a, b) {
+  const out = new Array(16);
+  for (let col = 0; col < 4; col++) {
+    const b0 = b[col * 4];
+    const b1 = b[col * 4 + 1];
+    const b2 = b[col * 4 + 2];
+    const b3 = b[col * 4 + 3];
+    out[col * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+    out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+    out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+    out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+  }
+  return out;
+}
+
+function isIdentityMat4(m) {
+  for (let i = 0; i < 16; i++) {
+    const expected = i % 5 === 0 ? 1 : 0;
+    if (Math.abs(m[i] - expected) > 1e-6) return false;
+  }
+  return true;
+}
+
+function getMatrixRelativeToGroup(node, groupNode) {
+  const chain = [];
+  let cursor = node;
+  while (cursor && cursor !== groupNode) {
+    chain.push(cursor);
+    const parentNode = cursor.listParents().find((p) => p.propertyType === 'Node');
+    cursor = parentNode ?? null;
+  }
+  let mat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  for (let i = chain.length - 1; i >= 0; i--) {
+    mat = mulMat4(mat, chain[i].getMatrix());
+  }
+  return mat;
+}
+
+function resolveFoliageMergeName(nodeName, prims) {
+  const matText = prims.map((p) => p.getMaterial()?.getName() || '').join(' ');
+  const combined = `${nodeName} ${matText}`.toLowerCase();
+  if (combined.includes('maple')) return 'Foliage_Crowns_Maple';
+  if (combined.includes('birch')) return 'Foliage_Crowns_Birch';
+  if (combined.includes('shrub') || combined.includes('grass') || combined.includes('bloom') || combined.includes('planter')) {
+    return 'Foliage_Crowns_Shrub';
+  }
+  return 'Foliage_Crowns_Pine';
+}
+
+function hasProtectedPathToken(pathNames, groupName) {
+  return pathNames.some(
+    (token) =>
+      PRESERVED_STATIC_NAMES.has(token) ||
+      isProtectedChildNodeName(token) ||
+      SIMPLIFY_PROTECTED_PREFIXES.some((prefix) => token.startsWith(prefix)) ||
+      (groupName !== 'Foliage_Crowns' && isGlassNodeName(token)),
+  );
+}
+
 /**
- * Converts embedded PBR textures to WebP via Sharp (lossy `quality` for sRGB
- * color/emissive maps, lossless for linear normal/roughness/AO maps) and
- * downscales procedural maps > `maxProceduralTexSize` (512px) or general maps
- * > `maxTexSize` (1024px), strictly skipping any `*lightmap*` texture.
+ * Merges static opaque sibling meshes inside static structural groups and foliage
+ * species buckets so draw calls and vertex headers drop sharply, while leaving all
+ * Prop_* subtrees, animated children, glass, emissives, colliders, roof snow caps,
+ * Terrace_Planter_Foliage, Dimmer_Backplate, and Chimney_Flue_Stack intact.
+ */
+function mergeStaticSiblingMeshes(doc) {
+  const scene = doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
+  if (!scene) return { mergedNodes: 0, beforePrims: 0, afterPrims: 0 };
+
+  const groupNodesByName = new Map();
+  const buckets = new Map();
+
+  const walk = (node, ancestors, ancestorNodes) => {
+    const name = node.getName() || '';
+    if (STATIC_MERGE_GROUPS.has(name) || name === 'Foliage_Crowns') {
+      if (!groupNodesByName.has(name)) groupNodesByName.set(name, node);
+    }
+
+    const mesh = node.getMesh();
+    const pathNames = [...ancestors, name];
+    const topGroup = pathNames.find((p) => STATIC_MERGE_GROUPS.has(p) || p === 'Foliage_Crowns');
+
+    if (
+      mesh &&
+      topGroup &&
+      node.listChildren().length === 0 &&
+      !node.getSkin() &&
+      !node.getExtension('EXT_mesh_gpu_instancing') &&
+      !hasProtectedPathToken(pathNames, topGroup)
+    ) {
+      const nodeParents = mesh.listParents().filter((p) => p.propertyType === 'Node');
+      const prims = mesh.listPrimitives();
+      const primsEligible =
+        nodeParents.length === 1 &&
+        prims.length > 0 &&
+        prims.every((p) => {
+          const mat = p.getMaterial();
+          if (mat?.getAlphaMode() === 'BLEND') return false;
+          if (topGroup !== 'Foliage_Crowns') {
+            const matName = mat?.getName() || '';
+            if (/emissive|glass|water/i.test(matName)) return false;
+          }
+          return true;
+        });
+
+      if (primsEligible) {
+        const groupNode = groupNodesByName.get(topGroup);
+        if (groupNode && (node === groupNode || ancestorNodes.includes(groupNode))) {
+          const targetName =
+            topGroup === 'Foliage_Crowns'
+              ? resolveFoliageMergeName(name, prims)
+              : `${topGroup}_Static_Merged`;
+          const key = `${topGroup}::${targetName}`;
+          if (!buckets.has(key)) {
+            buckets.set(key, { groupNode, targetName, entries: [] });
+          }
+          buckets.get(key).entries.push({ node, mesh, prims });
+        }
+      }
+    }
+
+    const nextAncestors = [...ancestors, name];
+    const nextNodes = [...ancestorNodes, node];
+    for (const child of node.listChildren()) {
+      walk(child, nextAncestors, nextNodes);
+    }
+  };
+
+  for (const child of scene.listChildren()) {
+    walk(child, [], []);
+  }
+
+  let mergedNodes = 0;
+  let beforePrims = 0;
+  let afterPrims = 0;
+  const matIds = new Map();
+  let nextMatId = 1;
+  const getMatKey = (mat) => {
+    if (!mat) return 'mat:null';
+    let id = matIds.get(mat);
+    if (!id) {
+      id = nextMatId++;
+      matIds.set(mat, id);
+    }
+    return `mat:${id}`;
+  };
+
+  for (const bucket of buckets.values()) {
+    if (bucket.entries.length < 2) continue;
+    const totalPrimCount = bucket.entries.reduce((sum, e) => sum + e.prims.length, 0);
+
+    beforePrims += totalPrimCount;
+    const subGroups = new Map();
+
+    for (const entry of bucket.entries) {
+      const relMat = getMatrixRelativeToGroup(entry.node, bucket.groupNode);
+      const needsXform = !isIdentityMat4(relMat);
+      for (const prim of entry.prims) {
+        if (needsXform) {
+          transformPrimitive(prim, relMat);
+        }
+        const semantics = prim.listSemantics().slice().sort().join(',');
+        const subKey = `${getMatKey(prim.getMaterial())}|${prim.getMode()}|${semantics}`;
+        if (!subGroups.has(subKey)) subGroups.set(subKey, []);
+        subGroups.get(subKey).push({ prim, oldMesh: entry.mesh });
+      }
+    }
+
+    const mergedMesh = doc.createMesh(bucket.targetName);
+    const mergedNode = doc.createNode(bucket.targetName).setMesh(mergedMesh);
+    bucket.groupNode.addChild(mergedNode);
+
+    for (const items of subGroups.values()) {
+      const groupPrims = items.map((item) => item.prim);
+      if (groupPrims.length === 1) {
+        const [{ prim, oldMesh }] = items;
+        oldMesh.removePrimitive(prim);
+        mergedMesh.addPrimitive(prim);
+      } else {
+        const joined = joinPrimitives(groupPrims);
+        mergedMesh.addPrimitive(joined);
+        for (const item of items) {
+          item.oldMesh.removePrimitive(item.prim);
+          item.prim.dispose();
+        }
+      }
+      afterPrims++;
+    }
+
+    for (const entry of bucket.entries) {
+      if (entry.mesh.listPrimitives().length === 0) {
+        entry.node.setMesh(null);
+        entry.mesh.dispose();
+        if (
+          entry.node !== bucket.groupNode &&
+          entry.node.listChildren().length === 0 &&
+          !PRESERVED_STATIC_NAMES.has(entry.node.getName() || '')
+        ) {
+          entry.node.dispose();
+        }
+        mergedNodes++;
+      }
+    }
+  }
+
+  return { mergedNodes, beforePrims, afterPrims };
+}
+
+/**
+ * Normalizes out-of-`[0,1]` tiled `TEXCOORD_0` attributes via `KHR_texture_transform`
+ * so `quantize()` can pack UV0 losslessly into 16-bit/10-bit integers instead of
+ * falling back to full float32. Leaves botanical/water/PC-screen UV0 untouched.
+ */
+function normalizeTiledUv0WithTransform(doc) {
+  const root = doc.getRoot();
+  const protectedUv0Meshes = new Set();
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (mesh && isUv0ProtectedPath(node.getName() || '', ancestors)) {
+      protectedUv0Meshes.add(mesh);
+    }
+  });
+
+  const primsByMaterial = new Map();
+  for (const mesh of root.listMeshes()) {
+    if (protectedUv0Meshes.has(mesh)) continue;
+    if (/Terrace_Tub_Water|Foliage_Crowns|Emissive_PC_Screen/i.test(mesh.getName() || '')) continue;
+    for (const prim of mesh.listPrimitives()) {
+      const mat = prim.getMaterial();
+      const uv0 = prim.getAttribute('TEXCOORD_0');
+      if (!mat || !uv0) continue;
+      if (/Foliage|Atlas|Tub_Water|PC_Screen/i.test(mat.getName() || '')) continue;
+      if (!primsByMaterial.has(mat)) primsByMaterial.set(mat, []);
+      primsByMaterial.get(mat).push(prim);
+    }
+  }
+
+  let kttExt = null;
+  const kttMaterials = new Set();
+
+  for (const [mat, prims] of primsByMaterial.entries()) {
+    const texInfos = listTextureInfoByMaterial(mat).filter((info) => info.getTexCoord() === 0);
+    if (texInfos.length === 0) continue;
+    if (
+      texInfos.some((info) => {
+        const ext = info.getExtension('KHR_texture_transform');
+        return ext && Math.abs(ext.getRotation()) > 1e-6;
+      })
+    ) {
+      continue;
+    }
+
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    const uniqueAccessors = new Set();
+
+    for (const prim of prims) {
+      const uv0 = prim.getAttribute('TEXCOORD_0');
+      if (!uv0) continue;
+      uniqueAccessors.add(uv0);
+      const count = uv0.getCount();
+      const xy = [0, 0];
+      for (let i = 0; i < count; i++) {
+        uv0.getElement(i, xy);
+        if (!Number.isFinite(xy[0]) || !Number.isFinite(xy[1])) continue;
+        if (xy[0] < minU) minU = xy[0];
+        if (xy[0] > maxU) maxU = xy[0];
+        if (xy[1] < minV) minV = xy[1];
+        if (xy[1] > maxV) maxV = xy[1];
+      }
+    }
+
+    if (!Number.isFinite(minU)) continue;
+    if (minU >= -1e-5 && maxU <= 1 + 1e-5 && minV >= -1e-5 && maxV <= 1 + 1e-5) continue;
+
+    const spanU = Math.max(maxU - minU, 1e-6);
+    const spanV = Math.max(maxV - minV, 1e-6);
+    const primSet = new Set(prims);
+
+    const clonedAccessors = new Map();
+    for (const acc of uniqueAccessors) {
+      const usedOutside = acc
+        .listParents()
+        .some((p) => p.propertyType === 'Primitive' && !primSet.has(p));
+      if (usedOutside) {
+        const clone = acc.clone();
+        clonedAccessors.set(acc, clone);
+        for (const prim of prims) {
+          if (prim.getAttribute('TEXCOORD_0') === acc) {
+            prim.setAttribute('TEXCOORD_0', clone);
+          }
+        }
+      }
+    }
+
+    const accessorsToWrite = new Set(
+      [...uniqueAccessors].map((acc) => clonedAccessors.get(acc) ?? acc),
+    );
+    for (const acc of accessorsToWrite) {
+      const count = acc.getCount();
+      const xy = [0, 0];
+      for (let i = 0; i < count; i++) {
+        acc.getElement(i, xy);
+        acc.setElement(i, [(xy[0] - minU) / spanU, (xy[1] - minV) / spanV]);
+      }
+    }
+
+    kttExt ??= doc.createExtension(KHRTextureTransform);
+    for (const info of texInfos) {
+      const prev = info.getExtension('KHR_texture_transform');
+      const prevOffset = prev ? prev.getOffset() : [0, 0];
+      const prevScale = prev ? prev.getScale() : [1, 1];
+      const nextTransform = prev ?? kttExt.createTransform();
+      nextTransform
+        .setOffset([prevOffset[0] + minU * prevScale[0], prevOffset[1] + minV * prevScale[1]])
+        .setScale([prevScale[0] * spanU, prevScale[1] * spanV]);
+      if (!prev) info.setExtension('KHR_texture_transform', nextTransform);
+    }
+    kttMaterials.add(mat);
+  }
+
+  return kttMaterials;
+}
+
+/**
+ * Runs conservative sub-millimeter simplification on dense non-protected meshes
+ * (> 120 triangles) while leaving all interactive props, colliders, glass,
+ * foliage cards, water, emissives, and small dry-test assets untouched.
+ */
+function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
+  const root = doc.getRoot();
+  let totalTris = 0;
+  const protectedMeshes = new Set();
+
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    const prims = mesh.listPrimitives();
+    const instances = getNodeInstanceCount(node);
+    for (const p of prims) totalTris += getPrimitiveTriangleCount(p) * instances;
+
+    const pathNames = [...ancestors, name];
+    const isProtected =
+      pathNames.some(
+        (token) =>
+          PRESERVED_STATIC_NAMES.has(token) ||
+          isProtectedChildNodeName(token) ||
+          SIMPLIFY_PROTECTED_PREFIXES.some((prefix) => token.startsWith(prefix)) ||
+          token === 'Window_Glass' ||
+          token === 'Foliage_Crowns',
+      ) || isTransparentGlass(name, ancestors, null);
+
+    if (isProtected) protectedMeshes.add(mesh);
+  });
+
+  if (opts.dryTest || alreadyCompressed || totalTris < 10_000) {
+    return { simplifiedPrims: 0, beforeTris: totalTris, afterTris: totalTris };
+  }
+
+  let simplifiedPrims = 0;
+  for (const mesh of root.listMeshes()) {
+    if (protectedMeshes.has(mesh)) continue;
+    for (const prim of mesh.listPrimitives()) {
+      if (prim.getMode() !== 4) continue;
+      const mat = prim.getMaterial();
+      const matName = mat?.getName() || '';
+      if (/emissive|glass|water|foliage|atlas|pc_screen/i.test(matName)) continue;
+      if (mat?.getAlphaMode() === 'BLEND') continue;
+      if (getPrimitiveTriangleCount(prim) <= 120) continue;
+
+      simplifyPrimitive(prim, {
+        simplifier: MeshoptSimplifier,
+        ratio: 0.6,
+        error: 0.0025,
+        lockBorder: true,
+      });
+      simplifiedPrims++;
+    }
+  }
+
+  let afterTris = 0;
+  traverseScene(doc, (node) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const instances = getNodeInstanceCount(node);
+    for (const p of mesh.listPrimitives()) afterTris += getPrimitiveTriangleCount(p) * instances;
+  });
+
+  return { simplifiedPrims, beforeTris: totalTris, afterTris };
+}
+
+function countScenePrimAttributes(doc) {
+  let texcoord1Prims = 0;
+  let protectedUv0Prims = 0;
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const requiresUv0 = isUv0ProtectedPath(node.getName() || '', ancestors);
+    for (const prim of mesh.listPrimitives()) {
+      if (prim.getAttribute('TEXCOORD_1')) texcoord1Prims++;
+      if (requiresUv0 && prim.getAttribute('TEXCOORD_0')) protectedUv0Prims++;
+    }
+  });
+  return { texcoord1Prims, protectedUv0Prims };
+}
+
+function captureMeshWorldExtents(doc) {
+  const meshWorldScale = new Map();
+  const scene = doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
+  if (scene) {
+    const walkScale = (node, parentMat) => {
+      const worldMat = mulMat4(parentMat, node.getMatrix());
+      const mesh = node.getMesh();
+      if (mesh) {
+        const sx = Math.hypot(worldMat[0], worldMat[1], worldMat[2]);
+        const sy = Math.hypot(worldMat[4], worldMat[5], worldMat[6]);
+        const sz = Math.hypot(worldMat[8], worldMat[9], worldMat[10]);
+        const maxScale = Math.max(sx, sy, sz);
+        const prev = meshWorldScale.get(mesh) ?? 0;
+        if (maxScale > prev) meshWorldScale.set(mesh, maxScale);
+      }
+      for (const child of node.listChildren()) {
+        walkScale(child, worldMat);
+      }
+    };
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    for (const child of scene.listChildren()) walkScale(child, identity);
+  }
+
+  const extents = new Map();
+  for (const mesh of doc.getRoot().listMeshes()) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    const v = [0, 0, 0];
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION');
+      if (!pos) continue;
+      for (let i = 0; i < pos.getCount(); i++) {
+        pos.getElement(i, v);
+        if (v[0] < minX) minX = v[0];
+        if (v[0] > maxX) maxX = v[0];
+        if (v[1] < minY) minY = v[1];
+        if (v[1] > maxY) maxY = v[1];
+        if (v[2] < minZ) minZ = v[2];
+        if (v[2] > maxZ) maxZ = v[2];
+      }
+    }
+    const localExtent = Number.isFinite(minX)
+      ? Math.max(maxX - minX, maxY - minY, maxZ - minZ)
+      : 1;
+    const scale = meshWorldScale.get(mesh) || 1;
+    extents.set(mesh, localExtent * scale);
+  }
+  return extents;
+}
+
+/**
+ * Unshifts left-shifted quantized integer attributes after `quantize()` so
+ * Meshopt `FILTER` delta-coding encodes compact 10-12 bit integers instead of
+ * 16-bit shifted steps. Skips `Snow_Overlay` and `Col_Walkable` for `POSITION`
+ * (`attachSnowBaseYAttribute` relies on high-precision local X coordinates).
+ */
+function unshiftQuantizedAttributes(doc, kttMaterials, meshExtents) {
+  const root = doc.getRoot();
+  const excludedPosMeshes = new Set();
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    if (
+      name === 'Snow_Overlay' ||
+      ancestors.includes('Snow_Overlay') ||
+      name === 'Col_Walkable' ||
+      ancestors.includes('Col_Walkable')
+    ) {
+      excludedPosMeshes.add(mesh);
+    }
+  });
+
+  // Unify integer bit depth per connected (mesh, POSITION) component so every primitive
+  // under a node uses the exact same rescale multiplier as its parent node scale.
+  const posMeshBits = new Map();
+  const accessorUsers = new Map();
+
+  for (const mesh of root.listMeshes()) {
+    const bits = (meshExtents.get(mesh) ?? 1) > 3.5 ? 12 : 11;
+    posMeshBits.set(mesh, bits);
+    const isExcluded = excludedPosMeshes.has(mesh);
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION');
+      if (!pos || pos.getComponentType() !== 5122 || !pos.getNormalized()) continue;
+      if (!accessorUsers.has(pos)) accessorUsers.set(pos, []);
+      accessorUsers.get(pos).push({ mesh, isExcluded });
+    }
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const users of accessorUsers.values()) {
+      const excluded = users.some((u) => excludedPosMeshes.has(u.mesh) || u.isExcluded);
+      const maxBits = Math.max(...users.map((u) => posMeshBits.get(u.mesh)));
+      for (const u of users) {
+        if (excluded && !excludedPosMeshes.has(u.mesh)) {
+          excludedPosMeshes.add(u.mesh);
+          changed = true;
+        }
+        if (posMeshBits.get(u.mesh) < maxBits) {
+          posMeshBits.set(u.mesh, maxBits);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  const posMeshScale = new Map();
+  for (const [pos, users] of accessorUsers.entries()) {
+    if (users.some((u) => excludedPosMeshes.has(u.mesh))) continue;
+    const bits = posMeshBits.get(users[0].mesh);
+    const maxQ = (1 << (bits - 1)) - 1;
+    const arr = pos.getArray();
+    let maxAbs = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const v = Math.abs(arr[i]);
+      if (v > maxAbs) maxAbs = v;
+    }
+    // Skip accessors already stored in compact <=12-bit integer range (idempotency guard).
+    if (maxAbs <= maxQ * 1.5) continue;
+
+    const posScale = 32767 / maxQ;
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = Math.round(arr[i] / posScale);
+    }
+    for (const u of users) {
+      posMeshScale.set(u.mesh, posScale);
+    }
+  }
+
+  for (const node of root.listNodes()) {
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    const scale = posMeshScale.get(mesh);
+    if (!scale) continue;
+    const s = node.getScale();
+    node.setScale([s[0] * scale, s[1] * scale, s[2] * scale]);
+  }
+
+  if (kttMaterials.size === 0) return;
+
+  // Unshift TEXCOORD_0 on normalized tiled materials to 10-bit integers.
+  const uv0KttPrims = [];
+  const uv0KttAccessors = new Set();
+  const uv0NonKttAccessors = new Set();
+
+  for (const mesh of root.listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const uv0 = prim.getAttribute('TEXCOORD_0');
+      if (!uv0) continue;
+      if (kttMaterials.has(prim.getMaterial())) {
+        uv0KttPrims.push(prim);
+        uv0KttAccessors.add(uv0);
+      } else {
+        uv0NonKttAccessors.add(uv0);
+      }
+    }
+  }
+
+  const eligibleAccessors = new Set(
+    [...uv0KttAccessors].filter(
+      (acc) =>
+        !uv0NonKttAccessors.has(acc) &&
+        acc.getComponentType() === 5123 &&
+        acc.getNormalized(),
+    ),
+  );
+  if (eligibleAccessors.size === 0) return;
+
+  const kttFactor = 65535 / ((1 << 10) - 1);
+  const unshiftedUvAccessors = new Set();
+  for (const acc of eligibleAccessors) {
+    const arr = acc.getArray();
+    let maxVal = 0;
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i] > maxVal) maxVal = arr[i];
+    }
+    if (maxVal <= ((1 << 10) - 1) * 1.5) continue;
+    unshiftedUvAccessors.add(acc);
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = Math.min(65535, Math.max(0, Math.round(arr[i] / kttFactor)));
+    }
+  }
+
+  const scaledMaterials = new Set();
+  for (const prim of uv0KttPrims) {
+    const uv0 = prim.getAttribute('TEXCOORD_0');
+    const mat = prim.getMaterial();
+    if (!mat || !uv0 || !unshiftedUvAccessors.has(uv0) || scaledMaterials.has(mat)) continue;
+    scaledMaterials.add(mat);
+    for (const info of listTextureInfoByMaterial(mat)) {
+      if (info.getTexCoord() !== 0) continue;
+      const ext = info.getExtension('KHR_texture_transform');
+      if (!ext) continue;
+      const curScale = ext.getScale();
+      ext.setScale([curScale[0] * kttFactor, curScale[1] * kttFactor]);
+    }
+  }
+}
+
+function fitWithinDimensions(width, height, maxWidth, maxHeight) {
+  if (width <= maxWidth && height <= maxHeight) return [width, height];
+  const scale = Math.min(maxWidth / width, maxHeight / height);
+  return [
+    Math.max(1, Math.round(width * scale)),
+    Math.max(1, Math.round(height * scale)),
+  ];
+}
+
+function replaceTextureUriExtension(uri, targetExt) {
+  if (!uri) return uri;
+  const ext = path.posix.extname(uri) || path.extname(uri);
+  return ext ? `${uri.slice(0, -ext.length)}.${targetExt}` : `${uri}.${targetExt}`;
+}
+
+/**
+ * Encodes `Foliage_Botanical_Atlas` directly via Sharp as full-resolution WebP RGBA
+ * (`quality: 86`, `alphaQuality: 95`) because `@gltf-transform/functions`'s
+ * `compressTexture` drops `alphaQuality`.
+ */
+async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSize) {
+  const mime = texture.getMimeType();
+  const uri = texture.getURI() || '';
+  const exceedsDim = size[0] > maxTexSize || size[1] > maxTexSize;
+
+  let pipeline = sharp(srcImage);
+  if (exceedsDim) {
+    const [dstW, dstH] = fitWithinDimensions(size[0], size[1], maxTexSize, maxTexSize);
+    pipeline = pipeline.resize(dstW, dstH, {
+      fit: 'fill',
+      kernel: sharp.kernel.lanczos3,
+    });
+  }
+
+  const dstBuffer = await pipeline
+    .ensureAlpha()
+    .webp({
+      quality: BOTANICAL_WEBP_QUALITY,
+      alphaQuality: BOTANICAL_WEBP_ALPHA_QUALITY,
+      effort: 6,
+    })
+    .toBuffer();
+
+  const keepExistingWebp =
+    mime === 'image/webp' &&
+    !exceedsDim &&
+    Boolean(srcMeta?.hasAlpha) &&
+    dstBuffer.byteLength >= srcImage.byteLength;
+
+  if (!keepExistingWebp) {
+    const dstView = new Uint8Array(
+      dstBuffer.buffer,
+      dstBuffer.byteOffset,
+      dstBuffer.byteLength,
+    );
+    texture.setImage(dstView).setMimeType('image/webp');
+    if (uri && mime !== 'image/webp') {
+      texture.setURI(replaceTextureUriExtension(uri, 'webp'));
+    }
+  }
+}
+
+async function compressLinearTextureWebp(texture, srcImage, srcMeta, size, cap, isNormal, isProceduralSurface) {
+  const mime = texture.getMimeType();
+  const uri = texture.getURI() || '';
+  const quality = isNormal ? NORMAL_WEBP_QUALITY : ROUGHNESS_WEBP_QUALITY;
+
+  const encodeWithCap = async (targetCap) => {
+    const exceeds = size[0] > targetCap || size[1] > targetCap;
+    let pipeline = sharp(srcImage);
+    if (exceeds) {
+      const [dstW, dstH] = fitWithinDimensions(size[0], size[1], targetCap, targetCap);
+      pipeline = pipeline.resize(dstW, dstH, {
+        fit: 'fill',
+        kernel: sharp.kernel.lanczos3,
+      });
+    }
+    return pipeline
+      .webp({
+        quality,
+        effort: 6,
+        ...(isNormal ? { smartSubsample: false } : {}),
+      })
+      .toBuffer();
+  };
+
+  let dstBuffer = await encodeWithCap(cap);
+  let effectiveCap = cap;
+  if (
+    isProceduralSurface &&
+    dstBuffer.byteLength > LINEAR_RESIZE_THRESHOLD_BYTES &&
+    cap > LINEAR_FALLBACK_CAP &&
+    Math.max(size[0], size[1]) > LINEAR_FALLBACK_CAP
+  ) {
+    effectiveCap = LINEAR_FALLBACK_CAP;
+    dstBuffer = await encodeWithCap(LINEAR_FALLBACK_CAP);
+  }
+
+  const exceedsEffective = size[0] > effectiveCap || size[1] > effectiveCap;
+  const keepExistingWebp =
+    mime === 'image/webp' &&
+    !exceedsEffective &&
+    dstBuffer.byteLength >= srcImage.byteLength;
+
+  if (!keepExistingWebp) {
+    const dstView = new Uint8Array(
+      dstBuffer.buffer,
+      dstBuffer.byteOffset,
+      dstBuffer.byteLength,
+    );
+    texture.setImage(dstView).setMimeType('image/webp');
+    if (uri && mime !== 'image/webp') {
+      texture.setURI(replaceTextureUriExtension(uri, 'webp'));
+    }
+  }
+  return effectiveCap;
+}
+
+/**
+ * Converts embedded PBR textures to WebP via Sharp:
+ * - `Foliage_Botanical_Atlas` (`/foliage|atlas/i`): full `maxTexSize` (1024px) WebP RGBA
+ *   with `quality: 86, alphaQuality: 95`.
+ * - `Tex_*` & linear normal/roughness/occlusion maps: capped at `maxProceduralTexSize`
+ *   (512px) with high-quality lossy WebP (downscaled to 256px if > 35 KB), and
+ *   `webpQuality` (82) for sRGB maps.
+ * - Strictly skips any `*lightmap*` texture.
  */
 async function optimizeTextures(doc, opts) {
   const textures = doc.getRoot().listTextures();
@@ -241,48 +1073,79 @@ async function optimizeTextures(doc, opts) {
     const srcImage = texture.getImage();
     if (!srcImage) continue;
 
+    const srcMeta = await sharp(srcImage).metadata().catch(() => null);
     let size = texture.getSize();
-    if (!size) {
-      const meta = await sharp(srcImage).metadata();
-      if (meta.width && meta.height) size = [meta.width, meta.height];
+    if (!size && srcMeta?.width && srcMeta?.height) {
+      size = [srcMeta.width, srcMeta.height];
     }
     if (!size) continue;
 
-    const slots = listTextureSlots(texture);
-    const isColorTexture =
-      getTextureColorSpace(texture) === 'srgb' ||
-      slots.some((s) => s === 'baseColorTexture' || s === 'emissiveTexture');
-    const isProceduralSurface =
-      /^Tex_/i.test(name) ||
-      slots.every((s) => s === 'normalTexture' || s === 'metallicRoughnessTexture' || s === 'occlusionTexture');
-
-    const cap = isProceduralSurface
-      ? Math.min(opts.maxProceduralTexSize, opts.maxTexSize)
-      : opts.maxTexSize;
-    const exceedsDim = size[0] > cap || size[1] > cap;
-
-    const compressOpts = {
-      encoder: sharp,
-      targetFormat: 'webp',
-      resizeFilter: TextureResizeFilter.LANCZOS3,
-      effort: 80,
-      ...(isColorTexture ? { quality: opts.webpQuality } : { lossless: true }),
-      ...(exceedsDim ? { resize: [cap, cap] } : {}),
-    };
-
     const beforeBytes = srcImage.byteLength;
-    await compressTexture(texture, compressOpts);
+    const isBotanicalAtlas = BOTANICAL_ATLAS_PATTERN.test(name) || BOTANICAL_ATLAS_PATTERN.test(uri);
+    let mode;
+
+    if (isBotanicalAtlas) {
+      mode = 'botanical-atlas-rgba';
+      await compressBotanicalAtlas(texture, srcImage, srcMeta, size, opts.maxTexSize);
+    } else {
+      const slots = listTextureSlots(texture);
+      const isColorTexture =
+        getTextureColorSpace(texture) === 'srgb' ||
+        slots.some((s) => s === 'baseColorTexture' || s === 'emissiveTexture');
+      const isProceduralSurface =
+        PROCEDURAL_TEX_PATTERN.test(name) ||
+        PROCEDURAL_TEX_PATTERN.test(path.basename(uri)) ||
+        (slots.length > 0 &&
+          slots.every(
+            (s) =>
+              s === 'normalTexture' ||
+              s === 'metallicRoughnessTexture' ||
+              s === 'occlusionTexture',
+          ));
+
+      const cap = isProceduralSurface
+        ? Math.min(opts.maxProceduralTexSize, opts.maxTexSize)
+        : opts.maxTexSize;
+
+      if (isColorTexture) {
+        const exceedsDim = size[0] > cap || size[1] > cap;
+        mode = 'srgb-webp';
+        await compressTexture(texture, {
+          encoder: sharp,
+          targetFormat: 'webp',
+          resizeFilter: TextureResizeFilter.LANCZOS3,
+          effort: 80,
+          quality: opts.webpQuality,
+          ...(exceedsDim ? { resize: [cap, cap] } : {}),
+        });
+      } else {
+        const isNormal =
+          slots.some((s) => s === 'normalTexture') || /_norm(al)?$/i.test(name);
+        mode = isNormal ? 'linear-normal-webp' : 'linear-pbr-webp';
+        await compressLinearTextureWebp(
+          texture,
+          srcImage,
+          srcMeta,
+          size,
+          cap,
+          isNormal,
+          isProceduralSurface,
+        );
+      }
+    }
+
     const afterImg = texture.getImage();
     const afterMeta = afterImg ? await sharp(afterImg).metadata().catch(() => null) : null;
-    const afterSize = afterMeta?.width && afterMeta?.height ? [afterMeta.width, afterMeta.height] : size;
-    const afterBytes = afterImg?.byteLength ?? beforeBytes;
+    const afterSize =
+      afterMeta?.width && afterMeta?.height ? [afterMeta.width, afterMeta.height] : size;
 
     processed.push({
       label,
+      mode,
       beforeSize: [...size],
       afterSize,
       beforeBytes,
-      afterBytes,
+      afterBytes: afterImg?.byteLength ?? beforeBytes,
     });
   }
 
@@ -348,9 +1211,10 @@ async function collectMetrics(doc) {
   let drawCallEstimate = 0;
   let visibleDrawCalls = 0;
   let texcoord1PrimCount = 0;
+  let protectedUv0PrimCount = 0;
 
   traverseScene(doc, (node, ancestors) => {
-    const name = node.getName();
+    const name = node.getName() || '';
     if (name && !nodePositions.has(name)) {
       nodePositions.set(name, node.getWorldTranslation());
     }
@@ -367,7 +1231,10 @@ async function collectMetrics(doc) {
     const inExcludedSubgroup =
       NON_BAKED_GROUPS.has(name) ||
       ancestors.some((a) => NON_BAKED_GROUPS.has(a)) ||
-      name.startsWith('Emissive_');
+      name.startsWith('Emissive_') ||
+      ancestors.some((a) => a.startsWith('Emissive_')) ||
+      isTransparentGlass(name, ancestors, null);
+    const requiresUv0 = isUv0ProtectedPath(name, ancestors);
 
     drawCallEstimate += prims.length;
     if (!inCollisionGroup) visibleDrawCalls += prims.length;
@@ -375,6 +1242,14 @@ async function collectMetrics(doc) {
     let meshHasUv2 = false;
     for (const prim of prims) {
       totalTriangles += getPrimitiveTriangleCount(prim) * instances;
+      if (requiresUv0 && prim.getAttribute('TEXCOORD_0')) {
+        protectedUv0PrimCount++;
+      }
+      const primMat = prim.getMaterial();
+      const primMatName = primMat?.getName() || '';
+      const isNonBakedPrimMat =
+        /^Mat_Emissive_/i.test(primMatName) ||
+        isTransparentGlass(name, ancestors, primMat);
       const uv2 = prim.getAttribute('TEXCOORD_1');
       if (uv2) {
         texcoord1PrimCount++;
@@ -390,7 +1265,7 @@ async function collectMetrics(doc) {
           }
         }
         if (hasInvalid) invalidUv2Meshes.push(name || mesh.getName() || 'unnamed');
-      } else if (inStaticBakeGroup && !inExcludedSubgroup) {
+      } else if (inStaticBakeGroup && !inExcludedSubgroup && !isNonBakedPrimMat) {
         staticMissingUv2.push(name || mesh.getName() || 'unnamed');
       }
     }
@@ -406,16 +1281,25 @@ async function collectMetrics(doc) {
   }
 
   let maxTextureDim = 0;
+  const textureInfos = [];
   for (const tex of root.listTextures()) {
     let sz = tex.getSize();
-    if (!sz) {
-      const img = tex.getImage();
-      if (img) {
-        const meta = await sharp(img).metadata().catch(() => null);
-        if (meta?.width && meta?.height) sz = [meta.width, meta.height];
-      }
+    let hasAlpha = null;
+    const img = tex.getImage();
+    if (img) {
+      const meta = await sharp(img).metadata().catch(() => null);
+      if (!sz && meta?.width && meta?.height) sz = [meta.width, meta.height];
+      if (meta) hasAlpha = Boolean(meta.hasAlpha);
     }
     if (sz) maxTextureDim = Math.max(maxTextureDim, sz[0], sz[1]);
+    textureInfos.push({
+      name: tex.getName() || '',
+      uri: tex.getURI() || '',
+      mimeType: tex.getMimeType() || '',
+      size: sz ? [...sz] : null,
+      hasAlpha,
+      bytes: img?.byteLength ?? 0,
+    });
   }
 
   const extensionsUsed = root
@@ -435,8 +1319,10 @@ async function collectMetrics(doc) {
     materialCount: root.listMaterials().length,
     textureCount: root.listTextures().length,
     maxTextureDim,
+    textureInfos,
     texcoord1MeshCount: texcoord1MeshSet.size,
     texcoord1PrimCount,
+    protectedUv0PrimCount,
     staticMissingUv2: [...new Set(staticMissingUv2)],
     invalidUv2Meshes: [...new Set(invalidUv2Meshes)],
     extensionsUsed,
@@ -480,6 +1366,7 @@ function auditOutput({
   outputPath,
   outputBytes,
   inMetrics,
+  postMergeCounts,
   outMetrics,
   contract,
   opts,
@@ -489,9 +1376,9 @@ function auditOutput({
   const maxBytes = Math.round(opts.maxSizeMb * BYTES_PER_MB);
   const warnBytes = Math.round(opts.warnSizeMb * BYTES_PER_MB);
 
-  if (outputBytes > maxBytes) {
+  if (outputBytes >= maxBytes) {
     errors.push(
-      `Output size ${outputBytes} B (${(outputBytes / BYTES_PER_MB).toFixed(2)} MB) exceeds limit ${opts.maxSizeMb.toFixed(2)} MB`,
+      `Output size ${outputBytes} B (${(outputBytes / BYTES_PER_MB).toFixed(2)} MB) must be strictly < ${opts.maxSizeMb.toFixed(2)} MB`,
     );
   } else if (outputBytes > warnBytes) {
     warnings.push(
@@ -509,9 +1396,52 @@ function auditOutput({
     );
   }
 
-  if (outMetrics.texcoord1PrimCount < inMetrics.texcoord1PrimCount) {
+  const proceduralCap = Math.min(opts.maxProceduralTexSize, opts.maxTexSize);
+  for (const tex of outMetrics.textureInfos) {
+    const isAtlas = BOTANICAL_ATLAS_PATTERN.test(tex.name) || BOTANICAL_ATLAS_PATTERN.test(tex.uri);
+    const isProcedural =
+      !isAtlas &&
+      (PROCEDURAL_TEX_PATTERN.test(tex.name) || PROCEDURAL_TEX_PATTERN.test(path.basename(tex.uri)));
+    if (isAtlas) {
+      if (tex.mimeType !== 'image/webp') {
+        errors.push(`Botanical atlas "${tex.name || tex.uri}" must be WebP, got ${tex.mimeType}`);
+      }
+      if (tex.hasAlpha === false) {
+        errors.push(`Botanical atlas "${tex.name || tex.uri}" lost alpha channel`);
+      }
+      const inTex = inMetrics.textureInfos.find(
+        (t) => (t.name && t.name === tex.name) || (t.uri && t.uri === tex.uri),
+      );
+      if (inTex?.size && tex.size) {
+        const expectedMax = Math.min(Math.max(inTex.size[0], inTex.size[1]), opts.maxTexSize);
+        const actualMax = Math.max(tex.size[0], tex.size[1]);
+        if (actualMax < expectedMax) {
+          errors.push(
+            `Botanical atlas "${tex.name || tex.uri}" downscaled unexpectedly: ${actualMax}px < ${expectedMax}px`,
+          );
+        }
+      }
+    } else if (isProcedural && tex.size) {
+      const actualMax = Math.max(tex.size[0], tex.size[1]);
+      if (actualMax > proceduralCap) {
+        errors.push(
+          `Procedural texture "${tex.name || tex.uri}" (${actualMax}px) exceeds ${proceduralCap}px cap`,
+        );
+      }
+    }
+  }
+
+  const expectedUv0Prims = postMergeCounts?.protectedUv0Prims ?? inMetrics.protectedUv0PrimCount;
+  if (outMetrics.protectedUv0PrimCount < expectedUv0Prims) {
     errors.push(
-      `TEXCOORD_1 pruned/lost: input=${inMetrics.texcoord1PrimCount}, output=${outMetrics.texcoord1PrimCount}`,
+      `Protected TEXCOORD_0 stripped on Foliage_Crowns/Terrace_Tub_Water/PC_Screen: expected=${expectedUv0Prims}, output=${outMetrics.protectedUv0PrimCount}`,
+    );
+  }
+
+  const expectedUv2Prims = postMergeCounts?.texcoord1Prims ?? inMetrics.texcoord1PrimCount;
+  if (outMetrics.texcoord1PrimCount < expectedUv2Prims) {
+    errors.push(
+      `TEXCOORD_1 pruned/lost: expected=${expectedUv2Prims}, output=${outMetrics.texcoord1PrimCount}`,
     );
   }
 
@@ -531,6 +1461,7 @@ function auditOutput({
 
   let preservedGroups = [];
   let preservedProps = [];
+  let preservedChildNodes = [];
 
   if (opts.dryTest) {
     for (const [name, inPos] of inMetrics.nodePositions.entries()) {
@@ -538,7 +1469,7 @@ function auditOutput({
       if (!outPos) {
         errors.push(`Named node dropped during dry-test optimization: ${name}`);
       } else if (
-        (contract.structuralGroups.includes(name) || name.startsWith('Prop_')) &&
+        (contract.structuralGroups.includes(name) || isPivotProtectedName(name)) &&
         distance3(inPos, outPos) > PIVOT_TOLERANCE_M
       ) {
         errors.push(`Protected node pivot drifted for ${name}: in=${inPos}, out=${outPos}`);
@@ -571,6 +1502,21 @@ function auditOutput({
       }
     }
 
+    for (const [nodeName, inPos] of inMetrics.nodePositions.entries()) {
+      if (!isProtectedChildNodeName(nodeName)) continue;
+      const outPos = outMetrics.nodePositions.get(nodeName);
+      if (!outPos) {
+        errors.push(`Protected animated/child node stripped or collapsed: ${nodeName}`);
+        continue;
+      }
+      preservedChildNodes.push(nodeName);
+      if (isPivotProtectedName(nodeName) && distance3(inPos, outPos) > PIVOT_TOLERANCE_M) {
+        errors.push(
+          `Pivot drift on child node ${nodeName}: input=[${inPos.map((n) => n.toFixed(4)).join(', ')}], output=[${outPos.map((n) => n.toFixed(4)).join(', ')}]`,
+        );
+      }
+    }
+
     if (outMetrics.texcoord1MeshCount === 0) {
       errors.push('Zero meshes contain TEXCOORD_1 (UV2) in exported cabin GLB');
     }
@@ -593,6 +1539,7 @@ function auditOutput({
     warnings,
     preservedGroups,
     preservedProps,
+    preservedChildNodes,
   };
 }
 
@@ -622,6 +1569,7 @@ function printReport(report, asJson) {
     `TEXCOORD_1 (UV2)  : ${report.texcoord1MeshCount} meshes / ${report.texcoord1PrimCount} primitives`,
     `Structural Groups : ${report.preservedGroups.length}/${report.expectedGroupsCount} preserved`,
     `Interactive Props : ${report.preservedProps.length}/${report.expectedPropsCount} preserved`,
+    `Child / UV0 Guard : ${report.preservedChildNodesCount} child nodes, ${report.protectedUv0PrimsCount} UV0-protected prims`,
     '------------------------------------------------------------------------',
     'JSON Summary:',
     JSON.stringify(report, null, 2),
@@ -642,7 +1590,7 @@ async function main() {
   const contract = loadLayoutContract(opts.layout);
   const protectedNames = new Set([...contract.structuralGroups, ...contract.propNames]);
 
-  await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
+  await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready, MeshoptSimplifier.ready]);
 
   const io = new NodeIO()
     .setLogger(new Logger(Verbosity.WARN))
@@ -662,8 +1610,15 @@ async function main() {
     fs.mkdirSync(path.dirname(opts.output), { recursive: true });
     if (opts.dryTest) cleanupTemp = true;
 
+    const alreadyCompressed = inMetrics.extensionsUsed.includes('EXT_meshopt_compression');
+    const alreadyQuantized = inMetrics.extensionsUsed.includes('KHR_mesh_quantization');
+
     const prunedUv0Count = pruneUnusedTexcoord0(doc);
     const wrappedPivots = preserveProtectedPivots(doc, protectedNames);
+    const mergeStats = alreadyQuantized
+      ? { mergedNodes: 0, beforePrims: 0, afterPrims: 0 }
+      : mergeStaticSiblingMeshes(doc);
+    const postMergeCounts = countScenePrimAttributes(doc);
 
     await doc.transform(
       dedup({ keepUniqueNames: true }),
@@ -676,16 +1631,26 @@ async function main() {
     );
 
     const compressedTextures = await optimizeTextures(doc, opts);
+    const kttMaterials = normalizeTiledUv0WithTransform(doc);
 
-    await doc.transform(
-      weld({ overwrite: true }),
-      reorder({ encoder: MeshoptEncoder, target: 'size' }),
-      quantize({
-        quantizePosition: 14,
-        quantizeNormal: 10,
-        quantizeTexcoord: 14,
-      }),
-    );
+    if (!alreadyQuantized) {
+      await doc.transform(weld({ overwrite: true }));
+      simplifyDenseMeshes(doc, opts, alreadyCompressed);
+      const meshExtents = captureMeshWorldExtents(doc);
+
+      await doc.transform(
+        reorder({ encoder: MeshoptEncoder, target: 'size' }),
+        quantize({
+          quantizePosition: 16,
+          quantizeNormal: 8,
+          quantizeTexcoord: 11,
+          quantizeColor: 8,
+        }),
+      );
+      unshiftQuantizedAttributes(doc, kttMaterials, meshExtents);
+    } else {
+      await doc.transform(reorder({ encoder: MeshoptEncoder, target: 'size' }));
+    }
 
     if (doc.getRoot().listAccessors().length > 0) {
       doc
@@ -705,6 +1670,7 @@ async function main() {
       outputPath: opts.output,
       outputBytes,
       inMetrics,
+      postMergeCounts,
       outMetrics,
       contract,
       opts,
@@ -735,12 +1701,15 @@ async function main() {
       compressedTexturesCount: compressedTextures.length,
       prunedUnusedUv0Count: prunedUv0Count,
       wrappedPivotNodesCount: wrappedPivots,
+      mergedStaticNodesCount: mergeStats.mergedNodes,
       texcoord1MeshCount: outMetrics.texcoord1MeshCount,
       texcoord1PrimCount: outMetrics.texcoord1PrimCount,
       expectedGroupsCount: opts.dryTest ? 0 : contract.structuralGroups.length,
       preservedGroups: opts.dryTest ? [] : audit.preservedGroups,
       expectedPropsCount: opts.dryTest ? 0 : contract.propNames.length,
       preservedProps: opts.dryTest ? [] : audit.preservedProps,
+      preservedChildNodesCount: opts.dryTest ? 0 : audit.preservedChildNodes.length,
+      protectedUv0PrimsCount: outMetrics.protectedUv0PrimCount,
       warnings: audit.warnings,
     };
 

@@ -61,6 +61,19 @@ def get_prop_spec(layout: dict, node_name: str) -> dict:
     raise KeyError(f"Prop '{node_name}' not found in layout['props']")
 
 
+def get_prop_pivot_t(
+    layout: dict, node_name: str, fallback_pivot: Sequence[float]
+) -> Tuple[float, float, float]:
+    """Return exact Three.js pivot from layout['props'] when present, else canonical fallback."""
+    for prop in layout.get("props", []):
+        if prop.get("nodeName") == node_name:
+            anim = prop.get("animation") or {}
+            piv = anim.get("pivot") or prop.get("position")
+            if piv and len(piv) == 3:
+                return (float(piv[0]), float(piv[1]), float(piv[2]))
+    return (float(fallback_pivot[0]), float(fallback_pivot[1]), float(fallback_pivot[2]))
+
+
 def _ensure_mat_nodes(mat: bpy.types.Material) -> bpy.types.NodeTree:
     """Blender 5.3-safe material node_tree guard."""
     if not mat.node_tree:
@@ -84,7 +97,14 @@ def _link_to_parent_collection(obj: bpy.types.Object, parent: Optional[bpy.types
 # ---------------------------------------------------------------------------
 
 
-def _height_to_normal_rgba(height: np.ndarray, strength: float = 2.0) -> np.ndarray:
+def _quantize_6bit(arr: np.ndarray) -> np.ndarray:
+    """Quantize [0, 1] linear map to 6-bit (64 steps) for 3-12 KB lossless WebP compression."""
+    return np.round(np.clip(arr, 0.0, 1.0) * 63.0) / 63.0
+
+
+def _height_to_normal_rgba(
+    height: np.ndarray, strength: float = 2.0, quantize_6bit: bool = True
+) -> np.ndarray:
     """Convert a tileable [0, 1] 2D height field into tangent-space RGBA normal map."""
     dx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * 0.5 * strength
     dy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * 0.5 * strength
@@ -96,6 +116,8 @@ def _height_to_normal_rgba(height: np.ndarray, strength: float = 2.0) -> np.ndar
     rgba[:, :, 0] = np.clip(nx * inv_len * 0.5 + 0.5, 0.0, 1.0)
     rgba[:, :, 1] = np.clip(ny * inv_len * 0.5 + 0.5, 0.0, 1.0)
     rgba[:, :, 2] = np.clip(nz * inv_len * 0.5 + 0.5, 0.0, 1.0)
+    if quantize_6bit:
+        rgba[:, :, :3] = _quantize_6bit(rgba[:, :, :3])
     rgba[:, :, 3] = 1.0
     return rgba
 
@@ -144,78 +166,166 @@ def _srgb_to_linear(c: Tuple[float, float, float]) -> Tuple[float, float, float]
     return (out[0], out[1], out[2])
 
 
-def _make_wood_textures(
+def _make_shou_sugi_ban_textures(
     prefix: str,
     color_a_srgb: Tuple[float, float, float],
     color_b_srgb: Tuple[float, float, float],
     groove_srgb: Tuple[float, float, float],
     rough_min: float,
     rough_max: float,
-    plank_rows: int,
-    normal_strength: float,
-    seed: int,
-    w: int = 128,
-    h: int = 128,
-    make_aux: bool = True,
-) -> Tuple[bpy.types.Image, Optional[bpy.types.Image], Optional[bpy.types.Image]]:
-    """Synthesize lean seamless horizontal wood plank textures (PNG-friendly band-limited grain)."""
+    plank_rows: int = 6,
+    normal_strength: float = 2.8,
+    seed: int = 101,
+    size: int = 512,
+) -> Tuple[bpy.types.Image, bpy.types.Image, bpy.types.Image]:
+    """Synthesize 512px 6-bit band-limited Shou Sugi Ban charred timber PBR maps with thermal cracks."""
     rng = np.random.default_rng(seed)
+    h = w = size
     yy = np.linspace(0.0, 1.0, h, endpoint=False)[:, None]
     xx = np.linspace(0.0, 1.0, w, endpoint=False)[None, :]
 
-    # Band-limited smooth anisotropic wood grain running horizontally along U (xx)
-    low = _smooth_tile_noise(h, w, 4, 2, rng)
-    mid = _smooth_tile_noise(h, w, 9, 3, rng)
+    # Band-limited smooth periodic harmonics for longitudinal wood grain + alligator char warp
+    low = _smooth_tile_noise(h, w, 3, 2, rng)
+    mid = _smooth_tile_noise(h, w, 5, 2, rng)
+    warp = _smooth_tile_noise(h, w, 3, 3, rng)
 
-    ring_phase = (yy * (plank_rows * 4.5) + low * 1.35 + mid * 0.40) * (2.0 * np.pi)
-    grain = 0.5 + 0.36 * np.sin(ring_phase) + 0.14 * np.sin(ring_phase * 2.2 + mid * 1.8)
+    ring_phase = (yy * (plank_rows * 4.0) + low * 0.95 + mid * 0.25) * (2.0 * np.pi)
+    grain = 0.50 + 0.34 * np.sin(ring_phase) + 0.16 * np.sin(ring_phase * 2.0 + mid * 1.2)
     grain = np.clip(grain, 0.0, 1.0)
 
-    # Plank seams & per-plank subtle tonal variation
+    # Transverse & longitudinal thermal alligator-char cracks (band-limited periodic -> ~8-14 KB lossless WebP!)
+    check_u = np.abs(np.sin((xx * 9.0 + warp * 0.35 + low * 0.20) * np.pi))
+    check_u2 = np.abs(np.sin((xx * 17.0 - warp * 0.25) * np.pi))
+    crack_t = np.clip(1.0 - check_u / 0.14, 0.0, 1.0) ** 2 + 0.45 * (
+        np.clip(1.0 - check_u2 / 0.12, 0.0, 1.0) ** 2
+    )
+    check_v = np.abs(np.sin((yy * (plank_rows * 4.0) + warp * 0.20) * np.pi))
+    crack_l = np.clip(1.0 - check_v / 0.12, 0.0, 1.0) ** 2
+    char_crack = np.clip(crack_t * (0.45 + 0.55 * mid) + crack_l * 0.55, 0.0, 1.0)
+
+    # Plank seams & per-plank tonal variation
     plank_f = yy * plank_rows
     plank_id = np.floor(plank_f).astype(np.int32)
     plank_frac = plank_f - plank_id
-    plank_tones = rng.uniform(0.86, 1.13, size=plank_rows).astype(np.float32)
+    plank_tones = rng.uniform(0.86, 1.14, size=plank_rows).astype(np.float32)
     tone_map = plank_tones[plank_id % plank_rows]
 
     # Subtle staggered vertical butt-joints per plank
     joint_offsets = rng.uniform(0.15, 0.85, size=plank_rows).astype(np.float32)
     jx = np.abs(((xx - joint_offsets[plank_id % plank_rows]) + 0.5) % 1.0 - 0.5)
-    v_groove = np.clip(1.0 - jx / 0.010, 0.0, 1.0)
+    v_groove = np.clip(1.0 - jx / 0.008, 0.0, 1.0)
 
     h_dist = np.minimum(plank_frac, 1.0 - plank_frac)
-    h_groove = np.clip(1.0 - h_dist / 0.052, 0.0, 1.0)
-    groove = np.maximum(h_groove, v_groove * 0.7)
+    h_groove = np.clip(1.0 - h_dist / 0.048, 0.0, 1.0)
+    groove = np.maximum(h_groove, v_groove * 0.72)
 
-    # Base color (in sRGB space for packed sRGB PNG)
     ca = np.array(color_a_srgb, dtype=np.float32)
     cb = np.array(color_b_srgb, dtype=np.float32)
     cg = np.array(groove_srgb, dtype=np.float32)
 
     col = ca[None, None, :] * (1.0 - grain[:, :, None]) + cb[None, None, :] * grain[:, :, None]
     col = np.clip(col * tone_map[:, :, None], 0.0, 1.0)
-    col = col * (1.0 - groove[:, :, None] * 0.80) + cg[None, None, :] * (groove[:, :, None] * 0.80)
+    col = col * (1.0 - char_crack[:, :, None] * 0.52) + cg[None, None, :] * (char_crack[:, :, None] * 0.52)
+    col = col * (1.0 - groove[:, :, None] * 0.84) + cg[None, None, :] * (groove[:, :, None] * 0.84)
 
     col_rgba = np.ones((h, w, 4), dtype=np.float32)
     col_rgba[:, :, :3] = np.clip(col, 0.0, 1.0)
-    col_img = _pack_rgba_image(f"Tex_{prefix}_Color", col_rgba, "sRGB")
 
-    if not make_aux:
-        return col_img, None, None
-
-    # Roughness & normal maps (shared across wood family for tiny GLB size)
-    rough = rough_min + (rough_max - rough_min) * (0.65 * (1.0 - grain) + 0.35 * mid)
-    rough = np.clip(rough + groove * 0.20, 0.18, 0.94)
+    rough = rough_min + (rough_max - rough_min) * (0.55 * (1.0 - grain) + 0.45 * mid)
+    rough = _quantize_6bit(np.clip(rough + char_crack * 0.16 + groove * 0.22, 0.24, 0.94))
     rough_rgba = np.ones((h, w, 4), dtype=np.float32)
     rough_rgba[:, :, 0] = rough
     rough_rgba[:, :, 1] = rough
     rough_rgba[:, :, 2] = rough
 
-    height = np.clip(0.72 + 0.24 * grain - 0.56 * groove, 0.0, 1.0)
-    norm_rgba = _height_to_normal_rgba(height, strength=normal_strength)
+    height = np.clip(0.76 + 0.20 * grain - 0.34 * char_crack - 0.54 * groove, 0.0, 1.0)
+    norm_rgba = _height_to_normal_rgba(height, strength=normal_strength, quantize_6bit=True)
 
     return (
-        col_img,
+        _pack_rgba_image(f"Tex_{prefix}_Color", col_rgba, "sRGB"),
+        _pack_rgba_image(f"Tex_{prefix}_Rough", rough_rgba, "Non-Color"),
+        _pack_rgba_image(f"Tex_{prefix}_Normal", norm_rgba, "Non-Color"),
+    )
+
+
+def _make_deck_planks_textures(
+    prefix: str,
+    color_a_srgb: Tuple[float, float, float],
+    color_b_srgb: Tuple[float, float, float],
+    groove_srgb: Tuple[float, float, float],
+    rough_min: float,
+    rough_max: float,
+    plank_rows: int = 4,
+    normal_strength: float = 2.4,
+    seed: int = 404,
+    size: int = 512,
+) -> Tuple[bpy.types.Image, bpy.types.Image, bpy.types.Image]:
+    """Synthesize 512px 6-bit band-limited smoked deck planks with twin countersunk screw-line dimples."""
+    rng = np.random.default_rng(seed)
+    h = w = size
+    yy = np.linspace(0.0, 1.0, h, endpoint=False)[:, None]
+    xx = np.linspace(0.0, 1.0, w, endpoint=False)[None, :]
+
+    low = _smooth_tile_noise(h, w, 3, 2, rng)
+    mid = _smooth_tile_noise(h, w, 7, 3, rng)
+
+    # Brushed weathered deck grain running cleanly along X
+    fiber_a = np.sin((yy * (plank_rows * 10.0) + low * 0.35) * 2.0 * np.pi)
+    fiber_b = np.sin((yy * (plank_rows * 22.0) + xx * 1.0 + mid * 0.18) * 2.0 * np.pi)
+    grain = np.clip(0.50 + 0.24 * fiber_a + 0.12 * fiber_b + 0.18 * (low - 0.5), 0.0, 1.0)
+
+    plank_f = yy * plank_rows
+    plank_id = np.floor(plank_f).astype(np.int32)
+    plank_frac = plank_f - plank_id
+    plank_tones = rng.uniform(0.90, 1.10, size=plank_rows).astype(np.float32)
+    tone_map = plank_tones[plank_id % plank_rows]
+
+    h_dist = np.minimum(plank_frac, 1.0 - plank_frac)
+    h_groove = np.clip(1.0 - h_dist / 0.044, 0.0, 1.0)
+
+    # Twin recessed fastener screw-line dimples at periodic joist stations (xx = 0.25, 0.75)
+    # and paired across each plank width (plank_frac = 0.22, 0.78)
+    screw_dimple = np.zeros((h, w), dtype=np.float32)
+    screw_head = np.zeros((h, w), dtype=np.float32)
+    for jx_c in (0.25, 0.75):
+        dx_w = ((xx - jx_c + 0.5) % 1.0) - 0.5
+        for fy_c in (0.22, 0.78):
+            dy_p = (plank_frac - fy_c) / float(plank_rows)
+            dist = np.sqrt(dx_w * dx_w + dy_p * dy_p)
+            # Soft countersunk wood dimple bevel (r = 0.015) + recessed fastener socket (r = 0.0085)
+            d_cup = np.clip(1.0 - dist / 0.015, 0.0, 1.0)
+            d_cup = d_cup * d_cup * (3.0 - 2.0 * d_cup)
+            d_hd = np.clip(1.0 - dist / 0.0085, 0.0, 1.0)
+            screw_dimple = np.maximum(screw_dimple, d_cup)
+            screw_head = np.maximum(screw_head, d_hd)
+
+    ca = np.array(color_a_srgb, dtype=np.float32)
+    cb = np.array(color_b_srgb, dtype=np.float32)
+    cg = np.array(groove_srgb, dtype=np.float32)
+    c_screw = np.array((0.055, 0.058, 0.066), dtype=np.float32)
+
+    col = ca[None, None, :] * (1.0 - grain[:, :, None]) + cb[None, None, :] * grain[:, :, None]
+    col = np.clip(col * tone_map[:, :, None], 0.0, 1.0)
+    col = col * (1.0 - h_groove[:, :, None] * 0.78) + cg[None, None, :] * (h_groove[:, :, None] * 0.78)
+    col = col * (1.0 - screw_dimple[:, :, None] * 0.28) + cg[None, None, :] * (screw_dimple[:, :, None] * 0.28)
+    col = col * (1.0 - screw_head[:, :, None] * 0.85) + c_screw[None, None, :] * (screw_head[:, :, None] * 0.85)
+
+    col_rgba = np.ones((h, w, 4), dtype=np.float32)
+    col_rgba[:, :, :3] = np.clip(col, 0.0, 1.0)
+
+    rough = rough_min + (rough_max - rough_min) * (0.62 * (1.0 - grain) + 0.38 * mid)
+    rough = rough + h_groove * 0.20 - screw_head * 0.24
+    rough = _quantize_6bit(np.clip(rough, 0.22, 0.92))
+    rough_rgba = np.ones((h, w, 4), dtype=np.float32)
+    rough_rgba[:, :, 0] = rough
+    rough_rgba[:, :, 1] = rough
+    rough_rgba[:, :, 2] = rough
+
+    height = np.clip(0.78 + 0.14 * grain - 0.52 * h_groove - 0.42 * screw_dimple, 0.0, 1.0)
+    norm_rgba = _height_to_normal_rgba(height, strength=normal_strength, quantize_6bit=True)
+
+    return (
+        _pack_rgba_image(f"Tex_{prefix}_Color", col_rgba, "sRGB"),
         _pack_rgba_image(f"Tex_{prefix}_Rough", rough_rgba, "Non-Color"),
         _pack_rgba_image(f"Tex_{prefix}_Normal", norm_rgba, "Non-Color"),
     )
@@ -229,33 +339,44 @@ def _make_rift_cedar_textures(
     rough_min: float,
     rough_max: float,
     plank_rows: int = 12,
-    normal_strength: float = 0.9,
+    normal_strength: float = 1.25,
     seed: int = 202,
-    w: int = 256,
-    h: int = 256,
-) -> Tuple[bpy.types.Image, bpy.types.Image, bpy.types.Image]:
-    """Synthesize fine, straight rift-cut Nordic tongue-and-groove cedar plank maps (zero zebra waves)."""
+    w: int = 512,
+    h: int = 512,
+    make_aux: bool = True,
+) -> Tuple[bpy.types.Image, Optional[bpy.types.Image], Optional[bpy.types.Image]]:
+    """Synthesize 512px 6-bit fine rift-cut Nordic tongue-and-groove wood maps with micro-pores."""
     rng = np.random.default_rng(seed)
     yy = np.linspace(0.0, 1.0, h, endpoint=False)[:, None]
     xx = np.linspace(0.0, 1.0, w, endpoint=False)[None, :]
 
-    # Ultra-straight longitudinal rift-cut grain fibers running cleanly along X
+    # Ultra-straight longitudinal rift-cut grain fibers + fine periodic vascular wood pores along X
     drift = _smooth_tile_noise(h, w, 2, 2, rng)
-    fiber_a = np.sin((yy * 48.0 + drift * 0.045) * 2.0 * np.pi)
-    fiber_b = np.sin((yy * 96.0 + xx * 1.0 + drift * 0.030) * 2.0 * np.pi)
-    long_var = _smooth_tile_noise(h, w, 6, 1, rng)
-    grain = np.clip(0.50 + 0.18 * fiber_a + 0.10 * fiber_b + 0.22 * (long_var - 0.5), 0.0, 1.0)
+    long_var = _smooth_tile_noise(h, w, 5, 1, rng)
+    pore_env = _smooth_tile_noise(h, w, 4, 2, rng)
 
-    # Crisp narrow horizontal tongue-and-groove plank courses (no heavy vertical drywall seams)
+    fiber_a = np.sin((yy * 36.0 + drift * 0.04) * 2.0 * np.pi)
+    fiber_b = np.sin((yy * 72.0 + xx * 1.0 + drift * 0.025) * 2.0 * np.pi)
+    # Fine elongated rift wood pores (band-limited periodic harmonics -> ~8-12 KB lossless WebP!)
+    pore_wave = np.sin((yy * 72.0 + drift * 0.020) * 2.0 * np.pi)
+    pore_dash = 0.5 + 0.5 * np.sin((xx * 5.0 + pore_env * 1.8) * 2.0 * np.pi)
+    wood_pores = np.clip((pore_wave - 0.64) / 0.36, 0.0, 1.0) * pore_dash
+
+    grain = np.clip(
+        0.50 + 0.17 * fiber_a + 0.09 * fiber_b + 0.22 * (long_var - 0.5) - 0.12 * wood_pores,
+        0.0,
+        1.0,
+    )
+
+    # Crisp narrow horizontal tongue-and-groove plank courses
     plank_f = yy * plank_rows
     plank_id = np.floor(plank_f).astype(np.int32)
     plank_frac = plank_f - plank_id
     plank_tones = rng.uniform(0.92, 1.08, size=plank_rows).astype(np.float32)
     tone_map = plank_tones[plank_id % plank_rows]
 
-    # Delicate shadow V-groove strictly at horizontal tongue-and-groove joints
     h_dist = np.minimum(plank_frac, 1.0 - plank_frac)
-    h_groove = np.clip(1.0 - h_dist / 0.036, 0.0, 1.0)
+    h_groove = np.clip(1.0 - h_dist / 0.034, 0.0, 1.0)
 
     ca = np.array(color_a_srgb, dtype=np.float32)
     cb = np.array(color_b_srgb, dtype=np.float32)
@@ -263,22 +384,27 @@ def _make_rift_cedar_textures(
 
     col = ca[None, None, :] * (1.0 - grain[:, :, None]) + cb[None, None, :] * grain[:, :, None]
     col = np.clip(col * tone_map[:, :, None], 0.0, 1.0)
+    col = col * (1.0 - wood_pores[:, :, None] * 0.16) + cg[None, None, :] * (wood_pores[:, :, None] * 0.16)
     col = col * (1.0 - h_groove[:, :, None] * 0.68) + cg[None, None, :] * (h_groove[:, :, None] * 0.68)
 
     col_rgba = np.ones((h, w, 4), dtype=np.float32)
     col_rgba[:, :, :3] = np.clip(col, 0.0, 1.0)
+    col_img = _pack_rgba_image(f"Tex_{prefix}_Color", col_rgba, "sRGB")
 
-    rough = rough_min + (rough_max - rough_min) * (0.65 * (1.0 - grain) + 0.35 * drift)
-    rough = np.clip(rough + h_groove * 0.18, 0.28, 0.88)
+    if not make_aux:
+        return col_img, None, None
+
+    rough = rough_min + (rough_max - rough_min) * (0.60 * (1.0 - grain) + 0.40 * drift)
+    rough = _quantize_6bit(np.clip(rough + wood_pores * 0.10 + h_groove * 0.18, 0.28, 0.88))
     rough_rgba = np.ones((h, w, 4), dtype=np.float32)
     rough_rgba[:, :, 0] = rough
     rough_rgba[:, :, 1] = rough
     rough_rgba[:, :, 2] = rough
 
-    height = np.clip(0.76 + 0.08 * grain - 0.52 * h_groove, 0.0, 1.0)
-    norm_rgba = _height_to_normal_rgba(height, strength=normal_strength)
+    height = np.clip(0.78 + 0.08 * grain - 0.18 * wood_pores - 0.52 * h_groove, 0.0, 1.0)
+    norm_rgba = _height_to_normal_rgba(height, strength=normal_strength, quantize_6bit=True)
     return (
-        _pack_rgba_image(f"Tex_{prefix}_Color", col_rgba, "sRGB"),
+        col_img,
         _pack_rgba_image(f"Tex_{prefix}_Rough", rough_rgba, "Non-Color"),
         _pack_rgba_image(f"Tex_{prefix}_Normal", norm_rgba, "Non-Color"),
     )
@@ -292,19 +418,38 @@ def _make_stone_textures(
     rough_max: float,
     normal_strength: float,
     seed: int,
-    size: int = 128,
+    size: int = 512,
     make_aux: bool = True,
 ) -> Tuple[bpy.types.Image, Optional[bpy.types.Image], Optional[bpy.types.Image]]:
-    """Synthesize lean seamless matte obsidian/basalt mineral stone PBR maps."""
+    """Synthesize 512px 6-bit band-limited volcanic basalt mineral stone PBR maps with cleavage veins."""
     rng = np.random.default_rng(seed)
-    n1 = _smooth_tile_noise(size, size, 4, 4, rng)
-    n2 = _smooth_tile_noise(size, size, 8, 8, rng)
-    n3 = _smooth_tile_noise(size, size, 12, 12, rng)
+    yy = np.linspace(0.0, 1.0, size, endpoint=False)[:, None]
+    xx = np.linspace(0.0, 1.0, size, endpoint=False)[None, :]
 
-    mix = np.clip(0.50 * n1 + 0.32 * n2 + 0.18 * n3, 0.0, 1.0)
+    n1 = _smooth_tile_noise(size, size, 3, 3, rng)
+    n2 = _smooth_tile_noise(size, size, 5, 5, rng)
+    warp = _smooth_tile_noise(size, size, 2, 2, rng)
+
+    # Layered geological cleavage terraces + angular split-face micro-strata (band-limited -> ~10-14 KB WebP!)
+    strata_a = 0.5 + 0.5 * np.sin((yy * 4.0 + xx * 1.0 + warp * 1.25 + n1 * 0.35) * 2.0 * np.pi)
+    strata_b = 0.5 + 0.5 * np.sin((yy * 8.0 - xx * 1.0 + n1 * 0.85) * 2.0 * np.pi)
+
+    # Crisp narrow volcanic cleavage veins (band-limited periodic ridge mask, zero white noise)
+    vein_p1 = np.abs(np.sin((yy * 3.0 + xx * 2.0 + warp * 1.50 + n2 * 0.35) * np.pi))
+    vein_p2 = np.abs(np.sin((yy * 6.0 - xx * 2.0 + n1 * 1.05) * np.pi))
+    cleavage_veins = np.clip(1.0 - vein_p1 / 0.11, 0.0, 1.0) ** 2 + 0.45 * (
+        np.clip(1.0 - vein_p2 / 0.09, 0.0, 1.0) ** 2
+    )
+    cleavage_veins = np.clip(cleavage_veins, 0.0, 1.0)
+
+    mix = np.clip(0.42 * n1 + 0.28 * n2 + 0.18 * strata_a + 0.12 * strata_b, 0.0, 1.0)
     ca = np.array(color_a_srgb, dtype=np.float32)
     cb = np.array(color_b_srgb, dtype=np.float32)
+    c_vein = ca * 0.55  # deep shadow crevice inside geological fracture veins
     col = ca[None, None, :] * (1.0 - mix[:, :, None]) + cb[None, None, :] * mix[:, :, None]
+    col = col * (1.0 - cleavage_veins[:, :, None] * 0.48) + c_vein[None, None, :] * (
+        cleavage_veins[:, :, None] * 0.48
+    )
 
     col_rgba = np.ones((size, size, 4), dtype=np.float32)
     col_rgba[:, :, :3] = np.clip(col, 0.0, 1.0)
@@ -313,13 +458,15 @@ def _make_stone_textures(
     if not make_aux:
         return col_img, None, None
 
-    rough = np.clip(rough_min + (rough_max - rough_min) * (1.0 - mix * 0.72 + 0.15 * n2), 0.25, 0.92)
+    rough = rough_min + (rough_max - rough_min) * (1.0 - mix * 0.68 + 0.18 * n2)
+    rough = _quantize_6bit(np.clip(rough + cleavage_veins * 0.16, 0.25, 0.94))
     rough_rgba = np.ones((size, size, 4), dtype=np.float32)
     rough_rgba[:, :, 0] = rough
     rough_rgba[:, :, 1] = rough
     rough_rgba[:, :, 2] = rough
 
-    norm_rgba = _height_to_normal_rgba(mix, strength=normal_strength)
+    height = np.clip(0.68 * mix + 0.18 * strata_a - 0.32 * cleavage_veins, 0.0, 1.0)
+    norm_rgba = _height_to_normal_rgba(height, strength=normal_strength, quantize_6bit=True)
     return (
         col_img,
         _pack_rgba_image(f"Tex_{prefix}_Rough", rough_rgba, "Non-Color"),
@@ -372,8 +519,11 @@ def _create_solid_pbr_mat(
     metallic: float = 0.0,
     coat_weight: float = 0.0,
     coat_roughness: float = 0.1,
+    sheen_weight: float = 0.0,
+    sheen_roughness: float = 0.55,
+    sheen_tint_srgb: Optional[Tuple[float, float, float]] = None,
 ) -> bpy.types.Material:
-    """Create a clean parametric Principled BSDF material."""
+    """Create a clean parametric Principled BSDF material (Blender 5.3 safe)."""
     mat = bpy.data.materials.new(name=name)
     nt = _ensure_mat_nodes(mat)
     bsdf = nt.nodes.get("Principled BSDF")
@@ -384,6 +534,17 @@ def _create_solid_pbr_mat(
     if coat_weight > 0.0 and "Coat Weight" in bsdf.inputs:
         bsdf.inputs["Coat Weight"].default_value = coat_weight
         bsdf.inputs["Coat Roughness"].default_value = coat_roughness
+    if sheen_weight > 0.0 and "Sheen Weight" in bsdf.inputs:
+        bsdf.inputs["Sheen Weight"].default_value = sheen_weight
+        if "Sheen Roughness" in bsdf.inputs:
+            bsdf.inputs["Sheen Roughness"].default_value = sheen_roughness
+        if sheen_tint_srgb is not None and "Sheen Tint" in bsdf.inputs:
+            st = _srgb_to_linear(sheen_tint_srgb)
+            inp = bsdf.inputs["Sheen Tint"]
+            if hasattr(inp.default_value, "__len__") and len(inp.default_value) == 4:
+                inp.default_value = (st[0], st[1], st[2], 1.0)
+            else:
+                inp.default_value = 0.5
     return mat
 
 
@@ -633,48 +794,52 @@ def _create_emissive_mat(
 
 
 def create_shell_materials() -> Dict[str, bpy.types.Material]:
-    """Create the complete Dark Nordic Luxury architectural PBR material palette.
+    """Create the complete v2 Dark Nordic Luxury architectural PBR material palette.
 
-    Shares band-limited wood & stone roughness/normal maps across material families so
-    the glTF payload stays lean (~350 KB total textures) while delivering rich tactile grain.
+    Generates 4 crisp 512px 6-bit quantized band-limited Normal+Roughness PBR texture sets
+    (`Tex_ShouSugiBan`, `Tex_CedarInterior`, `Tex_BasaltStone`, `Tex_DeckPlanks`) wired
+    directly as ImageTexture(Non-Color) -> NormalMap/Roughness -> Principled BSDF so
+    Sharp lossless WebP compresses each 512px linear map to ~3-12 KB.
     """
     mats: Dict[str, bpy.types.Material] = {}
 
-    # 1. Shou Sugi Ban charred dark timber (#15171b - #232120, rough 0.42 - 0.65)
-    # Generates shared architectural timber Rough + Normal maps
-    c_ssb, wood_rough, wood_norm = _make_wood_textures(
+    # 1. Shou Sugi Ban charred dark timber (#15171b - #232120, rough 0.42 - 0.66) with thermal cracks
+    c_ssb, r_ssb, n_ssb = _make_shou_sugi_ban_textures(
         "ShouSugiBan",
-        color_a_srgb=(0.088, 0.092, 0.106),
+        color_a_srgb=(0.084, 0.088, 0.102),
         color_b_srgb=(0.145, 0.136, 0.130),
-        groove_srgb=(0.036, 0.038, 0.044),
+        groove_srgb=(0.032, 0.034, 0.040),
         rough_min=0.42,
         rough_max=0.64,
         plank_rows=6,
-        normal_strength=2.4,
+        normal_strength=1.35,
         seed=101,
-        make_aux=True,
+        size=512,
     )
     mats["shou_sugi_ban"] = _create_textured_pbr_mat(
-        "Mat_ShouSugiBan", c_ssb, wood_rough, wood_norm, metallic=0.0, normal_strength=0.58, specular=0.48
+        "Mat_ShouSugiBan", c_ssb, r_ssb, n_ssb, metallic=0.0, normal_strength=1.10, specular=0.48
     )
 
-    # 2. Warm oiled Nordic rift-cut honey-cedar interior tongue-and-groove slats (fine straight grain)
+    # 2. Warm oiled Nordic rift-cut honey-cedar interior tongue-and-groove slats (512px fine rift pores)
     c_ced, r_ced, n_ced = _make_rift_cedar_textures(
         "CedarInterior",
         color_a_srgb=(0.505, 0.320, 0.186),
         color_b_srgb=(0.615, 0.405, 0.242),
         groove_srgb=(0.255, 0.155, 0.088),
-        rough_min=0.46,
+        rough_min=0.44,
         rough_max=0.58,
         plank_rows=12,
-        normal_strength=0.85,
+        normal_strength=1.25,
         seed=202,
+        w=512,
+        h=512,
+        make_aux=True,
     )
     mats["cedar_interior"] = _create_textured_pbr_mat(
-        "Mat_Cedar_Interior", c_ced, r_ced, n_ced, metallic=0.0, normal_strength=0.22, specular=0.42
+        "Mat_Cedar_Interior", c_ced, r_ced, n_ced, metallic=0.0, normal_strength=0.28, specular=0.42
     )
 
-    # 3. Wide warm smoked Nordic oak floorboards (refined straight grain)
+    # 3. Wide warm smoked Nordic oak floorboards (shares 512px rift-pore Rough + Normal)
     c_oak, _, _ = _make_rift_cedar_textures(
         "OakFloor",
         color_a_srgb=(0.425, 0.278, 0.172),
@@ -683,95 +848,127 @@ def create_shell_materials() -> Dict[str, bpy.types.Material]:
         rough_min=0.40,
         rough_max=0.52,
         plank_rows=8,
-        normal_strength=0.8,
+        normal_strength=1.0,
         seed=303,
-        w=128,
-        h=128,
-    )
-    mats["oak_floor"] = _create_textured_pbr_mat(
-        "Mat_Oak_Floor", c_oak, r_ced, n_ced, metallic=0.0, normal_strength=0.20, specular=0.45
-    )
-
-    # 4. Weathered dark-smoked cedar deck timber slats
-    c_deck, _, _ = _make_wood_textures(
-        "DeckTimber",
-        color_a_srgb=(0.182, 0.132, 0.100),
-        color_b_srgb=(0.268, 0.198, 0.150),
-        groove_srgb=(0.075, 0.055, 0.042),
-        rough_min=0.48,
-        rough_max=0.64,
-        plank_rows=4,
-        normal_strength=1.8,
-        seed=404,
+        w=512,
+        h=512,
         make_aux=False,
     )
-    mats["deck_timber"] = _create_textured_pbr_mat(
-        "Mat_Deck_Timber", c_deck, wood_rough, wood_norm, metallic=0.0, normal_strength=0.40, specular=0.46
+    mats["oak_floor"] = _create_textured_pbr_mat(
+        "Mat_Oak_Floor", c_oak, r_ced, n_ced, metallic=0.0, normal_strength=0.24, specular=0.45
     )
 
-    # 5. Deep oiled dark walnut (floating stairs, baseboards, trims, loft blinds)
-    c_wal, _, _ = _make_wood_textures(
+    # 4. Weathered dark-smoked cedar deck timber slats (512px Tex_DeckPlanks w/ twin screw-line dimples!)
+    c_deck, r_deck, n_deck = _make_deck_planks_textures(
+        "DeckPlanks",
+        color_a_srgb=(0.182, 0.132, 0.100),
+        color_b_srgb=(0.268, 0.198, 0.150),
+        groove_srgb=(0.072, 0.052, 0.040),
+        rough_min=0.48,
+        rough_max=0.66,
+        plank_rows=4,
+        normal_strength=2.4,
+        seed=404,
+        size=512,
+    )
+    mats["deck_timber"] = _create_textured_pbr_mat(
+        "Mat_Deck_Timber", c_deck, r_deck, n_deck, metallic=0.0, normal_strength=0.46, specular=0.46
+    )
+
+    # 5. Deep oiled dark walnut (floating stairs, baseboards, trims, loft blinds; shares 512px rift maps)
+    c_wal, _, _ = _make_rift_cedar_textures(
         "WalnutTreads",
         color_a_srgb=(0.215, 0.132, 0.086),
         color_b_srgb=(0.312, 0.194, 0.125),
         groove_srgb=(0.108, 0.066, 0.042),
-        rough_min=0.42,
-        rough_max=0.54,
-        plank_rows=3,
-        normal_strength=1.4,
+        rough_min=0.40,
+        rough_max=0.52,
+        plank_rows=4,
+        normal_strength=1.1,
         seed=505,
+        w=512,
+        h=512,
         make_aux=False,
     )
     mats["walnut"] = _create_textured_pbr_mat(
-        "Mat_Walnut_Treads", c_wal, wood_rough, wood_norm, metallic=0.0, normal_strength=0.28, specular=0.44
+        "Mat_Walnut_Treads", c_wal, r_ced, n_ced, metallic=0.0, normal_strength=0.30, specular=0.44
     )
 
-    # 6. Matte obsidian-basalt diorama plinth (Roughness ~0.68) — generates shared Stone Rough + Normal
-    c_obs, stone_rough, stone_norm = _make_stone_textures(
-        "ObsidianPlinth",
-        color_a_srgb=(0.072, 0.078, 0.095),
-        color_b_srgb=(0.112, 0.122, 0.146),
-        rough_min=0.63,
-        rough_max=0.74,
-        normal_strength=1.4,
-        seed=606,
-        make_aux=True,
-    )
-    mats["obsidian_plinth"] = _create_textured_pbr_mat(
-        "Mat_Obsidian_Plinth", c_obs, stone_rough, stone_norm, metallic=0.0, normal_strength=0.28, specular=0.45
-    )
-
-    # 7. Honed dark basalt architectural stone (foundation, steps, hearth, curb)
-    c_bas, _, _ = _make_stone_textures(
+    # 6. Honed & split-face dark basalt stone (512px Tex_BasaltStone w/ geological cleavage veins!)
+    c_bas, stone_rough, stone_norm = _make_stone_textures(
         "BasaltStone",
         color_a_srgb=(0.118, 0.128, 0.148),
-        color_b_srgb=(0.175, 0.188, 0.214),
-        rough_min=0.56,
-        rough_max=0.68,
-        normal_strength=1.6,
+        color_b_srgb=(0.182, 0.196, 0.222),
+        rough_min=0.55,
+        rough_max=0.71,
+        normal_strength=1.25,
         seed=707,
-        make_aux=False,
+        size=512,
+        make_aux=True,
     )
     mats["basalt_stone"] = _create_textured_pbr_mat(
-        "Mat_Basalt_Stone", c_bas, stone_rough, stone_norm, metallic=0.0, normal_strength=0.34, specular=0.48
+        "Mat_Basalt_Stone", c_bas, stone_rough, stone_norm, metallic=0.0, normal_strength=0.78, specular=0.48
     )
 
-    # 8. Anodized matte-black / dark-bronze architectural aluminum & blackened steel
+    # 7. Darker split-face charcoal basalt (alternating masonry courses on fireplace & chimney breast)
+    c_bch, _, _ = _make_stone_textures(
+        "BasaltCharcoal",
+        color_a_srgb=(0.066, 0.072, 0.086),
+        color_b_srgb=(0.114, 0.124, 0.144),
+        rough_min=0.58,
+        rough_max=0.76,
+        normal_strength=1.25,
+        seed=719,
+        size=512,
+        make_aux=False,
+    )
+    mats["basalt_charcoal"] = _create_textured_pbr_mat(
+        "Mat_Basalt_Charcoal", c_bch, stone_rough, stone_norm, metallic=0.0, normal_strength=0.88, specular=0.46
+    )
+
+    # 8. Matte obsidian-basalt diorama plinth & recessed dark mortar core (shares 512px Tex_BasaltStone)
+    c_obs, _, _ = _make_stone_textures(
+        "ObsidianPlinth",
+        color_a_srgb=(0.064, 0.070, 0.086),
+        color_b_srgb=(0.104, 0.114, 0.136),
+        rough_min=0.64,
+        rough_max=0.78,
+        normal_strength=1.25,
+        seed=606,
+        size=512,
+        make_aux=False,
+    )
+    mats["obsidian_plinth"] = _create_textured_pbr_mat(
+        "Mat_Obsidian_Plinth", c_obs, stone_rough, stone_norm, metallic=0.0, normal_strength=0.48, specular=0.44
+    )
+
+    # 9. Anodized matte-black / dark-bronze architectural aluminum & blackened steel
     mats["anodized_dark"] = _create_solid_pbr_mat(
         "Mat_Anodized_Dark", (0.088, 0.092, 0.105), roughness=0.28, metallic=0.88
     )
 
-    # 9. Standing-seam dark architectural zinc roof
+    # 10. Standing-seam dark architectural zinc roof
     mats["zinc_roof"] = _create_solid_pbr_mat(
         "Mat_Zinc_Roof", (0.112, 0.122, 0.142), roughness=0.40, metallic=0.68
     )
 
-    # 10. Warm brushed architectural brass hardware
+    # 11. Warm brushed architectural brass hardware & cantilevered mantel shelf
     mats["brushed_brass"] = _create_solid_pbr_mat(
         "Mat_Brushed_Brass", (0.788, 0.608, 0.337), roughness=0.24, metallic=0.92
     )
 
-    # 11. Deep charred soot firewood logs & dark planter soil
+    # 12. Warm pleated Nordic linen shade (Atrium Pendant) with KHR_materials_sheen calibration
+    mats["pleated_linen"] = _create_solid_pbr_mat(
+        "Mat_Pleated_Linen",
+        (0.865, 0.795, 0.685),
+        roughness=0.82,
+        metallic=0.0,
+        sheen_weight=0.78,
+        sheen_roughness=0.58,
+        sheen_tint_srgb=(0.98, 0.90, 0.78),
+    )
+
+    # 13. Deep charred soot firewood logs & dark planter soil
     mats["charred_logs"] = _create_solid_pbr_mat(
         "Mat_Charred_Logs", (0.032, 0.024, 0.020), roughness=0.95, metallic=0.0
     )
@@ -779,10 +976,10 @@ def create_shell_materials() -> Dict[str, bpy.types.Material]:
         "Mat_Soil_Dark", (0.075, 0.062, 0.052), roughness=0.95, metallic=0.0
     )
 
-    # 12. Architectural glass
+    # 14. Architectural glass
     mats["glass"] = _create_glass_mat("Mat_Glass_Arch")
 
-    # 13. HDR Emissive materials (selective bloom & Cycles warm spill)
+    # 15. HDR Emissive materials (selective bloom & Cycles warm spill)
     mats["emissive_soffit"] = _create_emissive_mat(
         "Mat_Emissive_Soffit", (1.0, 0.706, 0.388), strength=11.0
     )
@@ -802,6 +999,12 @@ def create_shell_materials() -> Dict[str, bpy.types.Material]:
     )
     mats["emissive_ceiling_cove"] = _create_emissive_mat(
         "Mat_Emissive_Ceiling_Cove", (1.0, 0.720, 0.420), strength=6.0
+    )
+    mats["emissive_pendant"] = _create_emissive_mat(
+        "Mat_Emissive_Atrium_Pendant", (1.0, 0.745, 0.445), strength=9.5
+    )
+    mats["emissive_string_lights"] = _create_emissive_mat(
+        "Mat_Emissive_String_Lights", (1.0, 0.565, 0.195), strength=11.0
     )
 
     return mats
@@ -1438,14 +1641,14 @@ def build_floors_and_terrace(
     # Crisp dark-zinc perimeter parapet coping cap around outer North & West terrace edges
     _add_box_t(
         bm_t,
-        [tmin[0] - 0.02, tmax[1] - 0.04, tmin[2] - 0.02],
+        [tmin[0] - 0.012, tmax[1] - 0.04, tmin[2] - 0.02],
         [tmax[0] + 0.01, tmax[1] + 0.045, tmin[2] + 0.16],
         mat_idx=2,
         bevel=0.008,
     )
     _add_box_t(
         bm_t,
-        [tmin[0] - 0.02, tmax[1] - 0.04, tmin[2] + 0.16],
+        [tmin[0] - 0.012, tmax[1] - 0.04, tmin[2] + 0.16],
         [tmin[0] + 0.16, tmax[1] + 0.045, tmax[2] + 0.01],
         mat_idx=2,
         bevel=0.008,
@@ -1673,6 +1876,113 @@ def _add_cladding_relief_on_cell(
         yc += pitch
 
 
+def _add_steel_ibeam_lintel_t(
+    bm: bmesh.types.BMesh,
+    axis: str,
+    u0: float,
+    u1: float,
+    y_head: float,
+    ext_face: float,
+    ext_dir: float,
+    mat_idx: int = 0,
+    soffit_y_min: Optional[float] = None,
+) -> None:
+    """Add a recessed dark steel I-beam window/door lintel (60mm web, 18mm proud flanges)."""
+    overhang = 0.030
+    lu0 = u0 - overhang
+    lu1 = u1 + overhang
+    flange_t = 0.009
+    web_h = 0.060
+    total_h = web_h + 2.0 * flange_t  # 78mm total architectural I-beam depth
+
+    # Tuck neatly inside head when opening reaches sloped roof soffit so zero roof clipping occurs
+    if soffit_y_min is not None and (soffit_y_min - y_head) < (total_h + 0.006):
+        y_bot = min(y_head - 0.068, soffit_y_min - total_h - 0.006)
+    else:
+        y_bot = y_head - 0.004
+    y_top = y_bot + total_h
+
+    # Flanges project 18mm proud of the recessed vertical steel web (and 16mm proud of 13mm cladding)
+    if ext_dir > 0:
+        fl_c0, fl_c1 = ext_face - 0.016, ext_face + 0.029
+        web_c0, web_c1 = ext_face - 0.001, ext_face + 0.011
+    else:
+        fl_c0, fl_c1 = ext_face - 0.029, ext_face + 0.016
+        web_c0, web_c1 = ext_face - 0.011, ext_face + 0.001
+
+    parts = [
+        (y_bot, y_bot + flange_t, fl_c0, fl_c1),           # bottom proud flange
+        (y_bot + flange_t, y_top - flange_t, web_c0, web_c1),  # 60mm recessed vertical web
+        (y_top - flange_t, y_top, fl_c0, fl_c1),           # top proud flange
+    ]
+    for py0, py1, pc0, pc1 in parts:
+        if axis == "z":
+            _add_box_t(bm, [lu0, py0, pc0], [lu1, py1, pc1], mat_idx=mat_idx, bevel=0.0)
+        else:
+            _add_box_t(bm, [pc0, py0, lu0], [pc1, py1, lu1], mat_idx=mat_idx, bevel=0.0)
+
+
+def _add_sloped_sill_drip_t(
+    bm: bmesh.types.BMesh,
+    axis: str,
+    u0: float,
+    u1: float,
+    y_sill: float,
+    ext_face: float,
+    ext_dir: float,
+    mat_idx: int = 0,
+) -> None:
+    """Add a sloped 15mm aluminum window sill drip flashing projecting cleanly past cladding."""
+    su0 = u0 - 0.012
+    su1 = u1 + 0.012
+    c_in = ext_face - ext_dir * 0.040
+    c_out = ext_face + ext_dir * 0.036  # clears 13mm cladding + 23mm drip projection
+    y_in_top = y_sill + 0.004
+    y_out_top = y_sill - 0.008  # 12mm water-shedding slope outward
+    thick = 0.010
+    hem_drop = 0.015  # 15mm crisp folded aluminum drip hem lip
+
+    # Sloped sill apron prism built directly as 8-corner watertight hexahedron
+    c0_b, c1_b = c_in, c_out
+    if axis == "z":
+        # Three.js (x, y, z) -> Blender (x, -z, y)
+        def pt(u: float, y: float, c: float) -> Vector:
+            return Vector((u, -c, y))
+    else:
+        def pt(u: float, y: float, c: float) -> Vector:
+            return Vector((c, -u, y))
+
+    v000 = bm.verts.new(pt(su0, y_in_top - thick, c0_b))
+    v100 = bm.verts.new(pt(su1, y_in_top - thick, c0_b))
+    v110 = bm.verts.new(pt(su1, y_out_top - thick, c1_b))
+    v010 = bm.verts.new(pt(su0, y_out_top - thick, c1_b))
+
+    v001 = bm.verts.new(pt(su0, y_in_top, c0_b))
+    v101 = bm.verts.new(pt(su1, y_in_top, c0_b))
+    v111 = bm.verts.new(pt(su1, y_out_top, c1_b))
+    v011 = bm.verts.new(pt(su0, y_out_top, c1_b))
+
+    sill_faces = [
+        bm.faces.new((v000, v010, v110, v100)),
+        bm.faces.new((v001, v101, v111, v011)),
+        bm.faces.new((v000, v100, v101, v001)),
+        bm.faces.new((v110, v010, v011, v111)),
+        bm.faces.new((v010, v000, v001, v011)),
+        bm.faces.new((v100, v110, v111, v101)),
+    ]
+    for f in sill_faces:
+        f.material_index = mat_idx
+    bmesh.ops.recalc_face_normals(bm, faces=sill_faces)
+
+    # Folded vertical 15mm aluminum drip hem lip at outer nose
+    hem_c0 = min(c_out, c_out - ext_dir * 0.008)
+    hem_c1 = max(c_out, c_out - ext_dir * 0.008)
+    if axis == "z":
+        _add_box_t(bm, [su0, y_out_top - hem_drop, hem_c0], [su1, y_out_top, hem_c1], mat_idx=mat_idx, bevel=0.0)
+    else:
+        _add_box_t(bm, [hem_c0, y_out_top - hem_drop, su0], [hem_c1, y_out_top, su1], mat_idx=mat_idx, bevel=0.0)
+
+
 def _add_window_mullions_and_glass(
     bm_mullion: bmesh.types.BMesh,
     bm_glass: bmesh.types.BMesh,
@@ -1684,8 +1994,10 @@ def _add_window_mullions_and_glass(
     mat_mullion: int = 0,
     mat_glass: int = 0,
     is_sliding_door: bool = False,
+    ext_dir: float = 0.0,
+    soffit_y_min: Optional[float] = None,
 ) -> None:
-    """Build anodized aluminum perimeter frame, intermediate mullions, transoms, and thin glass."""
+    """Build anodized aluminum perimeter frame, intermediate mullions, transoms, steel I-beam lintels, sill drip flashings, and thin glass."""
     fw = float(mullion_spec["frameWidth"])
     fd = float(mullion_spec["frameDepth"])
     gt = float(mullion_spec["glassThickness"])
@@ -1696,9 +2008,11 @@ def _add_window_mullions_and_glass(
     if axis == "z":
         u0, u1 = float(omin[0]), float(omax[0])
         c_mid = 0.5 * (float(omin[2]) + float(omax[2]))
+        wall_t = abs(float(omax[2]) - float(omin[2]))
     else:
         u0, u1 = float(omin[2]), float(omax[2])
         c_mid = 0.5 * (float(omin[0]) + float(omax[0]))
+        wall_t = abs(float(omax[0]) - float(omin[0]))
 
     span = u1 - u0
     height = y1 - y0
@@ -1752,6 +2066,32 @@ def _add_window_mullions_and_glass(
         add_bar(u0, u1, y0, y0 + 0.018, fd + 0.04)
     add_bar(u0, u0 + fw, y0 + (0.018 if is_sliding_door else fw), y1 - fw, fd)  # left jamb
     add_bar(u1 - fw, u1, y0 + (0.018 if is_sliding_door else fw), y1 - fw, fd)  # right jamb
+
+    # Exterior architectural steel I-beam lintel & sloped 15mm aluminum sill drip flashing
+    if abs(ext_dir) > 0.5:
+        ext_face = c_mid + ext_dir * (wall_t * 0.5)
+        _add_steel_ibeam_lintel_t(
+            bm_mullion,
+            axis=axis,
+            u0=u0,
+            u1=u1,
+            y_head=y1,
+            ext_face=ext_face,
+            ext_dir=ext_dir,
+            mat_idx=mat_mullion,
+            soffit_y_min=soffit_y_min,
+        )
+        if not is_sliding_door:
+            _add_sloped_sill_drip_t(
+                bm_mullion,
+                axis=axis,
+                u0=u0,
+                u1=u1,
+                y_sill=y0,
+                ext_face=ext_face,
+                ext_dir=ext_dir,
+                mat_idx=mat_mullion,
+            )
 
     if is_sliding_door:
         # Right fixed panel occupies the right half (X=[2.34, 3.68]); left panel is Prop_Patio_Door
@@ -1949,13 +2289,24 @@ def build_walls_and_openings(
                             _add_box_t(bm_int, [c0 - 0.012, 0.28, cu0], [c0, 0.365, cu1], mat_idx=1, bevel=0.002)
                             _add_box_t(bm_int, [c1, 0.28, cu0], [c1 + 0.012, 0.365, cu1], mat_idx=1, bevel=0.002)
 
-        # Process openings: mullions, glass panes, door jambs, portal casings
+        # Process openings: mullions, glass panes, door jambs, steel lintels, sill drips & portal casings
+        op_ext_dir = ext_side_map.get(wid, 0.0) if kind == "exterior" else 0.0
         for op in openings:
             otype = op["type"]
             omin, omax = op["min"], op["max"]
+            # Lowest sloped roof soffit elevation along this opening (smaller Z = lower soffit)
+            op_soffit_min = roof_soffit_y(layout, min(float(omin[2]), float(omax[2])))
             if otype == "window":
                 _add_window_mullions_and_glass(
-                    bm_mul, bm_gls, axis, omin, omax, mullion_spec, include_glass=True
+                    bm_mul,
+                    bm_gls,
+                    axis,
+                    omin,
+                    omax,
+                    mullion_spec,
+                    include_glass=True,
+                    ext_dir=op_ext_dir,
+                    soffit_y_min=op_soffit_min,
                 )
             elif otype == "sliding_door":
                 _add_window_mullions_and_glass(
@@ -1967,6 +2318,8 @@ def build_walls_and_openings(
                     mullion_spec,
                     include_glass=True,
                     is_sliding_door=True,
+                    ext_dir=op_ext_dir,
+                    soffit_y_min=op_soffit_min,
                 )
             elif otype == "door":
                 # Sleek dark anodized front-door jamb casing (leaves >= 1.24m clear opening)
@@ -1975,14 +2328,40 @@ def build_walls_and_openings(
                     _add_box_t(bm_mul, [omin[0], omin[1], omin[2] + 0.02], [omin[0] + jamb, omax[1], omax[2] - 0.02], mat_idx=0, bevel=0.004)
                     _add_box_t(bm_mul, [omax[0] - jamb, omin[1], omin[2] + 0.02], [omax[0], omax[1], omax[2] - 0.02], mat_idx=0, bevel=0.004)
                     _add_box_t(bm_mul, [omin[0], omax[1] - jamb, omin[2] + 0.02], [omax[0], omax[1], omax[2] - 0.02], mat_idx=0, bevel=0.004)
+                    if abs(op_ext_dir) > 0.5:
+                        ext_face = float(omax[2]) if op_ext_dir > 0 else float(omin[2])
+                        _add_steel_ibeam_lintel_t(
+                            bm_mul,
+                            axis="z",
+                            u0=float(omin[0]),
+                            u1=float(omax[0]),
+                            y_head=float(omax[1]),
+                            ext_face=ext_face,
+                            ext_dir=op_ext_dir,
+                            mat_idx=0,
+                            soffit_y_min=2.78,  # sits cleanly below Win_South_Living_Transom
+                        )
             elif otype == "portal":
                 # Clean recessed dark walnut / anodized portal trim casing (zero reduction in clear width)
                 trim_t = 0.018
                 if kind == "exterior":
-                    # Loft -> Roof Terrace walk-out doorway anodized threshold & jambs
+                    # Loft -> Roof Terrace walk-out doorway anodized threshold, jambs & steel lintel
                     _add_box_t(bm_mul, [omin[0] + 0.01, omin[1], omin[2]], [omax[0] - 0.01, omax[1], omin[2] + trim_t], mat_idx=0, bevel=0.003)
                     _add_box_t(bm_mul, [omin[0] + 0.01, omin[1], omax[2] - trim_t], [omax[0] - 0.01, omax[1], omax[2]], mat_idx=0, bevel=0.003)
                     _add_box_t(bm_mul, [omin[0] + 0.01, omax[1] - trim_t, omin[2]], [omax[0] - 0.01, omax[1], omax[2]], mat_idx=0, bevel=0.003)
+                    if abs(op_ext_dir) > 0.5:
+                        ext_face = float(omax[0]) if op_ext_dir > 0 else float(omin[0])
+                        _add_steel_ibeam_lintel_t(
+                            bm_mul,
+                            axis="x",
+                            u0=float(omin[2]),
+                            u1=float(omax[2]),
+                            y_head=float(omax[1]),
+                            ext_face=ext_face,
+                            ext_dir=op_ext_dir,
+                            mat_idx=0,
+                            soffit_y_min=op_soffit_min,
+                        )
                 else:
                     # Interior warm-walnut portal liner
                     if axis == "x":
@@ -2030,19 +2409,25 @@ def build_walls_and_openings(
         [atr_x1, atr_win_y1, atr_win_z1],
         mullion_spec,
         include_glass=True,
+        ext_dir=+1.0,
+        soffit_y_min=roof_soffit_y(layout, atr_win_z0),
     )
 
-    # --- Crisp Chamfered Architectural Corner Battens & SW Glass Corner Steel Post ---
-    # SW double-height glass corner blackened-steel structural column
+    # --- Crisp Chamfered Architectural Corner Battens, Anodized End-Grain Caps & SW Corner Post ---
+    # SW double-height glass corner blackened-steel structural column + base/head anodized end-grain caps
+    sw_top_y = roof_soffit_y(layout, 2.16) + 0.01
     _add_box_t(
         bm_mul,
         [-4.40, 0.28, 2.07],
-        [-4.24, roof_soffit_y(layout, 2.16) + 0.01, 2.20],
+        [-4.24, sw_top_y, 2.20],
         mat_idx=0,
         bevel=0.008,
         bevel_segs=2,
     )
-    # Corner architectural vertical shadow trim battens at NW, NE, SE, Loft-SW
+    _add_box_t(bm_mul, [-4.410, 0.28, 2.062], [-4.230, 0.300, 2.210], mat_idx=0, bevel=0.003)
+    _add_box_t(bm_mul, [-4.410, sw_top_y - 0.022, 2.062], [-4.230, sw_top_y, 2.210], mat_idx=0, bevel=0.003)
+
+    # Corner architectural vertical shadow trim battens + anodized timber end-grain caps at NW, NE, SE, Loft-SW
     corner_posts = [
         ([-4.418, 0.28, -3.218], [-4.365, 3.29, -3.165]),
         ([4.365, 0.28, -3.218], [4.418, roof_soffit_y(layout, -3.2) + 0.01, -3.165]),
@@ -2053,6 +2438,21 @@ def build_walls_and_openings(
     ]
     for cmin, cmax in corner_posts:
         _add_box_t(bm_ext, cmin, cmax, mat_idx=2, bevel=0.006, bevel_segs=1)
+        # Anodized architectural base drip shoe & top end-grain cap on each exposed corner post
+        _add_box_t(
+            bm_ext,
+            [cmin[0] - 0.006, cmin[1], cmin[2] - 0.006],
+            [cmax[0] + 0.006, cmin[1] + 0.016, cmax[2] + 0.006],
+            mat_idx=2,
+            bevel=0.002,
+        )
+        _add_box_t(
+            bm_ext,
+            [cmin[0] - 0.006, cmax[1] - 0.018, cmin[2] - 0.006],
+            [cmax[0] + 0.006, cmax[1], cmax[2] + 0.006],
+            mat_idx=2,
+            bevel=0.002,
+        )
 
     created.append(
         _finalize_object("Cabin_Walls_Exterior", bm_ext, cabin_static, ext_mats, uv_scale=0.65)
@@ -2094,9 +2494,11 @@ def build_walls_and_openings(
             _add_box_t(bm_bf, [sx - 0.024, by1 - 0.032, z0 - 0.015], [sx + 0.024, by1, z1 + 0.015], mat_idx=1, bevel=0.005)
             _add_box_t(bm_bg, [sx - bgt * 0.5, by0 + 0.045, z0 + 0.01], [sx + bgt * 0.5, by1 - 0.03, z1 - 0.01], mat_idx=0)
 
-    # Corner slim blackened-steel stabilizer posts at balustrade junctions
+    # Corner slim blackened-steel stabilizer posts at balustrade junctions + anodized end-grain caps
     for px, pz in [(-1.40, 0.36), (-0.72, 0.36), (-0.72, -1.66), (0.48, 0.36), (0.48, -1.66)]:
         _add_box_t(bm_bf, [px - 0.018, by0, pz - 0.018], [px + 0.018, by1 - 0.03, pz + 0.018], mat_idx=0, bevel=0.004)
+        _add_box_t(bm_bf, [px - 0.023, by0, pz - 0.023], [px + 0.023, by0 + 0.012, pz + 0.023], mat_idx=0, bevel=0.002)
+        _add_box_t(bm_bf, [px - 0.023, by1 - 0.036, pz - 0.023], [px + 0.023, by1 - 0.026, pz + 0.023], mat_idx=0, bevel=0.002)
 
     created.append(
         _finalize_object(
@@ -2124,10 +2526,188 @@ def build_walls_and_openings(
 # ---------------------------------------------------------------------------
 
 
+def _add_split_face_courses_t(
+    bm: bmesh.types.BMesh,
+    x_back: float,
+    x_face: float,
+    z0: float,
+    z1: float,
+    y_start: float,
+    n_courses: int,
+    mat_light: int,
+    mat_dark: int,
+    rng: np.random.Generator,
+    course_h: float = 0.11,
+    mortar_gap: float = 0.007,
+    relief_min: float = 0.014,
+    relief_max: float = 0.028,
+    cavity_z: Optional[Tuple[float, float]] = None,
+    cavity_y_max: Optional[float] = None,
+    max_y_cap: Optional[float] = None,
+    bevel: float = 0.004,
+    offset_b: Optional[Vector] = None,
+) -> None:
+    """Clad visible +X and ±Z faces of a dark mortar core with staggered split-face basalt courses."""
+    embed = 0.004  # tuck 4mm into dark mortar core (< 7mm mortar_gap so odd/even quoins never overlap!)
+    pitch = course_h + mortar_gap
+
+    def pick_stone_mat(course_idx: int, block_idx: int) -> int:
+        # Alternating light/charcoal rhythm with subtle deterministic artisanal variation
+        base = (course_idx + block_idx) % 2
+        if float(rng.random()) < 0.16:
+            base = 1 - base
+        return mat_light if base == 0 else mat_dark
+
+    def split_span(s0: float, s1: float, n_blocks: int, stagger: float) -> List[Tuple[float, float]]:
+        span = s1 - s0
+        if span <= 0.05 or n_blocks <= 1:
+            return [(s0, s1)]
+        # Generate varied organic block proportions with per-course stagger
+        weights = rng.uniform(0.72, 1.32, size=n_blocks)
+        if stagger > 0.0:
+            weights[0] *= 0.65 + 0.55 * stagger
+            weights[-1] *= 1.25 - 0.55 * stagger
+        weights /= weights.sum()
+        segs: List[Tuple[float, float]] = []
+        cur = s0
+        for bi, w in enumerate(weights):
+            nxt = s1 if bi == n_blocks - 1 else cur + span * float(w)
+            b0 = cur + (mortar_gap * 0.5 if bi > 0 else 0.0)
+            b1 = nxt - (mortar_gap * 0.5 if bi < n_blocks - 1 else 0.0)
+            if b1 - b0 > 0.025:
+                segs.append((b0, b1))
+            cur = nxt
+        return segs
+
+    for ci in range(n_courses):
+        cy0 = y_start + ci * pitch
+        cy1 = cy0 + course_h
+        if max_y_cap is not None:
+            cy1 = min(cy1, max_y_cap)
+        if cy1 - cy0 < 0.025:
+            continue
+
+        even = (ci % 2) == 0
+        stagger = 0.25 if even else 0.75
+        rel_nz_corner = float(rng.uniform(relief_min, relief_max))
+        rel_pz_corner = float(rng.uniform(relief_min, relief_max))
+        rel_x_corner = float(rng.uniform(relief_min, relief_max))
+
+        # --- Visible +X front face courses ---
+        if cavity_z is not None and cavity_y_max is not None and cy0 < cavity_y_max - 0.005:
+            # Firebox jamb cheeks flanking the open hearth cavity.
+            # On odd courses, stop front jambs inside z0+mortar_gap / z1-mortar_gap and sync rel_x_corner
+            # so side quoin returns interlock cleanly with zero vertical corner sliver protrusion.
+            cz0, cz1 = cavity_z
+            jamb_spans = [
+                (z0 - rel_nz_corner if even else z0 + mortar_gap, cz0 - 0.004),
+                (cz1 + 0.004, z1 + rel_pz_corner if even else z1 - mortar_gap),
+            ]
+            for ji, (ja, jb) in enumerate(jamb_spans):
+                if jb - ja > 0.03:
+                    rel_x = rel_x_corner
+                    _add_box_t(
+                        bm,
+                        [x_face - embed, cy0, ja],
+                        [x_face + rel_x, cy1, jb],
+                        mat_idx=pick_stone_mat(ci, ji),
+                        bevel=bevel,
+                        bevel_segs=1,
+                        offset_b=offset_b,
+                    )
+        else:
+            # Continuous staggered 3-4 stone courses across full +X breast width
+            fz0 = z0 - rel_nz_corner if even else z0 + mortar_gap
+            fz1 = z1 + rel_pz_corner if even else z1 - mortar_gap
+            n_front = 3 if (ci % 3 == 0) else 4
+            for bi, (ba, bb) in enumerate(split_span(fz0, fz1, n_front, stagger)):
+                rel_x = rel_x_corner if (even and (bi == 0 or bi == n_front - 1)) else float(rng.uniform(relief_min, relief_max))
+                _add_box_t(
+                    bm,
+                    [x_face - embed, cy0, ba],
+                    [x_face + rel_x, cy1, bb],
+                    mat_idx=pick_stone_mat(ci, bi),
+                    bevel=bevel,
+                    bevel_segs=1,
+                    offset_b=offset_b,
+                )
+
+        # --- Visible -Z and +Z side return faces ---
+        sx0 = x_back + 0.004
+        sx1 = (x_face - mortar_gap) if even else (x_face + rel_x_corner)
+        n_side = 2 if even else 3
+        for side_sign, z_plane, corner_rel in ((-1.0, z0, rel_nz_corner), (+1.0, z1, rel_pz_corner)):
+            segs = split_span(sx0, sx1, n_side, 1.0 - stagger)
+            for bi, (sa, sb) in enumerate(segs):
+                # Keep corner block relief synced with quoin on odd courses
+                rel_z = corner_rel if (not even and bi == len(segs) - 1) else float(rng.uniform(relief_min, relief_max))
+                if side_sign < 0:
+                    bz0, bz1 = z_plane - rel_z, z_plane + embed
+                else:
+                    bz0, bz1 = z_plane - embed, z_plane + rel_z
+                _add_box_t(
+                    bm,
+                    [sa, cy0, bz0],
+                    [sb, cy1, bz1],
+                    mat_idx=pick_stone_mat(ci, bi + (2 if side_sign > 0 else 0)),
+                    bevel=bevel,
+                    bevel_segs=1,
+                    offset_b=offset_b,
+                )
+
+
+def _add_split_firewood_log_t(
+    bm: bmesh.types.BMesh,
+    center_t: Sequence[float],
+    radius: float,
+    length: float,
+    roll_rad: float,
+    yaw_rad: float,
+    mat_bark: int,
+    mat_heartwood: int,
+    offset_b: Optional[Vector] = None,
+) -> None:
+    """Add a seasoned half-round split firewood billet (dark bark outer curve + pale split heartwood)."""
+    n_arc = 7
+    half_l = length * 0.5
+    c_b = t2b(center_t)
+    if offset_b is not None:
+        c_b = c_b - offset_b
+
+    # Profile in local YZ plane (extruded along local X = log length): curved bark dome + flat split bottom
+    prof_yz: List[Tuple[float, float]] = []
+    for i in range(n_arc + 1):
+        ang = math.pi * (i / float(n_arc))  # 0..pi half-circle dome
+        py = radius * math.cos(ang)
+        pz = radius * 0.88 * math.sin(ang) - radius * 0.25
+        prof_yz.append((py, pz))
+
+    rot_m = Matrix.Rotation(yaw_rad, 4, "Z") @ Matrix.Rotation(roll_rad, 4, "X")
+    xf = Matrix.Translation(c_b) @ rot_m
+
+    ring_neg = [bm.verts.new(xf @ Vector((-half_l, py, pz))) for py, pz in prof_yz]
+    ring_pos = [bm.verts.new(xf @ Vector((half_l, py, pz))) for py, pz in prof_yz]
+
+    # Curved bark faces along the dome arc
+    for i in range(n_arc):
+        f_bark = bm.faces.new((ring_neg[i], ring_pos[i], ring_pos[i + 1], ring_neg[i + 1]))
+        f_bark.material_index = mat_bark
+
+    # Flat split heartwood face closing the bottom chord
+    f_split = bm.faces.new((ring_neg[-1], ring_pos[-1], ring_pos[0], ring_neg[0]))
+    f_split.material_index = mat_heartwood
+
+    # Cut log ends (pale split heartwood)
+    f_end_a = bm.faces.new(list(reversed(ring_neg)))
+    f_end_a.material_index = mat_heartwood
+    f_end_b = bm.faces.new(ring_pos)
+    f_end_b.material_index = mat_heartwood
+
+
 def build_fireplace_and_chimney(
     layout: dict, groups: dict, mats: Dict[str, bpy.types.Material]
 ) -> Tuple[List[bpy.types.Object], bpy.types.Object]:
-    """Build Prop_Fireplace (at exact pivot), Chimney_Flue_Stack, and Emissive_Hearth_Embers."""
+    """Build Prop_Fireplace (split-face basalt, tools, log cradle), Chimney_Flue_Stack (12 courses + brass mantel), and Emissive_Hearth_Embers."""
     created: List[bpy.types.Object] = []
     cabin_static = groups["Cabin_Static"]
     lights_emissive = groups["Lights_Emissive"]
@@ -2140,10 +2720,20 @@ def build_fireplace_and_chimney(
     prop_spec = get_prop_spec(layout, "Prop_Fireplace")
     pivot_b = t2b(prop_spec["animation"]["pivot"])
 
-    # --- Prop_Fireplace: sculpted dark basalt hearth, deep recessed firebox, grate & charred logs ---
+    # --- Prop_Fireplace: split-face stacked basalt hearth, firebox, grate, logs, tool stand & firewood cradle ---
     bm = bmesh.new()
-    # 0=basalt_stone, 1=obsidian_plinth, 2=anodized_dark (grate & liner), 3=charred_logs
-    fp_mats = [mats["basalt_stone"], mats["obsidian_plinth"], mats["anodized_dark"], mats["charred_logs"]]
+    # 0=basalt_stone, 1=obsidian_plinth (dark mortar core), 2=anodized_dark, 3=charred_logs,
+    # 4=basalt_charcoal, 5=brushed_brass, 6=walnut (firewood bark), 7=cedar_interior (split heartwood)
+    fp_mats = [
+        mats["basalt_stone"],
+        mats["obsidian_plinth"],
+        mats["anodized_dark"],
+        mats["charred_logs"],
+        mats["basalt_charcoal"],
+        mats["brushed_brass"],
+        mats["walnut"],
+        mats["cedar_interior"],
+    ]
 
     # Recessed dark shadow toe kick under hearth bench (Y: 0.28 -> 0.34)
     _add_box_t(
@@ -2165,26 +2755,52 @@ def build_fireplace_and_chimney(
         offset_b=pivot_b,
     )
 
-    # Firebox outer surround built as 4 solid monolithic walls leaving a deep open +X firebox cavity
+    # Firebox recessed dark mortar core (Mat_Obsidian_Plinth) leaving deep open +X cavity
     fx0, fy0, fz0 = fb["min"]
     fx1, fy1, fz1 = fb["max"]
+    core_x1 = fx1 - 0.022
+    core_z0 = fz0 + 0.020
+    core_z1 = fz1 - 0.020
     cav_z0, cav_z1 = fz0 + 0.14, fz1 - 0.14
     cav_y0, cav_y1 = fy0 + 0.04, fy1 - 0.14
     back_x = fx0 + 0.10
 
     # Back firebrick wall
-    _add_box_t(bm, [fx0, fy0, fz0], [back_x, fy1, fz1], mat_idx=1, bevel=0.008, offset_b=pivot_b)
-    # Left (-Z) & right (+Z) monolithic basalt jamb cheeks
-    _add_box_t(bm, [back_x, fy0, fz0], [fx1, fy1, cav_z0], mat_idx=0, bevel=0.012, bevel_segs=2, offset_b=pivot_b)
-    _add_box_t(bm, [back_x, fy0, cav_z1], [fx1, fy1, fz1], mat_idx=0, bevel=0.012, bevel_segs=2, offset_b=pivot_b)
-    # Hearth floor ash lip & heavy stone lintel
+    _add_box_t(bm, [fx0, fy0, core_z0], [back_x, fy1 - 0.005, core_z1], mat_idx=1, bevel=0.006, offset_b=pivot_b)
+    # Recessed dark mortar core jambs, ash lip & lintel backing (Mat_Obsidian_Plinth)
+    _add_box_t(bm, [back_x, fy0, core_z0], [core_x1, fy1 - 0.005, cav_z0], mat_idx=1, bevel=0.004, offset_b=pivot_b)
+    _add_box_t(bm, [back_x, fy0, cav_z1], [core_x1, fy1 - 0.005, core_z1], mat_idx=1, bevel=0.004, offset_b=pivot_b)
     _add_box_t(bm, [back_x, fy0, cav_z0], [fx1, cav_y0, cav_z1], mat_idx=1, bevel=0.005, offset_b=pivot_b)
-    _add_box_t(bm, [back_x, cav_y1, cav_z0], [fx1, fy1, cav_z1], mat_idx=0, bevel=0.012, bevel_segs=2, offset_b=pivot_b)
+    _add_box_t(bm, [back_x, cav_y1, cav_z0], [core_x1, fy1 - 0.005, cav_z1], mat_idx=1, bevel=0.004, offset_b=pivot_b)
 
-    # Crisp blackened-steel firebox bezel trim framing the hearth opening
-    _add_box_t(bm, [fx1 - 0.03, cav_y0, cav_z0], [fx1 + 0.006, cav_y1, cav_z0 + 0.025], mat_idx=2, bevel=0.003, offset_b=pivot_b)
-    _add_box_t(bm, [fx1 - 0.03, cav_y0, cav_z1 - 0.025], [fx1 + 0.006, cav_y1, cav_z1], mat_idx=2, bevel=0.003, offset_b=pivot_b)
-    _add_box_t(bm, [fx1 - 0.03, cav_y1 - 0.025, cav_z0], [fx1 + 0.006, cav_y1, cav_z1], mat_idx=2, bevel=0.003, offset_b=pivot_b)
+    # Clad visible +X / ±Z faces of Prop_Fireplace jambs & lintel (Y: 0.56 -> 1.363) with staggered split-face basalt
+    rng_fp = np.random.default_rng(1481)
+    _add_split_face_courses_t(
+        bm,
+        x_back=fx0,
+        x_face=core_x1,
+        z0=core_z0,
+        z1=core_z1,
+        y_start=fy0 + 0.003,
+        n_courses=7,
+        mat_light=0,
+        mat_dark=4,
+        rng=rng_fp,
+        course_h=0.108,
+        mortar_gap=0.007,
+        relief_min=0.014,
+        relief_max=0.028,
+        cavity_z=(cav_z0, cav_z1),
+        cavity_y_max=cav_y1,
+        max_y_cap=1.363,
+        bevel=0.004,
+        offset_b=pivot_b,
+    )
+
+    # Crisp blackened-steel firebox bezel trim framing the hearth opening (sits proud of jamb stones)
+    _add_box_t(bm, [fx1 - 0.032, cav_y0, cav_z0], [fx1 + 0.012, cav_y1, cav_z0 + 0.024], mat_idx=2, bevel=0.003, offset_b=pivot_b)
+    _add_box_t(bm, [fx1 - 0.032, cav_y0, cav_z1 - 0.024], [fx1 + 0.012, cav_y1, cav_z1], mat_idx=2, bevel=0.003, offset_b=pivot_b)
+    _add_box_t(bm, [fx1 - 0.032, cav_y1 - 0.024, cav_z0], [fx1 + 0.012, cav_y1, cav_z1], mat_idx=2, bevel=0.003, offset_b=pivot_b)
 
     # Blackened cast-iron log grate inside firebox
     for gz in [0.30, 0.42, 0.54, 0.66]:
@@ -2246,6 +2862,83 @@ def build_fireplace_and_chimney(
         for f in bm.faces:
             if all(v in vset for v in f.verts):
                 f.material_index = 3
+
+    # --- Flanking Hearth Hardware 1: Blackened-Steel Tool Stand (X:[-4.02,-3.76], Z:[1.08,1.26]) ---
+    # Weighted rectangular blackened-steel tray base resting flush on floor Y=0.28
+    _add_box_t(bm, [-4.01, 0.28, 1.09], [-3.77, 0.304, 1.25], mat_idx=2, bevel=0.005, offset_b=pivot_b)
+    _add_box_t(bm, [-3.99, 0.304, 1.105], [-3.79, 0.312, 1.235], mat_idx=1, bevel=0.002, offset_b=pivot_b)
+    # Central blackened-steel vertical post + brushed-brass finial + horizontal hanger bar
+    post_c = t2b((-3.94, 0.612, 1.17)) - pivot_b
+    _add_cylinder_b(bm, post_c, radius=0.0085, height=0.616, segments=12, axis="Z", mat_idx=2)
+    finial_c = t2b((-3.94, 0.932, 1.17)) - pivot_b
+    _add_cylinder_b(bm, finial_c, radius=0.012, height=0.024, segments=12, axis="Z", mat_idx=5, bevel=0.003)
+    # Horizontal hanger arm projecting +X to cross-bar holding 3 tools
+    _add_box_t(bm, [-3.94, 0.875, 1.162], [-3.83, 0.892, 1.178], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+    _add_box_t(bm, [-3.855, 0.875, 1.098], [-3.835, 0.892, 1.242], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+
+    # 3 hanging tools (Poker Z=1.115, Shovel Z=1.170, Tongs Z=1.225) with brushed-brass handles
+    for tz, t_kind in ((1.115, "poker"), (1.170, "shovel"), (1.225, "tongs")):
+        # Turned brushed-brass grip handle (Y: 0.78 -> 0.872) + top hanger hook ring
+        h_c = t2b((-3.845, 0.826, tz)) - pivot_b
+        _add_cylinder_b(bm, h_c, radius=0.0085, height=0.092, segments=10, axis="Z", mat_idx=5, bevel=0.002)
+        _add_box_t(bm, [-3.852, 0.870, tz - 0.005], [-3.838, 0.896, tz + 0.005], mat_idx=5, offset_b=pivot_b)
+        if t_kind == "poker":
+            s_c = t2b((-3.845, 0.560, tz)) - pivot_b
+            _add_cylinder_b(bm, s_c, radius=0.0045, height=0.440, segments=8, axis="Z", mat_idx=2)
+            # Forged hooked poker tine at bottom
+            _add_box_t(bm, [-3.852, 0.335, tz - 0.004], [-3.805, 0.346, tz + 0.004], mat_idx=2, bevel=0.001, offset_b=pivot_b)
+            _add_box_t(bm, [-3.850, 0.320, tz - 0.004], [-3.840, 0.345, tz + 0.004], mat_idx=2, offset_b=pivot_b)
+        elif t_kind == "shovel":
+            s_c = t2b((-3.845, 0.598, tz)) - pivot_b
+            _add_cylinder_b(bm, s_c, radius=0.0045, height=0.365, segments=8, axis="Z", mat_idx=2)
+            # Flared ash shovel scoop blade + raised side lips
+            _add_box_t(bm, [-3.852, 0.320, tz - 0.024], [-3.842, 0.415, tz + 0.024], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+            _add_box_t(bm, [-3.845, 0.320, tz - 0.026], [-3.822, 0.405, tz - 0.020], mat_idx=2, offset_b=pivot_b)
+            _add_box_t(bm, [-3.845, 0.320, tz + 0.020], [-3.822, 0.405, tz + 0.026], mat_idx=2, offset_b=pivot_b)
+        else:
+            # Articulated twin-arm fireplace log tongs
+            _add_box_t(bm, [-3.854, 0.345, tz - 0.012], [-3.844, 0.782, tz - 0.004], mat_idx=2, offset_b=pivot_b)
+            _add_box_t(bm, [-3.846, 0.345, tz + 0.004], [-3.836, 0.782, tz + 0.012], mat_idx=2, offset_b=pivot_b)
+            # Curved pinch pads at tips
+            _add_box_t(bm, [-3.856, 0.325, tz - 0.016], [-3.834, 0.348, tz - 0.006], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+            _add_box_t(bm, [-3.856, 0.325, tz + 0.006], [-3.834, 0.348, tz + 0.016], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+
+    # --- Flanking Hearth Hardware 2: U-Frame Steel Firewood Cradle & 5 Split Logs (X:[-4.08,-3.56], Z:[-0.42,-0.08]) ---
+    # Two matte-black architectural flat-bar U-frames resting flush on floor Y=0.28
+    for ux in (-4.01, -3.63):
+        # Bottom runner bar
+        _add_box_t(bm, [ux - 0.016, 0.28, -0.416], [ux + 0.016, 0.294, -0.084], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+        # Outer (-Z) and inner (+Z) vertical U-frame cheeks
+        _add_box_t(bm, [ux - 0.016, 0.28, -0.418], [ux + 0.016, 0.675, -0.404], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+        _add_box_t(bm, [ux - 0.016, 0.28, -0.096], [ux + 0.016, 0.675, -0.082], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+    # Longitudinal tie-rails linking the U-frames (elevating split firewood cleanly off oak floor)
+    for tz_rail in (-0.372, -0.128):
+        _add_box_t(bm, [-4.045, 0.294, tz_rail - 0.009], [-3.595, 0.310, tz_rail + 0.009], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+    # Subtle top stiffener tie-bars along both U-cheeks
+    _add_box_t(bm, [-4.025, 0.658, -0.418], [-3.615, 0.675, -0.404], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+    _add_box_t(bm, [-4.025, 0.658, -0.096], [-3.615, 0.675, -0.082], mat_idx=2, bevel=0.002, offset_b=pivot_b)
+
+    # 5 seasoned split firewood logs stacked naturally inside the U-cradle (3 bottom + 2 upper row)
+    cradle_logs = [
+        # (center_three, radius, length, roll_rad, yaw_rad)
+        ((-3.82, 0.352, -0.342), 0.049, 0.45, 0.12, 0.025),
+        ((-3.81, 0.354, -0.250), 0.052, 0.46, -0.18, -0.020),
+        ((-3.83, 0.350, -0.158), 0.048, 0.44, 0.22, 0.018),
+        ((-3.82, 0.432, -0.296), 0.048, 0.45, -0.30, 0.032),
+        ((-3.81, 0.435, -0.204), 0.050, 0.44, 0.26, -0.028),
+    ]
+    for l_pos, l_rad, l_len, l_roll, l_yaw in cradle_logs:
+        _add_split_firewood_log_t(
+            bm,
+            center_t=l_pos,
+            radius=l_rad,
+            length=l_len,
+            roll_rad=l_roll,
+            yaw_rad=l_yaw,
+            mat_bark=6,
+            mat_heartwood=7,
+            offset_b=pivot_b,
+        )
 
     prop_fp = _finalize_object(
         "Prop_Fireplace",
@@ -2352,21 +3045,80 @@ def build_fireplace_and_chimney(
         )
     )
 
-    # --- Chimney_Flue_Stack (double-height dark basalt & blackened-steel flue through roof collar) ---
+    # --- Chimney_Flue_Stack: 12-course split-face basalt breast, cantilevered brass mantel & steel flue ---
     bm_c = bmesh.new()
-    # 0=anodized_dark (blackened steel flue), 1=basalt_stone (lower architectural breast), 2=zinc_roof (cap)
+    # 0=anodized_dark (flue & reveals), 1=basalt_stone, 2=zinc_roof (cap),
+    # 3=obsidian_plinth (dark mortar core), 4=basalt_charcoal, 5=brushed_brass (mantel)
+    chim_mats = [
+        mats["anodized_dark"],
+        mats["basalt_stone"],
+        mats["zinc_roof"],
+        mats["obsidian_plinth"],
+        mats["basalt_charcoal"],
+        mats["brushed_brass"],
+    ]
     flx0, fly0, flz0 = fl["min"]
     flx1, fly1, flz1 = fl["max"]
 
-    # Lower architectural basalt breast (Y: 1.38 -> 2.85) with sleek horizontal shadow reveals
-    _add_box_t(bm_c, [flx0 + 0.02, fly0, flz0 + 0.02], [flx1 - 0.02, 2.82, flz1 - 0.02], mat_idx=1, bevel=0.015, bevel_segs=2)
+    # Cantilevered brushed-brass mantel shelf (X:[-4.22,-3.44], Y:[1.375,1.415], Z:[0.03,1.07])
+    # with crisp 12mm recessed underside shadow groove (Y:[1.363,1.375])
+    _add_box_t(
+        bm_c,
+        [-4.22, 1.363, 0.07],
+        [-3.50, 1.375, 1.03],
+        mat_idx=0,
+        bevel=0.002,
+    )
+    _add_box_t(
+        bm_c,
+        [-4.22, 1.375, 0.03],
+        [-3.44, 1.415, 1.07],
+        mat_idx=5,
+        bevel=0.004,
+        bevel_segs=2,
+    )
+
+    # Inner recessed dark mortar core for lower architectural chimney breast (Y: 1.415 -> 2.82)
+    breast_x1 = flx1 - 0.025  # -3.605 -> max +28mm relief reaches -3.577 (clear of mantel art at X=-3.54)
+    breast_z0 = flz0 + 0.020  # 0.090
+    breast_z1 = flz1 - 0.020  # 1.010
+    _add_box_t(
+        bm_c,
+        [flx0 + 0.02, 1.415, breast_z0],
+        [breast_x1, 2.82, breast_z1],
+        mat_idx=3,
+        bevel=0.004,
+    )
+
+    # 12 staggered split-face basalt stone courses (h=0.11m, 7mm mortar shadow reveal, +14..28mm relief)
+    rng_ch = np.random.default_rng(1482)
+    _add_split_face_courses_t(
+        bm_c,
+        x_back=flx0 + 0.02,
+        x_face=breast_x1,
+        z0=breast_z0,
+        z1=breast_z1,
+        y_start=1.418,
+        n_courses=12,
+        mat_light=1,
+        mat_dark=4,
+        rng=rng_ch,
+        course_h=0.11,
+        mortar_gap=0.007,
+        relief_min=0.014,
+        relief_max=0.028,
+        max_y_cap=2.818,
+        bevel=0.004,
+    )
+
+    # Sleek blackened-steel shadow transition band (Y: 2.82 -> 2.86)
     _add_box_t(bm_c, [flx0 + 0.04, 2.82, flz0 + 0.04], [flx1 - 0.04, 2.86, flz1 - 0.04], mat_idx=0, bevel=0.004)
 
-    # Upper monolithic matte-blackened steel chimney flue shaft piercing cleanly through roof collar (4cm clearance!)
+    # Upper monolithic matte-blackened steel chimney flue shaft (strictly inside flueBox for Y > 2.86 -> 4cm collar clear!)
     _add_box_t(bm_c, [flx0, 2.86, flz0], [flx1, fly1, flz1], mat_idx=0, bevel=0.014, bevel_segs=2)
 
-    # Recessed architectural band details along the tall double-height flue
-    for band_y in (4.30, 5.72):
+    # Recessed architectural band details along the tall double-height flue (staying <= 5.75 below roof collar!)
+    for band_y in (4.30, 5.62):
         _add_box_t(
             bm_c,
             [flx0 - 0.008, band_y, flz0 - 0.008],
@@ -2394,8 +3146,8 @@ def build_fireplace_and_chimney(
             "Chimney_Flue_Stack",
             bm_c,
             cabin_static,
-            [mats["anodized_dark"], mats["basalt_stone"], mats["zinc_roof"]],
-            uv_scale=0.5,
+            chim_mats,
+            uv_scale=0.65,
         )
     )
     return created, prop_fp
@@ -2524,6 +3276,17 @@ def build_floating_stairs(
     # Sculpted blackened-steel central mono-stringer spine (Leg 1 + Leg 2)
     _add_angled_beam_t(bm_s, [-1.64, 0.37, 1.34], [-0.52, 1.12, 1.34], width=0.14, depth=0.15, mat_idx=1)
     _add_angled_beam_t(bm_s, [-0.12, 1.10, 0.90], [-0.12, 3.16, -1.66], width=0.14, depth=0.16, mat_idx=1)
+
+    # Crisp 14mm blackened-steel side stringer trim plates flanking both Leg 1 & Leg 2 + mid-landing fascia
+    _add_angled_beam_t(bm_s, [-1.70, 0.40, 0.733], [-0.70, 1.12, 0.733], width=0.014, depth=0.135, mat_idx=1)
+    _add_angled_beam_t(bm_s, [-1.70, 0.40, 1.947], [-0.70, 1.12, 1.947], width=0.014, depth=0.135, mat_idx=1)
+    _add_angled_beam_t(bm_s, [-0.727, 1.24, 0.76], [-0.727, 3.16, -1.66], width=0.014, depth=0.145, mat_idx=1)
+    _add_angled_beam_t(bm_s, [0.487, 1.24, 0.76], [0.487, 3.16, -1.66], width=0.014, depth=0.145, mat_idx=1)
+    # Matching 14mm blackened-steel perimeter edge trim framing mid-landing platform
+    _add_box_t(bm_s, [ml["min"][0] - 0.014, ml["min"][1] - 0.025, ml["min"][2]], [ml["min"][0], ml["max"][1] - 0.008, ml["max"][2] + 0.014], mat_idx=1, bevel=0.002)
+    _add_box_t(bm_s, [ml["min"][0], ml["min"][1] - 0.025, ml["max"][2]], [ml["max"][0] + 0.014, ml["max"][1] - 0.008, ml["max"][2] + 0.014], mat_idx=1, bevel=0.002)
+    _add_box_t(bm_s, [ml["max"][0], ml["min"][1] - 0.025, ml["min"][2]], [ml["max"][0] + 0.014, ml["max"][1] - 0.008, ml["max"][2]], mat_idx=1, bevel=0.002)
+
     # Vertical steel base anchor plate at foot of Leg 1 & corner support under mid-landing
     _add_box_t(bm_s, [-1.80, 0.28, 1.18], [-1.62, 0.30, 1.50], mat_idx=1, bevel=0.003)
     _add_box_t(bm_s, [0.32, 0.28, 1.78], [0.44, ml["min"][1] - 0.06, 1.90], mat_idx=1, bevel=0.006)
@@ -2531,7 +3294,7 @@ def build_floating_stairs(
     # Sleek minimalist blackened-steel inner handrail following Leg 1 & Leg 2 up to mezzanine balustrade
     _add_angled_beam_t(bm_s, [-1.62, 1.34, 0.76], [-0.72, 2.04, 0.76], width=0.034, depth=0.034, mat_idx=1)
     _add_angled_beam_t(bm_s, [-0.72, 2.04, 0.76], [-0.72, 4.30, -1.66], width=0.034, depth=0.034, mat_idx=1)
-    # Slim vertical handrail stanchions mounted neatly onto tread edges
+    # Slim vertical handrail stanchions mounted neatly onto tread edges + anodized mounting shoe caps
     stanchions = [
         ([-1.60, 0.45, 0.76], 1.34),
         ([-0.72, 1.16, 0.76], 2.04),
@@ -2543,6 +3306,13 @@ def build_floating_stairs(
             bm_s,
             [base_t[0] - 0.012, base_t[1], base_t[2] - 0.012],
             [base_t[0] + 0.012, top_y, base_t[2] + 0.012],
+            mat_idx=1,
+            bevel=0.002,
+        )
+        _add_box_t(
+            bm_s,
+            [base_t[0] - 0.018, base_t[1], base_t[2] - 0.018],
+            [base_t[0] + 0.018, base_t[1] + 0.012, base_t[2] + 0.018],
             mat_idx=1,
             bevel=0.002,
         )
@@ -2628,35 +3398,57 @@ def build_deck_and_steps(
     _add_box_t(bm_d, [df_max[0] - band_t, 0.14, de_min[2]], [df_max[0], 0.238, df_max[2] - band_t], mat_idx=2, bevel=0.006)
     _add_box_t(bm_d, [de_min[0], 0.14, de_min[2]], [de_max[0] - band_t, 0.238, de_min[2] + band_t], mat_idx=2, bevel=0.006)
 
-    # Individual beveled dark-timber deck slats on Front Deck (running along X)
+    # Individual beveled dark-timber deck slats on Front Deck (running along X w/ staggered beveled plank ends)
     slat_pitch = 0.155
     gap = 0.013
+    end_gap = 0.006
+    joint_gap = 0.005
+    front_x0 = df_min[0] + band_t + end_gap
+    front_x1 = df_max[0] - band_t - end_gap
     z = df_min[2] + 0.012
+    row_idx = 0
     while z < df_max[2] - band_t - 0.01:
         zn = min(z + slat_pitch, df_max[2] - band_t - 0.006)
-        _add_box_t(
-            bm_d,
-            [df_min[0] + band_t + 0.005, 0.205, z + gap * 0.5],
-            [df_max[0] - band_t - 0.005, df_max[1], zn - gap * 0.5],
-            mat_idx=0,
-            bevel=0.004,
-            bevel_segs=1,
-        )
+        # Staggered architectural plank-end butt joints across 10.4m front deck for crisp end bevels
+        if row_idx % 2 == 0:
+            splits = [front_x0, -1.35, 2.05, front_x1]
+        else:
+            splits = [front_x0, -2.65, 0.55, 3.45, front_x1]
+        for si in range(len(splits) - 1):
+            px0 = splits[si] + (joint_gap * 0.5 if si > 0 else 0.0)
+            px1 = splits[si + 1] - (joint_gap * 0.5 if si < len(splits) - 2 else 0.0)
+            if px1 - px0 > 0.12:
+                _add_box_t(
+                    bm_d,
+                    [px0, 0.205, z + gap * 0.5],
+                    [px1, df_max[1], zn - gap * 0.5],
+                    mat_idx=0,
+                    bevel=0.0055,
+                    bevel_segs=1,
+                )
         z = zn
+        row_idx += 1
 
-    # Individual beveled dark-timber deck slats on East Deck (running along Z for crisp visual miter)
+    # Individual beveled dark-timber deck slats on East Deck (running along Z with beveled miter ends)
+    east_z0 = de_min[2] + band_t + end_gap
+    east_z1 = de_max[2] - end_gap - 0.004
     x = de_min[0] + 0.012
+    col_idx = 0
     while x < de_max[0] - band_t - 0.01:
         xn = min(x + slat_pitch, de_max[0] - band_t - 0.006)
-        _add_box_t(
-            bm_d,
-            [x + gap * 0.5, 0.205, de_min[2] + band_t + 0.005],
-            [xn - gap * 0.5, de_max[1], de_max[2] - 0.008],
-            mat_idx=0,
-            bevel=0.004,
-            bevel_segs=1,
-        )
+        mid_z = -0.35 if (col_idx % 2 == 0) else 0.45
+        for za, zb in ((east_z0, mid_z - joint_gap * 0.5), (mid_z + joint_gap * 0.5, east_z1)):
+            if zb - za > 0.12:
+                _add_box_t(
+                    bm_d,
+                    [x + gap * 0.5, 0.205, za],
+                    [xn - gap * 0.5, de_max[1], zb],
+                    mat_idx=0,
+                    bevel=0.0055,
+                    bevel_segs=1,
+                )
         x = xn
+        col_idx += 1
 
     created.append(
         _finalize_object(
@@ -2751,10 +3543,98 @@ def build_deck_and_steps(
 # ---------------------------------------------------------------------------
 
 
+def _add_pipe_segment_t(
+    bm: bmesh.types.BMesh,
+    p_start_t: Sequence[float],
+    p_end_t: Sequence[float],
+    radius: float,
+    segments: int = 12,
+    mat_idx: int = 0,
+    offset_b: Optional[Vector] = None,
+) -> None:
+    """Add a closed cylindrical tube connecting two 3D Three.js points."""
+    p0 = t2b(p_start_t)
+    p1 = t2b(p_end_t)
+    if offset_b is not None:
+        p0 = p0 - offset_b
+        p1 = p1 - offset_b
+    v = p1 - p0
+    length = v.length
+    if length < 1e-4:
+        return
+    z_axis = v.normalized()
+    up_hint = Vector((0.0, 0.0, 1.0))
+    if abs(z_axis.dot(up_hint)) > 0.99:
+        up_hint = Vector((1.0, 0.0, 0.0))
+    x_axis = up_hint.cross(z_axis).normalized()
+    y_axis = z_axis.cross(x_axis).normalized()
+    rot = Matrix((x_axis, y_axis, z_axis)).transposed().to_4x4()
+    mid = 0.5 * (p0 + p1)
+    xf = Matrix.Translation(mid) @ rot
+    ret = bmesh.ops.create_cone(
+        bm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=segments,
+        radius1=radius,
+        radius2=radius,
+        depth=length,
+        matrix=xf,
+    )
+    vset = set(ret["verts"])
+    for f in bm.faces:
+        if all(vv in vset for vv in f.verts):
+            f.material_index = mat_idx
+
+
+def _add_box_gutter_t(
+    bm: bmesh.types.BMesh,
+    axis: str,
+    u0: float,
+    u1: float,
+    c_inner: float,
+    out_dir: float,
+    y_bot: float,
+    mat_idx: int = 0,
+    width: float = 0.065,
+    height: float = 0.055,
+) -> None:
+    """Build a hollow-profile matte-black 65x55mm architectural box gutter with brackets & end caps."""
+    wall_t = 0.008
+    c_outer = c_inner + out_dir * width
+    c_min, c_max = min(c_inner, c_outer), max(c_inner, c_outer)
+    y_top = y_bot + height
+
+    def add_seg(su0: float, su1: float, sy0: float, sy1: float, sc0: float, sc1: float) -> None:
+        if axis == "x":
+            # Gutter runs along X; cross-section in Z
+            _add_box_t(bm, [su0, sy0, sc0], [su1, sy1, sc1], mat_idx=mat_idx, bevel=0.0)
+        else:
+            # Gutter runs along Z; cross-section in X
+            _add_box_t(bm, [sc0, sy0, su0], [sc1, sy1, su1], mat_idx=mat_idx, bevel=0.0)
+
+    # Bottom trough plate
+    add_seg(u0, u1, y_bot, y_bot + wall_t, c_min, c_max)
+    # Inner back fascia wall & outer crisp face wall
+    in_c0, in_c1 = (c_inner, c_inner + wall_t) if out_dir > 0 else (c_inner - wall_t, c_inner)
+    out_c0, out_c1 = (c_outer - wall_t, c_outer) if out_dir > 0 else (c_outer, c_outer + wall_t)
+    add_seg(u0, u1, y_bot + wall_t, y_top, in_c0, in_c1)
+    add_seg(u0, u1, y_bot + wall_t, y_top, out_c0, out_c1)
+    # Left & right end-cap plugs
+    add_seg(u0, u0 + wall_t, y_bot, y_top, c_min, c_max)
+    add_seg(u1 - wall_t, u1, y_bot, y_top, c_min, c_max)
+    # Top architectural stiffening brackets every ~1.2m
+    span = u1 - u0
+    n_br = max(2, int(round(span / 1.25)))
+    for bi in range(1, n_br):
+        ub = u0 + span * (bi / float(n_br))
+        add_seg(ub - 0.012, ub + 0.012, y_top - 0.010, y_top + 0.002, c_min, c_max)
+
+
 def build_roof_detachable(
     layout: dict, groups: dict, mats: Dict[str, bpy.types.Material]
 ) -> List[bpy.types.Object]:
-    """Build detachable unified monopitch roof (with chimney cutout & standing seams), canopy & 10 soffit lights."""
+    """Build detachable monopitch roof, drip-edge flashing, stepped coping, box gutters, canopy & 10 soffit lights."""
     created: List[bpy.types.Object] = []
     roof_group = groups["Roof_Detachable"]
     roof_spec = layout["architecture"]["roof"]
@@ -2805,7 +3685,7 @@ def build_roof_detachable(
             bevel_segs=1,
         )
 
-    # Raised standing-seam dark zinc ribs running along Z across the entire upper roof
+    # Raised standing-seam dark zinc ribs running along Z + folded standing-seam end-cap locks
     seam_pitch = 0.56
     seam_w = 0.026
     seam_h = 0.036
@@ -2813,12 +3693,10 @@ def build_roof_detachable(
     x_max_all = max(float(loft_fp["maxX"]), float(liv_fp["maxX"]))
     xs = x_min_all + 0.28
     while xs < x_max_all - 0.16:
-        # Intersect vertical seam line x=xs with our non-overlapping roof_cells
         z_segs: List[Tuple[float, float]] = []
         for rx0, rx1, rz0, rz1 in roof_cells:
             if rx0 + 0.05 <= xs <= rx1 - 0.05:
                 z_segs.append((rz0 + 0.08, rz1 - 0.08))
-        # Merge touching Z segments so ribs stay continuous
         z_segs.sort()
         merged_z: List[Tuple[float, float]] = []
         for zs0, zs1 in z_segs:
@@ -2839,20 +3717,38 @@ def build_roof_detachable(
                     mat_idx=0,
                     bevel=0.004,
                 )
+                # Folded standing-seam end-cap locks at front & rear rib terminations
+                for cap_z0, cap_z1 in ((zs0 - 0.022, zs0 + 0.018), (zs1 - 0.018, zs1 + 0.022)):
+                    _add_sloped_prism_t(
+                        bm_r,
+                        xs - 0.019,
+                        xs + 0.019,
+                        cap_z0,
+                        cap_z1,
+                        lambda z_val: y_top(z_val) - 0.004,
+                        lambda z_val: y_top(z_val) + seam_h + 0.010,
+                        mat_idx=3,
+                        bevel=0.003,
+                    )
         xs += seam_pitch
 
     # Crisp dark-zinc perimeter parapet fascia cap / snow lip around the entire 8-edge outer polygon
     fascia_w = 0.095
+    lf_x0, lf_x1, lf_z0, lf_z1 = (
+        float(loft_fp["minX"]), float(loft_fp["maxX"]), float(loft_fp["minZ"]), float(loft_fp["maxZ"])
+    )
+    lv_x0, lv_x1, lv_z0, lv_z1 = (
+        float(liv_fp["minX"]), float(liv_fp["maxX"]), float(liv_fp["minZ"]), float(liv_fp["maxZ"])
+    )
     perim_strips = [
-        # (x0, x1, z0, z1)
-        (float(loft_fp["minX"]), float(loft_fp["maxX"]), float(loft_fp["minZ"]), float(loft_fp["minZ"]) + fascia_w),  # rear
-        (float(loft_fp["maxX"]) - fascia_w, float(loft_fp["maxX"]), float(loft_fp["minZ"]), float(loft_fp["maxZ"])),  # east loft
-        (float(liv_fp["maxX"]), float(loft_fp["maxX"]), float(loft_fp["maxZ"]) - fascia_w, float(loft_fp["maxZ"])),   # south loft
-        (float(liv_fp["maxX"]) - fascia_w, float(liv_fp["maxX"]), float(loft_fp["maxZ"]) - fascia_w, float(liv_fp["maxZ"])),  # east living
-        (float(liv_fp["minX"]), float(liv_fp["maxX"]), float(liv_fp["maxZ"]) - fascia_w, float(liv_fp["maxZ"])),      # front eave
-        (float(liv_fp["minX"]), float(liv_fp["minX"]) + fascia_w, float(liv_fp["minZ"]), float(liv_fp["maxZ"])),      # west living
-        (float(liv_fp["minX"]), float(loft_fp["minX"]) + fascia_w, float(liv_fp["minZ"]), float(liv_fp["minZ"]) + fascia_w),  # north terrace step
-        (float(loft_fp["minX"]), float(loft_fp["minX"]) + fascia_w, float(loft_fp["minZ"]), float(liv_fp["minZ"]) + fascia_w),  # west loft
+        (lf_x0, lf_x1, lf_z0, lf_z0 + fascia_w),              # rear loft
+        (lf_x1 - fascia_w, lf_x1, lf_z0, lf_z1),              # east loft
+        (lv_x1, lf_x1, lf_z1 - fascia_w, lf_z1),              # south loft
+        (lv_x1 - fascia_w, lv_x1, lf_z1 - fascia_w, lv_z1),   # east living
+        (lv_x0, lv_x1, lv_z1 - fascia_w, lv_z1),              # front ridge eave
+        (lv_x0, lv_x0 + fascia_w, lv_z0, lv_z1),              # west living
+        (lv_x0, lf_x0 + fascia_w, lv_z0, lv_z0 + fascia_w),   # north terrace step
+        (lf_x0, lf_x0 + fascia_w, lf_z0, lv_z0 + fascia_w),   # west loft
     ]
     for px0, px1, pz0, pz1 in perim_strips:
         _add_sloped_prism_t(
@@ -2867,6 +3763,72 @@ def build_roof_detachable(
             bevel=0.008,
             bevel_segs=1,
         )
+
+    # Stepped architectural standing-seam ridge / front coping caps (high front eave Z=2.95 & south loft Z=1.05)
+    for rx0, rx1, rz0, rz1 in (
+        (lv_x0 - 0.024, lv_x1 + 0.024, lv_z1 - 0.115, lv_z1 + 0.028),  # high front ridge coping overhang
+        (lv_x1 - 0.012, lf_x1 + 0.024, lf_z1 - 0.115, lf_z1 + 0.028),  # south loft eave stepped coping
+    ):
+        # Lower stepped coping skirt lip
+        _add_sloped_prism_t(
+            bm_r,
+            rx0,
+            rx1,
+            rz0,
+            rz1,
+            lambda z_val: y_top(z_val) + snow_lip - 0.018,
+            lambda z_val: y_top(z_val) + snow_lip + 0.010,
+            mat_idx=3,
+            bevel=0.003,
+        )
+        # Upper stepped crown cap
+        _add_sloped_prism_t(
+            bm_r,
+            rx0 + 0.014,
+            rx1 - 0.014,
+            rz0 + 0.014,
+            rz1 - 0.012,
+            lambda z_val: y_top(z_val) + snow_lip + 0.008,
+            lambda z_val: y_top(z_val) + snow_lip + 0.032,
+            mat_idx=0,
+            bevel=0.004,
+        )
+
+    # Folded L-profile roof drip-edge flashing (22mm kick-out below fascia) along all 8 outer perimeter edges
+    kick = 0.022
+    drip_edges = [
+        # (axis, u0, u1, edge_c, out_dir)
+        ("x", lf_x0, lf_x1, lf_z0, -1.0),    # rear loft
+        ("z", lf_z0, lf_z1, lf_x1, +1.0),    # east loft
+        ("x", lv_x1, lf_x1, lf_z1, +1.0),    # south loft
+        ("z", lf_z1, lv_z1, lv_x1, +1.0),    # east living step
+        ("x", lv_x0, lv_x1, lv_z1, +1.0),    # front living ridge eave
+        ("z", lv_z0, lv_z1, lv_x0, -1.0),    # west living
+        ("x", lv_x0, lf_x0, lv_z0, -1.0),    # north living terrace step
+        ("z", lf_z0, lv_z0, lf_x0, -1.0),    # west loft step
+    ]
+    for d_axis, du0, du1, ec, odir in drip_edges:
+        # Vertical L-leg tucked flush at fascia bottom (34mm tall) + horizontal 22mm outward kick-out flange
+        v_c0, v_c1 = (ec - 0.004, ec + 0.008) if odir > 0 else (ec - 0.008, ec + 0.004)
+        h_c0, h_c1 = (ec - 0.004, ec + kick) if odir > 0 else (ec - kick, ec + 0.004)
+        if d_axis == "x":
+            _add_sloped_prism_t(
+                bm_r, du0 - 0.018, du1 + 0.018, v_c0, v_c1,
+                lambda z_val: y_sof(z_val) - 0.014, lambda z_val: y_sof(z_val) + 0.022, mat_idx=3, bevel=0.0
+            )
+            _add_sloped_prism_t(
+                bm_r, du0 - 0.018, du1 + 0.018, h_c0, h_c1,
+                lambda z_val: y_sof(z_val) - 0.016, lambda z_val: y_sof(z_val) - 0.006, mat_idx=3, bevel=0.0
+            )
+        else:
+            _add_sloped_prism_t(
+                bm_r, v_c0, v_c1, du0 - 0.018, du1 + 0.018,
+                lambda z_val: y_sof(z_val) - 0.014, lambda z_val: y_sof(z_val) + 0.022, mat_idx=3, bevel=0.0
+            )
+            _add_sloped_prism_t(
+                bm_r, h_c0, h_c1, du0 - 0.018, du1 + 0.018,
+                lambda z_val: y_sof(z_val) - 0.016, lambda z_val: y_sof(z_val) - 0.006, mat_idx=3, bevel=0.0
+            )
 
     # Raised blackened-steel chimney flashing collar lining the exact 4cm cutout
     cb = 0.045
@@ -2895,40 +3857,85 @@ def build_roof_detachable(
 
     # --- Lower Roof_Wellness_Canopy (under Roof_Detachable) ---
     wfp = well_p["footprintXZ"]
+    wx0, wx1, wz0, wz1 = float(wfp["minX"]), float(wfp["maxX"]), float(wfp["minZ"]), float(wfp["maxZ"])
     wy0, wy1 = float(well_p["flatYMin"]), float(well_p["flatYMax"])
     bm_w = bmesh.new()
     _add_box_t(
         bm_w,
-        [float(wfp["minX"]), wy0, float(wfp["minZ"])],
-        [float(wfp["maxX"]), wy1, float(wfp["maxZ"])],
+        [wx0, wy0, wz0],
+        [wx1, wy1, wz1],
         mat_idx=2,
         mat_top=0,
         mat_bottom=1,
         bevel=0.010,
         bevel_segs=2,
     )
-    # Crisp raised dark anodized coping parapet rim on wellness canopy
+    # Crisp raised dark anodized coping parapet rim + stepped front/east coping cap on wellness canopy
     for rx0, rx1, rz0, rz1 in [
-        (float(wfp["minX"]), float(wfp["maxX"]), float(wfp["maxZ"]) - 0.09, float(wfp["maxZ"]) + 0.01),
-        (float(wfp["maxX"]) - 0.09, float(wfp["maxX"]) + 0.01, float(wfp["minZ"]), float(wfp["maxZ"])),
-        (float(wfp["minX"]), float(wfp["maxX"]), float(wfp["minZ"]), float(wfp["minZ"]) + 0.08),
+        (wx0, wx1, wz1 - 0.09, wz1 + 0.01),
+        (wx1 - 0.09, wx1 + 0.01, wz0, wz1),
+        (wx0, wx1, wz0, wz0 + 0.08),
     ]:
         _add_box_t(bm_w, [rx0, wy1 - 0.01, rz0], [rx1, wy1 + 0.065, rz1], mat_idx=3, bevel=0.006)
+    # Stepped front & east coping crown caps (Z=2.85, X=5.05)
+    _add_box_t(bm_w, [wx0 - 0.01, wy1 + 0.055, wz1 - 0.105], [wx1 + 0.026, wy1 + 0.084, wz1 + 0.026], mat_idx=3, bevel=0.003)
+    _add_box_t(bm_w, [wx0 + 0.01, wy1 + 0.082, wz1 - 0.092], [wx1 + 0.012, wy1 + 0.102, wz1 + 0.014], mat_idx=0, bevel=0.003)
+    _add_box_t(bm_w, [wx1 - 0.105, wy1 + 0.055, wz0 - 0.01], [wx1 + 0.026, wy1 + 0.084, wz1 + 0.026], mat_idx=3, bevel=0.003)
 
-    # Matching standing-seam zinc architectural ribs across wellness canopy foreground roof
-    wx_s = float(wfp["minX"]) + 0.36
-    while wx_s < float(wfp["maxX"]) - 0.22:
+    # Folded L-profile 22mm drip-edge flashing along exposed bottom fascia of Wellness Canopy
+    for fx0, fx1, fz0, fz1, hx0, hx1, hz0, hz1 in (
+        (wx0, wx1 + kick, wz1 - 0.004, wz1 + 0.008, wx0, wx1 + kick, wz1 - 0.004, wz1 + kick),   # front +Z
+        (wx1 - 0.004, wx1 + 0.008, wz0, wz1 + kick, wx1 - 0.004, wx1 + kick, wz0, wz1 + kick),   # east +X
+        (wx0, wx1 + kick, wz0 - 0.008, wz0 + 0.004, wx0, wx1 + kick, wz0 - kick, wz0 + 0.004),   # rear -Z
+    ):
+        _add_box_t(bm_w, [fx0, wy0 - 0.012, fz0], [fx1, wy0 + 0.022, fz1], mat_idx=3, bevel=0.0015)
+        _add_box_t(bm_w, [hx0, wy0 - 0.015, hz0], [hx1, wy0 - 0.005, hz1], mat_idx=3, bevel=0.0015)
+
+    # Matching standing-seam zinc architectural ribs + end-cap locks across wellness canopy foreground roof
+    wx_s = wx0 + 0.36
+    while wx_s < wx1 - 0.22:
         _add_box_t(
             bm_w,
-            [wx_s - 0.013, wy1, float(wfp["minZ"]) + 0.10],
-            [wx_s + 0.013, wy1 + 0.032, float(wfp["maxZ"]) - 0.11],
+            [wx_s - 0.013, wy1, wz0 + 0.10],
+            [wx_s + 0.013, wy1 + 0.032, wz1 - 0.11],
             mat_idx=0,
             bevel=0.004,
         )
+        for cz_cap in (wz0 + 0.10, wz1 - 0.11):
+            _add_box_t(
+                bm_w,
+                [wx_s - 0.019, wy1 - 0.002, cz_cap - 0.018],
+                [wx_s + 0.019, wy1 + 0.042, cz_cap + 0.018],
+                mat_idx=3,
+                bevel=0.003,
+            )
         wx_s += 0.56
 
     created.append(
         _finalize_object("Roof_Wellness_Canopy", bm_w, roof_group, roof_mats, uv_scale=0.5)
+    )
+
+    # --- Matte-Black 65x55mm Box Gutters & Upper Swan-Neck Leaders (under Roof_Detachable so Cutaway lifts cleanly!) ---
+    bm_gut = bmesh.new()
+    # 1. Rear LoftWing low-eave box gutter (Z = -3.855 -> -3.920, X:[-2.05, 5.05])
+    y_g_loft = roof_soffit_y(layout, lf_z0) - 0.032
+    _add_box_gutter_t(bm_gut, axis="x", u0=lf_x0 - 0.01, u1=lf_x1 + 0.01, c_inner=lf_z0 - 0.005, out_dir=-1.0, y_bot=y_g_loft, mat_idx=0)
+    # Outlet drop nozzle + angled swan-neck leader feeding stationary NE downspout hopper at (4.44, 5.64, -3.24)
+    _add_pipe_segment_t(bm_gut, (4.44, y_g_loft + 0.005, lf_z0 - 0.038), (4.44, y_g_loft - 0.055, lf_z0 - 0.038), radius=0.023, segments=12, mat_idx=0)
+    _add_pipe_segment_t(bm_gut, (4.44, y_g_loft - 0.055, lf_z0 - 0.038), (4.44, 5.64, -3.24), radius=0.0225, segments=12, mat_idx=0)
+
+    # 2. Rear LivingWing low-eave box gutter over terrace (Z = -0.855 -> -0.920, X:[-5.05, -2.05])
+    y_g_liv = roof_soffit_y(layout, lv_z0) - 0.032
+    _add_box_gutter_t(bm_gut, axis="x", u0=lv_x0 - 0.01, u1=lf_x0 + 0.02, c_inner=lv_z0 - 0.005, out_dir=-1.0, y_bot=y_g_liv, mat_idx=0)
+    # Outlet drop nozzle + angled swan-neck leader feeding stationary West-Atrium downspout hopper at (-4.44, 5.88, -0.24)
+    _add_pipe_segment_t(bm_gut, (-4.44, y_g_liv + 0.005, lv_z0 - 0.038), (-4.44, y_g_liv - 0.055, lv_z0 - 0.038), radius=0.023, segments=12, mat_idx=0)
+    _add_pipe_segment_t(bm_gut, (-4.44, y_g_liv - 0.055, lv_z0 - 0.038), (-4.44, 5.88, -0.24), radius=0.0225, segments=12, mat_idx=0)
+
+    # 3. Wellness Canopy east-edge drainage box gutter (X = 5.055 -> 5.120, Z:[0.40, 2.85])
+    _add_box_gutter_t(bm_gut, axis="z", u0=wz0 - 0.01, u1=wz1 + 0.01, c_inner=wx1 + 0.005, out_dir=+1.0, y_bot=wy0 - 0.022, mat_idx=0)
+
+    created.append(
+        _finalize_object("Roof_Rain_Gutters", bm_gut, roof_group, [mats["anodized_dark"]])
     )
 
     # --- 10 Recessed Architectural Soffit Downlight Pods (bezels + Emissive_Soffit_* under Roof_Detachable) ---
@@ -2999,18 +4006,303 @@ def build_roof_detachable(
     return created
 
 
+def build_exterior_sconces_and_downspouts(
+    layout: dict, groups: dict, mats: Dict[str, bpy.types.Material]
+) -> List[bpy.types.Object]:
+    """Build 2 stationary Ø45mm vertical rain downspouts (Cabin_Static) & 3 up/down architectural wall sconces."""
+    created: List[bpy.types.Object] = []
+    cabin_static = groups["Cabin_Static"]
+    lights_emissive = groups["Lights_Emissive"]
+
+    # --- 1. Two Vertical Ø45mm Matte-Black Downspouts under Cabin_Static (so Roof_Detachable lifts cleanly!) ---
+    bm_ds = bmesh.new()
+    # (x, z, top_y, bracket_target_xz, elbow_out_dx, elbow_out_dz)
+    downspouts = [
+        # NE corner downspout at (4.44, -3.24)
+        (4.44, -3.24, 5.64, (4.40, -3.20), +0.095, -0.095),
+        # West-Atrium downspout at (-4.44, -0.24)
+        (-4.44, -0.24, 5.88, (-4.40, -0.24), -0.125, 0.0),
+    ]
+    r_pipe = 0.0225  # Ø45mm rainwater downspout
+    for dx, dz, top_y, (wx, wz), ex_off, ez_off in downspouts:
+        # Flared square-to-round architectural rainwater receiver hopper cup at top (meets roof swan-neck cleanly)
+        _add_box_t(
+            bm_ds,
+            [dx - 0.044, top_y - 0.075, dz - 0.044],
+            [dx + 0.044, top_y + 0.015, dz + 0.044],
+            mat_idx=0,
+            bevel=0.004,
+        )
+        # Main vertical cylindrical shaft (Y: 0.22 -> top_y - 0.070)
+        _add_pipe_segment_t(
+            bm_ds,
+            (dx, 0.22, dz),
+            (dx, top_y - 0.070, dz),
+            radius=r_pipe,
+            segments=12,
+            mat_idx=0,
+        )
+        # 3 architectural standoff wall brackets (clamp collar + mounting lug bolted into exterior wall)
+        for by in (1.25, 3.10, 4.95):
+            _add_cylinder_b(
+                bm_ds,
+                t2b((dx, by, dz)),
+                radius=r_pipe + 0.007,
+                height=0.024,
+                segments=12,
+                axis="Z",
+                mat_idx=0,
+                bevel=0.002,
+            )
+            _add_box_t(
+                bm_ds,
+                [min(dx, wx) - 0.008, by - 0.012, min(dz, wz) - 0.008],
+                [max(dx, wx) + 0.008, by + 0.012, max(dz, wz) + 0.008],
+                mat_idx=0,
+                bevel=0.002,
+            )
+        # 45° bottom discharge kick-out elbow discharging cleanly onto yard gravel
+        _add_cylinder_b(
+            bm_ds,
+            t2b((dx, 0.22, dz)),
+            radius=r_pipe + 0.004,
+            height=0.028,
+            segments=12,
+            axis="Z",
+            mat_idx=0,
+        )
+        _add_pipe_segment_t(
+            bm_ds,
+            (dx, 0.22, dz),
+            (dx + ex_off, 0.115, dz + ez_off),
+            radius=r_pipe,
+            segments=12,
+            mat_idx=0,
+        )
+
+    created.append(
+        _finalize_object("Cabin_Rain_Downspouts", bm_ds, cabin_static, [mats["anodized_dark"]])
+    )
+
+    # --- 2. Three Architectural Up/Down Cylindrical Wall Sconces (Front Entry & Patio Door) ---
+    # Exact positions: Front Entry (-3.46, -2.06) and Patio Door (3.86), at Y=1.85, Z=2.24
+    sconce_defs = [
+        ("Emissive_Sconce_Front_L", -3.46, 1.85, 2.24),
+        ("Emissive_Sconce_Front_R", -2.06, 1.85, 2.24),
+        ("Emissive_Sconce_Patio", 3.86, 1.85, 2.24),
+    ]
+    bm_sc = bmesh.new()
+    # 0=anodized_dark (housing & backplate), 1=brushed_brass (warm inner reflector trim rings)
+    r_sc = 0.031   # Ø62mm cylindrical architectural sconce
+    h_sc = 0.185   # 185mm vertical height
+    for s_name, sx, sy, sz in sconce_defs:
+        # Slim matte-black wall mounting backplate flush on exterior cladding (Z: 2.208 -> 2.222)
+        _add_box_t(
+            bm_sc,
+            [sx - 0.022, sy - 0.055, 2.208],
+            [sx + 0.022, sy + 0.055, 2.222],
+            mat_idx=0,
+            bevel=0.003,
+        )
+        # Horizontal standoff neck connecting backplate to vertical cylinder center (Z = 2.245)
+        sc_z = sz + 0.005
+        _add_box_t(
+            bm_sc,
+            [sx - 0.011, sy - 0.018, 2.218],
+            [sx + 0.011, sy + 0.018, sc_z - r_sc * 0.4],
+            mat_idx=0,
+            bevel=0.002,
+        )
+        # Main Ø62x185mm anodized cylindrical up/down fixture tube
+        _add_cylinder_b(
+            bm_sc,
+            t2b((sx, sy, sc_z)),
+            radius=r_sc,
+            height=h_sc,
+            segments=16,
+            axis="Z",
+            mat_idx=0,
+            bevel=0.003,
+        )
+        # Top & bottom brushed-brass inner reflector trim bezels
+        for end_y in (sy + h_sc * 0.5 - 0.004, sy - h_sc * 0.5 + 0.004):
+            _add_cylinder_b(
+                bm_sc,
+                t2b((sx, end_y, sc_z)),
+                radius=r_sc - 0.003,
+                height=0.010,
+                segments=16,
+                axis="Z",
+                mat_idx=1,
+            )
+
+        # Warm glowing up/down diffuser discs under Lights_Emissive (Emissive_Sconce_*)
+        bm_se = bmesh.new()
+        for disc_off in (h_sc * 0.5 - 0.002, -(h_sc * 0.5 - 0.002)):
+            _add_cylinder_b(
+                bm_se,
+                (0.0, 0.0, disc_off),
+                radius=r_sc - 0.006,
+                height=0.008,
+                segments=16,
+                axis="Z",
+                mat_idx=0,
+            )
+        created.append(
+            _finalize_object(
+                s_name,
+                bm_se,
+                lights_emissive,
+                [mats["emissive_soffit"]],
+                location=t2b((sx, sy, sc_z)),
+                weighted_normal=False,
+            )
+        )
+
+    created.append(
+        _finalize_object(
+            "Cabin_Wall_Sconces",
+            bm_sc,
+            cabin_static,
+            [mats["anodized_dark"], mats["brushed_brass"]],
+        )
+    )
+    return created
+
+
 # ---------------------------------------------------------------------------
 # 8. Interactive Architectural Props (Exact Pivots & Node Names)
 # ---------------------------------------------------------------------------
 
 
+def _add_pleated_shade_tier_b(
+    bm: bmesh.types.BMesh,
+    z_bot: float,
+    z_top: float,
+    r_bot: float,
+    r_top: float,
+    n_pleats: int,
+    pleat_amp: float,
+    mat_idx: int,
+    thickness: float = 0.0035,
+) -> None:
+    """Build a crisp double-sided sculpted pleated-linen truncated cone chandelier shade."""
+    n_pts = n_pleats * 2  # alternating crest & trough around circumference
+    out_bot, out_top = [], []
+    in_bot, in_top = [], []
+    for i in range(n_pts):
+        ang = 2.0 * math.pi * (i / float(n_pts))
+        ca, sa = math.cos(ang), math.sin(ang)
+        delta = pleat_amp if (i % 2 == 0) else -pleat_amp
+        rb = r_bot + delta
+        rt = r_top + delta * 0.85
+        out_bot.append(bm.verts.new((rb * ca, rb * sa, z_bot)))
+        out_top.append(bm.verts.new((rt * ca, rt * sa, z_top)))
+        in_bot.append(bm.verts.new(((rb - thickness) * ca, (rb - thickness) * sa, z_bot)))
+        in_top.append(bm.verts.new(((rt - thickness) * ca, (rt - thickness) * sa, z_top)))
+
+    for i in range(n_pts):
+        inext = (i + 1) % n_pts
+        # Outer pleated face
+        f_out = bm.faces.new((out_bot[i], out_bot[inext], out_top[inext], out_top[i]))
+        f_out.material_index = mat_idx
+        # Inner pleated face
+        f_in = bm.faces.new((in_bot[inext], in_bot[i], in_top[i], in_top[inext]))
+        f_in.material_index = mat_idx
+        # Bottom & top rim seals
+        f_b = bm.faces.new((in_bot[i], in_bot[inext], out_bot[inext], out_bot[i]))
+        f_b.material_index = mat_idx
+        f_t = bm.faces.new((out_top[i], out_top[inext], in_top[inext], in_top[i]))
+        f_t.material_index = mat_idx
+
+
+def _add_thin_hoop_b(
+    bm: bmesh.types.BMesh,
+    z_center: float,
+    radius: float,
+    tube_w: float,
+    tube_h: float,
+    segments: int,
+    mat_idx: int,
+) -> None:
+    """Build a crisp brushed-brass architectural trim ring around local Z."""
+    r_in = max(0.002, radius - tube_w * 0.5)
+    r_out = radius + tube_w * 0.5
+    z0, z1 = z_center - tube_h * 0.5, z_center + tube_h * 0.5
+    ring = []
+    for i in range(segments):
+        ang = 2.0 * math.pi * (i / float(segments))
+        ca, sa = math.cos(ang), math.sin(ang)
+        v0 = bm.verts.new((r_out * ca, r_out * sa, z0))
+        v1 = bm.verts.new((r_in * ca, r_in * sa, z0))
+        v2 = bm.verts.new((r_in * ca, r_in * sa, z1))
+        v3 = bm.verts.new((r_out * ca, r_out * sa, z1))
+        ring.append((v0, v1, v2, v3))
+    for i in range(segments):
+        a = ring[i]
+        b = ring[(i + 1) % segments]
+        for quad in (
+            (a[0], b[0], b[1], a[1]),
+            (a[1], b[1], b[2], a[2]),
+            (a[2], b[2], b[3], a[3]),
+            (a[3], b[3], b[0], a[0]),
+        ):
+            f = bm.faces.new(quad)
+            f.material_index = mat_idx
+
+
+def _add_edison_teardrop_bulb_b(
+    bm: bmesh.types.BMesh,
+    z_top: float,
+    mat_idx: int = 0,
+    segments: int = 10,
+) -> None:
+    """Sculpt a lean ST58 Edison teardrop glowing glass bulb hanging downward from z_top."""
+    # Profile (dz from z_top, radius): neck -> classic teardrop belly -> rounded bottom dome
+    profile = [
+        (0.000, 0.0085),
+        (-0.012, 0.0110),
+        (-0.030, 0.0205),
+        (-0.048, 0.0225),
+        (-0.060, 0.0145),
+        (-0.067, 0.0050),
+    ]
+    rings = []
+    for dz, rad in profile:
+        r = []
+        for k in range(segments):
+            ang = 2.0 * math.pi * (k / float(segments))
+            r.append(bm.verts.new((rad * math.cos(ang), rad * math.sin(ang), z_top + dz)))
+        rings.append(r)
+
+    top_cap = bm.verts.new((0.0, 0.0, z_top + 0.002))
+    bot_tip = bm.verts.new((0.0, 0.0, z_top - 0.070))
+
+    for k in range(segments):
+        kn = (k + 1) % segments
+        f_top = bm.faces.new((top_cap, rings[0][k], rings[0][kn]))
+        f_top.material_index = mat_idx
+    for ri in range(len(rings) - 1):
+        r0, r1 = rings[ri], rings[ri + 1]
+        for k in range(segments):
+            kn = (k + 1) % segments
+            f = bm.faces.new((r0[k], r1[k], r1[kn], r0[kn]))
+            f.material_index = mat_idx
+    last_r = rings[-1]
+    for k in range(segments):
+        kn = (k + 1) % segments
+        f_bot = bm.faces.new((last_r[k], bot_tip, last_r[kn]))
+        f_bot.material_index = mat_idx
+
+
 def build_interactive_props(
     layout: dict, groups: dict, mats: Dict[str, bpy.types.Material]
 ) -> Tuple[List[bpy.types.Object], Dict[str, bpy.types.Object]]:
-    """Build Prop_Front_Door, Prop_Patio_Door, Prop_Loft_Blinds, Prop_Main_Dimmer, Prop_Garden_Lights."""
+    """Build Prop_Front_Door, Prop_Patio_Door, Prop_Loft_Blinds, Prop_Main_Dimmer, Prop_Garden_Lights, Prop_Atrium_Pendant, Prop_String_Lights."""
     created: List[bpy.types.Object] = []
     prop_map: Dict[str, bpy.types.Object] = {}
     cabin_static = groups["Cabin_Static"]
+    roof_group = groups["Roof_Detachable"]
     lights_emissive = groups["Lights_Emissive"]
 
     # -----------------------------------------------------------------------
@@ -3319,6 +4611,341 @@ def build_interactive_props(
             )
         )
 
+    # -----------------------------------------------------------------------
+    # F. Prop_Atrium_Pendant (pivot [-2.35, 3.45, 0.65], double-height Nordic chandelier)
+    # -----------------------------------------------------------------------
+    ap_pivot_t = get_prop_pivot_t(layout, "Prop_Atrium_Pendant", (-2.35, 3.45, 0.65))
+    ap_pivot = t2b(ap_pivot_t)
+
+    ap_empty = bpy.data.objects.new("Prop_Atrium_Pendant", None)
+    ap_empty.empty_display_type = "PLAIN_AXES"
+    ap_empty.empty_display_size = 0.25
+    ap_empty.location = ap_pivot
+    _link_to_parent_collection(ap_empty, cabin_static)
+    ap_empty.parent = cabin_static
+    created.append(ap_empty)
+    prop_map["Prop_Atrium_Pendant"] = ap_empty
+
+    # Sculpted brushed-brass & warm pleated-linen tiered Nordic chandelier (Y: 3.28..3.72 -> Z_local: -0.17..+0.27)
+    bm_ap = bmesh.new()
+    # 0=brushed_brass, 1=pleated_linen, 2=anodized_dark
+    ap_mats = [mats["brushed_brass"], mats["pleated_linen"], mats["anodized_dark"]]
+
+    # Top brushed-brass suspension collar, knurled nut & flared bell crown (Z_local: +0.165 -> +0.270)
+    _add_cylinder_b(bm_ap, (0.0, 0.0, 0.242), radius=0.022, height=0.056, segments=16, axis="Z", mat_idx=0, bevel=0.003)
+    _add_cylinder_b(bm_ap, (0.0, 0.0, 0.195), radius=0.052, height=0.044, segments=20, axis="Z", mat_idx=0, bevel=0.006)
+    _add_cylinder_b(bm_ap, (0.0, 0.0, 0.168), radius=0.088, height=0.018, segments=24, axis="Z", mat_idx=0, bevel=0.003)
+
+    # Upper sculpted pleated-linen tier (Z_local: +0.02 -> +0.17, r: 0.24 -> 0.34, 28 pleats)
+    _add_pleated_shade_tier_b(
+        bm_ap, z_bot=0.020, z_top=0.168, r_bot=0.335, r_top=0.238, n_pleats=28, pleat_amp=0.0065, mat_idx=1
+    )
+    _add_thin_hoop_b(bm_ap, z_center=0.168, radius=0.242, tube_w=0.008, tube_h=0.009, segments=28, mat_idx=0)
+    _add_thin_hoop_b(bm_ap, z_center=0.020, radius=0.338, tube_w=0.008, tube_h=0.009, segments=28, mat_idx=0)
+
+    # Lower wide architectural pleated-linen tier (Z_local: -0.14 -> +0.032, r: 0.31 -> 0.40, 34 pleats)
+    _add_pleated_shade_tier_b(
+        bm_ap, z_bot=-0.140, z_top=0.032, r_bot=0.396, r_top=0.312, n_pleats=34, pleat_amp=0.0070, mat_idx=1
+    )
+    _add_thin_hoop_b(bm_ap, z_center=0.032, radius=0.316, tube_w=0.008, tube_h=0.008, segments=28, mat_idx=0)
+    _add_thin_hoop_b(bm_ap, z_center=-0.140, radius=0.400, tube_w=0.010, tube_h=0.011, segments=32, mat_idx=0)
+
+    # Floating inner brushed-brass accent halo & 3 delicate radial spider struts anchoring diffuser
+    _add_thin_hoop_b(bm_ap, z_center=-0.095, radius=0.228, tube_w=0.009, tube_h=0.010, segments=28, mat_idx=0)
+    for k in range(3):
+        ang = k * (2.0 * math.pi / 3.0) + math.pi * 0.16
+        p_out = (0.375 * math.cos(ang), 0.375 * math.sin(ang), -0.055)
+        p_in = (0.045 * math.cos(ang), 0.045 * math.sin(ang), 0.145)
+        _add_pipe_segment_t(
+            bm_ap,
+            (p_in[0], p_in[2], -p_in[1]),
+            (p_out[0], p_out[2], -p_out[1]),
+            radius=0.0038,
+            segments=6,
+            mat_idx=0,
+        )
+    # Matte-black interior lamp socket hub hidden inside crown
+    _add_cylinder_b(bm_ap, (0.0, 0.0, 0.100), radius=0.032, height=0.085, segments=12, axis="Z", mat_idx=2)
+
+    created.append(
+        _finalize_object(
+            "Atrium_Pendant_Body",
+            bm_ap,
+            ap_empty,
+            ap_mats,
+            uv_scale=1.5,
+            smooth_angle_deg=35.0,
+        )
+    )
+
+    # Warm HDR 2700K frosted opal diffuser drum/bowl nestled under the chandelier (Z_local: -0.17 -> +0.04)
+    bm_ape = bmesh.new()
+    # Profiled warm opal glass diffuser dome protruding softly to Y=3.28m
+    diff_prof = [
+        (0.045, 0.195),
+        (0.010, 0.215),
+        (-0.085, 0.215),
+        (-0.135, 0.192),
+        (-0.162, 0.115),
+    ]
+    d_segs = 24
+    d_rings = []
+    for dz, rad in diff_prof:
+        ring_v = []
+        for k in range(d_segs):
+            ang = 2.0 * math.pi * (k / float(d_segs))
+            ring_v.append(bm_ape.verts.new((rad * math.cos(ang), rad * math.sin(ang), dz)))
+        d_rings.append(ring_v)
+    top_v = bm_ape.verts.new((0.0, 0.0, 0.055))
+    bot_v = bm_ape.verts.new((0.0, 0.0, -0.170))
+    for k in range(d_segs):
+        kn = (k + 1) % d_segs
+        bm_ape.faces.new((top_v, d_rings[0][k], d_rings[0][kn]))
+    for ri in range(len(d_rings) - 1):
+        r0, r1 = d_rings[ri], d_rings[ri + 1]
+        for k in range(d_segs):
+            kn = (k + 1) % d_segs
+            bm_ape.faces.new((r0[k], r1[k], r1[kn], r0[kn]))
+    for k in range(d_segs):
+        kn = (k + 1) % d_segs
+        bm_ape.faces.new((d_rings[-1][k], bot_v, d_rings[-1][kn]))
+
+    created.append(
+        _finalize_object(
+            "Emissive_Atrium_Pendant",
+            bm_ape,
+            ap_empty,
+            [mats["emissive_pendant"]],
+            smooth_angle_deg=65.0,
+            weighted_normal=False,
+        )
+    )
+
+    # Slender brushed-brass suspension rod & angled ceiling canopy rose parented under Roof_Detachable
+    # so Cutaway mode lifts the 2.4m rod cleanly away with the roof!
+    soffit_ap_y = roof_soffit_y(layout, ap_pivot_t[2])  # ~6.134m at Z=0.65
+    pitch_rad = math.radians(float(layout["architecture"]["roof"]["slopePlane"]["pitchDegrees"]))
+    bm_stem = bmesh.new()
+    # Slender Ø11mm brushed-brass vertical suspension rod (Y: 3.70 -> soffit_ap_y + 0.005)
+    _add_pipe_segment_t(
+        bm_stem,
+        (ap_pivot_t[0], ap_pivot_t[1] + 0.25, ap_pivot_t[2]),
+        (ap_pivot_t[0], soffit_ap_y + 0.005, ap_pivot_t[2]),
+        radius=0.0055,
+        segments=10,
+        mat_idx=0,
+    )
+    # Angled brushed-brass ceiling canopy rose flush against sloped cedar soffit
+    canopy_b = t2b((ap_pivot_t[0], soffit_ap_y, ap_pivot_t[2]))
+    tilt_m = Matrix.Translation(canopy_b) @ Matrix.Rotation(-pitch_rad, 4, "X")
+    bmesh.ops.create_cone(
+        bm_stem,
+        cap_ends=True,
+        cap_tris=False,
+        segments=20,
+        radius1=0.072,
+        radius2=0.080,
+        depth=0.028,
+        matrix=tilt_m,
+    )
+    # Swivel ball joint collar beneath canopy
+    _add_cylinder_b(bm_stem, canopy_b - Vector((0.0, 0.0, 0.022)), radius=0.015, height=0.026, segments=12, axis="Z", mat_idx=0, bevel=0.003)
+
+    created.append(
+        _finalize_object(
+            "Atrium_Pendant_Canopy_Stem",
+            bm_stem,
+            roof_group,
+            [mats["brushed_brass"]],
+        )
+    )
+
+    # -----------------------------------------------------------------------
+    # G. Prop_String_Lights (pivot [0.82, 1.38, 2.22], 4 fascia posts, catenary & 14 Edison bulbs)
+    # -----------------------------------------------------------------------
+    sl_pivot_t = get_prop_pivot_t(layout, "Prop_String_Lights", (0.82, 1.38, 2.22))
+    sl_pivot = t2b(sl_pivot_t)
+
+    sl_empty = bpy.data.objects.new("Prop_String_Lights", None)
+    sl_empty.empty_display_type = "PLAIN_AXES"
+    sl_empty.empty_display_size = 0.25
+    sl_empty.location = sl_pivot
+    _link_to_parent_collection(sl_empty, cabin_static)
+    sl_empty.parent = cabin_static
+    created.append(sl_empty)
+    prop_map["Prop_String_Lights"] = sl_empty
+
+    bm_slh = bmesh.new()
+    # 0=anodized_dark (posts, brackets, cables, sockets, switch housing), 1=brushed_brass (switch toggle & bulb collars)
+
+    def _add_swept_cable_t(
+        points_t: Sequence[Tuple[float, float, float]],
+        radius: float,
+        sides: int = 4,
+        mat_idx: int = 0,
+    ) -> None:
+        """Build a lean continuous multi-segment cable tube with zero internal end-cap tris."""
+        pts_b = [t2b(p) - sl_pivot for p in points_t]
+        rings: List[List[bmesh.types.BMVert]] = []
+        up_ref = Vector((0.0, 0.0, 1.0))
+        for idx_p, pt in enumerate(pts_b):
+            if idx_p == 0:
+                tangent = (pts_b[1] - pts_b[0]).normalized()
+            elif idx_p == len(pts_b) - 1:
+                tangent = (pts_b[-1] - pts_b[-2]).normalized()
+            else:
+                tangent = (pts_b[idx_p + 1] - pts_b[idx_p - 1]).normalized()
+            ref = up_ref if abs(tangent.dot(up_ref)) < 0.95 else Vector((1.0, 0.0, 0.0))
+            u_vec = ref.cross(tangent).normalized()
+            v_vec = tangent.cross(u_vec).normalized()
+            ring = []
+            for k in range(sides):
+                ang = 2.0 * math.pi * (k / float(sides)) + math.pi * 0.25
+                offset = u_vec * (radius * math.cos(ang)) + v_vec * (radius * math.sin(ang))
+                ring.append(bm_slh.verts.new(pt + offset))
+            rings.append(ring)
+        for ri in range(len(rings) - 1):
+            r0, r1 = rings[ri], rings[ri + 1]
+            for k in range(sides):
+                kn = (k + 1) % sides
+                f = bm_slh.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+                f.material_index = mat_idx
+        f_a = bm_slh.faces.new(list(reversed(rings[0])))
+        f_a.material_index = mat_idx
+        f_b = bm_slh.faces.new(rings[-1])
+        f_b.material_index = mat_idx
+
+    # 1. Exterior weatherproof architectural wall switch plate centered at exact pivot [0.82, 1.38, 2.22]
+    _add_box_b(bm_slh, (-0.038, -0.008, -0.056), (0.038, 0.010, 0.056), mat_idx=0, bevel=0.002)
+    _add_box_b(bm_slh, (-0.024, -0.013, -0.036), (0.024, -0.006, 0.036), mat_idx=0, bevel=0.0)
+    # Tactile brushed-brass rotary/toggle switch lever & bezel ring
+    _add_cylinder_b(bm_slh, (0.0, -0.016, 0.0), radius=0.013, height=0.010, segments=10, axis="Y", mat_idx=1, bevel=0.0)
+    _add_box_b(bm_slh, (-0.004, -0.029, -0.005), (0.004, -0.014, 0.014), mat_idx=1, bevel=0.0)
+
+    # 2. Four slim matte-black steel fascia-lip posts (r=0.018m, Y: 0.14..2.65m)
+    post_coords_xz = [
+        (-4.77, 4.77),  # Post 1: SW deck fascia lip
+        (3.76, 4.77),   # Post 2: South deck right of steps
+        (5.57, 4.77),   # Post 3: SE deck fascia lip
+        (5.57, 0.42),   # Post 4: East deck north fascia lip
+    ]
+    for px, pz in post_coords_xz:
+        # Heavy fascia mounting shoe clamping deck perimeter edge (Y: 0.14 -> 0.255)
+        _add_box_t(
+            bm_slh,
+            [px - 0.026, 0.14, pz - 0.026],
+            [px + 0.026, 0.255, pz + 0.026],
+            mat_idx=0,
+            bevel=0.0,
+            offset_b=sl_pivot,
+        )
+        # Vertical slim matte-black steel post (r=0.018m, Y: 0.24 -> 2.65m)
+        _add_pipe_segment_t(
+            bm_slh,
+            (px, 0.24, pz),
+            (px, 2.65, pz),
+            radius=0.018,
+            segments=8,
+            mat_idx=0,
+            offset_b=sl_pivot,
+        )
+        # Top anodized cap + forged cable tie-off eyelet collar
+        cap_loc = t2b((px, 2.655, pz)) - sl_pivot
+        _add_cylinder_b(bm_slh, cap_loc, radius=0.022, height=0.016, segments=8, axis="Z", mat_idx=0, bevel=0.0)
+        _add_cylinder_b(bm_slh, cap_loc + Vector((0.0, 0.0, 0.018)), radius=0.011, height=0.020, segments=6, axis="Z", mat_idx=1, bevel=0.0)
+
+    # 3. Three matte-black facade anchor brackets at Z=2.21, Y=2.72m (solid wall piers)
+    facade_anchors = [
+        (-4.28, 2.72, 2.21),
+        (0.82, 2.72, 2.21),
+        (4.28, 2.72, 2.21),
+    ]
+    for fx, fy, fz in facade_anchors:
+        _add_box_t(
+            bm_slh,
+            [fx - 0.024, fy - 0.036, fz - 0.004],
+            [fx + 0.024, fy + 0.036, fz + 0.010],
+            mat_idx=0,
+            bevel=0.0,
+            offset_b=sl_pivot,
+        )
+        _add_box_t(
+            bm_slh,
+            [fx - 0.008, fy - 0.008, fz + 0.008],
+            [fx + 0.008, fy + 0.008, fz + 0.044],
+            mat_idx=0,
+            bevel=0.0,
+            offset_b=sl_pivot,
+        )
+
+    # 4. Six drooping catenary black festoon cable spans (all sag Y & bulb tips >= 2.31m > 2.28m) + 14 Edison bulbs
+    catenary_spans = [
+        # (start_three, end_three, sag_m, bulb_t_list)
+        ((-4.28, 2.72, 2.245), (-4.77, 2.65, 4.77), 0.14, (0.35, 0.70)),
+        ((-4.77, 2.65, 4.77), (0.82, 2.72, 2.245), 0.22, (0.20, 0.40, 0.60, 0.80)),
+        ((0.82, 2.72, 2.245), (3.76, 2.65, 4.77), 0.19, (0.25, 0.50, 0.75)),
+        ((3.76, 2.65, 4.77), (5.57, 2.65, 4.77), 0.11, (0.50,)),
+        ((5.57, 2.65, 4.77), (5.57, 2.65, 0.42), 0.20, (0.25, 0.50, 0.75)),
+        ((5.57, 2.65, 0.42), (4.28, 2.72, 2.245), 0.13, (0.50,)),
+    ]
+
+    def eval_catenary(p0: Tuple[float, float, float], p1: Tuple[float, float, float], sag: float, t: float) -> Tuple[float, float, float]:
+        x = p0[0] + (p1[0] - p0[0]) * t
+        y = p0[1] + (p1[1] - p0[1]) * t - 4.0 * sag * t * (1.0 - t)
+        z = p0[2] + (p1[2] - p0[2]) * t
+        return (x, y, z)
+
+    bulb_idx = 0
+    for p0, p1, sag, bulb_ts in catenary_spans:
+        n_segs_c = 6
+        pts = [eval_catenary(p0, p1, sag, i / float(n_segs_c)) for i in range(n_segs_c + 1)]
+        _add_swept_cable_t(pts, radius=0.0048, sides=4, mat_idx=0)
+
+        for bt in bulb_ts:
+            bx, by, bz = eval_catenary(p0, p1, sag, bt)
+            # Lean 34mm drop cord + matte-black rubber festoon socket + brushed-brass Edison collar
+            _add_box_t(
+                bm_slh,
+                [bx - 0.003, by - 0.032, bz - 0.003],
+                [bx + 0.003, by, bz + 0.003],
+                mat_idx=0,
+                bevel=0.0,
+                offset_b=sl_pivot,
+            )
+            sock_loc = t2b((bx, by - 0.043, bz)) - sl_pivot
+            _add_cylinder_b(bm_slh, sock_loc, radius=0.0105, height=0.024, segments=8, axis="Z", mat_idx=0, bevel=0.0)
+            _add_cylinder_b(
+                bm_slh, sock_loc - Vector((0.0, 0.0, 0.015)), radius=0.0092, height=0.010, segments=6, axis="Z", mat_idx=1
+            )
+
+            # Individual glowing warm 2200K ST58 Edison teardrop bulb: Emissive_String_Bulb_00..13
+            bm_bulb = bmesh.new()
+            _add_edison_teardrop_bulb_b(bm_bulb, z_top=0.0, mat_idx=0, segments=10)
+            bulb_local = t2b((bx, by - 0.060, bz)) - sl_pivot
+            created.append(
+                _finalize_object(
+                    f"Emissive_String_Bulb_{bulb_idx:02d}",
+                    bm_bulb,
+                    sl_empty,
+                    [mats["emissive_string_lights"]],
+                    location=bulb_local,
+                    smooth_angle_deg=65.0,
+                    weighted_normal=False,
+                )
+            )
+            bulb_idx += 1
+
+    created.append(
+        _finalize_object(
+            "String_Lights_Hardware",
+            bm_slh,
+            sl_empty,
+            [mats["anodized_dark"], mats["brushed_brass"]],
+            uv_scale=1.0,
+            smooth_angle_deg=50.0,
+        )
+    )
+
     return created, prop_map
 
 
@@ -3418,6 +5045,7 @@ def build_shell(layout: dict, groups: dict) -> dict:
     all_objects.extend(build_floating_stairs(layout, groups, mats))
     all_objects.extend(build_deck_and_steps(layout, groups, mats))
     all_objects.extend(build_roof_detachable(layout, groups, mats))
+    all_objects.extend(build_exterior_sconces_and_downspouts(layout, groups, mats))
 
     prop_objs, more_props = build_interactive_props(layout, groups, mats)
     all_objects.extend(prop_objs)
@@ -3446,3 +5074,189 @@ def build_shell(layout: dict, groups: dict) -> dict:
             "triangles": total_tris,
         },
     }
+
+
+def _b2t(pt: Sequence[float]) -> Tuple[float, float, float]:
+    """Map Blender (x, y, z) back to Three.js (x, z, -y)."""
+    return (float(pt[0]), float(pt[2]), -float(pt[1]))
+
+
+def _run_self_test() -> None:
+    """Standalone Blender 5.3 verification for build_shell.py."""
+    import json
+    import os
+    from pathlib import Path
+
+    script_dir = Path(__file__).resolve().parent
+    layout_path = script_dir / "cabin_layout.json"
+    with open(layout_path, "r", encoding="utf-8") as fh:
+        layout = json.load(fh)
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    groups: Dict[str, bpy.types.Object] = {}
+    for gname in layout["structuralGroups"].keys():
+        empty = bpy.data.objects.new(gname, None)
+        empty.location = (0.0, 0.0, 0.0)
+        bpy.context.scene.collection.objects.link(empty)
+        groups[gname] = empty
+
+    res = build_shell(layout, groups)
+    bpy.context.view_layer.update()
+
+    errors: List[str] = []
+
+    # 1. Verify all 8 architectural Prop_* pivots exact (< 1e-4m)
+    expected_props = {
+        "Prop_Fireplace": get_prop_pivot_t(layout, "Prop_Fireplace", (-3.82, 0.72, 0.5)),
+        "Prop_Front_Door": get_prop_pivot_t(layout, "Prop_Front_Door", (-3.38, 0.28, 2.08)),
+        "Prop_Patio_Door": get_prop_pivot_t(layout, "Prop_Patio_Door", (1.0, 0.28, 2.08)),
+        "Prop_Loft_Blinds": get_prop_pivot_t(layout, "Prop_Loft_Blinds", (2.38, 5.72, 0.12)),
+        "Prop_Main_Dimmer": get_prop_pivot_t(layout, "Prop_Main_Dimmer", (0.46, 1.38, -1.52)),
+        "Prop_Garden_Lights": get_prop_pivot_t(layout, "Prop_Garden_Lights", (4.65, 0.54, 5.35)),
+        "Prop_Atrium_Pendant": get_prop_pivot_t(layout, "Prop_Atrium_Pendant", (-2.35, 3.45, 0.65)),
+        "Prop_String_Lights": get_prop_pivot_t(layout, "Prop_String_Lights", (0.82, 1.38, 2.22)),
+    }
+    if len(res["props"]) != 8:
+        errors.append(f"Expected 8 architectural props, got {len(res['props'])}: {sorted(res['props'].keys())}")
+    for pname, exp_t in expected_props.items():
+        obj = bpy.data.objects.get(pname)
+        if obj is None:
+            errors.append(f"Missing prop object: {pname}")
+            continue
+        got_t = _b2t(obj.matrix_world.translation)
+        err = math.sqrt(sum((got_t[i] - exp_t[i]) ** 2 for i in range(3)))
+        if err > 1e-4:
+            errors.append(f"Pivot mismatch for {pname}: got {got_t}, expected {exp_t} (err={err:.6f}m)")
+
+    # 2. Verify required v2 architectural nodes & hierarchy
+    required_parent_checks = [
+        ("Roof_Rain_Gutters", "Roof_Detachable"),
+        ("Atrium_Pendant_Canopy_Stem", "Roof_Detachable"),
+        ("Cabin_Rain_Downspouts", "Cabin_Static"),
+        ("Cabin_Wall_Sconces", "Cabin_Static"),
+        ("Emissive_Sconce_Front_L", "Lights_Emissive"),
+        ("Emissive_Sconce_Front_R", "Lights_Emissive"),
+        ("Emissive_Sconce_Patio", "Lights_Emissive"),
+        ("Emissive_Atrium_Pendant", "Prop_Atrium_Pendant"),
+        ("String_Lights_Hardware", "Prop_String_Lights"),
+    ] + [(f"Emissive_String_Bulb_{i:02d}", "Prop_String_Lights") for i in range(14)]
+    for oname, expected_parent in required_parent_checks:
+        obj = bpy.data.objects.get(oname)
+        if obj is None:
+            errors.append(f"Missing required v2 object: {oname}")
+        elif obj.parent is None or obj.parent.name != expected_parent:
+            got_p = obj.parent.name if obj.parent else None
+            errors.append(f"Wrong parent for {oname}: got {got_p}, expected {expected_parent}")
+
+    # 3. Verify 5/5 doorways clear (no static geometry intersecting walkable doorway volume)
+    doorway_boxes = [
+        ("Door_Front_Entry", (-3.32, 0.32, 1.94), (-2.22, 2.60, 2.22), {"Prop_Front_Door"}),
+        ("Door_Patio_Sliding", (1.10, 0.32, 1.94), (2.26, 2.60, 2.22), {"Prop_Patio_Door"}),
+        ("Portal_Living_Study", (0.44, 0.32, -2.84), (0.76, 2.65, -1.66), set()),
+        ("Portal_Study_Wellness", (1.00, 0.32, 0.24), (2.30, 2.65, 0.56), set()),
+        ("Portal_Loft_RoofTerrace", (-1.44, 3.32, -2.84), (-1.12, 5.45, -1.72), set()),
+    ]
+    mesh_objs = [o for o in bpy.data.objects if o.type == "MESH" and o.data is not None]
+    for dname, dmin, dmax, skip_names in doorway_boxes:
+        for obj in mesh_objs:
+            if obj.name in skip_names:
+                continue
+            mw = obj.matrix_world
+            # Check polygon centroids & vertices against interior clear doorway box
+            for poly in obj.data.polygons:
+                cx, cy, cz = _b2t(mw @ poly.center)
+                if (
+                    dmin[0] < cx < dmax[0]
+                    and dmin[1] < cy < dmax[1]
+                    and dmin[2] < cz < dmax[2]
+                ):
+                    errors.append(
+                        f"Doorway {dname} obstructed by {obj.name} at ({cx:.3f}, {cy:.3f}, {cz:.3f})"
+                    )
+                    break
+
+    # 4. Verify Chimney_Flue_Stack stays clear of 4cm roof-collar cutout for Y > 2.86
+    chim_obj = bpy.data.objects.get("Chimney_Flue_Stack")
+    cut = layout["architecture"]["roof"]["plates"][1]["chimneyCollarCutoutXZ"]
+    if chim_obj is not None:
+        mw = chim_obj.matrix_world
+        for v in chim_obj.data.vertices:
+            tx, ty, tz = _b2t(mw @ v.co)
+            if 2.86 < ty < 6.80:
+                if not (
+                    cut["minX"] + 0.02 <= tx <= cut["maxX"] - 0.02
+                    and cut["minZ"] + 0.02 <= tz <= cut["maxZ"] - 0.02
+                ):
+                    errors.append(
+                        f"Chimney shaft violates roof collar clearance at Y={ty:.3f}: ({tx:.3f}, {tz:.3f})"
+                    )
+                    break
+
+    # 5. Verify all 14 Edison bulbs stay >= 2.28m headroom
+    min_bulb_y = 99.0
+    for i in range(14):
+        bobj = bpy.data.objects.get(f"Emissive_String_Bulb_{i:02d}")
+        if bobj is not None:
+            mw = bobj.matrix_world
+            for v in bobj.data.vertices:
+                _, ty, _ = _b2t(mw @ v.co)
+                if ty < min_bulb_y:
+                    min_bulb_y = ty
+    if min_bulb_y < 2.28:
+        errors.append(f"String light bulb drops below 2.28m headroom: min_y={min_bulb_y:.3f}m")
+
+    # 6. Verify 512px 6-bit PBR maps (packed, Non-Color on Rough/Normal, direct BSDF links)
+    for prefix in ("ShouSugiBan", "CedarInterior", "BasaltStone", "DeckPlanks"):
+        for suffix, exp_cs in (("Color", "sRGB"), ("Rough", "Non-Color"), ("Normal", "Non-Color")):
+            iname = f"Tex_{prefix}_{suffix}"
+            img = bpy.data.images.get(iname)
+            if img is None:
+                errors.append(f"Missing 512px PBR texture: {iname}")
+                continue
+            if tuple(img.size) != (512, 512):
+                errors.append(f"Unexpected size for {iname}: {tuple(img.size)} != (512, 512)")
+            if img.colorspace_settings.name != exp_cs:
+                errors.append(f"Wrong colorspace for {iname}: {img.colorspace_settings.name} != {exp_cs}")
+            if img.packed_file is None:
+                errors.append(f"Texture {iname} is not packed")
+
+    # 7. Smoke-test glTF export (export_yup=True)
+    tmp_glb = "/tmp/test_shell_smoke.glb"
+    glb_size = 0
+    try:
+        bpy.ops.export_scene.gltf(
+            filepath=tmp_glb,
+            export_format="GLB",
+            export_yup=True,
+            export_texcoords=True,
+            export_normals=True,
+            export_materials="EXPORT",
+            export_lights=False,
+            export_cameras=False,
+            export_apply=False,
+        )
+        glb_size = os.path.getsize(tmp_glb)
+    finally:
+        if os.path.exists(tmp_glb):
+            os.remove(tmp_glb)
+
+    print("=== build_shell.py v2 Self-Test Summary ===")
+    print(f"Objects created:   {res['counts']['objects']}")
+    print(f"Triangles total:   {res['counts']['triangles']}")
+    print(f"Vertices total:    {res['counts']['vertices']}")
+    print(f"Materials count:   {res['counts']['materials']}")
+    print(f"Arch Props (8):    {sorted(res['props'].keys())}")
+    print(f"Min String Bulb Y: {min_bulb_y:.3f}m (>= 2.280m)")
+    print(f"Smoke GLB size:    {glb_size / 1024.0:.1f} KB")
+
+    if errors:
+        print("ERRORS FOUND:")
+        for err in errors:
+            print(f"  - {err}")
+        raise SystemExit(1)
+
+    print("ALL CHECKS PASSED: 8/8 exact pivots (<1e-4m), 5/5 doorways clear, collar clear, 512px 6-bit PBR packed, clean GLB export!")
+
+
+if __name__ == "__main__":
+    _run_self_test()
