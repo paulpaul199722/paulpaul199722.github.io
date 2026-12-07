@@ -1,19 +1,590 @@
-// Load CSS layers in cascade order when present (tokens before HUD).
-import.meta.glob('./styles/tokens.css', { eager: true });
-import.meta.glob('./styles/hud.css', { eager: true });
+import './styles/tokens.css';
+import './styles/hud.css';
 
-export function initCabinEntry(): void {
-  const canvas = document.getElementById('cabin-canvas');
-  if (!canvas) {
-    return;
+import * as THREE from 'three';
+import {
+  CAMERA_PRESETS,
+  type AreaId,
+  type PropNodeName,
+} from './scene/cabinContract';
+import { loadCabinAssets, type LoadedCabin } from './scene/cabinLoader';
+import { createLightingRig, type LightingRig } from './scene/lighting';
+import { createPostPipeline, type PostPipeline } from './scene/postprocessing';
+import {
+  applySeasonMaterials,
+  type SeasonMaterialsController,
+} from './shaders/seasonMaterials';
+import {
+  createSeasonParticles,
+  type SeasonParticlesController,
+} from './scene/particles';
+import {
+  createCabinStore,
+  type CabinStore,
+  type Lang,
+  type ViewMode,
+} from './state/cabinStore';
+import { fetchHKWeather, startWeatherSync } from './state/weatherSync';
+import { createSeasonAudio, type SeasonAudioEngine } from './audio/seasonAudio';
+import {
+  createCabinNavigation,
+  type CabinNavigation,
+} from './controls/navigation';
+import {
+  createCabinInteractions,
+  type CabinInteractions,
+} from './controls/interactions';
+import {
+  createHotspotsOverlay,
+  type HotspotsController,
+} from './ui/hotspots';
+import { createCabinHud, type CabinHud } from './ui/hud';
+import { createGtaMinimap, type GtaMinimapController } from './ui/minimap';
+import { STRINGS, t, type I18nKey } from './i18n/strings';
+import {
+  createRuntimeLifecycle,
+  showWebGLFallback,
+  type RuntimeLifecycle,
+} from './runtime/lifecycle';
+
+export interface CabinAppHandle {
+  readonly store: CabinStore;
+  readonly navigation: CabinNavigation;
+  readonly interactions: CabinInteractions;
+  readonly lightingRig: LightingRig;
+  readonly postPipeline: PostPipeline;
+  readonly seasonMaterials: SeasonMaterialsController;
+  readonly particles: SeasonParticlesController;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly loadedCabin: LoadedCabin;
+  readonly scene: THREE.Scene;
+  readonly audio: SeasonAudioEngine;
+  readonly hotspots: HotspotsController;
+  readonly hud: CabinHud;
+  readonly minimap: GtaMinimapController;
+  readonly lifecycle: RuntimeLifecycle;
+  dispose(): void;
+}
+
+declare global {
+  interface Window {
+    __cabinApp?: CabinAppHandle;
   }
-  canvas.setAttribute('data-cabin-boot', 'scaffold');
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+function resolveOptionalString(key: string, lang: Lang): string {
+  if (Object.prototype.hasOwnProperty.call(STRINGS, key)) {
+    return t(key as I18nKey, lang);
+  }
+  return key;
+}
+
+function createWebGL2Renderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
+  if (typeof WebGL2RenderingContext === 'undefined') {
+    throw new Error('WebGL2RenderingContext is unavailable');
+  }
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false, // postprocessing EffectComposer handles MSAA
+    powerPreference: 'high-performance',
+    alpha: false,
+    stencil: false,
+    depth: true,
+  });
+
+  if (!renderer.capabilities.isWebGL2) {
+    renderer.dispose();
+    throw new Error('WebGL2 context could not be created');
+  }
+
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+
+  return renderer;
+}
+
+let activeDispose: (() => void) | null = null;
+let bootStarted = false;
+
+export async function initCabinEntry(): Promise<CabinAppHandle | null> {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return null;
+  }
+  if (bootStarted) {
+    return window.__cabinApp ?? null;
+  }
+  bootStarted = true;
+
+  const canvas = document.getElementById('cabin-canvas') as HTMLCanvasElement | null;
+  if (!canvas) {
+    showWebGLFallback();
+    return null;
+  }
+  canvas.setAttribute('data-cabin-boot', 'loading');
+
+  // 1. Store, live HK Open-Meteo telemetry sync (preserves Autumn Dusk hero mood), audio & lifecycle
+  const store = createCabinStore();
+  const stopWeatherSync = startWeatherSync(store);
+  const audio = createSeasonAudio();
+
+  let navigation: CabinNavigation | null = null;
+  let lightingRig: LightingRig | null = null;
+
+  const setAudioFromGesture = (nextEnabled: boolean): void => {
+    store.setState({ audioEnabled: nextEnabled, vinylPlaying: nextEnabled });
+    void audio.setEnabled(nextEnabled);
+  };
+
+  const handleSetViewMode = (mode: ViewMode): void => {
+    if (navigation) {
+      navigation.setViewMode(mode);
+    } else {
+      store.setViewMode(mode);
+    }
+    if (mode === 'interior') {
+      store.setState({ openCardAreaId: null });
+    }
+  };
+
+  const handleFocusAreaShortcut = (areaId: AreaId): void => {
+    const inInterior = store.getState().viewMode === 'interior';
+    if (inInterior) {
+      navigation?.flyToArea(areaId, true);
+      store.setState({ openCardAreaId: null });
+    } else {
+      store.setState({ activeAreaId: areaId, openCardAreaId: areaId });
+      navigation?.flyToArea(areaId, false);
+    }
+  };
+
+  const lifecycle = createRuntimeLifecycle({
+    store,
+    canvas,
+    autoStart: false,
+    onFocusArea: handleFocusAreaShortcut,
+    onSetViewMode: handleSetViewMode,
+    onToggleAudio: setAudioFromGesture,
+    onContextRestored: () => {
+      lightingRig?.setQuality(lifecycle.isMobileViewport());
+    },
+  });
+
+  // 2. Boot WebGL2 renderer cleanly with zero-error accessible fallback
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = createWebGL2Renderer(canvas);
+  } catch {
+    stopWeatherSync();
+    audio.dispose();
+    canvas.setAttribute('data-cabin-boot', 'fallback');
+    lifecycle.showWebGLFallback(t('fallback.webglUnavailable', store.getState().lang));
+    return null;
+  }
+
+  let viewportWidth = Math.max(
+    1,
+    Math.round(canvas.clientWidth || window.innerWidth || 1280),
+  );
+  let viewportHeight = Math.max(
+    1,
+    Math.round(canvas.clientHeight || window.innerHeight || 720),
+  );
+
+  renderer.setPixelRatio(lifecycle.getCurrentDpr());
+  renderer.setSize(viewportWidth, viewportHeight, false);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(
+    CAMERA_PRESETS.isometric.fov,
+    viewportWidth / viewportHeight,
+    0.1,
+    150,
+  );
+
+  // 3. Stream nordic_cabin.glb + cabin_lightmap.png with preloader progress
+  lifecycle.setPreloaderProgress(
+    0.12,
+    t('preloader.loadingModel', store.getState().lang),
+  );
+
+  let loadedCabin: LoadedCabin;
+  try {
+    loadedCabin = await loadCabinAssets(import.meta.env.BASE_URL, (ratio) => {
+      lifecycle.setPreloaderProgress(0.12 + clamp01(ratio) * 0.68);
+    });
+  } catch {
+    stopWeatherSync();
+    audio.dispose();
+    renderer.dispose();
+    canvas.setAttribute('data-cabin-boot', 'fallback');
+    lifecycle.showWebGLFallback(t('fallback.webglUnavailable', store.getState().lang));
+    return null;
+  }
+
+  lifecycle.setPreloaderProgress(
+    0.84,
+    t('preloader.compilingShaders', store.getState().lang),
+  );
+
+  // 4. Assemble 3D scene, lighting, seasonal PBR/lightmap shaders, GPU particles & post-processing
+  let seasonMaterials: SeasonMaterialsController | null = null;
+  let particles: SeasonParticlesController | null = null;
+  let postPipeline: PostPipeline | null = null;
+  let interactions: CabinInteractions | null = null;
+  let hotspots: HotspotsController | null = null;
+  let hud: CabinHud | null = null;
+  let minimap: GtaMinimapController | null = null;
+
+  try {
+    scene.add(loadedCabin.root);
+
+    lightingRig = createLightingRig(scene, renderer, loadedCabin);
+    seasonMaterials = applySeasonMaterials(
+      loadedCabin.root,
+      loadedCabin.lightmapTexture,
+    );
+
+    particles = createSeasonParticles();
+    scene.add(particles.group);
+
+    postPipeline = createPostPipeline(renderer, scene, camera, {
+      isMobile: lifecycle.isMobileViewport(),
+    });
+
+    // Attach render targets & resize hook after postPipeline and lightingRig exist
+    lifecycle.attachRenderTargets({
+      canvas,
+      renderer,
+      postPipeline,
+      lightingRig,
+      onResize: (width, height) => {
+        viewportWidth = Math.max(1, width);
+        viewportHeight = Math.max(1, height);
+        camera.aspect = viewportWidth / viewportHeight;
+        camera.updateProjectionMatrix();
+      },
+    });
+
+    // Navigation & Interactions MUST be created after lightingRig & seasonMaterials
+    // so material isolation clones preserve custom UV1 lightmap & snow shader hooks.
+    navigation = createCabinNavigation(camera, canvas, loadedCabin, store);
+    const activeNav = navigation;
+
+    interactions = createCabinInteractions(camera, canvas, loadedCabin, store, {
+      onEnterArea: (areaId) => {
+        activeNav.enterCabin(areaId);
+        store.setState({ openCardAreaId: null });
+      },
+      onToggleAudio: (enabled) => {
+        void audio.setEnabled(enabled);
+      },
+      onTapFloor: (worldPoint) => {
+        activeNav.moveToPoint(worldPoint);
+      },
+    });
+    const activeInteractions = interactions;
+
+    // 5. Mount 3D-projected hotspots, frosted glassmorphism HUD & GTA 2-level minimap
+    hotspots = createHotspotsOverlay(
+      store,
+      (areaId) => {
+        const state = store.getState();
+        if (state.openCardAreaId === areaId) {
+          store.setState({ openCardAreaId: null });
+          return;
+        }
+        store.setState({ activeAreaId: areaId, openCardAreaId: areaId });
+        activeNav.flyToArea(areaId, false);
+      },
+      { t: resolveOptionalString },
+    );
+
+    hud = createCabinHud(
+      store,
+      {
+        onViewModeChange: handleSetViewMode,
+        onSelectArea: (areaId, enter) => {
+          if (enter) {
+            activeNav.flyToArea(areaId, true);
+            store.setState({ openCardAreaId: null });
+          } else {
+            store.setState({ activeAreaId: areaId, openCardAreaId: areaId });
+            activeNav.flyToArea(areaId, false);
+          }
+        },
+        onExitExterior: () => {
+          activeNav.exitToExterior();
+          store.setState({ activeAreaId: null, openCardAreaId: null });
+        },
+        onSeasonSelect: (season) => {
+          store.setSeason(season);
+        },
+        onSeasonSlider: (value) => {
+          store.setSeasonContinuous(value);
+        },
+        onTimeOfDayToggle: () => {
+          const cur = store.getState().timeOfDay;
+          store.setTimeOfDay(cur === 'day' ? 'night' : 'day');
+        },
+        onAudioToggle: () => {
+          setAudioFromGesture(!store.getState().audioEnabled);
+        },
+        onSyncLiveWeather: () => {
+          void fetchHKWeather(store, { syncSeason: true, syncDayNight: false });
+        },
+        onTriggerProp: (propName: PropNodeName) => {
+          activeInteractions.triggerProp(propName);
+        },
+        onSetPropValue: (propName: PropNodeName, value: number | boolean) => {
+          store.setPropValue(propName, value);
+          if (propName === 'Prop_Vinyl_Player') {
+            void audio.setEnabled(store.getState().audioEnabled);
+          }
+        },
+      },
+      { t: resolveOptionalString },
+    );
+
+    minimap = createGtaMinimap(store, (areaId, enter) => {
+      activeNav.flyToArea(areaId, enter);
+      if (enter) {
+        store.setState({ openCardAreaId: null });
+      }
+    });
+  } catch {
+    stopWeatherSync();
+    minimap?.dispose();
+    hud?.dispose();
+    hotspots?.dispose();
+    interactions?.dispose();
+    navigation?.dispose();
+    particles?.dispose();
+    seasonMaterials?.dispose();
+    lightingRig?.dispose();
+    postPipeline?.dispose();
+    audio.dispose();
+    loadedCabin.dispose();
+    renderer.dispose();
+    canvas.setAttribute('data-cabin-boot', 'fallback');
+    lifecycle.showWebGLFallback(t('fallback.webglUnavailable', store.getState().lang));
+    return null;
+  }
+
+  lifecycle.setPreloaderProgress(
+    0.96,
+    t('preloader.ready', store.getState().lang),
+  );
+
+  // Smoothly damped lightmap spill scalars (initialized on frame 0 with zero pop)
+  let hasInitializedShaderScalars = false;
+  let smoothedInteriorWarmth = 1;
+  let smoothedGardenGlow = 1;
+  let smoothedBlindsOpen = store.getState().loftBlindsOpen;
+  let hasRevealedFirstFrame = false;
+
+  const activeLightingRig = lightingRig;
+  const activeSeasonMaterials = seasonMaterials;
+  const activeParticles = particles;
+  const activePostPipeline = postPipeline;
+  const activeNavigation = navigation;
+  const activeInteractions = interactions;
+  const activeHotspots = hotspots;
+  const activeHud = hud;
+  const activeMinimap = minimap;
+
+  // 6. Strict 12-Step Frame-Sync rAF Loop (ZERO pin/tether lag)
+  const onFrame = (dt: number, elapsed: number): void => {
+    // 1) Step physical simulation (seasons, day/night, hearth, smoke, room telemetry)
+    store.stepSimulation(dt);
+
+    // 2) Step navigation (OrbitControls / GTA walk + BVH collision + roof cutaway)
+    const { cutawayFactor } = activeNavigation.update(dt);
+
+    // 3) Step 3D prop animations, GTA proximity detection & hover/proximity highlights
+    activeInteractions.update(dt, elapsed);
+
+    const state = store.getState();
+    const isMobile = lifecycle.isMobileViewport();
+
+    const targetInteriorWarmth = clamp01(
+      state.mainLightDimmer * 0.86 +
+        (state.deskLampOn ? 0.12 : 0) +
+        (state.bedsideLampOn ? 0.14 : 0),
+    );
+    const targetGardenGlow = state.gardenLightsOn ? 1 : 0;
+    const targetBlindsOpen = clamp01(state.loftBlindsOpen);
+
+    if (!hasInitializedShaderScalars) {
+      hasInitializedShaderScalars = true;
+      smoothedInteriorWarmth = targetInteriorWarmth;
+      smoothedGardenGlow = targetGardenGlow;
+      smoothedBlindsOpen = targetBlindsOpen;
+    } else {
+      const rate = state.reducedMotion ? 40 : 10;
+      const alpha = 1 - Math.exp(-rate * dt);
+      const blindsRate = state.reducedMotion ? 40 : 6.4;
+      const blindsAlpha = 1 - Math.exp(-blindsRate * dt);
+      smoothedInteriorWarmth +=
+        (targetInteriorWarmth - smoothedInteriorWarmth) * alpha;
+      smoothedGardenGlow += (targetGardenGlow - smoothedGardenGlow) * alpha;
+      smoothedBlindsOpen += (targetBlindsOpen - smoothedBlindsOpen) * blindsAlpha;
+    }
+
+    const hearthFlicker = state.reducedMotion
+      ? 1
+      : 1 +
+        0.05 * Math.sin(elapsed * 7.3) +
+        0.03 * Math.sin(elapsed * 13.7 + 1.1);
+    const fireplaceGlow = clamp01(state.hearthIntensity) * hearthFlicker;
+
+    // 4) Update backdrop, key/rim/hemi/interior point lights, bollard pools & HDR emissives
+    activeLightingRig.update({
+      ...store.getLightingParams({ isMobile }),
+      time: elapsed,
+      cutawayFactor,
+      isMobile,
+    });
+
+    // 5) Update 4-season Oklab foliage, Cycles RGB lightmap blending, winter snow & glass
+    activeSeasonMaterials.update({
+      time: elapsed,
+      seasonValue: state.seasonValue,
+      dayFactor: state.dayFactor,
+      interiorWarmth: smoothedInteriorWarmth,
+      fireplaceGlow,
+      gardenGlow: smoothedGardenGlow,
+      blindsOpen: smoothedBlindsOpen,
+      windStrength: state.reducedMotion ? 0.18 : 1.0,
+    });
+
+    // 6) Update GPU particle systems (petals, fireflies, leaves, snow, fire/embers, smoke)
+    activeParticles.update({
+      time: elapsed,
+      dt,
+      seasonValue: state.seasonValue,
+      dayFactor: state.dayFactor,
+      fireplaceOn: state.fireplaceOn,
+      hearthIntensity: state.hearthIntensity,
+      chimneySmokeIntensity: state.chimneySmokeIntensity,
+      reducedMotion: state.reducedMotion,
+    });
+
+    // 7) Update procedural Web Audio soundscape (strictly silent until user gesture)
+    audio.update({
+      enabled: state.audioEnabled,
+      seasonValue: state.seasonValue,
+      fireplaceOn: state.fireplaceOn,
+      hearthIntensity: state.hearthIntensity,
+      isInterior: state.viewMode === 'interior',
+      dayFactor: state.dayFactor,
+    });
+
+    // 8) Lock camera world matrix right before rendering & projection
+    camera.updateMatrixWorld(true);
+
+    // 9) Render through selective HDR Bloom + AgX Tone Mapping + Vignette pipeline
+    activePostPipeline.render(dt);
+
+    // 10) Project 3D pins & SVG Bezier tethers STRICTLY AFTER updateMatrixWorld + render
+    activeHotspots.update(camera, viewportWidth, viewportHeight);
+
+    // 11) Sync glassmorphism HUD, telemetry card, proximity prompt & portal modal
+    activeHud.update();
+
+    // 12) Sync corner GTA 2-level mini-floorplan radar
+    activeMinimap.update();
+
+    // Reveal WebGL canvas & fade out instant-LCP preloader right after first rendered frame
+    if (!hasRevealedFirstFrame) {
+      hasRevealedFirstFrame = true;
+      lifecycle.setPreloaderProgress(1);
+      canvas.setAttribute('data-cabin-boot', 'ready');
+      lifecycle.revealCanvas();
+    }
+  };
+
+  let disposed = false;
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    bootStarted = false;
+    activeDispose = null;
+
+    lifecycle.dispose();
+    stopWeatherSync();
+    activeMinimap.dispose();
+    activeHud.dispose();
+    activeHotspots.dispose();
+    activeInteractions.dispose();
+    activeNavigation.dispose();
+    activeParticles.dispose();
+    activeSeasonMaterials.dispose();
+    activeLightingRig.dispose();
+    activePostPipeline.dispose();
+    audio.dispose();
+    loadedCabin.dispose();
+    renderer.dispose();
+
+    if (window.__cabinApp?.dispose === dispose) {
+      delete window.__cabinApp;
+    }
+  };
+
+  activeDispose = dispose;
+
+  // 7. Expose deterministic read/debug handle for Phase 5 Playwright verification
+  const appHandle: CabinAppHandle = {
+    store,
+    navigation: activeNavigation,
+    interactions: activeInteractions,
+    lightingRig: activeLightingRig,
+    postPipeline: activePostPipeline,
+    seasonMaterials: activeSeasonMaterials,
+    particles: activeParticles,
+    camera,
+    renderer,
+    loadedCabin,
+    scene,
+    audio,
+    hotspots: activeHotspots,
+    hud: activeHud,
+    minimap: activeMinimap,
+    lifecycle,
+    dispose,
+  };
+  window.__cabinApp = appHandle;
+
+  // Start adaptive-DPR / visibility-aware rAF loop
+  lifecycle.start(onFrame);
+
+  return appHandle;
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    activeDispose?.();
+  });
 }
 
 if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initCabinEntry, { once: true });
+    document.addEventListener(
+      'DOMContentLoaded',
+      () => {
+        void initCabinEntry();
+      },
+      { once: true },
+    );
   } else {
-    initCabinEntry();
+    void initCabinEntry();
   }
 }

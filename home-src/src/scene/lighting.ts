@@ -659,7 +659,7 @@ export function createLightingRig(
   const update = (params: LightingFrameParams): void => {
     const day = clamp01(params.dayFactor);
     const dimmer = clamp01(params.mainLightDimmer);
-    const hearth = params.fireplaceOn ? clamp01(params.hearthIntensity) : 0;
+    const hearth = clamp01(params.hearthIntensity);
     const blinds = clamp01(params.blindsOpen);
     const cutaway = clamp01(params.cutawayFactor);
     const t = params.time;
