@@ -1,0 +1,798 @@
+import type { AreaId, PropNodeName } from '../scene/cabinContract';
+import type { CabinState, Lang, SeasonName, ViewMode } from '../state/cabinStore';
+
+export type BilingualEntry = Readonly<Record<Lang, string>>;
+
+/**
+ * Bilingual UI & Architectural Copy Dictionary.
+ *
+ * Design style:
+ * - Minimalist architectural telemetry labels & optimal bands (`Temperature`,
+ *   `Humidity`, `Optimally: 20–24 °C`, `Optimally: 40–60 %`) intentionally remain
+ *   crisp English in BOTH `zh` and `en` modes.
+ * - Interactive prompts, room names, seasons, control tooltips, and portal
+ *   descriptions render in natural Hong Kong Traditional Chinese (`zh`) or
+ *   clean English (`en`).
+ */
+export const STRINGS = {
+  // Brand & App Shell
+  'app.title': {
+    zh: 'Nordic Cabin · /home',
+    en: 'Nordic Cabin · /home',
+  },
+  'app.subtitle': {
+    zh: '四季互動北歐木屋',
+    en: '4-Season Interactive Sanctuary',
+  },
+
+  // Instant-LCP Preloader & WebGL Fallback
+  'preloader.ariaLabel': {
+    zh: '正在載入 3D 北歐木屋場景',
+    en: 'Loading 3D cabin diorama',
+  },
+  'preloader.preparing': {
+    zh: '正在準備四季北歐木屋…',
+    en: 'Preparing 4-season Nordic cabin…',
+  },
+  'preloader.loadingModel': {
+    zh: '正在載入 3D 木屋模型與光影貼圖…',
+    en: 'Loading 3D cabin & lightmaps…',
+  },
+  'preloader.compilingShaders': {
+    zh: '正在編譯四季材質與著色器…',
+    en: 'Compiling seasonal shaders…',
+  },
+  'preloader.ready': {
+    zh: '已就緒，正在進入木屋空間…',
+    en: 'Ready — entering cabin sanctuary…',
+  },
+  'fallback.webglUnavailable': {
+    zh: '此裝置暫時無法啟用 3D WebGL 畫面。請使用上方「快速連結」打開 ChillPark、1TakePass、Workout 或 PillsReminder。',
+    en: '3D WebGL view is unavailable on this device. Use Quick Links above to open ChillPark, 1TakePass, Workout, or PillsReminder.',
+  },
+  'fallback.webglContextLost': {
+    zh: '3D 圖像環境暫時中斷，正在嘗試自動恢復；你亦可直接使用上方快速連結瀏覽各應用。',
+    en: '3D graphics context was paused by the browser. Attempting recovery, or use Quick Links above.',
+  },
+  'fallback.webglRestored': {
+    zh: '3D 畫面已恢復正常',
+    en: '3D graphics context restored',
+  },
+
+  // Accessible Skip Links & Quick Links Bar
+  'skipLinks.ariaLabel': {
+    zh: '快速連結與跳至 3D 導覽',
+    en: 'Quick Links and Skip 3D',
+  },
+  'skipLinks.title': {
+    zh: '快速連結',
+    en: 'Quick Links',
+  },
+  'skipLinks.skipTo3d': {
+    zh: '跳至 3D 木屋',
+    en: 'Skip to 3D Cabin',
+  },
+  'skipLinks.chillpark': {
+    zh: 'ChillPark',
+    en: 'ChillPark',
+  },
+  'skipLinks.onetake': {
+    zh: '1TakePass',
+    en: '1TakePass',
+  },
+  'skipLinks.workout': {
+    zh: 'Workout',
+    en: 'Workout',
+  },
+  'skipLinks.pillsreminder': {
+    zh: 'PillsReminder',
+    en: 'PillsReminder',
+  },
+  'skipLinks.support': {
+    zh: '支援',
+    en: 'Support',
+  },
+
+  // Top Floating HUD Bar & View Modes
+  'hud.canvasAria': {
+    zh: '互動四季現代北歐木屋 3D 場景',
+    en: 'Interactive 4-Season Modern Nordic Cabin',
+  },
+  'hud.viewMode.isometric': {
+    zh: '微縮全景',
+    en: 'Diorama',
+  },
+  'hud.viewMode.cutaway': {
+    zh: '屋頂剖面',
+    en: 'Cutaway',
+  },
+  'hud.viewMode.interior': {
+    zh: '走入木屋',
+    en: 'Enter Cabin',
+  },
+  'hud.viewMode.tooltip': {
+    zh: '切換視角模式 (V)',
+    en: 'Cycle View Mode (V)',
+  },
+  'hud.time.day': {
+    zh: '日間',
+    en: 'Day',
+  },
+  'hud.time.night': {
+    zh: '夜間',
+    en: 'Night',
+  },
+  'hud.time.toggle': {
+    zh: '切換日夜光影',
+    en: 'Toggle Day / Night',
+  },
+  'hud.audio.on': {
+    zh: '四季音效：開',
+    en: 'Soundscape: On',
+  },
+  'hud.audio.off': {
+    zh: '四季音效：關',
+    en: 'Soundscape: Off',
+  },
+  'hud.audio.toggle': {
+    zh: '切換四季音效',
+    en: 'Toggle Cabin Soundscape',
+  },
+  'hud.audio.tooltip': {
+    zh: '切換四季音效 (M)',
+    en: 'Toggle Cabin Soundscape (M)',
+  },
+  'hud.lang.button': {
+    zh: 'EN',
+    en: '繁中',
+  },
+  'hud.lang.switch': {
+    zh: '中 / EN',
+    en: '中 / EN',
+  },
+  'hud.lang.tooltip': {
+    zh: '切換語言：繁體中文 / English',
+    en: 'Switch Language: English / 繁體中文',
+  },
+  'hud.drawer.open': {
+    zh: '季節與房間',
+    en: 'Seasons & Rooms',
+  },
+  'hud.drawer.close': {
+    zh: '收起面板',
+    en: 'Close Panel',
+  },
+  'hud.weather.liveHk': {
+    zh: '香港即時天氣',
+    en: 'Live HK Weather',
+  },
+  'hud.weather.sync': {
+    zh: '同步香港即時天氣',
+    en: 'Sync Live HK Weather',
+  },
+  'hud.weather.fallback': {
+    zh: '微氣候模擬',
+    en: 'Ambient Preset',
+  },
+
+  // 4-Season Selector & Continuous Slider
+  'season.spring': {
+    zh: '春',
+    en: 'Spring',
+  },
+  'season.summer': {
+    zh: '夏',
+    en: 'Summer',
+  },
+  'season.autumn': {
+    zh: '秋',
+    en: 'Autumn',
+  },
+  'season.winter': {
+    zh: '冬',
+    en: 'Winter',
+  },
+  'season.springFull': {
+    zh: '春 · 櫻花微雨',
+    en: 'Spring · Cherry Blossom',
+  },
+  'season.summerFull': {
+    zh: '夏 · 螢火夏夜',
+    en: 'Summer · Firefly Night',
+  },
+  'season.autumnFull': {
+    zh: '秋 · 楓葉暖爐',
+    en: 'Autumn · Maple Hearth',
+  },
+  'season.winterFull': {
+    zh: '冬 · 雪夜微光',
+    en: 'Winter · Nordic Snow',
+  },
+  'season.sliderLabel': {
+    zh: '季節過渡',
+    en: 'Season Morph',
+  },
+  'season.sliderAria': {
+    zh: '連續四季過渡滑桿',
+    en: 'Continuous 4-Season Morph Slider',
+  },
+
+  // 5 Architectural Areas + Exterior
+  'area.exterior': {
+    zh: '室外全景',
+    en: 'Exterior',
+  },
+  'area.living': {
+    zh: '客廳壁爐',
+    en: 'Living & Hearth',
+  },
+  'area.study': {
+    zh: '書房工作站',
+    en: 'Study & Workbench',
+  },
+  'area.loft': {
+    zh: '閣樓睡房',
+    en: 'Loft Bedroom',
+  },
+  'area.wellness': {
+    zh: '訓練角落',
+    en: 'Wellness Corner',
+  },
+  'area.deck': {
+    zh: '戶外露台庭園',
+    en: 'Deck & Garden',
+  },
+  'area.enterRoom': {
+    zh: '進入此區',
+    en: 'Enter Room',
+  },
+  'area.enter.living': {
+    zh: '進入客廳',
+    en: 'Enter Living Room',
+  },
+  'area.enter.study': {
+    zh: '進入書房',
+    en: 'Enter Study',
+  },
+  'area.enter.loft': {
+    zh: '前往閣樓',
+    en: 'Go to Loft',
+  },
+  'area.enter.wellness': {
+    zh: '進入訓練角落',
+    en: 'Enter Wellness Corner',
+  },
+  'area.enter.deck': {
+    zh: '步出露台',
+    en: 'Step onto Deck',
+  },
+  'area.closeCard': {
+    zh: '關閉資訊卡',
+    en: 'Close telemetry card',
+  },
+
+  // Minimalist Architectural Telemetry Headers (English in both zh & en)
+  'telemetry.temperature': {
+    zh: 'Temperature',
+    en: 'Temperature',
+  },
+  'telemetry.humidity': {
+    zh: 'Humidity',
+    en: 'Humidity',
+  },
+  'telemetry.optimalTempRange': {
+    zh: 'Optimally: 20–24 °C',
+    en: 'Optimally: 20–24 °C',
+  },
+  'telemetry.optimalHumidityRange': {
+    zh: 'Optimally: 40–60 %',
+    en: 'Optimally: 40–60 %',
+  },
+  'telemetry.optimalPrefix': {
+    zh: 'Optimally:',
+    en: 'Optimally:',
+  },
+
+  // Controls, Sliders & GTA Hints
+  'controls.dimmer': {
+    zh: '室內暖光亮度',
+    en: 'Warm Light Dimmer',
+  },
+  'controls.blinds': {
+    zh: '百葉窗開合度',
+    en: 'Cedar Blinds',
+  },
+  'controls.wasd': {
+    zh: '移動',
+    en: 'Move',
+  },
+  'controls.drag': {
+    zh: '拖曳環視',
+    en: 'Drag Look',
+  },
+  'controls.interact': {
+    zh: '互動',
+    en: 'Interact',
+  },
+  'controls.tap': {
+    zh: '點按互動',
+    en: 'Tap',
+  },
+  'controls.escape': {
+    zh: '返回全景',
+    en: 'Overview',
+  },
+  'controls.wasdSummary': {
+    zh: 'WASD 移動 · Drag 環視 · E 互動 · 1-5 房間 · V 視角 · M 音效 · Esc 返回',
+    en: 'WASD Move · Drag Look · E Interact · 1-5 Rooms · V View · M Audio · Esc Exit',
+  },
+
+  // GTA Mini-Floorplan Radar
+  'minimap.title': {
+    zh: '木屋平面圖',
+    en: 'Floorplan',
+  },
+  'minimap.levelGf': {
+    zh: 'GF 地面層',
+    en: 'GF',
+  },
+  'minimap.levelL2': {
+    zh: 'L2 閣樓',
+    en: 'L2',
+  },
+  'minimap.toggleLevel': {
+    zh: '切換樓層視圖 (GF / L2)',
+    en: 'Switch Floor Level (GF / L2)',
+  },
+
+  // 13 Interactive Props (Names & State-Aware Action Prompts)
+  'prop.frontDoor.name': {
+    zh: '正門玄關木門',
+    en: 'Front Entry Door',
+  },
+  'prop.frontDoor.open': {
+    zh: '打開正門',
+    en: 'Open Front Door',
+  },
+  'prop.frontDoor.close': {
+    zh: '關上正門',
+    en: 'Close Front Door',
+  },
+  'prop.patioDoor.name': {
+    zh: '露台落地玻璃趟門',
+    en: 'Sliding Patio Door',
+  },
+  'prop.patioDoor.open': {
+    zh: '拉開露台趟門',
+    en: 'Slide Patio Door Open',
+  },
+  'prop.patioDoor.close': {
+    zh: '關上露台趟門',
+    en: 'Close Patio Door',
+  },
+  'prop.fireplace.name': {
+    zh: '玄武岩壁爐',
+    en: 'Basalt Hearth Fireplace',
+  },
+  'prop.fireplace.ignite': {
+    zh: '點燃壁爐',
+    en: 'Ignite Fireplace',
+  },
+  'prop.fireplace.extinguish': {
+    zh: '熄滅壁爐',
+    en: 'Extinguish Fireplace',
+  },
+  'prop.mainDimmer.name': {
+    zh: '主燈調光掣',
+    en: 'Main Lighting Dimmer',
+  },
+  'prop.mainDimmer.cycle': {
+    zh: '切換室內暖光亮度',
+    en: 'Cycle Warm Lighting Mood',
+  },
+  'prop.mainDimmer.brighten': {
+    zh: '調亮室內暖光',
+    en: 'Brighten Warm Lights',
+  },
+  'prop.vinylPlayer.name': {
+    zh: '黑膠唱盤音效',
+    en: 'Vinyl Soundscape Turntable',
+  },
+  'prop.vinylPlayer.toggle': {
+    zh: '切換四季音效',
+    en: 'Toggle Seasonal Soundscape',
+  },
+  'prop.vinylPlayer.play': {
+    zh: '切換四季音效',
+    en: 'Play Seasonal Soundscape',
+  },
+  'prop.vinylPlayer.pause': {
+    zh: '暫停四季音效',
+    en: 'Pause Seasonal Soundscape',
+  },
+  'prop.studyPc.name': {
+    zh: '雙螢幕工作站',
+    en: 'Dual-Monitor Workstation',
+  },
+  'prop.studyPc.open': {
+    zh: '打開書房工作站',
+    en: 'Open Study Workstation',
+  },
+  'prop.deskLamp.name': {
+    zh: '建築師書檯燈',
+    en: 'Architect Task Lamp',
+  },
+  'prop.deskLamp.on': {
+    zh: '開啟書檯燈',
+    en: 'Turn On Desk Lamp',
+  },
+  'prop.deskLamp.off': {
+    zh: '關掉書檯燈',
+    en: 'Turn Off Desk Lamp',
+  },
+  'prop.loftBlinds.name': {
+    zh: '電動雪松木百葉窗',
+    en: 'Motorized Cedar Blinds',
+  },
+  'prop.loftBlinds.open': {
+    zh: '展開百葉窗',
+    en: 'Open Cedar Blinds',
+  },
+  'prop.loftBlinds.close': {
+    zh: '合上百葉窗',
+    en: 'Close Cedar Blinds',
+  },
+  'prop.bedsideLamp.name': {
+    zh: '暖光球形床頭燈',
+    en: 'Warm Globe Bedside Lamp',
+  },
+  'prop.bedsideLamp.on': {
+    zh: '開啟床頭燈',
+    en: 'Turn On Bedside Lamp',
+  },
+  'prop.bedsideLamp.off': {
+    zh: '關掉床頭燈',
+    en: 'Turn Off Bedside Lamp',
+  },
+  'prop.pillBox.name': {
+    zh: '智能食藥盒',
+    en: 'Smart Pill Organizer',
+  },
+  'prop.pillBox.open': {
+    zh: '打開四日食藥表',
+    en: 'Open PillsReminder',
+  },
+  'prop.pillBox.markTaken': {
+    zh: '標記今日已服藥',
+    en: 'Mark Dose Taken Today',
+  },
+  'prop.pillBox.taken': {
+    zh: '今日已服藥 ✓',
+    en: 'Dose Logged Today ✓',
+  },
+  'prop.dumbbells.name': {
+    zh: '啞鈴訓練架',
+    en: 'Steel Dumbbell Rack',
+  },
+  'prop.dumbbells.open': {
+    zh: '打開健身訓練計時',
+    en: 'Open Workout Timer',
+  },
+  'prop.dumbbells.log': {
+    zh: '紀錄今日訓練',
+    en: 'Log Today’s Workout',
+  },
+  'prop.dumbbells.logged': {
+    zh: '今日已訓練 ✓',
+    en: 'Workout Logged ✓',
+  },
+  'prop.gardenLights.name': {
+    zh: '庭園矮柱燈光',
+    en: 'Garden Bollard Uplights',
+  },
+  'prop.gardenLights.on': {
+    zh: '開啟庭園矮燈',
+    en: 'Turn On Garden Uplights',
+  },
+  'prop.gardenLights.off': {
+    zh: '關掉庭園矮燈',
+    en: 'Turn Off Garden Uplights',
+  },
+  'prop.weatherStation.name': {
+    zh: '戶外氣象站',
+    en: 'Nordic Weather Station',
+  },
+  'prop.weatherStation.inspect': {
+    zh: '查看香港即時天氣',
+    en: 'Inspect Live HK Weather',
+  },
+
+  // Sub-App Portal Modal Copy
+  'portal.eyebrow': {
+    zh: 'CHILLPARK 生態傳送門',
+    en: 'CHILLPARK ECOSYSTEM PORTAL',
+  },
+  'portal.close': {
+    zh: '關閉視窗',
+    en: 'Close dialog',
+  },
+  'portal.backToCabin': {
+    zh: '返回木屋',
+    en: 'Back to Cabin',
+  },
+  'portal.launchApp': {
+    zh: '立即前往',
+    en: 'Launch App',
+  },
+  'portal.study.title': {
+    zh: '打開書房工作站',
+    en: 'Study Dual-Screen Workstation',
+  },
+  'portal.study.desc': {
+    zh: '從書房雙屏工作站直接切換至 ChillPark 香港智慧搵車位，或前往 1TakePass 練習香港 1A 自動波筆試。',
+    en: 'Step straight from the cabin study desk into ChillPark smart HK parking or the 1TakePass HK driving written test simulator.',
+  },
+  'portal.chillpark.name': {
+    zh: 'ChillPark',
+    en: 'ChillPark',
+  },
+  'portal.chillpark.desc': {
+    zh: '香港智慧泊車指南：搜尋目的地、比較場地收費、查看實時車位並一鍵導航。',
+    en: 'Hong Kong smart parking finder with destination search, rate comparison, vacancy updates, and one-tap navigation.',
+  },
+  'portal.onetake.name': {
+    zh: '1TakePass',
+    en: '1TakePass',
+  },
+  'portal.onetake.desc': {
+    zh: '香港私家車自動波 (1A) 甲部筆試模擬與錯題簿，涵蓋 2025–2026 最新交通例。',
+    en: 'Hong Kong private car automatic (1A) written test practice & mistake book with 2025–2026 Road Users’ Code updates.',
+  },
+  'portal.pills.title': {
+    zh: '閣樓智能食藥盒',
+    en: 'Loft Smart Pill Organizer',
+  },
+  'portal.pills.name': {
+    zh: 'PillsReminder · 四日食藥表',
+    en: 'PillsReminder',
+  },
+  'portal.pills.desc': {
+    zh: '即時標記今日木屋服藥狀態，或開啟四日食藥表追蹤早午晚睡前用藥紀錄。',
+    en: 'Mark today’s dose status in the cabin or open the full 4-day PillsReminder schedule.',
+  },
+  'portal.workout.title': {
+    zh: '訓練角落啞鈴架',
+    en: 'Wellness Dumbbell Rack',
+  },
+  'portal.workout.name': {
+    zh: 'Workout · 60 分鐘訓練計時器',
+    en: 'Workout Timer',
+  },
+  'portal.workout.desc': {
+    zh: '紀錄今日已完成訓練，或啟動 60 分鐘專注間歇訓練計時器。',
+    en: 'Log today’s training session or launch the 60-minute Workout interval training timer.',
+  },
+} as const satisfies Record<string, BilingualEntry>;
+
+export type I18nKey = keyof typeof STRINGS;
+
+/**
+ * Looks up a localized string for `key` and `lang` (`'zh'` | `'en'`).
+ * Falls back gracefully to English or the key itself if an unknown key is passed at runtime.
+ */
+export function t(key: I18nKey, lang: Lang): string {
+  const entry = STRINGS[key] as BilingualEntry | undefined;
+  if (!entry) return String(key);
+  return entry[lang] ?? entry.en;
+}
+
+const SEASON_KEY_SHORT: Readonly<Record<SeasonName, I18nKey>> = {
+  spring: 'season.spring',
+  summer: 'season.summer',
+  autumn: 'season.autumn',
+  winter: 'season.winter',
+};
+
+const SEASON_KEY_FULL: Readonly<Record<SeasonName, I18nKey>> = {
+  spring: 'season.springFull',
+  summer: 'season.summerFull',
+  autumn: 'season.autumnFull',
+  winter: 'season.winterFull',
+};
+
+/** Returns the localized season label (`春` / `Spring` or full poetic label). */
+export function getSeasonLabel(
+  season: SeasonName,
+  lang: Lang,
+  variant: 'short' | 'full' = 'short',
+): string {
+  const map = variant === 'full' ? SEASON_KEY_FULL : SEASON_KEY_SHORT;
+  return t(map[season], lang);
+}
+
+const AREA_NAME_KEYS: Readonly<Record<AreaId, I18nKey>> = {
+  living: 'area.living',
+  study: 'area.study',
+  loft: 'area.loft',
+  wellness: 'area.wellness',
+  deck: 'area.deck',
+};
+
+const AREA_ENTER_KEYS: Readonly<Record<AreaId, I18nKey>> = {
+  living: 'area.enter.living',
+  study: 'area.enter.study',
+  loft: 'area.enter.loft',
+  wellness: 'area.enter.wellness',
+  deck: 'area.enter.deck',
+};
+
+/** Returns the localized architectural room/zone name for `areaId`. */
+export function getAreaName(areaId: AreaId, lang: Lang): string {
+  return t(AREA_NAME_KEYS[areaId], lang);
+}
+
+/** Returns the localized enter-room action label (e.g. `進入客廳` / `Enter Living Room`). */
+export function getEnterAreaLabel(areaId: AreaId, lang: Lang): string {
+  return t(AREA_ENTER_KEYS[areaId], lang);
+}
+
+/** Returns the localized view mode pill label (`微縮全景` / `Diorama`, etc.). */
+export function getViewModeLabel(mode: ViewMode, lang: Lang): string {
+  switch (mode) {
+    case 'isometric':
+      return t('hud.viewMode.isometric', lang);
+    case 'cutaway':
+      return t('hud.viewMode.cutaway', lang);
+    case 'interior':
+      return t('hud.viewMode.interior', lang);
+  }
+}
+
+/**
+ * Formats the minimalist English optimal telemetry range string
+ * matching the architectural reference card (`Optimally: 20–24 °C`, `Optimally: 40–60 %`).
+ */
+export function formatOptimalRange(
+  range: readonly [number, number],
+  unit: '°C' | '%',
+): string {
+  return `Optimally: ${range[0]}–${range[1]} ${unit}`;
+}
+
+/**
+ * Resolves a state-aware interactive prompt label for any of the 13 `Prop_*` objects.
+ * Example (`lang === 'zh'`):
+ * - `Prop_Fireplace`: `熄滅壁爐` (when lit) / `點燃壁爐` (when off)
+ * - `Prop_Loft_Blinds`: `展開百葉窗` (when closed) / `合上百葉窗` (when open)
+ * - `Prop_Vinyl_Player`: `暫停四季音效` / `切換四季音效`
+ * - `Prop_Study_PC`: `打開書房工作站`
+ */
+export function getPropActionLabel(
+  propName: PropNodeName,
+  state: Partial<CabinState>,
+  lang: Lang,
+): string {
+  switch (propName) {
+    case 'Prop_Front_Door':
+      return t(
+        state.frontDoorOpen ? 'prop.frontDoor.close' : 'prop.frontDoor.open',
+        lang,
+      );
+    case 'Prop_Patio_Door':
+      return t(
+        state.patioDoorOpen ? 'prop.patioDoor.close' : 'prop.patioDoor.open',
+        lang,
+      );
+    case 'Prop_Fireplace':
+      return t(
+        (state.fireplaceOn ?? true)
+          ? 'prop.fireplace.extinguish'
+          : 'prop.fireplace.ignite',
+        lang,
+      );
+    case 'Prop_Main_Dimmer':
+      return t(
+        (state.mainLightDimmer ?? 0.88) <= 0.1
+          ? 'prop.mainDimmer.brighten'
+          : 'prop.mainDimmer.cycle',
+        lang,
+      );
+    case 'Prop_Vinyl_Player': {
+      const playing = Boolean(state.vinylPlaying || state.audioEnabled);
+      return t(
+        playing ? 'prop.vinylPlayer.pause' : 'prop.vinylPlayer.toggle',
+        lang,
+      );
+    }
+    case 'Prop_Study_PC':
+      return t('prop.studyPc.open', lang);
+    case 'Prop_Desk_Lamp':
+      return t(
+        (state.deskLampOn ?? true) ? 'prop.deskLamp.off' : 'prop.deskLamp.on',
+        lang,
+      );
+    case 'Prop_Loft_Blinds':
+      return t(
+        (state.loftBlindsOpen ?? 0.78) > 0.2
+          ? 'prop.loftBlinds.close'
+          : 'prop.loftBlinds.open',
+        lang,
+      );
+    case 'Prop_Bedside_Lamp':
+      return t(
+        (state.bedsideLampOn ?? true)
+          ? 'prop.bedsideLamp.off'
+          : 'prop.bedsideLamp.on',
+        lang,
+      );
+    case 'Prop_Pill_Box':
+      return t('prop.pillBox.open', lang);
+    case 'Prop_Dumbbells':
+      return t('prop.dumbbells.open', lang);
+    case 'Prop_Garden_Lights':
+      return t(
+        (state.gardenLightsOn ?? true)
+          ? 'prop.gardenLights.off'
+          : 'prop.gardenLights.on',
+        lang,
+      );
+    case 'Prop_Weather_Station':
+      return t('prop.weatherStation.inspect', lang);
+    default: {
+      const exhaustive: never = propName;
+      return String(exhaustive);
+    }
+  }
+}
+
+/** Returns the localized display name of a prop for badges/tooltips. */
+export function getPropDisplayName(propName: PropNodeName, lang: Lang): string {
+  switch (propName) {
+    case 'Prop_Front_Door':
+      return t('prop.frontDoor.name', lang);
+    case 'Prop_Patio_Door':
+      return t('prop.patioDoor.name', lang);
+    case 'Prop_Fireplace':
+      return t('prop.fireplace.name', lang);
+    case 'Prop_Main_Dimmer':
+      return t('prop.mainDimmer.name', lang);
+    case 'Prop_Vinyl_Player':
+      return t('prop.vinylPlayer.name', lang);
+    case 'Prop_Study_PC':
+      return t('prop.studyPc.name', lang);
+    case 'Prop_Desk_Lamp':
+      return t('prop.deskLamp.name', lang);
+    case 'Prop_Loft_Blinds':
+      return t('prop.loftBlinds.name', lang);
+    case 'Prop_Bedside_Lamp':
+      return t('prop.bedsideLamp.name', lang);
+    case 'Prop_Pill_Box':
+      return t('prop.pillBox.name', lang);
+    case 'Prop_Dumbbells':
+      return t('prop.dumbbells.name', lang);
+    case 'Prop_Garden_Lights':
+      return t('prop.gardenLights.name', lang);
+    case 'Prop_Weather_Station':
+      return t('prop.weatherStation.name', lang);
+    default: {
+      const exhaustive: never = propName;
+      return String(exhaustive);
+    }
+  }
+}
+
+export type PortalId = 'chillpark' | 'onetake' | 'pillsreminder' | 'workout';
+
+/** Returns localized portal app description for modal cards and tooltips. */
+export function getPortalDescription(portalId: PortalId, lang: Lang): string {
+  switch (portalId) {
+    case 'chillpark':
+      return t('portal.chillpark.desc', lang);
+    case 'onetake':
+      return t('portal.onetake.desc', lang);
+    case 'pillsreminder':
+      return t('portal.pills.desc', lang);
+    case 'workout':
+      return t('portal.workout.desc', lang);
+  }
+}
