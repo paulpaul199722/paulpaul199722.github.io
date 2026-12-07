@@ -526,11 +526,11 @@ export function SyncSettingsModal({
 
         {activeTab === 'sync' && (
           <div className="space-y-5">
-            {/* Live Sync Status Strip */}
-            <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-4 space-y-2">
+            {/* Hairline-Ruled Live Sync Status Strip */}
+            <div className="border-b border-hairline-default pb-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Cloud className="size-4 text-pine-ink" aria-hidden="true" />
+                  <Cloud className="size-4 text-ink-secondary" aria-hidden="true" />
                   <span className="type-label text-ink-primary">目前同步狀態</span>
                 </div>
                 <Badge tone={getSyncBadgeTone(syncStatus.state)} size="md">
@@ -568,7 +568,7 @@ export function SyncSettingsModal({
                     autoCapitalize="none"
                     spellCheck={false}
                     placeholder="例如 paul-ielts2027…"
-                    className="min-w-0 flex-1 min-h-11 rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default px-3 py-2 font-ipa text-base text-ink-primary"
+                    className="min-w-0 flex-1 min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
                   />
                   <Button
                     variant="secondary"
@@ -615,7 +615,7 @@ export function SyncSettingsModal({
                 role="status"
                 aria-live="polite"
                 className={[
-                  'rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm',
+                  'rounded-[2px] border px-3.5 py-2.5 text-sm',
                   syncMessage.tone === 'ok'
                     ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
                     : syncMessage.tone === 'warn'
@@ -627,19 +627,19 @@ export function SyncSettingsModal({
               </p>
             )}
 
-            {/* Collapsible Supabase Schema Guide (softened once cloud sync is active) */}
+            {/* Collapsible Supabase Schema Guide (architectural hairline section) */}
             <details
               className={
                 isSynced
-                  ? 'group border-t border-hairline-subtle pt-2.5'
-                  : 'group rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-2.5'
+                  ? 'group border-t border-hairline-default pt-3'
+                  : 'group rounded-[2px] border border-hairline-default bg-paper-canvas px-4 py-2.5'
               }
             >
               <summary
                 className={[
                   'flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm',
                   isSynced
-                    ? 'font-normal text-ink-tertiary hover:text-ink-secondary'
+                    ? 'font-normal text-ink-muted hover:text-ink-primary'
                     : 'font-medium text-ink-primary',
                 ].join(' ')}
               >
@@ -649,7 +649,7 @@ export function SyncSettingsModal({
                     : '如何於 Supabase Dashboard 建立雲端同步資料表？（首次設定用）'}
                 </span>
                 <ChevronDown
-                  className="size-4 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
+                  className="size-4 shrink-0 text-ink-muted transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
                   aria-hidden="true"
                 />
               </summary>
@@ -669,7 +669,7 @@ export function SyncSettingsModal({
                     href="/ielts8/supabase-schema.sql"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default px-3.5 py-2 text-sm font-medium text-ink-primary hover:bg-paper-hover ui-pressable"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-[2px] bg-paper-surface border border-hairline-strong px-3.5 py-2 text-sm font-medium text-ink-primary hover:bg-paper-hover ui-pressable"
                   >
                     <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
                     <span>開啟 supabase-schema.sql</span>
@@ -697,7 +697,7 @@ export function SyncSettingsModal({
             </div>
 
             {/* Speech Accent & Rate */}
-            <div className="grid grid-cols-1 gap-4 border-t border-hairline-subtle pt-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 border-t border-hairline-default pt-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <span className="block type-label">英文發音口音</span>
                 <div className="flex gap-2" role="radiogroup" aria-label="英文發音口音">
@@ -717,10 +717,10 @@ export function SyncSettingsModal({
                           )
                         }
                         className={[
-                          'flex-1 min-h-11 rounded-[var(--radius-control)] border px-3 py-2 text-sm font-medium cursor-pointer ui-pressable',
+                          'flex-1 min-h-11 rounded-[2px] border px-3 py-2 text-sm font-medium cursor-pointer ui-pressable',
                           selected
-                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                            : 'bg-paper-surface text-ink-secondary border-hairline-default hover:bg-paper-hover',
+                            ? 'bg-ink-primary text-on-accent border-ink-primary'
+                            : 'bg-paper-surface text-ink-secondary border-hairline-default hover:border-hairline-strong hover:text-ink-primary',
                         ].join(' ')}
                       >
                         {label}
@@ -749,10 +749,10 @@ export function SyncSettingsModal({
                           )
                         }
                         className={[
-                          'flex-1 min-h-11 rounded-[var(--radius-control)] border px-3 py-2 text-sm font-medium cursor-pointer ui-pressable tabular-nums-data',
+                          'flex-1 min-h-11 rounded-[2px] border px-3 py-2 text-sm font-medium cursor-pointer ui-pressable tabular-nums-data',
                           selected
-                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                            : 'bg-paper-surface text-ink-secondary border-hairline-default hover:bg-paper-hover',
+                            ? 'bg-ink-primary text-on-accent border-ink-primary'
+                            : 'bg-paper-surface text-ink-secondary border-hairline-default hover:border-hairline-strong hover:text-ink-primary',
                         ].join(' ')}
                       >
                         {label}
@@ -777,7 +777,7 @@ export function SyncSettingsModal({
             </div>
 
             {/* BYOK AI Provider, Model & Key */}
-            <div className="space-y-4 border-t border-hairline-subtle pt-4">
+            <div className="space-y-4 border-t border-hairline-default pt-4">
               <div className="space-y-2">
                 <span className="block type-label">週日短文 AI 批改服務（BYOK 自備金鑰）</span>
                 <div className="flex gap-2" role="radiogroup" aria-label="AI 服務供應商">
@@ -800,10 +800,10 @@ export function SyncSettingsModal({
                           )
                         }
                         className={[
-                          'flex-1 min-h-11 rounded-[var(--radius-control)] border px-3 py-2 text-sm font-medium cursor-pointer ui-pressable',
+                          'flex-1 min-h-11 rounded-[2px] border px-3 py-2 text-sm font-medium cursor-pointer ui-pressable',
                           selected
-                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                            : 'bg-paper-surface text-ink-secondary border-hairline-default hover:bg-paper-hover',
+                            ? 'bg-ink-primary text-on-accent border-ink-primary'
+                            : 'bg-paper-surface text-ink-secondary border-hairline-default hover:border-hairline-strong hover:text-ink-primary',
                         ].join(' ')}
                       >
                         {label}
@@ -831,7 +831,7 @@ export function SyncSettingsModal({
                     setAiSavedNotice(false);
                   }}
                   placeholder={DEFAULT_AI_MODELS[aiProvider]}
-                  className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default px-3 py-2 font-ipa text-base text-ink-primary"
+                  className="w-full min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
                 />
               </div>
 
@@ -857,7 +857,7 @@ export function SyncSettingsModal({
                     placeholder={
                       aiProvider === 'gemini' ? '貼上 AIza… Gemini Key' : '貼上 sk-… OpenAI Key'
                     }
-                    className="min-w-0 flex-1 min-h-11 rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default px-3 py-2 font-ipa text-base text-ink-primary"
+                    className="min-w-0 flex-1 min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
                   />
                   <Button
                     variant="secondary"
@@ -899,10 +899,10 @@ export function SyncSettingsModal({
             </div>
 
             {/* Import JSON */}
-            <div className="space-y-3 border-t border-hairline-subtle pt-4">
+            <div className="space-y-3 border-t border-hairline-default pt-4">
               <h3 className="type-label text-ink-primary">匯入 JSON 備份還原</h3>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default px-4 py-2 text-sm font-medium text-ink-primary hover:bg-paper-hover ui-pressable focus-within:outline-2 focus-within:outline-[var(--focus-ring)] focus-within:outline-offset-2">
+                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[2px] bg-paper-surface border border-hairline-strong px-4 py-2 text-sm font-medium text-ink-primary hover:bg-paper-hover ui-pressable focus-within:outline-2 focus-within:outline-[var(--focus-ring)] focus-within:outline-offset-2">
                   <Upload className="size-4 shrink-0" aria-hidden="true" />
                   <span>選擇 JSON 備份檔</span>
                   <input
@@ -924,7 +924,7 @@ export function SyncSettingsModal({
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
                   placeholder='貼上 {"schema": "ielts8-backup-v1", …} JSON 內容…'
-                  className="w-full rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default p-3 font-ipa text-base text-ink-primary"
+                  className="w-full rounded-[2px] bg-paper-canvas border border-hairline-strong p-3 font-ipa text-base text-ink-primary"
                 />
                 <div className="mt-2">
                   <Button
@@ -944,7 +944,7 @@ export function SyncSettingsModal({
                 role="status"
                 aria-live="polite"
                 className={[
-                  'rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm',
+                  'rounded-[2px] border px-3.5 py-2.5 text-sm',
                   dataMessage.tone === 'ok'
                     ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
                     : dataMessage.tone === 'warn'
@@ -957,7 +957,7 @@ export function SyncSettingsModal({
             )}
 
             {/* Two-step inline danger confirmation (ZERO nested modal!) */}
-            <div className="border-t border-hairline-subtle pt-4 space-y-3">
+            <div className="border-t border-hairline-default pt-4 space-y-3">
               <div>
                 <h3 className="type-label text-status-err-text">危險操作區域</h3>
                 <p className="mt-0.5 text-sm text-ink-secondary">
@@ -978,7 +978,7 @@ export function SyncSettingsModal({
                 <div
                   ref={resetConfirmRef}
                   role="alert"
-                  className="rounded-[var(--radius-inner)] bg-status-err-bg border border-status-err-border p-4 space-y-3"
+                  className="rounded-[2px] bg-status-err-bg border border-status-err-border p-4 space-y-3"
                 >
                   <p className="text-sm font-medium text-status-err-text">
                     確定要永久清除 Profile「{state.settings.profileId}」嘅所有詞彙進度、打卡熱力圖、週日短文同季度基線？此動作無法復原。
@@ -988,7 +988,7 @@ export function SyncSettingsModal({
                       type="checkbox"
                       checked={clearAiKeyOnReset}
                       onChange={(e) => setClearAiKeyOnReset(e.target.checked)}
-                      className="size-4 shrink-0 accent-[var(--pine-solid)]"
+                      className="size-4 shrink-0 accent-[var(--ink-primary)]"
                     />
                     <span>同時清除本機 AI Key（預設保留，方便共用或切換 Profile）</span>
                   </label>

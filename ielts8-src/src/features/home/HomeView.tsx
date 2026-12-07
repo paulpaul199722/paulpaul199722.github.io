@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import {
   AlertCircle,
-  Calendar,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -19,7 +18,7 @@ import {
   formatLocalDate,
   type AccuracyHealthStatus,
 } from '../../lib/srs';
-import { Badge, Button, Card, type BadgeTone } from '../../components/ui';
+import { Badge, Button, type BadgeTone } from '../../components/ui';
 import type { AppTab } from '../../components/layout/AppShell';
 
 export interface StartStudyOptions {
@@ -155,57 +154,69 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5 sm:space-y-6">
-      {/* Page Title Row (zero eyebrow above heading) */}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h1 className="type-title">今日詞彙訓練</h1>
-        <span className="inline-flex items-center gap-1.5 text-sm text-ink-tertiary whitespace-nowrap">
-          <Calendar className="size-4 shrink-0" aria-hidden="true" />
-          <span>{todayDisplay}</span>
-        </span>
-      </div>
+    <div className="max-w-3xl space-y-7 sm:space-y-8">
+      {/* Architectural Poster Header Row (zero eyebrow kicker above h1) */}
+      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 border-b border-hairline-strong pb-4">
+        <h1 className="type-title min-w-0 break-words">今日詞彙訓練</h1>
+        <p className="min-w-0 text-xs sm:text-sm text-ink-tertiary tabular-nums-data">
+          {todayDisplay} · 365 日進度
+        </p>
+      </header>
 
-      {/* Day-1 Calm Welcome Strip vs Returning Compact 4-Metric Strip */}
+      {/* Day-1 Calm Hairline Band vs Returning Open 4-Column Architectural Numeral Strip */}
       {isFirstDay ? (
         <section
           aria-label="今日學習概況"
-          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-default px-4 py-3 text-sm"
+          className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-hairline-default pb-5"
         >
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-primary">
-            <Badge tone="pine" size="sm">
+          <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1 min-w-0">
+            <span
+              lang="en"
+              className="type-display-num text-[1.75rem] sm:text-[2.125rem] text-ink-primary"
+            >
               Day 1
-            </Badge>
-            <span className="font-medium">
+            </span>
+            <span className="min-w-0 text-base font-medium text-ink-primary break-words">
               目標 {dailyQueue.newCount || DAILY_NEW_WORD_LIMIT} 個 B2→C1 核心詞
             </span>
           </div>
-          <span className="text-ink-tertiary whitespace-nowrap tabular-nums-data">
+          <span className="min-w-0 text-xs sm:text-sm text-ink-tertiary tabular-nums-data">
             約 3–5 分鐘 · 共 {kpi.totalVocabCount} 詞庫
           </span>
         </section>
       ) : (
         <section
           aria-label="今日學習概況"
-          className="grid grid-cols-2 md:grid-cols-4 gap-px overflow-hidden rounded-[var(--radius-card)] bg-hairline-subtle border border-hairline-default"
+          className="grid grid-cols-2 lg:grid-cols-4 border-b border-hairline-default"
         >
-          <div className="bg-paper-surface px-3.5 py-3 min-w-0">
-            <p className="text-sm font-medium text-ink-secondary truncate">連續打卡</p>
-            <p className="mt-1 type-kpi tabular-nums-data">
-              {kpi.currentStreak}
-              <span className="ml-1 text-sm font-normal text-ink-tertiary">日</span>
+          <div className="min-w-0 py-3.5 pr-2.5 sm:pr-4">
+            <p className="type-label text-ink-secondary break-words">連續打卡</p>
+            <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+              <span
+                lang="en"
+                className="type-display-num text-[clamp(1.375rem,3.4vw,3rem)] text-ink-primary"
+              >
+                {kpi.currentStreak}
+              </span>
+              <span className="text-xs text-ink-tertiary">日</span>
             </p>
-            <p className="mt-1 text-xs text-ink-tertiary truncate tabular-nums-data">
+            <p className="mt-1 text-xs text-ink-tertiary tabular-nums-data break-words">
               最長 {kpi.longestStreak} 日
             </p>
           </div>
 
-          <div className="bg-paper-surface px-3.5 py-3 min-w-0">
-            <p className="text-sm font-medium text-ink-secondary truncate">今日到期</p>
-            <p className="mt-1 type-kpi tabular-nums-data">
-              {dailyQueue.dueCount}
-              <span className="ml-1 text-sm font-normal text-ink-tertiary">詞</span>
+          <div className="min-w-0 py-3.5 pl-2.5 sm:pl-4 border-l border-hairline-default lg:px-5">
+            <p className="type-label text-ink-secondary break-words">今日到期</p>
+            <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+              <span
+                lang="en"
+                className="type-display-num text-[clamp(1.375rem,3.4vw,3rem)] text-ink-primary"
+              >
+                {dailyQueue.dueCount}
+              </span>
+              <span className="text-xs text-ink-tertiary">詞</span>
             </p>
-            <p className="mt-1 text-xs text-ink-tertiary truncate tabular-nums-data">
+            <p className="mt-1 text-xs text-ink-tertiary leading-snug tabular-nums-data break-words">
               {dailyQueue.backlogPausedNew
                 ? '新字上限 0（已暫緩）'
                 : learnedTodayCount > 0 && remainingNewQuota === 0
@@ -216,28 +227,42 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
             </p>
           </div>
 
-          <div className="bg-paper-surface px-3.5 py-3 min-w-0">
-            <p className="text-sm font-medium text-ink-secondary truncate">已掌握熟字</p>
-            <p className="mt-1 type-kpi tabular-nums-data">
-              {kpi.matureCount}
-              <span className="ml-1 text-sm font-normal text-ink-tertiary">
-                {' '}/ {kpi.totalVocabCount}
+          <div className="min-w-0 py-3.5 pr-2.5 sm:pr-4 border-t border-hairline-default lg:border-t-0 lg:border-l lg:px-5">
+            <p className="type-label text-ink-secondary break-words">已掌握熟字</p>
+            <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+              <span
+                lang="en"
+                className="type-display-num text-[clamp(1.375rem,3.4vw,3rem)] text-ink-primary"
+              >
+                {kpi.matureCount}
+              </span>
+              <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data">
+                / {kpi.totalVocabCount}
               </span>
             </p>
-            <p className="mt-1 text-xs text-ink-tertiary truncate tabular-nums-data">
+            <p className="mt-1 text-xs text-ink-tertiary tabular-nums-data break-words">
               學習中 {kpi.learningCount} 詞
             </p>
           </div>
 
-          <div className="bg-paper-surface px-3.5 py-3 min-w-0">
-            <p className="text-sm font-medium text-ink-secondary truncate">7 日答對率</p>
-            <p className="mt-1 type-kpi tabular-nums-data">
-              {kpi.rolling7dAccuracyPercent !== null
-                ? `${kpi.rolling7dAccuracyPercent}%`
-                : '—'}
+          <div className="min-w-0 py-3.5 pl-2.5 sm:pl-4 border-t border-l border-hairline-default lg:border-t-0 lg:pl-5">
+            <p className="type-label text-ink-secondary break-words">7 日答對率</p>
+            <p className="mt-1.5 flex flex-wrap items-baseline">
+              {kpi.rolling7dAccuracyPercent !== null ? (
+                <span
+                  lang="en"
+                  className="type-display-num text-[clamp(1.375rem,3.4vw,3rem)] text-ink-primary"
+                >
+                  {`${kpi.rolling7dAccuracyPercent}%`}
+                </span>
+              ) : (
+                <span className="font-sans text-2xl font-light text-ink-muted">
+                  —
+                </span>
+              )}
             </p>
-            <div className="mt-1">
-              <Badge tone={healthBadge.tone} size="sm">
+            <div className="mt-1.5 min-w-0">
+              <Badge tone={healthBadge.tone} size="sm" className="rounded-[2px]">
                 {healthBadge.label}
               </Badge>
             </div>
@@ -245,18 +270,21 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
         </section>
       )}
 
-      {/* Primary Launchpad Card (Operate mode focal surface) */}
-      <Card elevation="raised" padding="lg" aria-labelledby="launchpad-heading">
+      {/* Primary Study Focal Sheet (single flat architectural paper plane, zero nested cards) */}
+      <section
+        aria-labelledby="launchpad-heading"
+        className="arch-sheet bg-paper-surface border border-hairline-default rounded-none px-4 py-5 sm:p-7 space-y-5"
+      >
         {todayLog && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-hairline-subtle">
-            <Badge tone="ok" size="md">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-hairline-default">
+            <Badge tone="ok" size="md" className="rounded-[2px]">
               <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
               <span>
                 今日已完成打卡 ·{' '}
                 {todayLog.mode === 'daily10' ? '10 分鐘完整' : '2 分鐘保底'}
               </span>
             </Badge>
-            <span className="text-sm text-ink-secondary tabular-nums-data">
+            <span className="min-w-0 text-xs sm:text-sm text-ink-secondary tabular-nums-data">
               溫習 {todayLog.cardsReviewed} 張 · 新學 {todayLog.newWordsLearned} 詞
               {todayAccPercent !== null ? ` · 準確率 ${todayAccPercent}%` : ''} ·{' '}
               {formatDurationLabel(todayLog.durationSec)}
@@ -264,31 +292,33 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
           </div>
         )}
 
-        <div className="space-y-2">
-          <h2 id="launchpad-heading" className="type-section">
+        <div className="space-y-2 min-w-0">
+          <h2 id="launchpad-heading" className="type-section break-words">
             {launchpadHeading}
           </h2>
 
-          <p className="type-body text-ink-secondary max-w-[65ch]">
+          <p className="type-body text-ink-secondary max-w-[65ch] break-words">
             {hasDailyItems ? (
               <>
                 今日組合：
                 {dueInDaily === 0 && dailyQueue.newCount > 0 ? (
-                  <span className="font-medium text-ink-primary tabular-nums-data whitespace-nowrap">
+                  <span className="font-medium text-ink-primary tabular-nums-data sm:whitespace-nowrap">
                     {dailyQueue.newCount} 個精選新詞
                   </span>
                 ) : (
-                  <span className="font-medium text-ink-primary tabular-nums-data whitespace-nowrap">
+                  <span className="font-medium text-ink-primary tabular-nums-data sm:whitespace-nowrap">
                     {dueInDaily} 舊字 + {dailyQueue.newCount} 新字
                   </span>
                 )}
                 （共{' '}
-                <span className="tabular-nums-data">{dailyQueue.items.length}</span>{' '}
+                <span className="font-ipa tabular-nums-data">
+                  {dailyQueue.items.length}
+                </span>{' '}
                 張卡
                 {topicSummaryItems.map((item) => (
                   <span key={item.topicId}>
                     {' · '}
-                    <span className="whitespace-nowrap">{item.label}</span>
+                    <span className="sm:whitespace-nowrap">{item.label}</span>
                   </span>
                 ))}
                 ）。
@@ -304,23 +334,24 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
         {dailyQueue.backlogPausedNew && dailyQueue.backlogMessage && (
           <div
             role="status"
-            className="mt-4 flex items-start gap-2.5 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-3.5 py-2.5 text-sm text-status-warn-text"
+            className="flex items-start gap-2.5 border-l-2 border-status-warn-border bg-status-warn-bg px-3.5 py-2.5 text-sm text-status-warn-text"
           >
             <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
             <p className="min-w-0 leading-relaxed">{dailyQueue.backlogMessage}</p>
           </div>
         )}
 
-        {/* Primary & Secondary Launch Actions */}
-        <div className="mt-5 flex flex-col gap-3">
+        {/* Monumental Primary CTA & Understated Hairline Secondary Rescue Action */}
+        <div className="space-y-3 pt-1">
           {hasDailyItems ? (
             <Button
               variant="primary"
               size="md"
               fullWidth
+              multiline
               leftIcon={<Play className="size-4" />}
               onClick={() => onStartStudy('daily10')}
-              className="py-3 text-base"
+              className="min-h-12 rounded-[2px] bg-ink-primary text-on-accent border border-ink-primary py-3.5 text-base"
             >
               {todayLog?.mode === 'floor2'
                 ? '升級完成今日 10 分鐘'
@@ -334,9 +365,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                 variant="primary"
                 size="md"
                 fullWidth
+                multiline
                 leftIcon={<Plus className="size-4" />}
                 onClick={() => onStartStudy('daily10', { allowExtraNew: true })}
-                className="py-3 text-base"
+                className="min-h-12 rounded-[2px] bg-ink-primary text-on-accent border border-ink-primary py-3.5 text-base"
               >
                 加碼學多 {extraNewCount} 個新詞（自由進度）
               </Button>
@@ -345,8 +377,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                   variant="secondary"
                   size="md"
                   fullWidth
+                  multiline
                   leftIcon={<Play className="size-4" />}
                   onClick={() => onStartStudy('floor2')}
+                  className="min-h-11 rounded-[2px] border-hairline-strong"
                 >
                   再做 3 詞鞏固重溫
                 </Button>
@@ -357,29 +391,32 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
               variant="primary"
               size="md"
               fullWidth
+              multiline
               leftIcon={<Play className="size-4" />}
               onClick={() =>
                 hasFloorItems
                   ? onStartStudy('floor2')
                   : onNavigateTab('vocab')
               }
-              className="py-3 text-base"
+              className="min-h-12 rounded-[2px] bg-ink-primary text-on-accent border border-ink-primary py-3.5 text-base"
             >
               {hasFloorItems ? '再做 3 詞鞏固重溫' : '前往詞庫複習'}
             </Button>
           )}
 
           {hasDailyItems && hasFloorItems && !todayLog && (
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-1">
               <Button
                 variant="secondary"
                 size="md"
+                multiline
                 leftIcon={<Clock className="size-4" />}
                 onClick={() => onStartStudy('floor2')}
+                className="min-h-11 w-full sm:w-auto rounded-[2px] border-hairline-strong"
               >
                 今日好忙 · 2 分鐘保底
               </Button>
-              <p className="text-sm text-ink-tertiary">
+              <p className="min-w-0 text-sm text-ink-tertiary leading-snug">
                 {isFirstDay
                   ? '3 張速溫卡 · 忙到冇時間都可完成今日保底打卡'
                   : '3 張速溫卡 · 照留淺色熱力圖打卡，守住連續紀錄'}
@@ -387,45 +424,50 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
             </div>
           )}
         </div>
-      </Card>
+      </section>
 
-      {/* Sunday Output Prompt (emphasized calmly on Sundays, compact shortcut on weekdays) */}
+      {/* Open Hairline Sunday Output Shortcut (border-t only so no twin rule above .arch-section) */}
       {isSunday ? (
-        <Card elevation="flat" padding="md">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="pine" size="sm">
-                  週日實戰日
-                </Badge>
-                <span className="text-sm font-medium text-ink-primary">
-                  把本週學過嘅字真正用出嚟
-                </span>
-              </div>
-              <p className="text-sm text-ink-secondary">
-                同主題 5 詞實戰：寫約 80 字短評，或者屋企 1 分鐘開口講。本週已產出{' '}
-                <span className="font-medium text-ink-primary tabular-nums-data whitespace-nowrap">
-                  {kpi.weeklyUsedWordsCount} / {kpi.weeklyUsedWordsGoal}
-                </span>{' '}
-                詞。
-              </p>
+        <section
+          aria-label="週日產出實戰"
+          className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 border-t border-hairline-default pt-4"
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="pine" size="sm" className="rounded-[2px]">
+                週日實戰日
+              </Badge>
+              <span className="text-sm font-medium text-ink-primary">
+                把本週學過嘅字真正用出嚟
+              </span>
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<PenLine className="size-4" />}
-              onClick={() => onNavigateTab('sunday')}
-              className="shrink-0"
-            >
-              進入週日產出
-            </Button>
+            <p className="text-sm text-ink-secondary leading-relaxed">
+              同主題 5 詞實戰：寫約 80 字短評，或者屋企 1 分鐘開口講。本週已產出{' '}
+              <span className="font-ipa font-medium text-ink-primary tabular-nums-data whitespace-nowrap">
+                {kpi.weeklyUsedWordsCount} / {kpi.weeklyUsedWordsGoal}
+              </span>{' '}
+              詞。
+            </p>
           </div>
-        </Card>
+          <Button
+            variant="secondary"
+            size="sm"
+            multiline
+            leftIcon={<PenLine className="size-4" />}
+            onClick={() => onNavigateTab('sunday')}
+            className="min-h-11 pointer-fine:min-h-11 w-full sm:w-auto shrink-0 rounded-[2px] border-hairline-strong"
+          >
+            進入週日產出
+          </Button>
+        </section>
       ) : (
-        <div className="flex items-center justify-between gap-3 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-3">
-          <div className="min-w-0 text-sm text-ink-secondary leading-snug">
+        <section
+          aria-label="週日產出進度"
+          className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-t border-hairline-default pt-3.5"
+        >
+          <div className="min-w-0 text-sm text-ink-secondary leading-relaxed">
             <span>週日產出進度：本週已實戰 </span>
-            <span className="font-medium text-ink-primary tabular-nums-data whitespace-nowrap">
+            <span className="font-ipa font-medium text-ink-primary tabular-nums-data whitespace-nowrap">
               {kpi.weeklyUsedWordsCount} / {kpi.weeklyUsedWordsGoal}
             </span>
             <span> 個同主題目標詞</span>
@@ -435,18 +477,21 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
             size="sm"
             rightIcon={<ChevronRight className="size-4" />}
             onClick={() => onNavigateTab('sunday')}
-            className="shrink-0"
+            className="min-h-11 pointer-fine:min-h-11 self-start sm:self-auto shrink-0 rounded-[2px] -ml-3 sm:ml-0"
           >
             週日產出
           </Button>
-        </div>
+        </section>
       )}
 
-      {/* Subtle Queue Preview (badges sit cleanly on headword line so zhMeaning gets full width) */}
+      {/* Architectural Hairline Word Preview Ledger (zero outer card box) */}
       {previewItems.length > 0 && (
-        <section aria-labelledby="preview-heading" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 id="preview-heading" className="text-sm font-medium text-ink-secondary">
+        <section
+          aria-labelledby="preview-heading"
+          className="arch-section border-t border-hairline-strong pt-6 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="preview-heading" className="type-label text-ink-secondary min-w-0">
               即將訓練詞彙預覽（前 {previewItems.length} 個）
             </h2>
             <Button
@@ -454,43 +499,58 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
               size="sm"
               rightIcon={<ChevronRight className="size-4" />}
               onClick={() => onNavigateTab('vocab')}
+              className="min-h-11 pointer-fine:min-h-11 rounded-[2px] -mr-2.5"
             >
               全部詞庫
             </Button>
           </div>
 
-          <div className="overflow-hidden rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default divide-y divide-hairline-subtle">
-            {previewItems.map((item) => (
-              <div
+          <ol className="arch-ledger divide-y divide-hairline-default border-y border-hairline-default bg-paper-surface">
+            {previewItems.map((item, idx) => (
+              <li
                 key={item.entry.id}
-                className="px-4 py-3 space-y-1"
+                className="px-4 sm:px-5 py-3.5 space-y-1.5"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <div className="min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                    <span lang="en" className="font-editorial text-lg font-semibold text-ink-primary">
+                    <span
+                      aria-hidden="true"
+                      className="font-ipa text-xs text-ink-tertiary tabular-nums-data"
+                    >
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span
+                      lang="en"
+                      translate="no"
+                      className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
+                    >
                       {item.entry.word}
                     </span>
-                    <span className="font-ipa text-xs text-ink-tertiary">
+                    <span className="font-ipa text-xs text-ink-tertiary break-all">
                       {item.entry.ipa}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
-                    <Badge tone="neutral" size="sm">
+                  <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+                    <Badge tone="neutral" size="sm" className="rounded-[2px]">
                       {TOPIC_META[item.entry.topic].label}
                     </Badge>
-                    <Badge tone={item.isNew ? 'pine' : 'neutral'} size="sm">
+                    <Badge
+                      tone={item.isNew ? 'pine' : 'neutral'}
+                      size="sm"
+                      className="rounded-[2px]"
+                    >
                       {item.isNew ? '新詞' : `Box ${item.progress?.box ?? 0}`}
                     </Badge>
                   </div>
                 </div>
 
-                <p className="text-sm text-ink-secondary leading-snug">
+                <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
                   {item.entry.zhMeaning}
                 </p>
-              </div>
+              </li>
             ))}
-          </div>
+          </ol>
         </section>
       )}
     </div>

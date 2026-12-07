@@ -36,7 +36,6 @@ import {
 import {
   Badge,
   Button,
-  Card,
   POS_LABELS,
   type BadgeTone,
 } from '../../components/ui';
@@ -388,7 +387,7 @@ export function StudyCardPrompt({
         }
       }
 
-      if (key === 'Enter') {
+      if (key === 'Enter' || key === ' ' || code === 'Space') {
         const isNativeInteractive =
           tag === 'BUTTON' || tag === 'A' || activeEl?.getAttribute('role') === 'button';
         if (isNativeInteractive) return;
@@ -502,20 +501,21 @@ export function StudyCardPrompt({
         : '重溫';
 
   return (
-    <Card elevation="raised" padding="none" className="px-4 py-4 sm:px-6 sm:py-5">
-      {/* Top Meta & Star Row: 1 primary status pill + quiet middot metadata */}
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-hairline-subtle">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-          <Badge tone={isNew ? 'pine' : 'neutral'} size="sm">
+    <section className="arch-sheet min-w-0 bg-paper-surface border border-hairline-default rounded-none px-5 py-5 sm:px-8 sm:py-7">
+      {/* Top Meta & Star Rail: restrained hairline header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-hairline-default">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
+          <Badge tone={isNew ? 'pine' : 'neutral'} size="sm" className="rounded-[2px]">
             {isNew ? '新詞' : `Box ${currentBox}`}
           </Badge>
           {requeuedThisSession && (
-            <Badge tone="warn" size="sm">
+            <Badge tone="warn" size="sm" className="rounded-[2px]">
               本輪重溫
             </Badge>
           )}
           <span className="text-xs text-ink-tertiary">
-            {POS_LABELS[entry.pos]} · Band {entry.band} · {TOPIC_META[entry.topic].label}
+            {POS_LABELS[entry.pos]} · <span className="font-ipa">Band {entry.band}</span> ·{' '}
+            {TOPIC_META[entry.topic].label}
           </span>
           {stage !== 'learn_mcq' && (
             <span className="text-xs text-ink-muted">
@@ -529,8 +529,9 @@ export function StudyCardPrompt({
             <Button
               variant="ghost"
               size="sm"
-              leftIcon={<RotateCcw className="size-3.5" />}
+              leftIcon={<RotateCcw className="size-3.5" strokeWidth={1.5} />}
               onClick={() => setLearnPhase('learn')}
+              className="rounded-[2px]"
             >
               重睇詞卡
             </Button>
@@ -541,10 +542,14 @@ export function StudyCardPrompt({
             aria-pressed={isStarred}
             aria-label={isStarred ? `取消收藏 ${entry.word}` : `收藏 ${entry.word}`}
             onClick={() => onToggleStar(entry.id)}
-            className={isStarred ? 'text-status-warn-text' : 'text-ink-tertiary'}
+            className={[
+              'rounded-[2px]',
+              isStarred ? 'text-status-warn-text' : 'text-ink-tertiary',
+            ].join(' ')}
           >
             <Star
               className="size-4"
+              strokeWidth={1.5}
               fill={isStarred ? 'currentColor' : 'none'}
               aria-hidden="true"
             />
@@ -552,53 +557,57 @@ export function StudyCardPrompt({
         </div>
       </div>
 
-      {/* STAGE 1A: Box 0 Learn Card (compact mobile rhythm so primary CTA sits above 375x812 fold) */}
+      {/* STAGE 1A: Box 0 Learn Card — Monumental Bodoni Moda Headword Hero */}
       {stage === 'learn_mcq' && learnPhase === 'learn' && (
-        <div className="pt-4 space-y-3.5 sm:space-y-4">
+        <div className="pt-5 space-y-5">
           <div>
-            <div className="flex flex-wrap items-baseline justify-between gap-2.5">
-              <div className="min-w-0">
-                <h2 lang="en" className="type-headword break-words">
-                  {entry.word}
-                </h2>
-                <p className="mt-0.5 font-ipa text-sm text-ink-tertiary">
-                  {entry.ipa}
-                </p>
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<Volume2 className="size-4" />}
+            <h2
+              lang="en"
+              className="type-display-word text-ink-primary [overflow-wrap:anywhere] hyphens-auto"
+            >
+              {entry.word}
+            </h2>
+
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
+              <p className="font-ipa text-sm text-ink-tertiary">
+                {entry.ipa}
+              </p>
+              <button
+                type="button"
                 onClick={() => speakForTarget('word', entry.word)}
                 disabled={!speech.isSupported}
                 aria-label={`朗讀單字 ${entry.word}`}
+                className="inline-flex max-w-full min-h-11 min-w-11 items-center justify-center gap-2 rounded-[2px] border border-hairline-strong bg-paper-canvas px-3.5 py-2 text-sm font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {speech.isSpeaking && speakingTarget === 'word'
-                  ? '播放中…'
-                  : '朗讀單字'}
-              </Button>
+                <Volume2 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                <span>
+                  {speech.isSpeaking && speakingTarget === 'word'
+                    ? '播放中…'
+                    : '朗讀單字'}
+                </span>
+              </button>
             </div>
 
-            <p className="mt-2.5 text-base sm:text-lg text-ink-primary leading-relaxed">
+            <p className="mt-4 text-base sm:text-lg text-ink-primary leading-relaxed">
               {entry.zhMeaning}
             </p>
           </div>
 
-          {/* Ordinary -> Band 8 Upgrade Anchor */}
-          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-2.5">
-            <p className="text-xs font-medium text-ink-tertiary">
+          {/* Ordinary -> Band 8 Upgrade Anchor (hairline-ruled, zero nested cards) */}
+          <div className="border-t border-hairline-default pt-3.5 space-y-1">
+            <p className="type-caption text-ink-tertiary">
               普通字 → Band 8 升級
             </p>
-            <p lang="en" className="mt-0.5 text-base font-medium text-pine-ink">
+            <p lang="en" className="text-base font-medium text-pine-ink leading-snug">
               {entry.upgradeFrom}
             </p>
           </div>
 
-          {/* Collocations (2 concise items) & Paraphrases (collapsible on mobile to keep CTA above fold) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+          {/* Collocations & Paraphrases (hairline-divided 2-col ledger; collapsible on mobile) */}
+          <div className="border-t border-hairline-default pt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <h3 className="text-xs font-medium text-ink-tertiary">常用搭配</h3>
-              <ul className="mt-1 space-y-1">
+              <h3 className="type-caption text-ink-tertiary">常用搭配</h3>
+              <ul className="mt-1.5 space-y-1">
                 {entry.collocations.slice(0, 2).map((collocation) => (
                   <li
                     key={collocation}
@@ -612,10 +621,10 @@ export function StudyCardPrompt({
             </div>
 
             <div className="hidden sm:block">
-              <h3 className="text-xs font-medium text-ink-tertiary">
+              <h3 className="type-caption text-ink-tertiary">
                 Reading / Listening 同義替換
               </h3>
-              <ul className="mt-1 space-y-1">
+              <ul className="mt-1.5 space-y-1">
                 {entry.paraphrases.slice(0, 2).map((para) => (
                   <li
                     key={para}
@@ -643,11 +652,12 @@ export function StudyCardPrompt({
                   ]
                     .filter(Boolean)
                     .join(' ')}
+                  strokeWidth={1.5}
                   aria-hidden="true"
                 />
               </button>
               {showMobileLearnParaphrases && (
-                <ul className="mt-1 space-y-1">
+                <ul className="mt-1.5 space-y-1">
                   {entry.paraphrases.map((para) => (
                     <li
                       key={para}
@@ -662,23 +672,25 @@ export function StudyCardPrompt({
             </div>
           </div>
 
-          {/* IELTS Example Sentence */}
-          <div className="border-t border-hairline-subtle pt-3 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-medium text-ink-tertiary">IELTS 實戰例句</h3>
-              <Button
-                variant="ghost"
-                size="sm"
-                leftIcon={<Volume2 className="size-4" />}
+          {/* IELTS Example Sentence (strictly sans-serif, never Bodoni Moda) */}
+          <div className="border-t border-hairline-default pt-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="type-caption text-ink-tertiary">IELTS 實戰例句</h3>
+              <button
+                type="button"
                 onClick={() => speakForTarget('example', entry.exampleSentence)}
                 disabled={!speech.isSupported}
+                className="inline-flex max-w-full min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[2px] border border-transparent px-2.5 py-1.5 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:text-ink-primary disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {speech.isSpeaking && speakingTarget === 'example'
-                  ? '播放中…'
-                  : '朗讀例句'}
-              </Button>
+                <Volume2 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                <span>
+                  {speech.isSpeaking && speakingTarget === 'example'
+                    ? '播放中…'
+                    : '朗讀例句'}
+                </span>
+              </button>
             </div>
-            <p lang="en" className="type-body text-ink-primary">
+            <p lang="en" className="type-body font-sans text-ink-primary max-w-[65ch]">
               {entry.exampleSentence}
             </p>
           </div>
@@ -695,7 +707,7 @@ export function StudyCardPrompt({
               size="md"
               fullWidth
               onClick={() => setLearnPhase('mcq')}
-              className="py-3 text-base"
+              className="min-h-12 py-3 text-base rounded-[2px]"
             >
               記低咗，測試一下
             </Button>
@@ -705,7 +717,7 @@ export function StudyCardPrompt({
 
       {/* STAGE 1B: Box 0 Immediate 4-Choice MCQ */}
       {stage === 'learn_mcq' && learnPhase === 'mcq' && (
-        <div className="pt-4 space-y-4">
+        <div className="pt-5 space-y-5">
           {!showAnswerPanel && (
             <p className="text-sm text-ink-secondary">
               意思：<span className="font-medium text-ink-primary">{entry.zhMeaning}</span>
@@ -731,12 +743,12 @@ export function StudyCardPrompt({
                   lang="en"
                   onClick={() => handleSelectMcq(option)}
                   className={[
-                    'flex min-h-12 items-center gap-3 rounded-[var(--radius-control)] border border-hairline-default',
-                    'bg-paper-surface px-4 py-2.5 text-left text-base font-medium text-ink-primary',
-                    'cursor-pointer ui-pressable hover:bg-paper-hover hover:border-hairline-strong',
+                    'flex min-h-12 items-center gap-3 rounded-[2px] border border-hairline-default',
+                    'bg-paper-canvas px-4 py-3 text-left text-base font-medium text-ink-primary',
+                    'cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:border-hairline-strong',
                   ].join(' ')}
                 >
-                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-paper-recessed text-xs font-medium text-ink-secondary tabular-nums-data">
+                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-[2px] border border-hairline-default bg-paper-surface font-ipa text-xs font-medium text-ink-secondary tabular-nums-data">
                     {idx + 1}
                   </span>
                   <span className="min-w-0 flex-1 break-words">{option}</span>
@@ -749,7 +761,7 @@ export function StudyCardPrompt({
 
       {/* STAGE 2: Box 1-2 Guided Cloze */}
       {stage === 'cloze_guided' && (
-        <div className="pt-4 space-y-4">
+        <div className="pt-5 space-y-5">
           <ClozeSentenceText
             sentence={entry.clozeSentence}
             filledWord={blankWord}
@@ -758,30 +770,30 @@ export function StudyCardPrompt({
 
           {!showAnswerPanel && (
             <>
-              <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:p-4 space-y-2">
+              <div className="border-y border-hairline-default py-3.5 space-y-2.5">
                 <p className="text-base text-ink-primary">
-                  <span className="text-sm text-ink-tertiary mr-2">中文提示</span>
+                  <span className="text-sm text-ink-tertiary mr-2.5">中文提示</span>
                   <span className="font-medium">{entry.zhMeaning}</span>
                 </p>
                 <p className="text-sm text-ink-secondary">
-                  <span className="text-ink-tertiary mr-2">同義替換</span>
+                  <span className="text-ink-tertiary mr-2.5">同義替換</span>
                   <span lang="en">{entry.paraphrases.slice(0, 2).join(' / ')}</span>
                 </p>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-ink-secondary">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm text-ink-secondary">
                     <span className="text-ink-tertiary">
                       字母提示{' '}
-                      <span className="text-xs text-ink-tertiary tabular-nums-data">
+                      <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data">
                         ({revealedLetters}/{cleanAnswerLetterCount})
                       </span>
                     </span>
                     <span
                       lang="en"
                       data-testid="guided-mask"
-                      className="inline-flex flex-wrap items-baseline gap-x-3.5 gap-y-1 font-ipa text-base font-medium tracking-wide text-pine-ink whitespace-pre-wrap"
+                      className="inline-flex flex-wrap items-baseline gap-x-3.5 gap-y-1 font-ipa text-base font-medium tracking-wide text-pine-ink whitespace-pre-wrap max-w-full"
                     >
                       {guidedMaskWords.map((wordMask, idx) => (
-                        <span key={idx} className="whitespace-pre">
+                        <span key={idx} className="whitespace-pre-wrap break-all">
                           {wordMask}
                         </span>
                       ))}
@@ -790,9 +802,10 @@ export function StudyCardPrompt({
                   <Button
                     variant="secondary"
                     size="sm"
-                    leftIcon={<HelpCircle className="size-4" />}
+                    leftIcon={<HelpCircle className="size-4" strokeWidth={1.5} />}
                     onClick={handleRevealMoreLetter}
                     disabled={revealedLetters >= cleanAnswerLetterCount}
+                    className="min-h-11 rounded-[2px]"
                   >
                     提示多一個字母
                   </Button>
@@ -821,16 +834,17 @@ export function StudyCardPrompt({
                     autoCorrect="off"
                     enterKeyHint="done"
                     placeholder="輸入英文詞彙…"
-                    className="w-full min-h-12 rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default px-3.5 py-2.5 text-base text-ink-primary focus:border-pine-solid"
+                    className="w-full min-h-12 scroll-mt-24 rounded-none bg-paper-canvas border border-hairline-default border-b-2 border-b-hairline-strong px-3.5 py-2.5 font-sans text-base text-ink-primary focus:border-ink-primary focus:border-b-ink-primary"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2.5">
                   <Button
                     type="submit"
                     variant="primary"
                     size="md"
                     disabled={!typedAnswer.trim()}
+                    className="min-h-12 rounded-[2px]"
                   >
                     檢查答案
                   </Button>
@@ -838,14 +852,15 @@ export function StudyCardPrompt({
                     type="button"
                     variant="secondary"
                     size="md"
-                    leftIcon={<Eye className="size-4" />}
+                    leftIcon={<Eye className="size-4" strokeWidth={1.5} />}
                     onClick={handleRevealGiveUp}
+                    className="min-h-12 rounded-[2px]"
                   >
                     直接睇答案
                   </Button>
                 </div>
 
-                <p className="hidden sm:block text-center text-xs text-ink-muted">
+                <p className="hidden sm:block text-center font-sans text-xs text-ink-muted tabular-nums-data">
                   快捷鍵：Enter 檢查答案 · Alt+H 提示字母 · Esc 離開輸入框
                 </p>
               </form>
@@ -856,9 +871,9 @@ export function StudyCardPrompt({
 
       {/* STAGE 3: Box 3-5 Audio + Active Typing Cloze */}
       {stage === 'cloze_audio_type' && (
-        <div className="pt-4 space-y-4">
+        <div className="pt-5 space-y-5">
           {!showAnswerPanel && (
-            <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:p-4 space-y-2.5">
+            <div className="border-b border-hairline-default pb-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-medium text-ink-secondary">
                   先聽填空例句發音，再串出空格中嘅詞彙
@@ -870,6 +885,7 @@ export function StudyCardPrompt({
                     setShowAudioZhHint((v) => !v);
                     refocusInputOnDesktop();
                   }}
+                  className="rounded-[2px]"
                 >
                   {showAudioZhHint ? '隱藏中文提示' : '顯示中文提示'}
                 </Button>
@@ -880,11 +896,12 @@ export function StudyCardPrompt({
                   <Button
                     variant="secondary"
                     size="md"
-                    leftIcon={<Volume2 className="size-4" />}
+                    leftIcon={<Volume2 className="size-4" strokeWidth={1.5} />}
                     onClick={() => {
                       speakForTarget('cloze', resolvedClozeSentence);
                       refocusInputOnDesktop();
                     }}
+                    className="min-h-11 rounded-[2px]"
                   >
                     {speech.isSpeaking && speakingTarget === 'cloze'
                       ? '播放中…'
@@ -897,6 +914,7 @@ export function StudyCardPrompt({
                       speakForTarget('cloze', resolvedClozeSentence, { rate: 0.85 });
                       refocusInputOnDesktop();
                     }}
+                    className="min-h-11 rounded-[2px]"
                   >
                     0.85x 慢速重播
                   </Button>
@@ -913,7 +931,7 @@ export function StudyCardPrompt({
               )}
 
               {showAudioZhHint && speech.isSupported && (
-                <p className="text-base text-ink-primary pt-1.5 border-t border-hairline-subtle">
+                <p className="text-base text-ink-primary pt-2 border-t border-hairline-default">
                   中文提示：<span className="font-medium">{entry.zhMeaning}</span>
                 </p>
               )}
@@ -949,16 +967,17 @@ export function StudyCardPrompt({
                   autoCorrect="off"
                   enterKeyHint="done"
                   placeholder="聽完後輸入正確串法…"
-                  className="w-full min-h-12 rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default px-3.5 py-2.5 text-base text-ink-primary focus:border-pine-solid"
+                  className="w-full min-h-12 scroll-mt-24 rounded-none bg-paper-canvas border border-hairline-default border-b-2 border-b-hairline-strong px-3.5 py-2.5 font-sans text-base text-ink-primary focus:border-ink-primary focus:border-b-ink-primary"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2.5">
                 <Button
                   type="submit"
                   variant="primary"
                   size="md"
                   disabled={!typedAnswer.trim()}
+                  className="min-h-12 rounded-[2px]"
                 >
                   檢查答案
                 </Button>
@@ -966,14 +985,15 @@ export function StudyCardPrompt({
                   type="button"
                   variant="secondary"
                   size="md"
-                  leftIcon={<Eye className="size-4" />}
+                  leftIcon={<Eye className="size-4" strokeWidth={1.5} />}
                   onClick={handleRevealGiveUp}
+                  className="min-h-12 rounded-[2px]"
                 >
                   直接睇答案
                 </Button>
               </div>
 
-              <p className="hidden sm:block text-center text-xs text-ink-muted">
+              <p className="hidden sm:block text-center font-sans text-xs text-ink-muted tabular-nums-data">
                 快捷鍵：Enter 檢查答案 · Alt+R 重播語音 · Esc 離開輸入框
               </p>
             </form>
@@ -981,25 +1001,25 @@ export function StudyCardPrompt({
         </div>
       )}
 
-      {/* UNIFIED CALM ANSWER & EXPLANATION BLOCK + STICKY 3-BUTTON GRADING RAIL */}
+      {/* UNIFIED CALM ANSWER & EXPLANATION BLOCK + STICKY 3-BUTTON LEITNER RATING RAIL */}
       {showAnswerPanel && (
-        <div className="mt-4 pt-4 border-t border-hairline-subtle space-y-3.5 ui-answer-reveal">
+        <div className="mt-5 pt-5 border-t border-hairline-default space-y-5 ui-answer-reveal">
           <div
             ref={statusRef}
             tabIndex={-1}
             role="status"
             className={[
-              'rounded-[var(--radius-inner)] border px-3.5 py-2.5 text-sm font-medium focus:outline-none space-y-2',
+              'rounded-[2px] border px-4 py-3 text-sm font-medium focus:outline-none space-y-2.5',
               statusBoxClass[feedbackTone],
             ].join(' ')}
           >
             <div className="flex items-start gap-2.5">
               {feedbackTone === 'ok' || feedbackTone === 'info' ? (
-                <CheckCircle2 className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <CheckCircle2 className="size-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
               ) : feedbackTone === 'warn' ? (
-                <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <AlertCircle className="size-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
               ) : (
-                <XCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <XCircle className="size-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
               )}
               <div className="min-w-0 space-y-0.5">
                 <p className="leading-relaxed">{feedbackText}</p>
@@ -1015,7 +1035,7 @@ export function StudyCardPrompt({
             {spellingDiff && (
               <div
                 data-testid="spelling-diff"
-                className="rounded-[var(--radius-control)] bg-paper-surface/85 border border-hairline-default px-3 py-2 text-xs text-ink-primary space-y-1"
+                className="rounded-[2px] bg-paper-surface border border-hairline-default px-3.5 py-2.5 text-xs text-ink-primary space-y-1.5"
               >
                 <div className="flex flex-wrap items-baseline gap-2">
                   <span className="w-14 shrink-0 text-ink-tertiary font-sans font-medium">
@@ -1028,7 +1048,7 @@ export function StudyCardPrompt({
                         className={
                           seg.kind === 'same'
                             ? 'text-ink-primary'
-                            : 'bg-status-err-bg text-status-err-text rounded px-0.5 line-through decoration-1'
+                            : 'bg-status-err-bg text-status-err-text rounded-[2px] px-0.5 line-through decoration-1'
                         }
                       >
                         {seg.text}
@@ -1047,7 +1067,7 @@ export function StudyCardPrompt({
                         className={
                           seg.kind === 'same'
                             ? 'text-ink-primary'
-                            : 'bg-status-ok-bg text-status-ok-text font-semibold rounded px-0.5 underline decoration-2'
+                            : 'bg-status-ok-bg text-status-ok-text font-semibold rounded-[2px] px-0.5 underline decoration-2'
                         }
                       >
                         {seg.text}
@@ -1059,42 +1079,47 @@ export function StudyCardPrompt({
             )}
           </div>
 
-          {/* Bilingual Lexical Lockup */}
-          <div className="flex flex-wrap items-baseline justify-between gap-2.5">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                <h2 lang="en" className="font-editorial text-2xl font-semibold text-ink-primary">
-                  {entry.word}
-                </h2>
-                <span className="font-ipa text-sm text-ink-tertiary">{entry.ipa}</span>
+          {/* Monumental Bilingual Lexical Lockup (Bodoni Moda Latin Headword + IBM Plex Mono IPA) */}
+          <div className="space-y-2.5">
+            <h2
+              lang="en"
+              className="type-display-word text-ink-primary [overflow-wrap:anywhere] hyphens-auto"
+            >
+              {entry.word}
+            </h2>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <span className="font-ipa text-sm text-ink-tertiary">{entry.ipa}</span>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => speakForTarget('word', entry.word)}
+                  disabled={!speech.isSupported}
+                  className="inline-flex max-w-full min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[2px] border border-hairline-strong bg-paper-canvas px-3 py-2 text-sm font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Volume2 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{speech.isSpeaking && speakingTarget === 'word' ? '播放中…' : '單字'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => speakForTarget('example', entry.exampleSentence)}
+                  disabled={!speech.isSupported}
+                  className="inline-flex max-w-full min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[2px] border border-hairline-default bg-transparent px-3 py-2 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:text-ink-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Volume2 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{speech.isSpeaking && speakingTarget === 'example' ? '播放中…' : '例句'}</span>
+                </button>
               </div>
-              <p className="mt-0.5 text-base text-ink-primary">{entry.zhMeaning}</p>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<Volume2 className="size-4" />}
-                onClick={() => speakForTarget('word', entry.word)}
-                disabled={!speech.isSupported}
-              >
-                {speech.isSpeaking && speakingTarget === 'word' ? '播放中…' : '單字'}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                leftIcon={<Volume2 className="size-4" />}
-                onClick={() => speakForTarget('example', entry.exampleSentence)}
-                disabled={!speech.isSupported}
-              >
-                {speech.isSpeaking && speakingTarget === 'example' ? '播放中…' : '例句'}
-              </Button>
-            </div>
+            <p className="text-base sm:text-lg text-ink-primary leading-relaxed">
+              {entry.zhMeaning}
+            </p>
           </div>
 
-          {/* Upgrade Anchor + Complete Example */}
-          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-2.5 space-y-1.5">
+          {/* Upgrade Anchor + Complete Example (hairline-ruled, zero nested cards) */}
+          <div className="border-t border-hairline-default pt-3.5 space-y-2">
             <p className="text-sm text-ink-secondary">
               <span className="text-xs font-medium text-ink-tertiary mr-2">
                 升級替換
@@ -1103,30 +1128,30 @@ export function StudyCardPrompt({
                 {entry.upgradeFrom}
               </span>
             </p>
-            <p lang="en" className="text-base leading-relaxed text-ink-primary">
+            <p lang="en" className="font-sans text-base leading-relaxed text-ink-primary max-w-[65ch]">
               {entry.exampleSentence}
             </p>
           </div>
 
-          {/* Compact Lexical Notes: Collocations + Paraphrases in 2-col grid on sm:+ */}
-          <div className="divide-y divide-hairline-subtle text-sm border-y border-hairline-subtle">
-            <div className="py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Architectural Hairline Lexical Ledger */}
+          <div className="arch-ledger divide-y divide-hairline-default text-sm border-y border-hairline-default">
+            <div className="py-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="min-w-0">
-                <p className="text-xs font-medium text-ink-tertiary">常用搭配</p>
-                <p lang="en" className="mt-0.5 text-sm sm:text-base text-ink-primary leading-snug">
+                <p className="type-caption text-ink-tertiary">常用搭配</p>
+                <p lang="en" className="mt-1 text-sm sm:text-base text-ink-primary leading-snug">
                   {entry.collocations.join(' · ')}
                 </p>
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-medium text-ink-tertiary">同義替換</p>
-                <p lang="en" className="mt-0.5 text-sm sm:text-base text-ink-secondary leading-snug">
+                <p className="type-caption text-ink-tertiary">同義替換</p>
+                <p lang="en" className="mt-1 text-sm sm:text-base text-ink-secondary leading-snug">
                   {entry.paraphrases.join(' · ')}
                 </p>
               </div>
             </div>
 
             {wordFamilyItems.length > 0 && (
-              <div className="py-2 flex flex-col sm:flex-row sm:gap-4">
+              <div className="py-2.5 flex flex-col sm:flex-row sm:gap-4">
                 <span className="w-24 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary">
                   詞族變化
                 </span>
@@ -1142,9 +1167,9 @@ export function StudyCardPrompt({
               </div>
             )}
 
-            <div className="py-2.5 flex flex-col sm:flex-row sm:gap-4">
-              <span className="w-24 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary inline-flex items-center gap-1">
-                <Lightbulb className="size-3.5 shrink-0 text-pine-ink" aria-hidden="true" />
+            <div className="py-3 flex flex-col sm:flex-row sm:gap-4">
+              <span className="w-24 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary inline-flex items-center gap-1.5">
+                <Lightbulb className="size-3.5 shrink-0 text-pine-ink" strokeWidth={1.5} aria-hidden="true" />
                 <span>IELTS 貼士</span>
               </span>
               <p className="text-sm sm:text-base text-ink-primary leading-relaxed">
@@ -1153,15 +1178,19 @@ export function StudyCardPrompt({
             </div>
           </div>
 
-          {/* Sticky Bottom 3-Button Grading Rail (2-line stacked via Button multiline) */}
-          <div className="sticky bottom-0 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-3 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] bg-paper-surface border-t border-hairline-subtle rounded-b-[var(--radius-card)] space-y-1.5">
-            <div className="grid grid-cols-3 gap-2">
-              <Button
-                multiline
-                variant={recommendedRating === 'again' ? 'danger' : 'secondary'}
-                size="md"
+          {/* Sticky Bottom 3-Button Architectural Leitner Rating Strip */}
+          <div className="sticky bottom-0 z-20 -mx-5 sm:-mx-8 px-5 sm:px-8 pt-3.5 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] bg-paper-surface border-t border-hairline-strong space-y-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,4.5rem),1fr))] gap-2">
+              <button
+                type="button"
                 onClick={() => onGrade('again', wasObjectiveCorrect)}
-                className="flex-col gap-0.5 py-2 px-1.5 sm:px-2.5 h-auto min-h-14"
+                className={[
+                  'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-14 rounded-[2px] border px-1.5 sm:px-2 py-2.5',
+                  'cursor-pointer ui-pressable motion-reduce:transition-none',
+                  recommendedRating === 'again'
+                    ? 'bg-status-err-bg border-status-err-border text-status-err-text ring-1 ring-status-err-border'
+                    : 'bg-paper-surface border-hairline-default text-status-err-text hover:bg-status-err-bg hover:border-status-err-border',
+                ].join(' ')}
               >
                 <span className="text-sm font-medium leading-tight">
                   重溫{' '}
@@ -1169,22 +1198,20 @@ export function StudyCardPrompt({
                     [1]
                   </kbd>
                 </span>
-                <span className="whitespace-nowrap text-[11px] sm:text-xs opacity-80 tabular-nums-data leading-tight text-center">
+                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
                   {previewIntervalLabel(progress, 'again', requeuedThisSession)}
                 </span>
-              </Button>
+              </button>
 
-              <Button
-                multiline
-                variant="secondary"
-                size="md"
+              <button
+                type="button"
                 onClick={() => onGrade('hard', wasObjectiveCorrect)}
                 className={[
-                  'flex-col gap-0.5 py-2 px-1.5 sm:px-2.5 h-auto min-h-14',
-                  'border-status-warn-border text-status-warn-text',
+                  'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-14 rounded-[2px] border px-1.5 sm:px-2 py-2.5',
+                  'cursor-pointer ui-pressable motion-reduce:transition-none',
                   recommendedRating === 'hard'
-                    ? 'bg-status-warn-bg ring-1 ring-status-warn-border hover:brightness-95'
-                    : 'bg-status-warn-bg/55 hover:bg-status-warn-bg',
+                    ? 'bg-status-warn-bg border-status-warn-border text-status-warn-text ring-1 ring-status-warn-border'
+                    : 'bg-paper-surface border-hairline-default text-status-warn-text hover:bg-status-warn-bg hover:border-status-warn-border',
                 ].join(' ')}
               >
                 <span className="text-sm font-medium leading-tight">
@@ -1193,17 +1220,21 @@ export function StudyCardPrompt({
                     [2]
                   </kbd>
                 </span>
-                <span className="whitespace-nowrap text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
+                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
                   {previewIntervalLabel(progress, 'hard', requeuedThisSession)}
                 </span>
-              </Button>
+              </button>
 
-              <Button
-                multiline
-                variant={recommendedRating === 'good' ? 'primary' : 'secondary'}
-                size="md"
+              <button
+                type="button"
                 onClick={() => onGrade('good', wasObjectiveCorrect)}
-                className="flex-col gap-0.5 py-2 px-1.5 sm:px-2.5 h-auto min-h-14"
+                className={[
+                  'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-14 rounded-[2px] border px-1.5 sm:px-2 py-2.5',
+                  'cursor-pointer ui-pressable motion-reduce:transition-none',
+                  recommendedRating === 'good'
+                    ? 'bg-pine-solid border-pine-solid text-on-accent hover:bg-pine-hover'
+                    : 'bg-paper-surface border-hairline-default text-pine-ink hover:bg-pine-tint hover:border-pine-tint-border',
+                ].join(' ')}
               >
                 <span className="text-sm font-medium leading-tight">
                   識晒{' '}
@@ -1211,18 +1242,18 @@ export function StudyCardPrompt({
                     [3]
                   </kbd>
                 </span>
-                <span className="whitespace-nowrap text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
+                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
                   {previewIntervalLabel(progress, 'good', requeuedThisSession)}
                 </span>
-              </Button>
+              </button>
             </div>
 
-            <p className="hidden sm:block text-center text-xs text-ink-muted">
-              快捷鍵：1–3 評分 · R 朗讀語音 · Enter {enterActionLabel}
+            <p className="hidden sm:block text-center font-sans text-xs text-ink-muted tabular-nums-data">
+              快捷鍵：1–3 評分 · R 朗讀語音 · Space / Enter {enterActionLabel}
             </p>
           </div>
         </div>
       )}
-    </Card>
+    </section>
   );
 }

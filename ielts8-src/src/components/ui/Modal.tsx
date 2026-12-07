@@ -166,8 +166,8 @@ export function Modal({
         tabIndex={-1}
         className={[
           'ui-modal-panel relative flex flex-col w-full max-h-[90dvh] overflow-hidden',
-          'bg-paper-surface text-ink-primary shadow-[var(--shadow-modal)]',
-          'rounded-t-[var(--radius-sheet)] sm:rounded-[var(--radius-card)]',
+          'bg-paper-surface text-ink-primary border border-hairline-strong',
+          'rounded-none sm:rounded-[2px]',
           SIZE_CLASSES[size],
         ].join(' ')}
       >
@@ -175,10 +175,10 @@ export function Modal({
           className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"
           aria-hidden="true"
         >
-          <span className="h-1 w-9 rounded-full bg-hairline-strong" />
+          <span className="h-1 w-9 rounded-[1px] bg-hairline-strong" />
         </div>
 
-        <header className="flex items-start justify-between gap-3 px-5 pt-2.5 sm:pt-4 pb-3 border-b border-hairline-subtle shrink-0">
+        <header className="flex items-start justify-between gap-3 px-5 pt-2.5 sm:pt-4 pb-3 border-b border-hairline-default shrink-0">
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="type-section truncate">
               {title}
@@ -211,7 +211,7 @@ export function Modal({
         </div>
 
         {footer && (
-          <footer className="flex flex-wrap items-center justify-end gap-2 px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] sm:pb-4 border-t border-hairline-subtle bg-paper-surface shrink-0">
+          <footer className="flex flex-wrap items-center justify-end gap-2 px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] sm:pb-4 border-t border-hairline-default bg-paper-surface shrink-0">
             {footer}
           </footer>
         )}

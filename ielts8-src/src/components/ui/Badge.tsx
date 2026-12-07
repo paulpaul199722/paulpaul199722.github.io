@@ -10,7 +10,7 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  neutral: 'bg-paper-recessed text-ink-secondary border border-hairline-default',
+  neutral: 'bg-transparent text-ink-secondary border border-hairline-default',
   pine: 'bg-pine-tint text-pine-ink border border-pine-tint-border',
   ok: 'bg-status-ok-bg text-status-ok-text border border-status-ok-border',
   warn: 'bg-status-warn-bg text-status-warn-text border border-status-warn-border',
@@ -19,7 +19,7 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
 };
 
 const SIZE_CLASSES: Record<BadgeSize, string> = {
-  sm: 'px-2 py-0.5 text-xs',
+  sm: 'px-1.5 py-0.5 text-xs',
   md: 'px-2.5 py-1 text-sm',
 };
 
@@ -33,7 +33,7 @@ export function Badge({
   return (
     <span
       className={[
-        'inline-flex items-center gap-1 rounded-full font-medium leading-none whitespace-nowrap tabular-nums-data',
+        'inline-flex max-w-full min-w-0 items-center gap-1 rounded-[2px] font-medium leading-tight whitespace-normal break-words text-left tabular-nums-data',
         TONE_CLASSES[tone],
         SIZE_CLASSES[size],
         className,

@@ -16,11 +16,11 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-pine-solid text-on-accent ring-1 ring-pine-solid hover:bg-pine-hover active:bg-pine-active',
+    'bg-ink-primary text-on-accent border border-ink-primary hover:opacity-90 active:opacity-85',
   secondary:
-    'bg-paper-surface text-ink-primary border border-hairline-default hover:bg-paper-hover',
+    'bg-paper-surface text-ink-primary border border-hairline-strong hover:bg-paper-hover',
   ghost:
-    'bg-transparent text-ink-secondary hover:bg-paper-hover hover:text-ink-primary',
+    'bg-transparent text-ink-secondary border border-transparent hover:bg-paper-hover hover:text-ink-primary',
   danger:
     'bg-status-err-bg text-status-err-text border border-status-err-border hover:brightness-95',
 };
@@ -77,7 +77,7 @@ export function Button({
       aria-busy={loading || undefined}
       className={[
         hasExplicitPosition ? '' : 'relative',
-        'inline-flex items-center justify-center gap-2 rounded-[var(--radius-control)]',
+        'inline-flex max-w-full items-center justify-center gap-2 rounded-[2px]',
         'font-medium leading-tight cursor-pointer ui-pressable motion-reduce:transition-none',
         multiline ? '' : 'whitespace-nowrap',
         'disabled:opacity-50 disabled:cursor-not-allowed',
@@ -92,7 +92,7 @@ export function Button({
     >
       {needsHitExtension && (
         <span
-          className="pointer-fine:hidden absolute top-1/2 left-1/2 size-[max(100%,3rem)] -translate-x-1/2 -translate-y-1/2"
+          className="pointer-fine:hidden absolute top-1/2 left-1/2 size-[max(100%,2.75rem)] -translate-x-1/2 -translate-y-1/2"
           aria-hidden="true"
         />
       )}

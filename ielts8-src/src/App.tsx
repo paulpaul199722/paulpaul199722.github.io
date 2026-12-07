@@ -7,7 +7,7 @@ import {
   type ToastItem,
   type ToastTone,
 } from './components/ui';
-import { AppShell, type AppTab } from './components/layout/AppShell';
+import { AppShell, type AppTab, type GalleryChapter } from './components/layout/AppShell';
 import { SyncSettingsModal } from './components/sync/SyncSettingsModal';
 import { HomeView } from './features/home/HomeView';
 import { StudySession } from './features/study/StudySession';
@@ -71,6 +71,7 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>(getInitialTab);
   const [activeSession, setActiveSession] = useState<ActiveSessionState | null>(null);
+  const [sessionComplete, setSessionComplete] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncSection, setSyncSection] = useState<SyncModalSection>('sync');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -150,6 +151,7 @@ export function App() {
   const startStudy = useCallback(
     (mode: SessionMode, options?: { allowExtraNew?: boolean }) => {
       clearToasts();
+      setSessionComplete(false);
       setActiveSession({
         mode,
         allowExtraNew: Boolean(options?.allowExtraNew),
@@ -161,6 +163,7 @@ export function App() {
   const closeStudy = useCallback(
     (nextTab?: AppTab) => {
       clearToasts();
+      setSessionComplete(false);
       setActiveSession(null);
       if (nextTab) {
         handleTabChange(nextTab);
@@ -181,17 +184,25 @@ export function App() {
     [updateSettings]
   );
 
+  const resolvedChapter: GalleryChapter = activeSession
+    ? sessionComplete
+      ? 'complete'
+      : 'study'
+    : activeTab === 'today'
+      ? 'home'
+      : activeTab;
+
   const renderContent = () => {
     if (!hydrated) {
       return (
         <div
           aria-busy="true"
           aria-label="載入學習資料中…"
-          className="mx-auto max-w-3xl space-y-5 animate-pulse motion-reduce:animate-none"
+          className="mx-auto max-w-3xl space-y-5"
         >
-          <div className="h-7 w-44 rounded-[var(--radius-control)] bg-paper-recessed" />
-          <div className="h-24 rounded-[var(--radius-card)] bg-paper-surface border border-hairline-subtle" />
-          <div className="h-52 rounded-[var(--radius-card)] bg-paper-surface border border-hairline-subtle" />
+          <div className="h-7 w-44 rounded-[2px] bg-paper-recessed" />
+          <div className="h-24 border border-hairline-default bg-paper-surface" />
+          <div className="h-52 border border-hairline-default bg-paper-surface" />
         </div>
       );
     }
@@ -203,6 +214,7 @@ export function App() {
           allowExtraNew={activeSession.allowExtraNew}
           onExit={() => closeStudy()}
           onNavigateDashboard={() => closeStudy('dashboard')}
+          onSessionComplete={() => setSessionComplete(true)}
           onToast={pushToast}
         />
       );
@@ -245,6 +257,7 @@ export function App() {
         theme={state.settings.theme}
         onThemeChange={handleThemeChange}
         hideNavigation={activeSession !== null}
+        chapter={resolvedChapter}
       >
         {renderContent()}
       </AppShell>

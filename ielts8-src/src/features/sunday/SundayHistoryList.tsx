@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Trash2 } from 'lucide-react';
-import { Badge, Button, Card, MarkdownView } from '../../components/ui';
+import { Badge, Button, MarkdownView } from '../../components/ui';
 import { TOPIC_META, VOCAB_BY_ID } from '../../data/vocab';
 import type { WritingEntry } from '../../types/ielts';
 import { SPEAKING_TITLE_PREFIX, stripSpeakingTitlePrefix } from './sundayHelpers';
@@ -24,7 +24,7 @@ export function SundayHistoryList({
   onLoadEntry,
 }: SundayHistoryListProps) {
   return (
-    <Card as="section" elevation="raised" padding="md">
+    <section className="arch-section">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="type-section">過往週日產出紀錄</h2>
@@ -38,11 +38,11 @@ export function SundayHistoryList({
       </div>
 
       {writings.length === 0 ? (
-        <p className="mt-4 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-4 text-sm text-ink-secondary">
+        <p className="mt-4 border border-hairline-default bg-paper-surface px-4 py-4 text-sm text-ink-secondary rounded-none">
           尚未保存任何週日產出。完成上面約 80 字寫作練習或 1 分鐘口說練習並記錄，內容就會儲存同同步到呢度。
         </p>
       ) : (
-        <div className="mt-4 divide-y divide-hairline-subtle border-t border-hairline-subtle">
+        <div className="mt-4 divide-y divide-hairline-default border-y border-hairline-default">
           {writings.map((entry) => {
             const entryTopic = TOPIC_META[entry.topic];
             const usedIdSet = new Set(entry.usedWordIds);
@@ -52,10 +52,10 @@ export function SundayHistoryList({
 
             return (
               <details key={entry.id} className="group py-3">
-                <summary className="flex min-h-11 cursor-pointer list-none items-start justify-between gap-3 py-1.5 sm:items-center">
-                  <div className="min-w-0 flex-1 space-y-1 sm:space-y-0 sm:flex sm:items-center sm:gap-2">
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-sm font-medium text-ink-tertiary tabular-nums-data">
+                <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-start justify-between gap-x-3 gap-y-2 py-1.5 sm:items-center">
+                  <div className="min-w-0 flex-1 space-y-1 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                      <span className="font-ipa text-xs sm:text-sm font-medium text-ink-tertiary tabular-nums-data">
                         {entry.date}
                       </span>
                       <Badge tone="pine" size="sm">
@@ -67,12 +67,12 @@ export function SundayHistoryList({
                         </Badge>
                       )}
                     </div>
-                    <span className="block min-w-0 truncate text-base font-medium text-ink-primary">
+                    <span className="block min-w-0 max-w-full break-words text-base font-medium text-ink-primary sm:truncate">
                       {displayTitle}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 text-xs text-ink-secondary tabular-nums-data pt-0.5 sm:pt-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full font-sans text-xs text-ink-secondary tabular-nums-data pt-0.5 sm:pt-0">
                     <span>
                       {isSpeakingEntry && entry.wordCount === 0
                         ? '口說練習'
@@ -93,7 +93,7 @@ export function SundayHistoryList({
                   </div>
                 </summary>
 
-                <div className="mt-3 space-y-3 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-4">
+                <div className="mt-3 space-y-3 bg-paper-surface border border-hairline-default rounded-none p-4 sm:p-5">
                   {entry.targetWordIds.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {entry.targetWordIds.map((wordId) => {
@@ -113,18 +113,18 @@ export function SundayHistoryList({
                     </div>
                   )}
 
-                  <p className="type-body whitespace-pre-wrap text-ink-primary">
+                  <p className="type-body whitespace-pre-wrap text-ink-primary max-w-[68ch]">
                     {entry.content}
                   </p>
 
                   {entry.aiFeedback && (
-                    <div className="border-t border-hairline-subtle pt-3">
+                    <div className="border-t border-hairline-default pt-3">
                       <p className="type-label mb-2 text-pine-ink">AI 批改評語</p>
                       <MarkdownView content={entry.aiFeedback} />
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline-subtle pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline-default pt-3">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -170,6 +170,6 @@ export function SundayHistoryList({
           })}
         </div>
       )}
-    </Card>
+    </section>
   );
 }

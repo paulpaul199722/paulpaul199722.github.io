@@ -1,10 +1,9 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import type { ThemePreference } from '../../types/ielts';
-import { Button } from './Button';
 
-const LIGHT_CHROME_HEX = '#FAF7F3';
-const DARK_CHROME_HEX = '#101714';
+const LIGHT_CHROME_HEX = '#E6E6E2';
+const DARK_CHROME_HEX = '#0A0B0C';
 const THEME_STORAGE_KEY = 'ielts8_theme';
 
 export interface ThemeToggleProps {
@@ -90,14 +89,20 @@ export function ThemeToggle({
   const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme-ready', 'true');
+    }
+  }, []);
+
+  useEffect(() => {
     applyThemePreference(value, false);
 
     if (value !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => applyThemePreference('system', true);
 
-    media.addEventListener('change', handleChange);
-    return () => media.removeEventListener('change', handleChange);
+    media.addEventListener?.('change', handleChange);
+    return () => media.removeEventListener?.('change', handleChange);
   }, [value]);
 
   const handleSelect = (next: ThemePreference) => {
@@ -116,38 +121,54 @@ export function ThemeToggle({
           ? 'dark'
           : 'light';
 
-    const resolvedIcon =
-      resolved === 'dark' ? (
-        <Moon className="size-4" aria-hidden="true" />
-      ) : (
-        <Sun className="size-4" aria-hidden="true" />
-      );
-
-    const icon =
-      value === 'system' ? (
-        <>
-          <span className="sm:hidden inline-flex items-center justify-center">
-            {resolvedIcon}
-          </span>
-          <span className="hidden sm:inline-flex items-center justify-center">
-            <Monitor className="size-4" aria-hidden="true" />
-          </span>
-        </>
-      ) : (
-        resolvedIcon
-      );
-
     return (
-      <Button
-        variant="ghost"
-        size="icon"
+      <button
+        type="button"
         aria-label={`切換外觀模式（目前：${THEME_LABELS[value]}，點擊轉為${THEME_LABELS[nextTheme]}）`}
         title={`外觀：${THEME_LABELS[value]}（點擊切換為${THEME_LABELS[nextTheme]}）`}
         onClick={() => handleSelect(nextTheme)}
-        className={className}
+        className={[
+          'relative inline-grid place-items-center shrink-0 size-11 p-0',
+          'rounded-[2px] border border-transparent bg-transparent text-ink-primary',
+          'cursor-pointer ui-pressable motion-reduce:transition-none',
+          'hover:border-hairline-default hover:bg-paper-hover',
+          className,
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
-        {icon}
-      </Button>
+        <span className="theme-toggle__icons" aria-hidden="true">
+          <svg
+            className="theme-toggle__icon theme-toggle__icon--moon"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />
+          </svg>
+          <svg
+            className="theme-toggle__icon theme-toggle__icon--sun"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2.5v2M12 19.5v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2.5 12h2M19.5 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+          </svg>
+        </span>
+      </button>
     );
   }
 
@@ -175,7 +196,7 @@ export function ThemeToggle({
       role="radiogroup"
       aria-label="外觀模式"
       className={[
-        'inline-flex items-center gap-1 p-1 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle',
+        'inline-flex items-center gap-1 p-1 rounded-[2px] bg-paper-recessed border border-hairline-default',
         className,
       ]
         .filter(Boolean)
@@ -198,10 +219,10 @@ export function ThemeToggle({
             onKeyDown={(e) => handleRadioKeyDown(e, idx)}
             className={[
               'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 px-3 py-1.5',
-              'rounded-[calc(var(--radius-inner)-4px)] text-sm font-medium cursor-pointer ui-pressable motion-reduce:transition-none',
+              'rounded-[2px] border text-sm font-medium cursor-pointer ui-pressable motion-reduce:transition-none',
               selected
-                ? 'bg-paper-surface text-ink-primary shadow-[var(--shadow-card)]'
-                : 'text-ink-secondary hover:text-ink-primary',
+                ? 'bg-paper-surface text-ink-primary border-hairline-strong'
+                : 'border-transparent text-ink-secondary hover:text-ink-primary',
             ].join(' ')}
           >
             <Icon className="size-3.5 shrink-0" aria-hidden="true" />

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ielts8-shell-94644712';
+const CACHE_NAME = 'ielts8-shell-41baa5b6';
 const APP_SCOPE = '/ielts8/';
 const PRECACHE_URLS = [
   '/ielts8/',
@@ -8,8 +8,8 @@ const PRECACHE_URLS = [
   '/ielts8/icon-192.png',
   '/ielts8/icon-512.png',
   '/ielts8/apple-touch-icon.png',
-  '/ielts8/assets/index-CCrToyS-.js',
-  '/ielts8/assets/index-r0PFl7Mz.css',
+  '/ielts8/assets/index-4E6gH5Sd.js',
+  '/ielts8/assets/index-OrPAVmhK.css',
   '/ielts8/assets/supabase-ptLrTJHV.js',
 ];
 

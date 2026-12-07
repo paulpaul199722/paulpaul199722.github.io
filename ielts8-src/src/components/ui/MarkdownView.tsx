@@ -29,7 +29,7 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="rounded-[6px] bg-paper-surface border border-hairline-subtle px-1.5 py-0.5 font-ipa text-[0.875em] text-ink-primary"
+          className="rounded-[2px] bg-paper-recessed border border-hairline-default px-1.5 py-0.5 font-ipa text-[0.875em] text-ink-primary"
         >
           {token.slice(1, -1)}
         </code>
@@ -45,7 +45,10 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
       );
     } else if (token.startsWith('*') && token.endsWith('*') && token.length >= 3) {
       nodes.push(
-        <em key={key} className="italic text-ink-primary">
+        <em
+          key={key}
+          className="not-italic font-medium underline decoration-[var(--hairline-strong)] underline-offset-4 text-ink-primary"
+        >
           {renderInline(token.slice(1, -1), `${key}-i`, depth + 1)}
         </em>
       );
@@ -106,7 +109,7 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
       blocks.push(
         <pre
           key={`code-${blocks.length}`}
-          className="overflow-x-auto rounded-[var(--radius-control)] bg-paper-surface border border-hairline-subtle px-3.5 py-2.5 font-ipa text-sm leading-relaxed text-ink-primary"
+          className="overflow-x-auto rounded-[2px] bg-paper-recessed border border-hairline-default px-3.5 py-2.5 font-ipa text-sm leading-relaxed text-ink-primary"
         >
           <code>{codeLines.join('\n')}</code>
         </pre>
@@ -119,7 +122,7 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
       blocks.push(
         <hr
           key={`hr-${blocks.length}`}
-          className="border-0 border-t border-hairline-subtle my-2"
+          className="border-0 border-t border-hairline-default my-2"
         />
       );
       i += 1;
@@ -167,7 +170,7 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
       blocks.push(
         <blockquote
           key={key}
-          className="rounded-[var(--radius-control)] bg-paper-surface border border-hairline-subtle px-3.5 py-2.5 text-sm leading-relaxed text-ink-secondary space-y-1"
+          className="border-l-2 border-hairline-strong pl-3.5 py-1 text-sm leading-relaxed text-ink-secondary space-y-1"
         >
           {quoteLines.map((qLine, idx) =>
             qLine.trim() ? (
@@ -191,7 +194,7 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
       blocks.push(
         <ul
           key={key}
-          className="list-disc pl-5 space-y-1.5 text-base leading-relaxed text-ink-primary marker:text-pine-ink"
+          className="list-disc pl-5 space-y-1.5 text-base leading-relaxed text-ink-primary marker:text-ink-muted"
         >
           {items.map((itemText, idx) => (
             <li key={`${key}-${idx}`} className="text-pretty">
@@ -219,7 +222,7 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
         <ol
           key={key}
           start={startNum !== 1 ? startNum : undefined}
-          className="list-decimal pl-5 space-y-1.5 text-base leading-relaxed text-ink-primary marker:text-ink-tertiary marker:font-medium tabular-nums-data"
+          className="list-decimal pl-5 space-y-1.5 text-base leading-relaxed text-ink-primary marker:text-ink-muted marker:font-medium tabular-nums-data"
         >
           {items.map((itemText, idx) => (
             <li key={`${key}-${idx}`} className="text-pretty">

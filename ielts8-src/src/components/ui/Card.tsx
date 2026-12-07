@@ -12,9 +12,9 @@ export interface CardProps extends HTMLAttributes<HTMLElement> {
 }
 
 const ELEVATION_CLASSES: Record<CardElevation, string> = {
-  raised: 'bg-paper-surface rounded-[var(--radius-card)] shadow-[var(--shadow-card)]',
-  flat: 'bg-paper-surface rounded-[var(--radius-card)] border border-hairline-default',
-  recessed: 'bg-paper-recessed rounded-[var(--radius-inner)] border border-hairline-subtle',
+  raised: 'bg-paper-surface border border-hairline-default rounded-none',
+  flat: 'bg-transparent border-t border-hairline-strong rounded-none',
+  recessed: 'bg-paper-recessed border border-hairline-default rounded-[2px]',
 };
 
 const PADDING_CLASSES: Record<CardPadding, string> = {

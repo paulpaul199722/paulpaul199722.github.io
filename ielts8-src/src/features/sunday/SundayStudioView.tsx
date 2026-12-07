@@ -27,7 +27,6 @@ import type { TopicId, WritingEntry } from '../../types/ielts';
 import {
   Badge,
   Button,
-  Card,
   MarkdownView,
   POS_LABELS,
   ProgressBar,
@@ -722,21 +721,21 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const providerLabel = state.settings.aiProvider === 'gemini' ? 'Gemini' : 'OpenAI';
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-4xl space-y-8">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="type-title">週日 5 詞主動產出 Studio</h1>
-          <p className="mt-1 type-body text-ink-secondary">
+          <p className="mt-1.5 type-body text-ink-secondary max-w-[65ch]">
             將今個星期見過嘅同主題詞彙，寫成約 80 字 IELTS 論證段落再開口練 1 分鐘。
           </p>
         </div>
       </header>
 
       {/* Topic, Re-roll & Prompt Controls */}
-      <Card as="section" elevation="raised" padding="md" className="space-y-4">
+      <section className="arch-section space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-          <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[14rem] sm:max-w-xs">
+          <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[14rem] sm:max-w-xs">
             <label htmlFor="sunday-topic-select" className="block type-label mb-1.5">
               主題範疇（同主題 5 詞配對）
             </label>
@@ -750,7 +749,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     topic: e.target.value as TopicId,
                   })
                 }
-                className="w-full min-h-11 appearance-none rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default pl-3 pr-9 py-2 text-base text-ink-primary cursor-pointer"
+                className="w-full min-h-11 appearance-none rounded-[2px] bg-paper-surface border border-hairline-strong focus:border-ink-primary pl-3 pr-9 py-2 text-base text-ink-primary cursor-pointer"
               >
                 {TOPIC_LIST.map((topic) => (
                   <option key={topic.id} value={topic.id}>
@@ -780,7 +779,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 已載入紀錄原詞組
               </Badge>
             ) : wordBatch.totalBatches > 1 ? (
-              <span className="text-xs font-medium text-ink-tertiary tabular-nums-data px-1">
+              <span className="font-sans text-xs font-medium text-ink-tertiary tabular-nums-data px-1">
                 第 {wordBatch.batchIndex} / {wordBatch.totalBatches} 組
               </span>
             ) : null}
@@ -804,7 +803,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             ref={confirmBarRef}
             role="alertdialog"
             aria-label="草稿尚未保存確認"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text"
           >
             <div className="flex items-start gap-2 min-w-0 flex-1">
               <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -846,8 +845,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
         )}
 
         {/* Mini IELTS Task 2 Prompt (single clean 1/2/3 switcher) */}
-        <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="border-y border-hairline-default bg-paper-surface px-4 py-4 sm:px-5 sm:py-5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <Badge tone="pine" size="sm">
                 {topicMeta.label}
@@ -855,7 +854,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               <h2 className="type-section">{activePrompt.title}</h2>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0" role="group" aria-label="切換同主題題目">
+            <div className="flex flex-wrap items-center gap-1.5 max-w-full min-w-0" role="group" aria-label="切換同主題題目">
               <span className="text-xs text-ink-tertiary mr-0.5 hidden sm:inline">題目</span>
               {prompts.map((p, idx) => {
                 const selected = idx === promptIdx % prompts.length;
@@ -869,10 +868,10 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     aria-label={`題目 ${idx + 1}：${p.title}`}
                     aria-pressed={selected}
                     className={[
-                      'min-h-11 min-w-11 pointer-fine:min-h-9 pointer-fine:min-w-9 rounded-[var(--radius-control)] px-2.5 text-sm font-medium cursor-pointer ui-pressable tabular-nums-data',
+                      'min-h-11 min-w-11 rounded-[2px] border px-2.5 text-sm font-medium cursor-pointer ui-pressable font-ipa tabular-nums-data',
                       selected
-                        ? 'bg-pine-solid text-on-accent'
-                        : 'bg-paper-surface text-ink-secondary border border-hairline-default hover:bg-paper-hover',
+                        ? 'bg-ink-primary text-on-accent border-ink-primary'
+                        : 'bg-paper-canvas text-ink-secondary border-hairline-default hover:border-ink-primary hover:text-ink-primary',
                     ].join(' ')}
                   >
                     {idx + 1}
@@ -882,7 +881,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             </div>
           </div>
 
-          <p className="mt-2.5 type-body font-medium text-ink-primary max-w-[68ch]">
+          <p className="mt-3 type-body font-medium text-ink-primary max-w-[68ch]">
             {activePrompt.question}
           </p>
           <p className="mt-2 type-body text-ink-secondary max-w-[68ch]">
@@ -896,19 +895,19 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           value={mode}
           onChange={handleModeChange}
           ariaLabel="選擇週日練習模式"
-          variant="segmented"
+          variant="underline"
           fullWidth
         />
 
         {mode === 'writing' ? (
-          <div className="space-y-4">
+          <div className="space-y-5">
             {/* 5 Live Inflection Target Word Chips (always right above the writing textarea) */}
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                 <span className="type-label">
                   目標詞彙（自動偵測詞形變化，點擊睇搭配與讀音）
                 </span>
-                <span className="type-caption tabular-nums-data">
+                <span className="font-sans text-xs text-ink-tertiary tabular-nums-data">
                   已用 {matchAnalysis.usedWordIds.length} / {targetWords.length} 詞
                 </span>
               </div>
@@ -927,19 +926,23 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                         setExpandedChipId((prev) => (prev === entry.id ? null : entry.id))
                       }
                       className={[
-                        'inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border px-3.5 py-2 text-sm font-medium cursor-pointer ui-pressable',
+                        'inline-flex min-h-11 max-w-full min-w-0 items-center gap-2 rounded-[2px] border px-3.5 py-2 text-sm font-medium cursor-pointer ui-pressable',
                         isUsed
                           ? 'bg-status-ok-bg text-status-ok-text border-status-ok-border'
                           : isExpanded
-                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                            : 'bg-paper-surface text-ink-primary border-hairline-default hover:bg-paper-hover',
-                        isExpanded ? 'ring-2 ring-pine-solid ring-offset-1 ring-offset-paper-surface' : '',
+                            ? 'bg-paper-recessed text-ink-primary border-ink-primary'
+                            : 'bg-paper-surface text-ink-primary border-hairline-strong hover:bg-paper-hover',
+                        isExpanded
+                          ? isUsed
+                            ? 'ring-1 ring-status-ok-text'
+                            : 'ring-1 ring-ink-primary'
+                          : '',
                       ]
                         .filter(Boolean)
                         .join(' ')}
                     >
                       {isUsed && <Check className="size-4 shrink-0" aria-hidden="true" />}
-                      <span className="font-editorial text-base font-semibold">
+                      <span lang="en" className="font-sans text-base font-medium break-words">
                         {entry.word}
                       </span>
                       {isRecent && !isUsed && (
@@ -953,11 +956,11 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
             {/* Essay Editor */}
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label htmlFor="sunday-essay-textarea" className="type-label">
                   短文輸入（目標約 80 字）
                 </label>
-                <span className="text-sm font-medium text-ink-secondary tabular-nums-data">
+                <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
                   {wordCount} / {WRITING_WORD_GOAL} 字
                 </span>
               </div>
@@ -966,8 +969,9 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 ref={textareaRef}
                 id="sunday-essay-textarea"
                 name="sundayEssay"
+                data-editor-focused="true"
                 autoComplete="off"
-                rows={7}
+                rows={8}
                 value={content}
                 onChange={(e) => {
                   setContent(e.target.value);
@@ -975,7 +979,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   setPendingAction(null);
                 }}
                 placeholder="嘗試用上面 5 個同主題詞彙，針對題目寫一段約 80 字嘅學術論證段落…"
-                className="w-full min-h-[190px] resize-none sm:resize-y rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-default p-4 text-base leading-relaxed text-ink-primary"
+                className="w-full min-h-[210px] resize-none sm:resize-y rounded-[2px] bg-paper-surface border border-hairline-strong focus:border-ink-primary p-4 sm:p-5 text-base leading-[1.75] text-ink-primary"
               />
 
               <ProgressBar
@@ -992,12 +996,12 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             {expandedWord && (
               <div
                 aria-label={`${expandedWord.word} 詞彙詳情`}
-                className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-default p-4"
+                className="rounded-[2px] bg-paper-surface border border-hairline-strong p-4 sm:p-5"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                      <span className="font-editorial text-xl font-semibold text-ink-primary">
+                      <span lang="en" className="type-ledger-word text-xl text-ink-primary break-words">
                         {expandedWord.word}
                       </span>
                       <span className="font-ipa text-xs text-ink-tertiary">
@@ -1012,7 +1016,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -1063,10 +1067,10 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                         aria-label={`朗讀搭配 ${col}`}
                         onClick={() => handleSpeakText(colId, col)}
                         className={[
-                          'inline-flex min-h-11 pointer-fine:min-h-8 items-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 py-1 text-sm cursor-pointer ui-pressable',
+                          'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-sm text-left whitespace-normal break-words cursor-pointer ui-pressable',
                           colActive
                             ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                            : 'bg-paper-surface text-ink-secondary border-hairline-subtle hover:bg-paper-hover hover:text-ink-primary',
+                            : 'bg-paper-canvas text-ink-secondary border-hairline-default hover:bg-paper-hover hover:text-ink-primary',
                         ].join(' ')}
                       >
                         <Volume2 className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
@@ -1076,9 +1080,9 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   })}
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-default pt-2.5">
                   <p className="type-caption">
-                    可自動配對詞形：{expandedWord.acceptedForms.join(' / ')}
+                    可自動配對詞形：<span className="font-ipa">{expandedWord.acceptedForms.join(' / ')}</span>
                   </p>
                   {!speechSupported && (
                     <span className="type-caption">此瀏覽器不支援語音朗讀</span>
@@ -1088,8 +1092,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             )}
 
             {/* Primary Save & Dual-Track AI Review Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline-subtle pt-4">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline-default pt-4">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <Button
                   variant="primary"
                   size="md"
@@ -1109,7 +1113,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <Button
                   variant="secondary"
                   size="md"
@@ -1170,7 +1174,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 role={studioNotice.tone === 'warn' ? 'alert' : 'status'}
                 aria-live="polite"
                 className={[
-                  'rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm',
+                  'rounded-[2px] border px-3.5 py-2.5 text-sm',
                   studioNotice.tone === 'ok'
                     ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
                     : studioNotice.tone === 'pine'
@@ -1185,13 +1189,13 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             {aiError && (
               <div
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
               >
                 <div className="flex items-start gap-2 min-w-0 flex-1">
                   <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{aiError.message}</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                   {(aiError.code === 'rate_limit' ||
                     aiError.code === 'network' ||
                     aiError.code === 'timeout' ||
@@ -1222,14 +1226,14 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             {aiFeedback && (
               <div
                 ref={aiFeedbackRef}
-                className="scroll-mt-20 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-default p-4 space-y-3"
+                className="scroll-mt-20 min-w-0 border-t border-ink-primary border-x border-b border-x-hairline-default border-b-hairline-default bg-paper-surface p-4 sm:p-5 space-y-3"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline-default pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge tone="ok" size="sm">
                       AI 考官批改結果
                     </Badge>
-                    <span className="type-caption">
+                    <span className="font-ipa text-xs text-ink-tertiary">
                       {providerLabel} · {state.settings.aiModel}
                     </span>
                   </div>
@@ -1321,7 +1325,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             speakingSavedNotice={speakingSavedNotice}
           />
         )}
-      </Card>
+      </section>
 
       {/* Saved Output History */}
       <SundayHistoryList

@@ -21,12 +21,7 @@ export function ClozeSentenceText({
     return (
       <p
         lang="en"
-        className={[
-          'text-lg sm:text-xl leading-[1.8] text-ink-primary max-w-[68ch]',
-          className,
-        ]
-          .filter(Boolean)
-          .join(' ')}
+        className={['type-sentence', className].filter(Boolean).join(' ')}
       >
         {sentence}
       </p>
@@ -43,16 +38,11 @@ export function ClozeSentenceText({
   return (
     <p
       lang="en"
-      className={[
-        'text-lg sm:text-xl leading-[1.8] text-ink-primary max-w-[68ch]',
-        className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
+      className={['type-sentence', className].filter(Boolean).join(' ')}
     >
       <span>{before}</span>
       <span
-        className="cloze-blank"
+        className="cloze-blank max-w-full break-words [min-width:min(100%,6.5rem)]"
         data-state={resolvedState}
         aria-label={trimmedFill ? `已填：${trimmedFill}` : '待填空格'}
       >

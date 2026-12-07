@@ -73,17 +73,20 @@ export function SpeakingPracticeSection({
     !fallbackRunning;
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-[var(--radius-inner)] bg-pine-tint border border-pine-tint-border px-4 py-3 text-sm text-pine-ink">
+    <div className="space-y-5">
+      <div className="border border-hairline-default border-l-2 border-l-pine-solid bg-paper-surface px-4 py-3 text-sm leading-relaxed text-ink-primary">
         已隱藏文字草稿，只保留以下 5 個目標詞搭配提示。請用 1 分鐘自然講出你嘅立場、原因同例子，講到邊個詞可以順手點選「✓ 已開口用」。
       </div>
 
       {/* 1-Minute Control Bar placed ABOVE cue cards so Question + Timer + Cue Cards stay visible */}
-      <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-default p-4 space-y-3.5">
+      <div className="bg-paper-surface border border-hairline-default rounded-none p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="type-label text-ink-secondary">{timerLabel}</p>
-            <p className="mt-0.5 font-sans text-3xl font-semibold text-ink-primary tabular-nums-data">
+            <p
+              translate="no"
+              className="mt-1 type-display-num text-ink-primary"
+            >
               {clockDisplay}
             </p>
           </div>
@@ -107,7 +110,7 @@ export function SpeakingPracticeSection({
               </Badge>
             ) : null}
 
-            <span className="text-xs font-medium text-ink-tertiary tabular-nums-data">
+            <span className="font-sans text-xs font-medium text-ink-tertiary tabular-nums-data">
               已開口用 {spokenCueIds.length} / {targetWords.length} 詞
             </span>
           </div>
@@ -121,8 +124,8 @@ export function SpeakingPracticeSection({
           size="sm"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0 max-w-full">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             {(recorder.status === 'idle' || recorder.status === 'denied') && (
               <Button
                 variant="primary"
@@ -160,6 +163,8 @@ export function SpeakingPracticeSection({
               <Button
                 variant="secondary"
                 size="md"
+                multiline
+                className="max-w-full text-left"
                 onClick={onToggleFallbackTimer}
               >
                 {fallbackRunning
@@ -191,7 +196,7 @@ export function SpeakingPracticeSection({
           <div
             role="status"
             aria-live="polite"
-            className="rounded-[var(--radius-control)] bg-status-warn-bg border border-status-warn-border px-3.5 py-2.5 text-sm text-status-warn-text"
+            className="rounded-[2px] bg-status-warn-bg border border-status-warn-border px-3.5 py-2.5 text-sm text-status-warn-text"
           >
             {recorder.errorMessage ??
               '此瀏覽器不支援 MediaRecorder 錄音，你仍然可以用上方「純計時 1 分鐘練習」訓練開口速度。'}
@@ -199,7 +204,7 @@ export function SpeakingPracticeSection({
         )}
 
         {isRecorded && recorder.audioUrl && (
-          <div className="space-y-2 pt-1">
+          <div className="space-y-2 border-t border-hairline-default pt-3">
             <audio controls src={recorder.audioUrl} className="w-full" />
             <p className="type-caption">
               錄音僅暫存於目前裝置記憶體供即時自我檢查，關閉分頁即自動釋放，絕不會上傳至雲端。
@@ -211,15 +216,15 @@ export function SpeakingPracticeSection({
           <p
             role="status"
             aria-live="polite"
-            className="rounded-[var(--radius-control)] bg-status-ok-bg border border-status-ok-border px-3.5 py-2 text-sm text-status-ok-text"
+            className="rounded-[2px] bg-status-ok-bg border border-status-ok-border px-3.5 py-2 text-sm text-status-ok-text"
           >
             {speakingSavedNotice}
           </p>
         )}
       </div>
 
-      {/* 5 Target Collocation Cue Cards (5th card spans 2 cols on sm+ so grid stays balanced) */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {/* 5 Target Collocation Cue Ledger (5th cell spans 2 cols on sm+ so grid stays balanced) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-l border-hairline-default bg-paper-surface">
         {targetWords.map((entry, idx) => {
           const isSpoken = spokenSet.has(entry.id);
           const isSpeakingThis = speakingTargetId === entry.id;
@@ -230,17 +235,15 @@ export function SpeakingPracticeSection({
             <div
               key={entry.id}
               className={[
-                'rounded-[var(--radius-inner)] border p-3.5 transition-colors duration-150 motion-reduce:transition-none',
-                isSpoken
-                  ? 'bg-status-ok-bg border-status-ok-border'
-                  : 'bg-paper-recessed border-hairline-subtle',
+                'border-r border-b border-hairline-default p-4 transition-colors duration-150 motion-reduce:transition-none',
+                isSpoken ? 'bg-status-ok-bg' : 'bg-paper-surface',
                 spanClass,
               ].join(' ')}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <span className="font-editorial text-lg font-semibold text-ink-primary">
+                    <span lang="en" className="type-ledger-word text-lg text-ink-primary break-words">
                       {entry.word}
                     </span>
                     <span className="font-ipa text-xs text-ink-tertiary">
@@ -250,22 +253,22 @@ export function SpeakingPracticeSection({
                       {POS_LABELS[entry.pos]}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-xs font-medium text-pine-ink">
+                  <p className="mt-1 font-ipa text-xs font-medium text-pine-ink break-words">
                     {entry.upgradeFrom}
                   </p>
-                  <p className="mt-1 text-sm text-ink-secondary">{entry.zhMeaning}</p>
+                  <p className="mt-1 text-sm text-ink-secondary break-words">{entry.zhMeaning}</p>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                   <button
                     type="button"
                     aria-pressed={isSpoken}
                     onClick={() => onToggleCueWord(entry.id)}
                     className={[
-                      'inline-flex min-h-11 pointer-fine:min-h-9 items-center gap-1 rounded-[var(--radius-control)] border px-2.5 py-1.5 text-xs font-medium cursor-pointer ui-pressable',
+                      'inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-xs font-medium cursor-pointer ui-pressable',
                       isSpoken
                         ? 'bg-paper-surface text-status-ok-text border-status-ok-border'
-                        : 'bg-paper-surface text-ink-secondary border-hairline-default hover:bg-paper-hover hover:text-ink-primary',
+                        : 'bg-paper-canvas text-ink-secondary border-hairline-default hover:border-ink-primary hover:text-ink-primary',
                     ].join(' ')}
                   >
                     {isSpoken && <Check className="size-3.5 shrink-0" aria-hidden="true" />}
@@ -285,11 +288,11 @@ export function SpeakingPracticeSection({
                 </div>
               </div>
 
-              <ul className="mt-2.5 flex flex-wrap gap-1.5">
+              <ul className="mt-3 flex flex-wrap gap-1.5">
                 {entry.collocations.slice(0, 3).map((col) => (
                   <li
                     key={col}
-                    className="rounded-[var(--radius-control)] bg-paper-surface border border-hairline-subtle px-2 py-0.5 text-xs font-medium text-ink-primary"
+                    className="max-w-full break-words rounded-[2px] bg-paper-canvas border border-hairline-subtle px-2 py-0.5 text-xs font-medium text-ink-primary"
                   >
                     {col}
                   </li>

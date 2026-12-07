@@ -12,14 +12,14 @@ export interface ProgressBarProps {
 }
 
 const TONE_FILL: Record<ProgressTone, string> = {
-  pine: 'bg-pine-solid',
-  ok: 'bg-status-ok-text',
+  pine: 'bg-ink-primary',
+  ok: 'bg-pine-solid',
   warn: 'bg-status-warn-text',
 };
 
 const SIZE_HEIGHT: Record<ProgressSize, string> = {
-  sm: 'h-1.5',
-  md: 'h-2.5',
+  sm: 'h-[2px]',
+  md: 'h-1',
 };
 
 export function ProgressBar({
@@ -41,7 +41,7 @@ export function ProgressBar({
       {(label || showPercent) && (
         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-ink-secondary">
           {label && <span className="truncate">{label}</span>}
-          {showPercent && <span className="tabular-nums-data shrink-0">{percent}%</span>}
+          {showPercent && <span className="font-ipa tabular-nums-data shrink-0">{percent}%</span>}
         </div>
       )}
       <div
@@ -51,13 +51,13 @@ export function ProgressBar({
         aria-valuemax={safeMax}
         aria-valuenow={clamped}
         className={[
-          'w-full overflow-hidden rounded-full bg-paper-recessed border border-hairline-subtle',
+          'w-full overflow-hidden rounded-none bg-paper-recessed',
           SIZE_HEIGHT[size],
         ].join(' ')}
       >
         <div
           className={[
-            'h-full w-full origin-left rounded-full',
+            'h-full w-full origin-left rounded-none',
             'transition-transform duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
             TONE_FILL[tone],
           ].join(' ')}

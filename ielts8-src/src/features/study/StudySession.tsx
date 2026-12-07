@@ -14,11 +14,12 @@ import {
   FLOOR2_CARD_COUNT,
   MATURE_BOX_LEVEL,
   buildSessionQueue,
+  computeKpiMetrics,
   formatLocalDate,
   getCardStage,
   gradeWord,
 } from '../../lib/srs';
-import { Button, Card, ProgressBar, ThemeToggle } from '../../components/ui';
+import { Button, ProgressBar, ThemeToggle } from '../../components/ui';
 import { StudyCardPrompt, type StudySessionCard } from './StudyCardPrompt';
 import {
   StudyCompleteView,
@@ -31,6 +32,7 @@ export interface StudySessionProps {
   allowExtraNew?: boolean;
   onExit: () => void;
   onNavigateDashboard: () => void;
+  onSessionComplete?: () => void;
   onToast?: (message: string, tone?: 'neutral' | 'ok' | 'warn' | 'err' | 'info') => void;
 }
 
@@ -48,6 +50,7 @@ export function StudySession({
   allowExtraNew = false,
   onExit,
   onNavigateDashboard,
+  onSessionComplete,
   onToast,
 }: StudySessionProps) {
   const { state, recordWordReview, recordSessionComplete, toggleStarred, updateSettings } =
@@ -184,6 +187,7 @@ export function StudySession({
     }) => {
       speech.stop();
       setIsComplete(true);
+      onSessionComplete?.();
       if (!completedSavedRef.current && finalStats.cardsReviewed > 0) {
         completedSavedRef.current = true;
         recordSessionComplete({
@@ -196,7 +200,7 @@ export function StudySession({
         });
       }
     },
-    [mode, recordSessionComplete, speech]
+    [mode, onSessionComplete, recordSessionComplete, speech]
   );
 
   const handleGrade = useCallback(
@@ -326,26 +330,42 @@ export function StudySession({
     return tomorrowQueue.dueCount;
   }, [isComplete]);
 
+  const currentStreak = useMemo(() => {
+    if (!isComplete) return 0;
+    const kpi = computeKpiMetrics({
+      vocab: VOCAB_LIST,
+      progress: latestProgressRef.current,
+      dailyLogs: state.dailyLogs,
+      writings: state.writings,
+    });
+    return Math.max(cardsReviewed > 0 ? 1 : 0, kpi.currentStreak);
+  }, [cardsReviewed, isComplete, state.dailyLogs, state.writings]);
+
   // Empty queue graceful state
   if (queue.length === 0) {
     return (
       <div className="mx-auto max-w-xl py-8">
-        <Card elevation="raised" padding="lg">
+        <section className="arch-sheet bg-paper-surface border border-hairline-default rounded-none p-6 sm:p-8">
           <div className="space-y-4">
             <h1 className="type-title">目前未有到期詞彙</h1>
             <p className="type-body text-ink-secondary">
               你已經完成晒所有現有到期詞卡，或者今日新字配額已完成。
             </p>
-            <div className="flex flex-wrap gap-2.5 pt-1">
-              <Button variant="primary" size="md" onClick={onExit}>
+            <div className="flex flex-wrap gap-2.5 pt-2">
+              <Button variant="primary" size="md" onClick={onExit} className="rounded-[2px]">
                 返回今日主頁
               </Button>
-              <Button variant="secondary" size="md" onClick={onNavigateDashboard}>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={onNavigateDashboard}
+                className="rounded-[2px]"
+              >
                 查看學習統計
               </Button>
             </div>
           </div>
-        </Card>
+        </section>
       </div>
     );
   }
@@ -359,6 +379,7 @@ export function StudySession({
         correctCount={correctCount}
         totalAttempts={totalAttempts}
         durationSec={elapsedSec}
+        currentStreak={currentStreak}
         reviewedEntries={Object.values(reviewedMap)}
         tomorrowDueCount={tomorrowDueCount}
         speech={speech}
@@ -372,28 +393,28 @@ export function StudySession({
   const progressValue = Math.min(currentIndex + 1, queue.length);
 
   return (
-    <div className="space-y-4 overscroll-y-contain">
+    <div className="mx-auto max-w-3xl space-y-5 overscroll-y-contain">
       <h1 className="sr-only">詞彙學習訓練</h1>
 
-      {/* Slim Opaque Sticky Session Top Bar (zero text bleed on scroll) */}
-      <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2 pb-2.5 safe-top bg-paper-canvas border-b border-hairline-subtle">
-        <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+      {/* Slim Opaque Sticky Architectural Top Bar (zero text bleed on scroll) */}
+      <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2 pb-2.5 safe-top bg-paper-canvas border-b border-hairline-default">
+        <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 sm:gap-2">
           <Button
             variant="ghost"
             size="sm"
-            leftIcon={<ArrowLeft className="size-4" />}
+            leftIcon={<ArrowLeft className="size-4" strokeWidth={1.5} />}
             onClick={handleRequestExit}
-            className="-ml-2 shrink-0"
+            className="-ml-1 sm:-ml-2 shrink-0 rounded-[2px]"
           >
             離開
           </Button>
 
           {/* Timer + Pause/Resume */}
-          <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
             <span
               aria-live="off"
               className={[
-                'text-sm font-medium tabular-nums-data px-1.5 sm:px-2',
+                'font-ipa text-xs sm:text-sm font-medium tabular-nums-data px-1 sm:px-2',
                 remainingSec === 0 ? 'text-pine-ink' : 'text-ink-primary',
               ].join(' ')}
             >
@@ -405,25 +426,26 @@ export function StudySession({
               aria-label={isPaused ? '繼續計時' : '暫停計時'}
               title={isPaused ? '繼續計時' : '暫停計時'}
               onClick={() => setIsPaused((p) => !p)}
+              className="rounded-[2px]"
             >
               {isPaused ? (
-                <Play className="size-4" aria-hidden="true" />
+                <Play className="size-4" strokeWidth={1.5} aria-hidden="true" />
               ) : (
-                <Pause className="size-4" aria-hidden="true" />
+                <Pause className="size-4" strokeWidth={1.5} aria-hidden="true" />
               )}
             </Button>
           </div>
 
           {/* Accent, Speed & Theme Controls */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 max-w-full">
             <button
               type="button"
               onClick={handleToggleAccent}
               aria-label={`切換發音口音（目前：${state.settings.accent === 'en-GB' ? '英式 UK' : '美式 US'}）`}
-              className="relative inline-flex min-h-11 min-w-11 pointer-fine:min-h-9 pointer-fine:min-w-9 items-center justify-center rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface px-2 py-1 text-xs font-medium text-ink-primary cursor-pointer ui-pressable hover:bg-paper-hover"
+              className="relative inline-flex min-h-11 min-w-11 pointer-fine:min-h-9 pointer-fine:min-w-9 items-center justify-center rounded-[2px] border border-hairline-default bg-paper-surface px-2 sm:px-2.5 py-1 font-ipa text-xs font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:border-hairline-strong"
             >
               <span
-                className="pointer-fine:hidden absolute top-1/2 left-1/2 size-[max(100%,3rem)] -translate-x-1/2 -translate-y-1/2"
+                className="pointer-fine:hidden absolute top-1/2 left-1/2 size-[max(100%,2.75rem)] -translate-x-1/2 -translate-y-1/2"
                 aria-hidden="true"
               />
               {state.settings.accent === 'en-GB' ? 'UK' : 'US'}
@@ -433,10 +455,10 @@ export function StudySession({
               type="button"
               onClick={handleToggleRate}
               aria-label={`切換語速（目前：${state.settings.speechRate}x）`}
-              className="relative inline-flex min-h-11 min-w-11 pointer-fine:min-h-9 pointer-fine:min-w-9 items-center justify-center rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface px-2 py-1 text-xs font-medium text-ink-primary tabular-nums-data cursor-pointer ui-pressable hover:bg-paper-hover"
+              className="relative inline-flex min-h-11 min-w-11 pointer-fine:min-h-9 pointer-fine:min-w-9 items-center justify-center rounded-[2px] border border-hairline-default bg-paper-surface px-2 sm:px-2.5 py-1 font-ipa text-xs font-medium text-ink-primary tabular-nums-data cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:border-hairline-strong"
             >
               <span
-                className="pointer-fine:hidden absolute top-1/2 left-1/2 size-[max(100%,3rem)] -translate-x-1/2 -translate-y-1/2"
+                className="pointer-fine:hidden absolute top-1/2 left-1/2 size-[max(100%,2.75rem)] -translate-x-1/2 -translate-y-1/2"
                 aria-hidden="true"
               />
               {state.settings.speechRate === 1 ? '1.0x' : '0.85x'}
@@ -450,13 +472,15 @@ export function StudySession({
           </div>
         </div>
 
+        {/* Hairline 2px Progress Rule + Quiet Mono Counter */}
         <div className="mt-2 flex items-center gap-3">
           <ProgressBar
             value={progressValue}
             max={queue.length}
+            size="sm"
             className="flex-1"
           />
-          <span className="text-xs font-medium text-ink-secondary tabular-nums-data shrink-0">
+          <span className="font-ipa text-xs font-medium text-ink-secondary tabular-nums-data shrink-0">
             {progressValue} / {queue.length}
           </span>
         </div>
@@ -472,7 +496,7 @@ export function StudySession({
           <div
             role="region"
             aria-label="確認離開訓練"
-            className="mt-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-3.5 py-2.5 text-sm text-status-warn-text"
+            className="mt-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-[2px] bg-status-warn-bg border border-status-warn-border px-3.5 py-2.5 text-sm text-status-warn-text"
           >
             <div className="min-w-0 space-y-0.5">
               <p className="font-medium leading-snug">
@@ -493,6 +517,7 @@ export function StudySession({
                 variant="secondary"
                 size="sm"
                 onClick={() => setConfirmExitOpen(false)}
+                className="rounded-[2px]"
               >
                 繼續
               </Button>
@@ -500,6 +525,7 @@ export function StudySession({
                 variant={cardsReviewed > 0 ? 'primary' : 'danger'}
                 size="sm"
                 onClick={handleConfirmSaveAndExit}
+                className="rounded-[2px]"
               >
                 {cardsReviewed > 0 ? '儲存並離開' : '確定離開'}
               </Button>

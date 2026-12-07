@@ -19,7 +19,7 @@ export interface ToastProps {
 }
 
 const TONE_STYLES: Record<ToastTone, string> = {
-  neutral: 'bg-paper-surface text-ink-primary border-hairline-default',
+  neutral: 'bg-paper-surface text-ink-primary border-hairline-strong',
   ok: 'bg-status-ok-bg text-status-ok-text border-status-ok-border',
   warn: 'bg-status-warn-bg text-status-warn-text border-status-warn-border',
   err: 'bg-status-err-bg text-status-err-text border-status-err-border',
@@ -49,7 +49,7 @@ export function Toast({ toast, onDismiss }: ToastProps) {
       role="status"
       className={[
         'ui-toast-item pointer-events-auto flex items-center gap-2.5 w-full max-w-md',
-        'rounded-[var(--radius-inner)] border px-3.5 py-2.5 shadow-[var(--shadow-popover)]',
+        'rounded-[2px] border px-3.5 py-2.5',
         TONE_STYLES[tone],
       ].join(' ')}
     >
