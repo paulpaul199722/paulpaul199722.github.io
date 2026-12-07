@@ -265,4 +265,71 @@ describe('HomeView', () => {
     const firstMeaning = screen.getByText(VOCAB_LIST[0].zhMeaning);
     expect(firstMeaning.className).not.toContain('truncate');
   });
+
+  it('expands 今日生字 preview rows inline with IPA, Band 8 upgrade, top 2 collocations, and Kokoro audio playback', async () => {
+    const playedUrls: string[] = [];
+    class FakeAudio {
+      src = '';
+      playbackRate = 1;
+      defaultPlaybackRate = 1;
+      preservesPitch = true;
+      paused = true;
+      currentTime = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onpause: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      pause() {
+        this.paused = true;
+      }
+      play() {
+        this.paused = false;
+        playedUrls.push(this.src);
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('Audio', FakeAudio);
+
+    render(
+      <AppStoreProvider>
+        <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const firstWord = VOCAB_LIST[0];
+    const rowButton = screen.getByRole('button', {
+      name: new RegExp(firstWord.word),
+    });
+    expect(rowButton.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText(firstWord.ipa)).toBeNull();
+    expect(screen.queryByText(firstWord.collocations[0])).toBeNull();
+
+    // Expand inline drawer
+    fireEvent.click(rowButton);
+    expect(rowButton.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(firstWord.ipa)).toBeTruthy();
+    expect(screen.getByText(firstWord.upgradeFrom)).toBeTruthy();
+    expect(screen.getByText(firstWord.collocations[0])).toBeTruthy();
+    expect(screen.getByText(firstWord.collocations[1])).toBeTruthy();
+
+    // Trigger Kokoro word audio playback via >=44px button
+    const speakBtn = screen.getByRole('button', {
+      name: `朗讀單字 ${firstWord.word}`,
+    });
+    expect(speakBtn.className).toContain('min-h-11');
+    expect(speakBtn.className).toContain('min-w-11');
+    fireEvent.click(speakBtn);
+    expect(playedUrls[playedUrls.length - 1]).toContain(
+      `/audio/en-GB/${firstWord.id}-w.mp3`,
+    );
+
+    // Collapse inline drawer cleanly
+    fireEvent.click(rowButton);
+    expect(rowButton.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText(firstWord.ipa)).toBeNull();
+  });
 });

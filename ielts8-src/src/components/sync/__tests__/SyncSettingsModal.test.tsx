@@ -347,6 +347,64 @@ describe('SyncSettingsModal', () => {
     );
   });
 
+  it('tracks explicit aiDirty footer state (未儲存變更 / 已儲存), disables save when clean, emits toast on close-flush, and scrolls BYOK fields on toggle', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    const onClose = vi.fn();
+    const onToast = vi.fn();
+    const scrollSpy = vi.fn();
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollSpy;
+
+    try {
+      render(
+        <AppStoreProvider>
+          <SyncSettingsModal
+            open
+            onClose={onClose}
+            initialSection="ai"
+            onToast={onToast}
+          />
+        </AppStoreProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const saveBtn = screen.getByRole('button', { name: '儲存設定' }) as HTMLButtonElement;
+      expect(saveBtn.disabled).toBe(true);
+      expect(screen.getByText('已儲存')).toBeTruthy();
+
+      // Expanding BYOK <details> scrolls expanded fields gently into view
+      const byokDetails = screen
+        .getByText('進階：自備 API Key 直連')
+        .closest('details') as HTMLDetailsElement;
+      scrollSpy.mockClear();
+      byokDetails.open = true;
+      fireEvent(byokDetails, new Event('toggle'));
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      });
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'nearest' });
+
+      // Editing skill name marks dirty -> enables Save and shows 未儲存變更
+      const skillInput = screen.getByLabelText('Gemini 技能指令名稱') as HTMLInputElement;
+      fireEvent.change(skillInput, { target: { value: 'dirty-skill-esc' } });
+      expect(saveBtn.disabled).toBe(false);
+      expect(screen.getByText('未儲存變更')).toBeTruthy();
+
+      // Closing via Escape flushes edit AND emits explicit toast
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onToast).toHaveBeenCalledWith('已自動儲存 AI 設定', 'info');
+      expect(loadLocalState('default').settings.geminiSkillName).toBe('dirty-skill-esc');
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
+
   it('hydrates legacy localStorage snapshots safely and normalizes geminiSkillName and aiCustomBaseUrl', () => {
     expect(createDefaultSettings('p1')).toMatchObject({
       geminiSkillName: 'ielts8-examiner',

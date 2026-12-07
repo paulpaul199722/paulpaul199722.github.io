@@ -167,16 +167,27 @@ describe('VocabBankView & 300-word bank regressions', () => {
     // Localized POS in row metadata
     expect(screen.getByText(/動詞 · Band 7\.0 · 萬用論證/)).toBeTruthy();
 
-    // Open word detail modal — headword is elevated into modal header + concise labels
+    // Open word detail modal — header shows topic · band without duplicating headword, hero renders mitigate once
     fireEvent.click(screen.getByText('mitigate').closest('button')!);
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'mitigate' })).toBeTruthy();
+    expect(
+      within(dialog).getByRole('heading', { level: 2, name: '萬用論證 · Band 7.0' }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getAllByRole('heading', { name: 'mitigate' }),
+    ).toHaveLength(1);
     expect(within(dialog).getByText('reduce / lessen → mitigate')).toBeTruthy();
     expect(within(dialog).getByText('Band 8')).toBeTruthy();
     expect(within(dialog).getByText('用法')).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Topic chips use compact md:px-2.5 so all 10 fit cleanly on 1 row at desktop 1280px
+    const topicGroup = screen.getByRole('group', { name: '按主題篩選' });
+    const topicChips = within(topicGroup).getAllByRole('button');
+    expect(topicChips).toHaveLength(10);
+    expect(topicChips[0].className).toContain('md:px-2.5');
 
     // Empty state + reset
     fireEvent.change(searchInput, { target: { value: 'nonexistentxyzword' } });

@@ -105,6 +105,7 @@ export interface GeminiHandoffOptions {
   title?: string;
   preferShare?: boolean;
   openUrl?: string;
+  shareTimeoutMs?: number;
 }
 
 export interface GeminiHandoffResult {
@@ -112,6 +113,7 @@ export interface GeminiHandoffResult {
   shared: boolean;
   opened: boolean;
   method: GeminiHandoffMethod;
+  timedOut?: boolean;
 }
 
 type ScoreCriterionKey = 'tr' | 'cc' | 'lr' | 'gra' | 'overall';
@@ -147,6 +149,8 @@ const QUESTION_MODE_LABELS: Record<string, string> = {
 const EXPLICIT_SCORE_FENCE_RE = /```ielts8[-_]score\b[^\r\n]*\r?\n?([\s\S]*?)```/gi;
 const GENERIC_JSON_FENCE_RE = /```(?:json)?\b[^\r\n]*\r?\n?([\s\S]*?)```/gi;
 const TRAILING_FENCE_RE = /\s*```(?:ielts8[-_]score|json)?\b[^\r\n]*\r?\n?([\s\S]*?)```\s*$/i;
+const OUTGOING_PROMPT_PLACEHOLDER_TOP_FIX_RE =
+  /["']top_?fix["']\s*:\s*["']\s*1\s*句具體可執行的即時改進重點\s*["']/i;
 
 const PROSE_SCORE_RE =
   /(?:^|[\s*•\-–—\d.|（([、/,，;；])(Task\s+Response(?:\*{1,3})?(?:\s*[（([]\s*TR\s*[）)\]])?|Task\s+Achievement(?:\*{1,3})?(?:\s*[（([]\s*TA\s*[）)\]])?|TR|TA|Coherence\s*(?:&|and)\s*Cohesion(?:\*{1,3})?(?:\s*[（([]\s*CC\s*[）)\]])?|CC|Lexical\s+Resource(?:\*{1,3})?(?:\s*[（([]\s*LR\s*[）)\]])?|LR|Grammatical\s+Range\s*(?:&|and)\s*Accuracy(?:\*{1,3})?(?:\s*[（([]\s*GRA\s*[）)\]])?|GRA|Overall(?:\s+Band(?:\s+Score)?)?|總分|估算總分|整體評分)(?:\*{1,3})?(?:\s*[）)\]])?(?:\*{1,3}\s*)?(?:[:：|]+(?:\s*\*{1,3})?|[–—-]+(?:\s*\*{1,3})?|\bis\b|[（(]|\s+Band\b)\s*(?:\*{1,3}\s*)?(?:Band(?:\s+Score)?\s*)?(?:\*{1,3}\s*)?(-?(?:[0-8](?:\.[05])?|9(?:\.0)?))(?![\d]|\.\d)(?:\s*\/\s*9(?:\.0)?)?(?:\s*[）)])?(?:\*{1,3})?/gi;
@@ -482,6 +486,32 @@ function tryParseRegexProseScores(rawText: string): ParsedGeminiScores | null {
 }
 
 /**
+ * Detects when pasted text is our own outgoing IELTS examiner prompt
+ * (e.g. clipboard still holds the prompt copied via `複製 Prompt 去 Gemini 批改`)
+ * so we reject saving it and avoid corrupting Band Trend with the schema's placeholder 7.0.
+ */
+export function isOutgoingExaminerPrompt(rawText: string): boolean {
+  const text = rawText?.trim();
+  if (!text) return false;
+
+  if (
+    text.includes('## 寫作任務資料') &&
+    text.includes('## 請嚴格按以下 5 部分批改')
+  ) {
+    return true;
+  }
+
+  if (
+    text.includes('## 學生段落原文') &&
+    text.includes('## 結構化評分區塊')
+  ) {
+    return true;
+  }
+
+  return OUTGOING_PROMPT_PLACEHOLDER_TOP_FIX_RE.test(text);
+}
+
+/**
  * Parses 4-criterion IELTS Band scores (`tr` / `ta`, `cc`, `lr`, `gra`, `overall`, optional `topFix`)
  * from pasted Gemini feedback or BYOK AI review output across all 3 real-world paste formats:
  *   1. Fenced code block (` ```ielts8-score ` or ` ```json `)
@@ -489,7 +519,7 @@ function tryParseRegexProseScores(rawText: string): ParsedGeminiScores | null {
  *   3. Inline prose regex fallback (`TR / TA`, `CC`, `LR`, `GRA`, optional `Overall`)
  */
 export function parseGeminiFeedbackScores(rawText: string): ParsedGeminiScores | null {
-  if (!rawText || !rawText.trim()) return null;
+  if (!rawText || !rawText.trim() || isOutgoingExaminerPrompt(rawText)) return null;
 
   return (
     tryParseFencedScores(rawText) ??
@@ -918,9 +948,28 @@ function copyViaExecCommandFallback(text: string): boolean {
 }
 
 /**
+ * Returns true only when Web Share API is available on a touch/mobile device
+ * (coarse pointer or touch points), avoiding broken/hanging desktop Web Share sheets.
+ */
+export function supportsMobileNativeShare(): boolean {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    return false;
+  }
+  if (typeof window === 'undefined') return false;
+  const hasCoarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const hasTouchPoints =
+    typeof navigator.maxTouchPoints === 'number' &&
+    navigator.maxTouchPoints > 0;
+  return hasCoarsePointer || hasTouchPoints;
+}
+
+/**
  * Hands off a prepared prompt to Gemini:
  * - When `preferShare` is true and `navigator.share` is available, invokes the native share sheet
- *   (catching user-cancelled `AbortError` cleanly without throwing or opening a popup).
+ *   (catching user-cancelled `AbortError` cleanly without throwing or opening a popup, and guarding
+ *   against non-settling share sheets when `shareTimeoutMs` is provided).
  * - Otherwise copies the prompt via `navigator.clipboard.writeText` with an iOS-safe hidden
  *   `<textarea>` + `document.execCommand('copy')` fallback, then opens `https://gemini.google.com/app`
  *   (unless `openUrl` is overridden or set to `''`).
@@ -952,8 +1001,30 @@ export async function handoffToGemini(
       typeof navigator.canShare !== 'function' || navigator.canShare(shareData);
 
     if (canAttemptShare) {
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
       try {
-        await navigator.share(shareData);
+        const sharePromise = navigator.share(shareData);
+        if (options.shareTimeoutMs && options.shareTimeoutMs > 0) {
+          const timeoutPromise = new Promise<'timeout'>((resolve) => {
+            timeoutId = setTimeout(() => resolve('timeout'), options.shareTimeoutMs);
+          });
+          const outcome = await Promise.race([
+            sharePromise.then(() => 'shared' as const),
+            timeoutPromise,
+          ]);
+          if (outcome === 'timeout') {
+            sharePromise.catch(() => undefined);
+            return {
+              copied: false,
+              shared: false,
+              opened: false,
+              method: 'none',
+              timedOut: true,
+            };
+          }
+        } else {
+          await sharePromise;
+        }
         return {
           copied: false,
           shared: true,
@@ -970,6 +1041,10 @@ export async function handoffToGemini(
           };
         }
         // Non-AbortError share failure falls through to clipboard + URL handoff
+      } finally {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+        }
       }
     }
   }

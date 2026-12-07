@@ -950,4 +950,305 @@ describe('StudySession', () => {
     expect(prompt).toContain(entry.word);
     expect(prompt).toContain('（未作答／直接看答案）');
   });
+
+  it('keeps all 4 MCQ options visible with inline correct/wrong feedback, fills blank with correct answer on wrong pick, and reveals full reference via collapsible drawer', () => {
+    const speakMock = vi.fn();
+    const speechStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: false,
+      activeAudioKey: null,
+      speak: speakMock,
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+    const entry1 = VOCAB_BY_ID['v001'];
+    const entry2 = VOCAB_BY_ID['v002'];
+
+    const { rerender } = render(
+      <StudyCardPrompt
+        item={{
+          entry: entry1,
+          stage: 'learn_mcq',
+          isNew: true,
+          isDue: false,
+          overdueDays: 0,
+          attemptKey: 1,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+
+    // Stage 1B MCQ — pick CORRECT answer
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    expect(screen.getByText(entry1.zhMeaning)).toBeTruthy();
+
+    const groupBefore = screen.getByRole('group', { name: '選擇填入空格嘅詞彙' });
+    const correctBtn = Array.from(groupBefore.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes(entry1.clozeAnswer)
+    )!;
+    fireEvent.click(correctBtn);
+
+    // Meaning and all 4 options stay mounted in place (no layout collapse / vanishing options)
+    expect(screen.getByText(entry1.zhMeaning)).toBeTruthy();
+    const buttonsAfterRight = Array.from(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelectorAll('button')
+    );
+    expect(buttonsAfterRight).toHaveLength(4);
+    expect(buttonsAfterRight.every((b) => b.disabled)).toBe(true);
+    expect(
+      buttonsAfterRight.filter((b) => b.getAttribute('data-mcq-state') === 'correct')
+    ).toHaveLength(1);
+    expect(
+      buttonsAfterRight.filter((b) => b.getAttribute('data-mcq-state') === 'muted')
+    ).toHaveLength(3);
+
+    // Compact calm footer: 單字 / 例句 + 3 ratings visible, NO giant display word, NO open dictionary wall, NO sticky clipping
+    expect(document.querySelector('.type-display-word')).toBeNull();
+    expect(screen.getByRole('button', { name: '單字' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '例句' })).toBeTruthy();
+    const goodBtn = screen.getByRole('button', { name: /識晒/ });
+    expect(goodBtn.closest('.sticky')).toBeNull();
+    expect(screen.queryByText(entry1.ieltsTip)).toBeNull();
+    expect(screen.queryByText(entry1.exampleSentence)).toBeNull();
+
+    // Progressive disclosure drawer expands on demand
+    const drawerToggle = screen.getByRole('button', { name: /展開詳情/ });
+    expect(drawerToggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(drawerToggle);
+    expect(drawerToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(entry1.exampleSentence)).toBeTruthy();
+    expect(screen.getByText(entry1.collocations.join(' · '))).toBeTruthy();
+    expect(screen.getByText(entry1.ieltsTip)).toBeTruthy();
+
+    // Rerender same instance with next card -> drawer resets to collapsed automatically
+    rerender(
+      <StudyCardPrompt
+        item={{
+          entry: entry2,
+          stage: 'learn_mcq',
+          isNew: true,
+          isDue: false,
+          overdueDays: 0,
+          attemptKey: 2,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+    expect(screen.getByRole('button', { name: /展開詳情/ }).getAttribute('aria-expanded')).toBe(
+      'false'
+    );
+    expect(screen.queryByText(entry2.ieltsTip)).toBeNull();
+    cleanup();
+
+    // Fresh card 2: pick WRONG distractor -> verify inline states + blank fills with CORRECT answer
+    const wrongOption = entry2.distractors[0];
+    render(
+      <StudyCardPrompt
+        item={{
+          entry: entry2,
+          stage: 'learn_mcq',
+          isNew: true,
+          isDue: false,
+          overdueDays: 0,
+          attemptKey: 2,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    const card2Group = screen.getByRole('group', { name: '選擇填入空格嘅詞彙' });
+    const card2WrongBtn = Array.from(card2Group.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes(wrongOption)
+    )!;
+    fireEvent.click(card2WrongBtn);
+
+    const buttonsAfterWrong = Array.from(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelectorAll('button')
+    );
+    expect(buttonsAfterWrong).toHaveLength(4);
+    expect(
+      buttonsAfterWrong.filter((b) => b.getAttribute('data-mcq-state') === 'correct')
+    ).toHaveLength(1);
+    expect(
+      buttonsAfterWrong.filter((b) => b.getAttribute('data-mcq-state') === 'wrong')
+    ).toHaveLength(1);
+    expect(
+      buttonsAfterWrong.filter((b) => b.getAttribute('data-mcq-state') === 'muted')
+    ).toHaveLength(2);
+
+    // Cloze blank reinforces CORRECT clozeAnswer with wrong state styling
+    const blankEl = document.querySelector('.cloze-blank');
+    expect(blankEl?.textContent).toBe(entry2.clozeAnswer);
+    expect(blankEl?.getAttribute('data-state')).toBe('wrong');
+
+    // Concise refresher (no duplicate zhMeaning on MCQ) + grouped Gemini CTA + collapsed drawer by default
+    expect(screen.getAllByText(entry2.zhMeaning)).toHaveLength(1);
+    expect(document.querySelector('.type-display-word')).toBeNull();
+    expect(screen.getByRole('button', { name: '問 Gemini 點解錯' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /展開詳情/ }).getAttribute('aria-expanded')).toBe(
+      'false'
+    );
+    expect(screen.queryByText(entry2.ieltsTip)).toBeNull();
+  });
+
+  it('keeps Stage 3 dictation audio bar mounted after reveal so sentence stays stationary and replayable', () => {
+    const speakMock = vi.fn();
+    const speechStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: false,
+      activeAudioKey: null,
+      speak: speakMock,
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+    const entry = VOCAB_BY_ID['v001'];
+    const resolvedCloze = entry.clozeSentence.replace('______', entry.clozeAnswer);
+
+    render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'cloze_audio_type',
+          isNew: false,
+          isDue: true,
+          overdueDays: 1,
+          attemptKey: 1,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+
+    // Expand Chinese hint before reveal, then reveal
+    fireEvent.click(screen.getByRole('button', { name: '提示' }));
+    expect(screen.getByText(entry.zhMeaning)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/主動串字輸入/), {
+      target: { value: entry.clozeAnswer },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+
+    // Audio bar & expanded hint stay mounted; 提示/隱藏 toggle hides cleanly
+    expect(screen.queryByRole('button', { name: '隱藏' })).toBeNull();
+    expect(screen.getByText(entry.zhMeaning)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '播放例句語音' }));
+    expect(speakMock).toHaveBeenLastCalledWith(resolvedCloze, undefined);
+    fireEvent.click(screen.getByRole('button', { name: '0.85x 慢速重播' }));
+    expect(speakMock).toHaveBeenLastCalledWith(resolvedCloze, { rate: 0.85 });
+  });
+
+  it('stops audio on Learn <-> MCQ switch and ignores key-repeat and same-Enter Cloze submission', () => {
+    const stopMock = vi.fn();
+    const speakMock = vi.fn();
+    const onGrade = vi.fn();
+    const speechStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: true,
+      activeAudioKey: null,
+      speak: speakMock,
+      stop: stopMock,
+      availableAccent: 'en-GB',
+    };
+    const entry = VOCAB_BY_ID['v001'];
+
+    const { unmount } = render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'learn_mcq',
+          isNew: true,
+          isDue: false,
+          overdueDays: 0,
+          attemptKey: 1,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={onGrade}
+      />
+    );
+
+    // Key-repeat Enter/Space on Learn Card must not advance to MCQ
+    fireEvent.keyDown(window, { key: 'Enter', repeat: true });
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', repeat: true });
+    expect(screen.getByRole('button', { name: '開始測試' })).toBeTruthy();
+
+    // Start playing audio on Learn Card -> switch to MCQ -> speech.stop() called & 播放中… cleared!
+    fireEvent.click(screen.getByRole('button', { name: `朗讀單字 ${entry.word}` }));
+    expect(screen.getByText('播放中…')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    expect(stopMock).toHaveBeenCalledTimes(1);
+
+    // Switching back to Learn via 重睇 also stops speech
+    fireEvent.click(screen.getByRole('button', { name: '重睇' }));
+    expect(stopMock).toHaveBeenCalledTimes(2);
+
+    // Advance to MCQ again and select answer -> 單字 button must NOT be stuck on 播放中…
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    const correctMcqBtn = Array.from(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelectorAll('button')
+    ).find((b) => b.textContent?.includes(entry.clozeAnswer))!;
+    fireEvent.click(correctMcqBtn);
+    expect(screen.getByRole('button', { name: '單字' }).textContent).toBe('單字');
+
+    // Key-repeat on revealed answer must NOT grade
+    fireEvent.keyDown(window, { key: 'Enter', repeat: true });
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', repeat: true });
+    fireEvent.keyDown(window, { key: '3', repeat: true });
+    expect(onGrade).not.toHaveBeenCalled();
+
+    // Discrete Enter grades once
+    fireEvent.keyDown(window, { key: 'Enter', repeat: false });
+    expect(onGrade).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Same Enter keypress submitting Cloze input must NOT double-trigger onGrade
+    onGrade.mockClear();
+    render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'cloze_guided',
+          isNew: false,
+          isDue: true,
+          overdueDays: 1,
+          attemptKey: 2,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={{ ...speechStub, isSpeaking: false }}
+        onGrade={onGrade}
+      />
+    );
+
+    const guidedInput = screen.getByLabelText(/輸入空格詞彙/) as HTMLInputElement;
+    guidedInput.focus();
+    fireEvent.change(guidedInput, { target: { value: entry.clozeAnswer } });
+    fireEvent.keyDown(guidedInput, { key: 'Enter' });
+    fireEvent.submit(guidedInput.closest('form')!);
+    expect(screen.getByRole('status').textContent).toContain('正確');
+    expect(onGrade).not.toHaveBeenCalled();
+
+    // Subsequent discrete Enter grades cleanly
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(onGrade).toHaveBeenCalledTimes(1);
+  });
 });

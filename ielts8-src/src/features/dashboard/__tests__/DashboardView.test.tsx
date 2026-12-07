@@ -371,7 +371,19 @@ describe('DashboardView', () => {
     expect(screen.getByText('Overall 9.0 · 達標')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '編輯' }));
+    // Two-step inline confirmation: 1st click on 清除 asks confirmation without deleting yet
     fireEvent.click(screen.getByRole('button', { name: '清除' }));
+    expect(screen.getByText('確定清除此季紀錄？')).toBeTruthy();
+    expect(screen.getAllByText('Overall 9.0 · 達標').length).toBeGreaterThanOrEqual(1);
+
+    // Cancelling confirmation preserves data
+    fireEvent.click(screen.getByRole('button', { name: '取消清除' }));
+    expect(screen.queryByText('確定清除此季紀錄？')).toBeNull();
+    expect(screen.getAllByText('Overall 9.0 · 達標').length).toBeGreaterThanOrEqual(1);
+
+    // Confirming clears cleanly
+    fireEvent.click(screen.getByRole('button', { name: '清除' }));
+    fireEvent.click(screen.getByRole('button', { name: '確認清除' }));
     expect(screen.queryByText('Overall 9.0 · 達標')).toBeNull();
     expect(screen.getAllByText('未記錄')).toHaveLength(5);
   });
@@ -648,6 +660,26 @@ describe('DashboardView', () => {
     expect(allTexts).toContain('02/14');
     const dateLabels = allTexts.filter((txt) => /^\d{2}\/\d{2}$/.test(txt ?? ''));
     expect(dateLabels.length).toBeLessThan(7);
+
+    // P1 #7: Interactive Band Trend points update header + 4 criteria + topFix + 回到最新
+    const pointBtns = within(svg).getAllByRole('button');
+    expect(pointBtns).toHaveLength(7);
+    const feb07Btn = within(svg).getByRole('button', { name: /2027-02-07 Overall 7\.5/ });
+    fireEvent.click(feb07Btn);
+    expect(within(section).getByText(/檢視寫作 Overall/)).toBeTruthy();
+    expect(within(section).getByText('Vary passive structures')).toBeTruthy();
+    expect(within(section).getByText('較上篇 +0.5')).toBeTruthy();
+
+    // Keyboard Enter on oldest point (2026-12-06 Overall 6.0)
+    const dec06Btn = within(svg).getByRole('button', { name: /2026-12-06 Overall 6\.0/ });
+    fireEvent.keyDown(dec06Btn, { key: 'Enter' });
+    expect(within(section).queryByText(/較上篇/)).toBeNull();
+    expect(within(section).queryByText('Vary passive structures')).toBeNull();
+
+    // 回到最新 restores latest entry
+    fireEvent.click(within(section).getByRole('button', { name: '回到最新' }));
+    expect(within(section).getByText(/最新寫作 Overall/)).toBeTruthy();
+    expect(within(section).getByText('Sharpen counter-argument concession')).toBeTruthy();
   });
 
   it('renders Box 1-2 weak word BBC radio monologue section and handles copy + share Gemini handoff', async () => {
@@ -694,11 +726,25 @@ describe('DashboardView', () => {
     const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const origShare = Object.getOwnPropertyDescriptor(navigator, 'share');
     const origCanShare = Object.getOwnPropertyDescriptor(navigator, 'canShare');
+    const origTouchPoints = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints');
     const origOpen = window.open;
 
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: writeTextMock },
+    });
+    // Enable touch + native share before mount to test mobile share button alongside copy
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: shareMock,
+    });
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      value: vi.fn().mockReturnValue(true),
+    });
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 5,
     });
     window.open = openMock;
 
@@ -760,16 +806,7 @@ describe('DashboardView', () => {
         'noopener,noreferrer',
       );
 
-      // Native share handoff
-      Object.defineProperty(navigator, 'share', {
-        configurable: true,
-        value: shareMock,
-      });
-      Object.defineProperty(navigator, 'canShare', {
-        configurable: true,
-        value: vi.fn().mockReturnValue(true),
-      });
-
+      // Native share handoff (touch device)
       fireEvent.click(within(radioSection).getByRole('button', { name: '分享 Prompt' }));
 
       await waitFor(() => {
@@ -797,6 +834,143 @@ describe('DashboardView', () => {
         Object.defineProperty(navigator, 'canShare', origCanShare);
       } else {
         delete (navigator as { canShare?: Navigator['canShare'] }).canShare;
+      }
+      if (origTouchPoints) {
+        Object.defineProperty(navigator, 'maxTouchPoints', origTouchPoints);
+      } else {
+        delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+      }
+      window.open = origOpen;
+    }
+  });
+
+  it('hides 分享 Prompt on non-touch desktop, isolates per-button loading so hanging share never locks Copy, omits duplicate 目前連續, and steps heatmap days via >=44px controls', async () => {
+    const state = createDefaultAppState('default');
+    state.dailyLogs['2026-12-03'] = {
+      date: '2026-12-03',
+      mode: 'floor2',
+      cardsReviewed: 3,
+      newWordsLearned: 0,
+      correctCount: 3,
+      totalAttempts: 3,
+      durationSec: 110,
+      updatedAt: new Date().toISOString(),
+    };
+    saveLocalState(state);
+
+    const origShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+    const origCanShare = Object.getOwnPropertyDescriptor(navigator, 'canShare');
+    const origTouchPoints = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints');
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origOpen = window.open;
+
+    try {
+      // 1. Desktop (no touch): 分享 Prompt hidden, no duplicate 目前連續, day stepper buttons work
+      Object.defineProperty(navigator, 'maxTouchPoints', {
+        configurable: true,
+        value: 0,
+      });
+      delete (navigator as { share?: Navigator['share'] }).share;
+
+      const { unmount } = render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+      await flushStoreSync();
+
+      expect(screen.queryByText('目前連續')).toBeNull();
+      expect(screen.queryByRole('button', { name: '分享 Prompt' })).toBeNull();
+
+      // Switch to 2026-12 Beta and use >=44px day stepper controls
+      fireEvent.click(screen.getByRole('tab', { name: '2026-12 Beta' }));
+      fireEvent.click(screen.getByRole('button', { name: /2026-12-03：2 分鐘保底/ }));
+      expect(screen.getByText('2026-12-03')).toBeTruthy();
+
+      const prevDayBtn = screen.getByRole('button', { name: '上一日' });
+      const nextDayBtn = screen.getByRole('button', { name: '下一日' });
+      expect(prevDayBtn.className).toContain('min-h-11');
+      expect(prevDayBtn.className).toContain('min-w-11');
+      expect(nextDayBtn.className).toContain('min-h-11');
+      expect(nextDayBtn.className).toContain('min-w-11');
+
+      fireEvent.click(nextDayBtn);
+      expect(screen.getByText('2026-12-04')).toBeTruthy();
+      fireEvent.click(prevDayBtn);
+      expect(screen.getByText('2026-12-03')).toBeTruthy();
+
+      unmount();
+
+      // 2. Touch device with hanging navigator.share: ONLY 分享 Prompt spins, Copy stays enabled & works immediately!
+      const writeTextMock = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: writeTextMock },
+      });
+      Object.defineProperty(navigator, 'share', {
+        configurable: true,
+        value: vi.fn(() => new Promise<void>(() => {})),
+      });
+      Object.defineProperty(navigator, 'canShare', {
+        configurable: true,
+        value: vi.fn().mockReturnValue(true),
+      });
+      Object.defineProperty(navigator, 'maxTouchPoints', {
+        configurable: true,
+        value: 5,
+      });
+      window.open = vi.fn().mockReturnValue({});
+
+      render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+      await flushStoreSync();
+
+      const radioSection = screen.getByRole('region', {
+        name: '本週弱詞 3 分鐘英式電台獨白',
+      });
+      const copyBtn = within(radioSection).getByRole('button', {
+        name: '複製電台獨白 Prompt 去 Gemini',
+      }) as HTMLButtonElement;
+      const shareBtn = within(radioSection).getByRole('button', {
+        name: '分享 Prompt',
+      }) as HTMLButtonElement;
+
+      fireEvent.click(shareBtn);
+      expect(shareBtn.getAttribute('aria-busy')).toBe('true');
+      expect(copyBtn.getAttribute('aria-busy')).toBeNull();
+      expect(copyBtn.disabled).toBe(false);
+
+      // Clicking Copy immediately succeeds and supersedes the hanging share
+      fireEvent.click(copyBtn);
+      await waitFor(() => {
+        expect(within(radioSection).getByRole('status').textContent).toContain(
+          '已複製電台獨白 Prompt',
+        );
+      });
+      expect(writeTextMock).toHaveBeenCalledTimes(1);
+    } finally {
+      if (origShare) {
+        Object.defineProperty(navigator, 'share', origShare);
+      } else {
+        delete (navigator as { share?: Navigator['share'] }).share;
+      }
+      if (origCanShare) {
+        Object.defineProperty(navigator, 'canShare', origCanShare);
+      } else {
+        delete (navigator as { canShare?: Navigator['canShare'] }).canShare;
+      }
+      if (origTouchPoints) {
+        Object.defineProperty(navigator, 'maxTouchPoints', origTouchPoints);
+      } else {
+        delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+      }
+      if (origClipboard) {
+        Object.defineProperty(navigator, 'clipboard', origClipboard);
+      } else {
+        delete (navigator as { clipboard?: Clipboard }).clipboard;
       }
       window.open = origOpen;
     }

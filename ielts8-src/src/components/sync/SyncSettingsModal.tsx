@@ -181,6 +181,7 @@ export function SyncSettingsModal({
   );
   const [aiApiKey, setAiApiKey] = useState(state.settings.aiApiKeyLocalOnly);
   const [showKey, setShowKey] = useState(false);
+  const [aiDirty, setAiDirty] = useState(false);
   const [aiSavedNotice, setAiSavedNotice] = useState(false);
 
   // Tab 3: Backup & Reset state
@@ -198,7 +199,13 @@ export function SyncSettingsModal({
   const lastProfileIdRef = useRef(state.settings.profileId);
   const aiDirtyRef = useRef(false);
   const geminiSkillInputRef = useRef<HTMLInputElement | null>(null);
+  const byokContentRef = useRef<HTMLDivElement | null>(null);
   const resetConfirmRef = useRef<HTMLDivElement | null>(null);
+
+  const setAiDirtyState = (dirty: boolean) => {
+    aiDirtyRef.current = dirty;
+    setAiDirty(dirty);
+  };
 
   // Only reset active tab, draft fields, and inline banners when modal transitions closed -> open
   useEffect(() => {
@@ -207,7 +214,7 @@ export function SyncSettingsModal({
     if (!justOpened) return;
 
     lastProfileIdRef.current = state.settings.profileId;
-    aiDirtyRef.current = false;
+    setAiDirtyState(false);
 
     setActiveTab(initialSection);
     setProfileInput(state.settings.profileId);
@@ -254,7 +261,7 @@ export function SyncSettingsModal({
     }
     if (lastProfileIdRef.current !== state.settings.profileId) {
       lastProfileIdRef.current = state.settings.profileId;
-      aiDirtyRef.current = false;
+      setAiDirtyState(false);
       setProfileInput(state.settings.profileId);
       setGeminiSkillName(normalizeGeminiSkillName(state.settings.geminiSkillName));
       setAiProvider(state.settings.aiProvider);
@@ -309,7 +316,7 @@ export function SyncSettingsModal({
 
   const resolvedGeminiSkillPreview = normalizeGeminiSkillName(geminiSkillName);
 
-  const commitAiDraft = (showFeedback: boolean) => {
+  const commitAiDraft = (mode: 'manual' | 'auto') => {
     const resolvedModel = aiModel.trim() || DEFAULT_AI_MODELS[aiProvider];
     const trimmedKey = aiApiKey.trim();
     const normalizedSkill = normalizeGeminiSkillName(geminiSkillName);
@@ -325,17 +332,19 @@ export function SyncSettingsModal({
       geminiSkillName: normalizedSkill,
       aiCustomBaseUrl: normalizedBaseUrl,
     });
-    aiDirtyRef.current = false;
-    if (showFeedback) {
+    setAiDirtyState(false);
+    if (mode === 'manual') {
       setAiSavedNotice(true);
       onToast?.('已儲存設定', 'success');
+    } else {
+      onToast?.('已自動儲存 AI 設定', 'info');
     }
   };
 
   const handleModalClose = () => {
-    // Flush unsaved AI edits (e.g. pasted API key followed by Escape) so key input is never silently lost
+    // Flush unsaved AI edits (e.g. pasted API key followed by Escape) with explicit feedback
     if (aiDirtyRef.current) {
-      commitAiDraft(false);
+      commitAiDraft('auto');
     }
     onClose();
   };
@@ -402,13 +411,14 @@ export function SyncSettingsModal({
         : aiModel;
     setAiProvider(nextProvider);
     setAiModel(nextModel);
-    aiDirtyRef.current = true;
+    setAiDirtyState(true);
     setAiSavedNotice(false);
   };
 
   const handleSaveAiSettings = (event?: FormEvent) => {
     event?.preventDefault();
-    commitAiDraft(true);
+    if (!aiDirtyRef.current) return;
+    commitAiDraft('manual');
   };
 
   const handleExportJson = () => {
@@ -442,7 +452,7 @@ export function SyncSettingsModal({
         onToast?.(msg, 'error');
         return;
       }
-      aiDirtyRef.current = false;
+      setAiDirtyState(false);
       const msg = '已還原備份';
       setDataMessage({ text: msg, tone: 'ok' });
       onToast?.(msg, 'success');
@@ -461,7 +471,7 @@ export function SyncSettingsModal({
       onToast?.(msg, 'error');
       return;
     }
-    aiDirtyRef.current = false;
+    setAiDirtyState(false);
     setImportText('');
     const msg = '已匯入 JSON 備份';
     setDataMessage({ text: msg, tone: 'ok' });
@@ -483,7 +493,7 @@ export function SyncSettingsModal({
       return;
     }
 
-    aiDirtyRef.current = false;
+    setAiDirtyState(false);
     setGeminiSkillName(DEFAULT_GEMINI_SKILL_NAME);
     setAiProvider('gemini');
     setAiModel(DEFAULT_AI_MODELS.gemini);
@@ -504,7 +514,15 @@ export function SyncSettingsModal({
     activeTab === 'ai' ? (
       <div className="flex w-full flex-wrap items-center justify-between gap-2">
         <div className="min-h-5">
-          {aiSavedNotice && (
+          {aiDirty ? (
+            <span
+              role="status"
+              aria-live="polite"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-status-warn-text"
+            >
+              未儲存變更
+            </span>
+          ) : aiSavedNotice ? (
             <span
               role="status"
               aria-live="polite"
@@ -513,12 +531,15 @@ export function SyncSettingsModal({
               <Check className="size-4" aria-hidden="true" />
               已儲存
             </span>
+          ) : (
+            <span className="text-xs text-ink-tertiary">已儲存</span>
           )}
         </div>
         <Button
           type="button"
           variant="primary"
           size="md"
+          disabled={!aiDirty}
           onClick={() => handleSaveAiSettings()}
         >
           儲存設定
@@ -825,7 +846,7 @@ export function SyncSettingsModal({
                   value={geminiSkillName}
                   onChange={(e) => {
                     setGeminiSkillName(e.target.value);
-                    aiDirtyRef.current = true;
+                    setAiDirtyState(true);
                     setAiSavedNotice(false);
                   }}
                   placeholder={DEFAULT_GEMINI_SKILL_NAME}
@@ -870,7 +891,19 @@ export function SyncSettingsModal({
               </div>
 
               {/* Collapsed BYOK API Key Disclosure */}
-              <details className="group rounded-[2px] border border-hairline-default bg-paper-surface">
+              <details
+                className="group rounded-[2px] border border-hairline-default bg-paper-surface"
+                onToggle={(e) => {
+                  if (e.currentTarget.open) {
+                    requestAnimationFrame(() => {
+                      byokContentRef.current?.scrollIntoView?.({
+                        behavior: 'smooth',
+                        block: 'nearest',
+                      });
+                    });
+                  }
+                }}
+              >
                 <summary className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium text-ink-primary hover:bg-paper-hover">
                   <span>進階：自備 API Key 直連</span>
                   <ChevronDown
@@ -878,7 +911,10 @@ export function SyncSettingsModal({
                     aria-hidden="true"
                   />
                 </summary>
-                <div className="space-y-4 border-t border-hairline-default px-4 py-4">
+                <div
+                  ref={byokContentRef}
+                  className="space-y-4 border-t border-hairline-default px-4 py-4"
+                >
                   <div className="space-y-2">
                     <span className="block type-label">AI 服務供應商</span>
                     <div className="flex gap-2" role="radiogroup" aria-label="AI 服務供應商">
@@ -928,7 +964,7 @@ export function SyncSettingsModal({
                       value={aiModel}
                       onChange={(e) => {
                         setAiModel(e.target.value);
-                        aiDirtyRef.current = true;
+                        setAiDirtyState(true);
                         setAiSavedNotice(false);
                       }}
                       placeholder={DEFAULT_AI_MODELS[aiProvider]}
@@ -953,7 +989,7 @@ export function SyncSettingsModal({
                       value={aiCustomBaseUrl}
                       onChange={(e) => {
                         setAiCustomBaseUrl(e.target.value);
-                        aiDirtyRef.current = true;
+                        setAiDirtyState(true);
                         setAiSavedNotice(false);
                       }}
                       placeholder={
@@ -983,7 +1019,7 @@ export function SyncSettingsModal({
                         value={aiApiKey}
                         onChange={(e) => {
                           setAiApiKey(e.target.value);
-                          aiDirtyRef.current = true;
+                          setAiDirtyState(true);
                           setAiSavedNotice(false);
                         }}
                         placeholder={aiProvider === 'gemini' ? 'AIza…' : 'sk-…'}

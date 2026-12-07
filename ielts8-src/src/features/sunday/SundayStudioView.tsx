@@ -24,6 +24,7 @@ import {
 } from '../../lib/aiReview';
 import {
   handoffToGemini,
+  isOutgoingExaminerPrompt,
   normalizeGeminiSkillName,
   parseGeminiFeedbackScores,
   stripTrailingScoreBlock,
@@ -154,12 +155,15 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingConfirmAction | null>(null);
+  const [scrollToEditorSeq, setScrollToEditorSeq] = useState(0);
 
   const fallbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const copyBtnTimerRef = useRef<number | null>(null);
   const copiedFeedbackTimerRef = useRef<number | null>(null);
   const profileRef = useRef(state.settings.profileId);
+  const editorSectionRef = useRef<HTMLDivElement | null>(null);
+  const expandedWordRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pasteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const aiFeedbackRef = useRef<HTMLDivElement | null>(null);
@@ -222,17 +226,39 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     }
   }, [aiError?.missingKey, state.settings.aiApiKeyLocalOnly]);
 
-  // Dismiss expanded chip panel with Escape key
+  // Dismiss expanded chip panel with Escape key and keep it gently scrolled into view
   useEffect(() => {
     if (!expandedChipId) return;
+    const frameId = requestAnimationFrame(() => {
+      expandedWordRef.current?.scrollIntoView?.({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setExpandedChipId(null);
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    return () => {
+      cancelAnimationFrame(frameId);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [expandedChipId]);
+
+  // Scroll smoothly back to the editor whenever a saved history entry is loaded
+  useEffect(() => {
+    if (scrollToEditorSeq === 0) return;
+    const frameId = requestAnimationFrame(() => {
+      const target = textareaRef.current ?? editorSectionRef.current;
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      textareaRef.current?.focus?.({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [scrollToEditorSeq]);
 
   // Reload profile-scoped working draft when active profile changes
   useEffect(() => {
@@ -509,6 +535,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           });
         }
         setMode('writing');
+        setScrollToEditorSeq((n) => n + 1);
         return;
       }
 
@@ -658,6 +685,23 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     }
   };
 
+  const openManualPastePanel = useCallback(
+    (notice?: StudioNotice) => {
+      setPastePanelOpen(true);
+      if (notice) {
+        showTimedNotice(notice);
+      }
+      requestAnimationFrame(() => {
+        pasteTextareaRef.current?.focus();
+        pasteTextareaRef.current?.scrollIntoView?.({
+          behavior: 'smooth',
+          block: 'center',
+        });
+      });
+    },
+    [showTimedNotice],
+  );
+
   const applyGeminiFeedback = useCallback(
     (rawFeedbackInput: string) => {
       const trimmedRaw = rawFeedbackInput.trim();
@@ -665,6 +709,15 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
         showTimedNotice({
           tone: 'warn',
           message: '請先貼上 Gemini 評語內容。',
+        });
+        return;
+      }
+
+      if (isOutgoingExaminerPrompt(trimmedRaw)) {
+        openManualPastePanel({
+          tone: 'warn',
+          message:
+            '剪貼簿仍是剛複製的批改 Prompt，請先到 Gemini 貼上並複製考官回覆，再回來貼上。',
         });
         return;
       }
@@ -690,22 +743,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
         });
       });
     },
-    [persistWritingEntry, showTimedNotice],
+    [openManualPastePanel, persistWritingEntry, showTimedNotice],
   );
-
-  const openManualPastePanel = useCallback((notice?: StudioNotice) => {
-    setPastePanelOpen(true);
-    if (notice) {
-      showTimedNotice(notice);
-    }
-    requestAnimationFrame(() => {
-      pasteTextareaRef.current?.focus();
-      pasteTextareaRef.current?.scrollIntoView?.({
-        behavior: 'smooth',
-        block: 'center',
-      });
-    });
-  }, [showTimedNotice]);
 
   const handlePasteGeminiFeedback = async () => {
     if (
@@ -823,6 +862,12 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     };
 
     saveWriting(entry);
+    setFallbackRunning(false);
+    setFallbackRemaining(60);
+    setFallbackCompleted(false);
+    if (recorder.status === 'recording' || recorder.status === 'recorded') {
+      recorder.resetRecording();
+    }
     setSpokenCueIds([]);
     clearSundayDraft(state.settings.profileId);
     setSpeakingSavedNotice('已記錄');
@@ -1083,10 +1128,114 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   );
                 })}
               </div>
+
+              {/* Expanded Chip Detail inline right below chips (above textarea) so it is always visible */}
+              {expandedWord && (
+                <div
+                  ref={expandedWordRef}
+                  aria-label={`${expandedWord.word} 詞彙詳情`}
+                  className="mt-3 rounded-[2px] bg-paper-surface border border-hairline-strong p-4 sm:p-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                        <span lang="en" className="type-ledger-word text-xl text-ink-primary break-words">
+                          {expandedWord.word}
+                        </span>
+                        <span className="font-ipa text-xs text-ink-tertiary">
+                          {expandedWord.ipa}
+                        </span>
+                        <Badge tone="neutral" size="sm">
+                          {POS_LABELS[expandedWord.pos]}
+                        </Badge>
+                        <Badge tone="pine" size="sm">
+                          Band {expandedWord.band}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!speechSupported}
+                        leftIcon={<Volume2 className="size-4" />}
+                        aria-label={
+                          isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
+                            ? `停止朗讀 ${expandedWord.word}`
+                            : `朗讀 ${expandedWord.word}`
+                        }
+                        onClick={() =>
+                          handleSpeakText(
+                            `chip:${expandedWord.id}`,
+                            expandedWord.word,
+                            { wordId: expandedWord.id, kind: 'word' },
+                          )
+                        }
+                        className={
+                          isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
+                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
+                            : ''
+                        }
+                      >
+                        {isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
+                          ? '播放中'
+                          : '朗讀'}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="關閉詞彙詳情"
+                        onClick={() => setExpandedChipId(null)}
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <p className="mt-2 type-body text-ink-primary">
+                    {expandedWord.zhMeaning}
+                  </p>
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {expandedWord.collocations.map((col, idx) => {
+                      const colId = `col:${expandedWord.id}:${idx}`;
+                      const colActive = isSpeaking && speakingTargetId === colId;
+                      return (
+                        <button
+                          key={col}
+                          type="button"
+                          disabled={!speechSupported}
+                          aria-label={`朗讀搭配 ${col}`}
+                          onClick={() => handleSpeakText(colId, col)}
+                          className={[
+                            'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-sm text-left whitespace-normal break-words cursor-pointer ui-pressable',
+                            colActive
+                              ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
+                              : 'bg-paper-canvas text-ink-secondary border-hairline-default hover:bg-paper-hover hover:text-ink-primary',
+                          ].join(' ')}
+                        >
+                          <Volume2 className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                          <span>{col}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-default pt-2.5">
+                    <p className="font-ipa type-caption break-words">
+                      {expandedWord.acceptedForms.join(' / ')}
+                    </p>
+                    {!speechSupported && (
+                      <span className="type-caption">不支援語音</span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Essay Editor */}
-            <div>
+            <div ref={editorSectionRef} className="scroll-mt-24">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label htmlFor="sunday-essay-textarea" className="type-label">
                   短文
@@ -1121,109 +1270,6 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 className="mt-2.5"
               />
             </div>
-
-            {/* Expanded Chip Detail placed BELOW textarea so mobile editor stays visible */}
-            {expandedWord && (
-              <div
-                aria-label={`${expandedWord.word} 詞彙詳情`}
-                className="rounded-[2px] bg-paper-surface border border-hairline-strong p-4 sm:p-5"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                      <span lang="en" className="type-ledger-word text-xl text-ink-primary break-words">
-                        {expandedWord.word}
-                      </span>
-                      <span className="font-ipa text-xs text-ink-tertiary">
-                        {expandedWord.ipa}
-                      </span>
-                      <Badge tone="neutral" size="sm">
-                        {POS_LABELS[expandedWord.pos]}
-                      </Badge>
-                      <Badge tone="pine" size="sm">
-                        Band {expandedWord.band}
-                      </Badge>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!speechSupported}
-                      leftIcon={<Volume2 className="size-4" />}
-                      aria-label={
-                        isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
-                          ? `停止朗讀 ${expandedWord.word}`
-                          : `朗讀 ${expandedWord.word}`
-                      }
-                      onClick={() =>
-                        handleSpeakText(
-                          `chip:${expandedWord.id}`,
-                          expandedWord.word,
-                          { wordId: expandedWord.id, kind: 'word' },
-                        )
-                      }
-                      className={
-                        isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
-                          ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                          : ''
-                      }
-                    >
-                      {isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
-                        ? '播放中'
-                        : '朗讀'}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label="關閉詞彙詳情"
-                      onClick={() => setExpandedChipId(null)}
-                    >
-                      <X className="size-4" aria-hidden="true" />
-                    </Button>
-                  </div>
-                </div>
-
-                <p className="mt-2 type-body text-ink-primary">
-                  {expandedWord.zhMeaning}
-                </p>
-
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {expandedWord.collocations.map((col, idx) => {
-                    const colId = `col:${expandedWord.id}:${idx}`;
-                    const colActive = isSpeaking && speakingTargetId === colId;
-                    return (
-                      <button
-                        key={col}
-                        type="button"
-                        disabled={!speechSupported}
-                        aria-label={`朗讀搭配 ${col}`}
-                        onClick={() => handleSpeakText(colId, col)}
-                        className={[
-                          'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-sm text-left whitespace-normal break-words cursor-pointer ui-pressable',
-                          colActive
-                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                            : 'bg-paper-canvas text-ink-secondary border-hairline-default hover:bg-paper-hover hover:text-ink-primary',
-                        ].join(' ')}
-                      >
-                        <Volume2 className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
-                        <span>{col}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-default pt-2.5">
-                  <p className="font-ipa type-caption break-words">
-                    {expandedWord.acceptedForms.join(' / ')}
-                  </p>
-                  {!speechSupported && (
-                    <span className="type-caption">不支援語音</span>
-                  )}
-                </div>
-              </div>
-            )}
 
             {/* Draft Save Controls */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline-default pt-4">
@@ -1271,7 +1317,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   variant="primary"
                   size="md"
                   multiline
-                  className="rounded-none text-left"
+                  className="w-full sm:w-auto rounded-none text-left"
                   leftIcon={
                     copyJustSucceeded ? (
                       <Check className="size-4" />
@@ -1288,7 +1334,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   variant="secondary"
                   size="md"
                   multiline
-                  className="rounded-none border-hairline-strong text-left"
+                  className="w-full sm:w-auto rounded-none border-hairline-strong text-left"
                   leftIcon={<ClipboardPaste className="size-4" />}
                   onClick={() => void handlePasteGeminiFeedback()}
                 >
@@ -1336,34 +1382,25 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     placeholder="將 Gemini 回覆整段貼上（含文末 ielts8-score 或四項分數 JSON）…"
                     className="w-full min-h-[144px] resize-y rounded-[2px] bg-paper-canvas border border-hairline-strong focus:border-ink-primary p-3.5 text-base leading-relaxed text-ink-primary scroll-mb-24"
                   />
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        variant="primary"
-                        size="md"
-                        className="rounded-none"
-                        disabled={!pasteDraft.trim()}
-                        onClick={() => applyGeminiFeedback(pasteDraft)}
-                      >
-                        套用評語並記分
-                      </Button>
-                      {pasteDraft.trim() && (
-                        <Button
-                          variant="ghost"
-                          size="md"
-                          onClick={() => setPasteDraft('')}
-                        >
-                          清除
-                        </Button>
-                      )}
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2 pb-1">
                     <Button
-                      variant="ghost"
+                      variant="primary"
                       size="md"
-                      onClick={() => setPastePanelOpen(false)}
+                      className="rounded-none"
+                      disabled={!pasteDraft.trim()}
+                      onClick={() => applyGeminiFeedback(pasteDraft)}
                     >
-                      收合
+                      套用評語並記分
                     </Button>
+                    {pasteDraft.trim() && (
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        onClick={() => setPasteDraft('')}
+                      >
+                        清除
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}
@@ -1590,6 +1627,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             }}
             onSaveSpeakingLog={handleSaveSpeakingLog}
             speakingSavedNotice={speakingSavedNotice}
+            onClearSpeakingSavedNotice={() => setSpeakingSavedNotice(null)}
           />
         )}
       </section>

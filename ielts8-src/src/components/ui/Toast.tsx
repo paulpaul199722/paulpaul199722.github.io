@@ -98,10 +98,10 @@ export function ToastViewport({
       aria-live="polite"
       aria-atomic="false"
       className={[
-        'pointer-events-none fixed inset-x-0 z-40 flex flex-col items-center gap-2 px-4',
-        'sm:left-auto sm:right-6 sm:bottom-6 sm:w-auto sm:items-end sm:px-0',
+        'pointer-events-none fixed inset-x-0 z-[60] flex flex-col items-center gap-2 px-4',
+        'sm:left-auto sm:right-6 sm:top-auto sm:bottom-6 sm:w-auto sm:items-end sm:px-0',
         compactBottom
-          ? 'bottom-[calc(1rem+env(safe-area-inset-bottom,0px))]'
+          ? 'top-[calc(4.75rem+env(safe-area-inset-top,0px))] bottom-auto'
           : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]',
       ].join(' ')}
     >

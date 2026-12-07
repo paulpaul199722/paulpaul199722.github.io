@@ -40,6 +40,27 @@ function scrollToTopInstant(): void {
   }
 }
 
+function scrollToTopSmooth(): void {
+  if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') {
+    return;
+  }
+  const prefersReducedMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  try {
+    window.scrollTo({
+      top: 0,
+      behavior: prefersReducedMotion ? ('instant' as ScrollBehavior) : 'smooth',
+    });
+  } catch {
+    try {
+      window.scrollTo(0, 0);
+    } catch {
+      // Ignore environments without scrollTo support (e.g., jsdom)
+    }
+  }
+}
+
 function getInitialTab(): AppTab {
   if (typeof window === 'undefined') return 'today';
   try {
@@ -79,6 +100,8 @@ export function App() {
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Record<string, number>>({});
   const hasMountedRef = useRef(false);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
 
   useEffect(() => {
     applyThemePreference(state.settings.theme, false);
@@ -132,6 +155,10 @@ export function App() {
   );
 
   const handleTabChange = useCallback((tab: AppTab) => {
+    if (tab === activeTabRef.current) {
+      scrollToTopSmooth();
+      return;
+    }
     setActiveTab(tab);
     if (typeof window !== 'undefined') {
       try {
@@ -214,7 +241,10 @@ export function App() {
           allowExtraNew={activeSession.allowExtraNew}
           onExit={() => closeStudy()}
           onNavigateDashboard={() => closeStudy('dashboard')}
-          onSessionComplete={() => setSessionComplete(true)}
+          onSessionComplete={() => {
+            clearToasts();
+            setSessionComplete(true);
+          }}
           onToast={pushToast}
         />
       );

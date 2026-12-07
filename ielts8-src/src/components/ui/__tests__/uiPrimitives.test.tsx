@@ -127,7 +127,7 @@ describe('UI primitives Wave 2 contracts', () => {
     expect(document.activeElement).toBe(summaryEl);
   });
 
-  it('ToastViewport caps visible stack to 2 and applies compactBottom + desktop right dock', () => {
+  it('ToastViewport caps visible stack to 2, layers above modals (z-[60]), and top-docks compactBottom on mobile with desktop right dock', () => {
     const { container } = render(
       <ToastViewport
         compactBottom
@@ -143,8 +143,12 @@ describe('UI primitives Wave 2 contracts', () => {
     expect(screen.getByText('第二則')).toBeTruthy();
     expect(screen.getByText('第三則')).toBeTruthy();
     const viewport = container.firstElementChild as HTMLElement;
+    expect(viewport.className).toContain('z-[60]');
+    expect(viewport.className).toContain('top-[calc(4.75rem+env(safe-area-inset-top,0px))]');
+    expect(viewport.className).toContain('bottom-auto');
+    expect(viewport.className).toContain('sm:top-auto');
+    expect(viewport.className).toContain('sm:bottom-6');
     expect(viewport.className).toContain('sm:right-6');
-    expect(viewport.className).toContain('bottom-[calc(1rem+env(safe-area-inset-bottom,0px))]');
   });
 
   it('ThemeToggle compact flips immediately from system to opposite theme, and radiogroup supports arrows', () => {

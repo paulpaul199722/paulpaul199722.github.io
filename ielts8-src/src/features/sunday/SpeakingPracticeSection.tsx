@@ -40,6 +40,7 @@ export interface SpeakingPracticeSectionProps {
   onResetFallbackTimer: () => void;
   onSaveSpeakingLog: () => void;
   speakingSavedNotice: string | null;
+  onClearSpeakingSavedNotice?: () => void;
 }
 
 interface LiveHandoffNotice {
@@ -76,6 +77,7 @@ export function SpeakingPracticeSection({
   onResetFallbackTimer,
   onSaveSpeakingLog,
   speakingSavedNotice,
+  onClearSpeakingSavedNotice,
 }: SpeakingPracticeSectionProps) {
   const {
     isSupported: speechSupported,
@@ -92,6 +94,12 @@ export function SpeakingPracticeSection({
   const [liveHandoffNotice, setLiveHandoffNotice] =
     useState<LiveHandoffNotice | null>(null);
   const liveCopyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (speakingSavedNotice) {
+      setLiveHandoffNotice(null);
+    }
+  }, [speakingSavedNotice]);
 
   useEffect(() => {
     return () => {
@@ -155,6 +163,7 @@ export function SpeakingPracticeSection({
     });
 
     if (result.copied || result.shared) {
+      onClearSpeakingSavedNotice?.();
       setLiveHandoffCopied(true);
       setLiveHandoffNotice({
         tone: 'pine',
@@ -170,12 +179,17 @@ export function SpeakingPracticeSection({
         liveCopyTimerRef.current = null;
       }, 2500);
     } else {
+      onClearSpeakingSavedNotice?.();
       setLiveHandoffNotice({
         tone: 'warn',
         message: '無法存取剪貼簿，請手動複製。',
       });
     }
   };
+
+  const activeStatusNotice = speakingSavedNotice
+    ? { tone: 'ok' as const, message: speakingSavedNotice }
+    : liveHandoffNotice;
 
   return (
     <div className="space-y-5">
@@ -280,7 +294,10 @@ export function SpeakingPracticeSection({
             variant={canHighlightSave ? 'primary' : 'secondary'}
             size="md"
             leftIcon={<Check className="size-4" />}
-            onClick={onSaveSpeakingLog}
+            onClick={() => {
+              setLiveHandoffNotice(null);
+              onSaveSpeakingLog();
+            }}
           >
             完成
           </Button>
@@ -309,21 +326,6 @@ export function SpeakingPracticeSection({
           </span>
         </div>
 
-        {liveHandoffNotice && (
-          <p
-            role={liveHandoffNotice.tone === 'warn' ? 'alert' : 'status'}
-            aria-live="polite"
-            className={[
-              'rounded-none border px-3.5 py-2 text-sm',
-              liveHandoffNotice.tone === 'pine'
-                ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
-                : 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
-            ].join(' ')}
-          >
-            {liveHandoffNotice.message}
-          </p>
-        )}
-
         {showRecorderNotice && (
           <div
             role="status"
@@ -341,13 +343,20 @@ export function SpeakingPracticeSection({
           </div>
         )}
 
-        {speakingSavedNotice && (
+        {activeStatusNotice && (
           <p
-            role="status"
+            role={activeStatusNotice.tone === 'warn' ? 'alert' : 'status'}
             aria-live="polite"
-            className="rounded-[2px] bg-status-ok-bg border border-status-ok-border px-3.5 py-2 text-sm text-status-ok-text"
+            className={[
+              'rounded-none border px-3.5 py-2 text-sm',
+              activeStatusNotice.tone === 'ok'
+                ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
+                : activeStatusNotice.tone === 'pine'
+                  ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
+                  : 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
+            ].join(' ')}
           >
-            {speakingSavedNotice}
+            {activeStatusNotice.message}
           </p>
         )}
       </div>

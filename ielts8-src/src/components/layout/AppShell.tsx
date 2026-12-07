@@ -7,6 +7,7 @@ import {
   Library,
   PenLine,
   RefreshCw,
+  Settings2,
 } from 'lucide-react';
 import type { SyncStatus, ThemePreference } from '../../types/ielts';
 import { ThemeToggle, resolveTheme } from '../ui';
@@ -271,7 +272,7 @@ export function AppShell({
                   aria-label={`雲端同步與設定（${syncStatus.label}）`}
                   title={syncStatus.label}
                   className={[
-                    'relative inline-flex min-h-11 max-w-[7.25rem] sm:max-w-[9.5rem] items-center gap-1.5 rounded-[2px] border',
+                    'relative inline-flex min-h-11 max-w-[8.25rem] sm:max-w-[10.5rem] items-center gap-1.5 rounded-[2px] border',
                     'px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
                     syncDisplay.toneClass,
                   ].join(' ')}
@@ -298,6 +299,10 @@ export function AppShell({
                   <span className="min-w-0 truncate font-ipa tabular-nums-data">
                     {syncDisplay.shortLabel}
                   </span>
+                  <Settings2
+                    className="size-3.5 shrink-0 text-ink-tertiary"
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <ThemeToggle value={theme} onChange={onThemeChange} compact />

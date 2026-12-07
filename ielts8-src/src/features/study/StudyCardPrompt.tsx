@@ -170,13 +170,16 @@ export function StudyCardPrompt({
   const [revealedByGiveUp, setRevealedByGiveUp] = useState(false);
   const [speakingTarget, setSpeakingTarget] = useState<SpeakTarget>(null);
   const [showMobileLearnParaphrases, setShowMobileLearnParaphrases] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [geminiStatus, setGeminiStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const [geminiStatusMessage, setGeminiStatusMessage] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const statusRef = useRef<HTMLDivElement | null>(null);
+  const lastInputEnterEventRef = useRef<KeyboardEvent | null>(null);
   const didMountPhaseRef = useRef(false);
   const mountedRef = useRef(true);
+  const { stop: stopSpeech } = speech;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -222,6 +225,20 @@ export function StudyCardPrompt({
   useEffect(() => {
     onDraftChange?.(!showAnswerPanel && typedAnswer.trim().length > 0);
   }, [onDraftChange, showAnswerPanel, typedAnswer]);
+
+  // Reset collapsible reference drawer on card change
+  useEffect(() => {
+    setShowDetails(false);
+  }, [entry.id, attemptKey]);
+
+  const switchLearnPhase = useCallback(
+    (nextPhase: 'learn' | 'mcq') => {
+      stopSpeech();
+      setSpeakingTarget(null);
+      setLearnPhase(nextPhase);
+    },
+    [stopSpeech]
+  );
 
   // Reset scroll to top on Learn <-> MCQ phase switch
   useEffect(() => {
@@ -380,15 +397,26 @@ export function StudyCardPrompt({
   // Keyboard shortcuts (including Alt+R, Alt+H, and Escape while focused in Cloze inputs)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing) return;
+      if (lastInputEnterEventRef.current === event) {
+        lastInputEnterEventRef.current = null;
+        return;
+      }
       if (document.querySelector('[role="dialog"]')) return;
 
       const activeEl = document.activeElement as HTMLElement | null;
+      const targetEl = event.target instanceof HTMLElement ? event.target : null;
       const tag = activeEl?.tagName;
+      const targetTag = targetEl?.tagName;
       const inTextInput =
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
-        Boolean(activeEl?.isContentEditable);
+        Boolean(activeEl?.isContentEditable) ||
+        targetTag === 'INPUT' ||
+        targetTag === 'TEXTAREA' ||
+        targetTag === 'SELECT' ||
+        Boolean(targetEl?.isContentEditable);
 
       const key = event.key;
       const code = event.code;
@@ -478,12 +506,15 @@ export function StudyCardPrompt({
 
       if (key === 'Enter' || key === ' ' || code === 'Space') {
         const isNativeInteractive =
-          tag === 'BUTTON' || tag === 'A' || activeEl?.getAttribute('role') === 'button';
+          tag === 'BUTTON' ||
+          tag === 'A' ||
+          activeEl?.getAttribute('role') === 'button' ||
+          Boolean(targetEl?.closest('button, a, [role="button"]'));
         if (isNativeInteractive) return;
 
         if (stage === 'learn_mcq' && learnPhase === 'learn') {
           event.preventDefault();
-          setLearnPhase('mcq');
+          switchLearnPhase('mcq');
         } else if (showAnswerPanel) {
           event.preventDefault();
           onGrade(recommendedRating, wasObjectiveCorrect);
@@ -505,6 +536,7 @@ export function StudyCardPrompt({
     showAnswerPanel,
     speakForTarget,
     stage,
+    switchLearnPhase,
     wasObjectiveCorrect,
   ]);
 
@@ -534,7 +566,7 @@ export function StudyCardPrompt({
   let blankState: ClozeBlankState = 'empty';
   if (stage === 'learn_mcq') {
     if (selectedMcq) {
-      blankWord = selectedMcq;
+      blankWord = entry.clozeAnswer;
       blankState = selectedMcq === entry.clozeAnswer ? 'correct' : 'wrong';
     }
   } else if (showAnswerPanel) {
@@ -590,41 +622,50 @@ export function StudyCardPrompt({
     info: 'bg-status-info-bg border-status-info-border text-status-info-text',
   };
 
+  const detailsPanelId = `study-details-${entry.id}-${attemptKey}`;
+
   return (
     <section className="arch-sheet min-w-0 bg-paper-surface border border-hairline-default rounded-none px-5 py-5 sm:px-8 sm:py-7">
-      {/* Top Meta & Star Rail: restrained hairline header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-hairline-default">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
-          <Badge tone={isNew ? 'pine' : 'neutral'} size="sm" className="rounded-[2px]">
+      {/* Top Meta & Star Rail: strictly single-row min-h-11 so reveal never shifts card height */}
+      <div className="flex flex-nowrap items-center justify-between gap-2 min-h-11 pb-3 border-b border-hairline-default">
+        <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
+          <Badge
+            tone={isNew ? 'pine' : 'neutral'}
+            size="sm"
+            className="rounded-[2px] shrink-0 whitespace-nowrap"
+          >
             {isNew ? '新詞' : `Box ${currentBox}`}
           </Badge>
           {requeuedThisSession && (
-            <Badge tone="warn" size="sm" className="rounded-[2px]">
+            <Badge tone="warn" size="sm" className="rounded-[2px] shrink-0 whitespace-nowrap">
               重溫
             </Badge>
           )}
-          <span className="text-xs text-ink-tertiary">
+          <span className="min-w-0 truncate text-xs text-ink-tertiary">
             {POS_LABELS[entry.pos]} · <span className="font-ipa">Band {entry.band}</span> ·{' '}
             {TOPIC_META[entry.topic].label}
           </span>
           {stage !== 'learn_mcq' && (
-            <span className="text-xs text-ink-muted">
+            <span className="shrink-0 whitespace-nowrap text-xs text-ink-muted">
               {STAGE_LABELS[stage]}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex flex-nowrap items-center gap-1 shrink-0">
           {stage === 'learn_mcq' && learnPhase === 'mcq' && !showAnswerPanel && (
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<RotateCcw className="size-3.5" strokeWidth={1.5} />}
-              onClick={() => setLearnPhase('learn')}
-              className="rounded-[2px]"
+            <button
+              type="button"
+              onClick={() => switchLearnPhase('learn')}
+              className="relative inline-flex min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1 rounded-[2px] border border-transparent px-2 py-1.5 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:text-ink-primary whitespace-nowrap shrink-0"
             >
-              重睇
-            </Button>
+              <span
+                className="pointer-fine:hidden absolute top-1/2 left-1/2 size-[max(100%,2.75rem)] -translate-x-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <RotateCcw className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              <span>重睇</span>
+            </button>
           )}
           <Button
             variant="ghost"
@@ -633,7 +674,7 @@ export function StudyCardPrompt({
             aria-label={isStarred ? `取消收藏 ${entry.word}` : `收藏 ${entry.word}`}
             onClick={() => onToggleStar(entry.id)}
             className={[
-              'rounded-[2px]',
+              'rounded-[2px] shrink-0',
               isStarred ? 'text-status-warn-text' : 'text-ink-tertiary',
             ].join(' ')}
           >
@@ -787,7 +828,7 @@ export function StudyCardPrompt({
               variant="primary"
               size="md"
               fullWidth
-              onClick={() => setLearnPhase('mcq')}
+              onClick={() => switchLearnPhase('mcq')}
               className="min-h-12 py-3 text-base rounded-[2px]"
             >
               開始測試
@@ -796,12 +837,10 @@ export function StudyCardPrompt({
         </div>
       )}
 
-      {/* STAGE 1B: Box 0 Immediate 4-Choice MCQ */}
+      {/* STAGE 1B: Box 0 Immediate 4-Choice MCQ (zero layout jump: meaning + 4 options stay in place) */}
       {stage === 'learn_mcq' && learnPhase === 'mcq' && (
-        <div className="pt-5 space-y-5">
-          {!showAnswerPanel && (
-            <p className="text-sm font-medium text-ink-secondary">{entry.zhMeaning}</p>
-          )}
+        <div className="pt-4 space-y-4">
+          <p className="text-sm font-medium text-ink-secondary">{entry.zhMeaning}</p>
 
           <ClozeSentenceText
             sentence={entry.clozeSentence}
@@ -809,32 +848,84 @@ export function StudyCardPrompt({
             state={blankState}
           />
 
-          {!showAnswerPanel && (
-            <div
-              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-              role="group"
-              aria-label="選擇填入空格嘅詞彙"
-            >
-              {mcqOptions.map((option, idx) => (
+          <div
+            className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+            role="group"
+            aria-label="選擇填入空格嘅詞彙"
+          >
+            {mcqOptions.map((option, idx) => {
+              const isCorrectOption = option === entry.clozeAnswer;
+              const isSelectedOption = selectedMcq === option;
+              const isCorrectRevealed = showAnswerPanel && isCorrectOption;
+              const isWrongSelected = showAnswerPanel && isSelectedOption && !isCorrectOption;
+              const isUnpickedDistractor =
+                showAnswerPanel && !isCorrectOption && !isSelectedOption;
+
+              const optionStateClass = !showAnswerPanel
+                ? 'border-hairline-default bg-paper-canvas text-ink-primary cursor-pointer ui-pressable hover:bg-paper-hover hover:border-hairline-strong'
+                : isCorrectRevealed
+                  ? 'border-status-ok-border bg-status-ok-bg text-status-ok-text cursor-default'
+                  : isWrongSelected
+                    ? 'border-status-err-border bg-status-err-bg text-status-err-text cursor-default'
+                    : 'border-hairline-subtle bg-paper-canvas text-ink-secondary opacity-45 cursor-default';
+
+              const keycapClass = !showAnswerPanel
+                ? 'border-hairline-default bg-paper-surface text-ink-secondary'
+                : isCorrectRevealed
+                  ? 'border-status-ok-border bg-paper-surface text-status-ok-text'
+                  : isWrongSelected
+                    ? 'border-status-err-border bg-paper-surface text-status-err-text'
+                    : 'border-hairline-subtle bg-paper-surface text-ink-tertiary';
+
+              const mcqStateAttr = !showAnswerPanel
+                ? 'idle'
+                : isCorrectRevealed
+                  ? 'correct'
+                  : isWrongSelected
+                    ? 'wrong'
+                    : 'muted';
+
+              return (
                 <button
                   key={option}
                   type="button"
                   lang="en"
+                  disabled={showAnswerPanel}
+                  data-mcq-state={mcqStateAttr}
                   onClick={() => handleSelectMcq(option)}
                   className={[
-                    'flex min-h-12 items-center gap-3 rounded-[2px] border border-hairline-default',
-                    'bg-paper-canvas px-4 py-3 text-left text-base font-medium text-ink-primary',
-                    'cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:border-hairline-strong',
+                    'flex min-h-11 items-center gap-3 rounded-[2px] border px-3.5 py-2.5 text-left text-base font-medium motion-reduce:transition-none',
+                    optionStateClass,
                   ].join(' ')}
                 >
-                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-[2px] border border-hairline-default bg-paper-surface font-ipa text-xs font-medium text-ink-secondary tabular-nums-data">
+                  <span
+                    className={[
+                      'inline-flex size-6 shrink-0 items-center justify-center rounded-[2px] border font-ipa text-xs font-medium tabular-nums-data',
+                      keycapClass,
+                    ].join(' ')}
+                  >
                     {idx + 1}
                   </span>
                   <span className="min-w-0 flex-1 break-words">{option}</span>
+                  {isCorrectRevealed && (
+                    <CheckCircle2
+                      className="size-4 shrink-0 text-status-ok-text"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {isWrongSelected && (
+                    <XCircle
+                      className="size-4 shrink-0 text-status-err-text"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {isUnpickedDistractor && <span className="sr-only">未選干擾項</span>}
                 </button>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -897,6 +988,11 @@ export function StudyCardPrompt({
                     lang="en"
                     value={typedAnswer}
                     onChange={(e) => setTypedAnswer(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        lastInputEnterEventRef.current = e.nativeEvent;
+                      }
+                    }}
                     spellCheck={false}
                     autoComplete="off"
                     autoCapitalize="none"
@@ -938,43 +1034,43 @@ export function StudyCardPrompt({
         </div>
       )}
 
-      {/* STAGE 3: Box 3-5 Audio + Active Typing Cloze */}
+      {/* STAGE 3: Box 3-5 Audio + Active Typing Cloze (audio bar stays mounted after reveal -> 0px sentence jump) */}
       {stage === 'cloze_audio_type' && (
         <div className="pt-5 space-y-5">
-          {!showAnswerPanel && (
-            <div className="border-b border-hairline-default pb-3.5 space-y-2.5">
-              {speech.isSupported ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      size="md"
-                      aria-label="播放例句語音"
-                      leftIcon={<Volume2 className="size-4" strokeWidth={1.5} />}
-                      onClick={() => {
-                        speakForTarget('cloze', resolvedClozeSentence);
-                        refocusInputOnDesktop();
-                      }}
-                      className="min-h-11 rounded-[2px]"
-                    >
-                      {speech.isSpeaking && speakingTarget === 'cloze'
-                        ? '播放中…'
-                        : '播放'}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label="0.85x 慢速重播"
-                      onClick={() => {
-                        speakForTarget('cloze', resolvedClozeSentence, { rate: 0.85 });
-                        refocusInputOnDesktop();
-                      }}
-                      className="min-h-11 rounded-[2px] font-ipa tabular-nums-data"
-                    >
-                      0.85x
-                    </Button>
-                  </div>
+          <div className="border-b border-hairline-default pb-3.5 space-y-2.5">
+            {speech.isSupported ? (
+              <div className="flex flex-nowrap items-center justify-between gap-2 min-h-11">
+                <div className="flex flex-nowrap items-center gap-2 shrink-0">
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    aria-label="播放例句語音"
+                    leftIcon={<Volume2 className="size-4" strokeWidth={1.5} />}
+                    onClick={() => {
+                      speakForTarget('cloze', resolvedClozeSentence);
+                      if (!showAnswerPanel) refocusInputOnDesktop();
+                    }}
+                    className="min-h-11 rounded-[2px]"
+                  >
+                    {speech.isSpeaking && speakingTarget === 'cloze'
+                      ? '播放中…'
+                      : '播放'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="0.85x 慢速重播"
+                    onClick={() => {
+                      speakForTarget('cloze', resolvedClozeSentence, { rate: 0.85 });
+                      if (!showAnswerPanel) refocusInputOnDesktop();
+                    }}
+                    className="min-h-11 rounded-[2px] font-ipa tabular-nums-data"
+                  >
+                    0.85x
+                  </Button>
+                </div>
 
+                {!showAnswerPanel && (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -982,24 +1078,24 @@ export function StudyCardPrompt({
                       setShowAudioZhHint((v) => !v);
                       refocusInputOnDesktop();
                     }}
-                    className="rounded-[2px]"
+                    className="rounded-[2px] shrink-0"
                   >
                     {showAudioZhHint ? '隱藏' : '提示'}
                   </Button>
-                </div>
-              ) : (
-                <p className="text-base text-ink-primary font-medium">
-                  {entry.zhMeaning}
-                </p>
-              )}
+                )}
+              </div>
+            ) : (
+              <p className="text-base text-ink-primary font-medium">
+                {entry.zhMeaning}
+              </p>
+            )}
 
-              {showAudioZhHint && speech.isSupported && (
-                <p className="text-base font-medium text-ink-primary pt-2 border-t border-hairline-default">
-                  {entry.zhMeaning}
-                </p>
-              )}
-            </div>
-          )}
+            {showAudioZhHint && speech.isSupported && (
+              <p className="text-base font-medium text-ink-primary pt-2 border-t border-hairline-default">
+                {entry.zhMeaning}
+              </p>
+            )}
+          </div>
 
           <ClozeSentenceText
             sentence={entry.clozeSentence}
@@ -1021,6 +1117,11 @@ export function StudyCardPrompt({
                   lang="en"
                   value={typedAnswer}
                   onChange={(e) => setTypedAnswer(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      lastInputEnterEventRef.current = e.nativeEvent;
+                    }
+                  }}
                   spellCheck={false}
                   autoComplete="off"
                   autoCapitalize="none"
@@ -1061,128 +1162,47 @@ export function StudyCardPrompt({
         </div>
       )}
 
-      {/* UNIFIED CALM ANSWER & EXPLANATION BLOCK + STICKY 3-BUTTON LEITNER RATING RAIL */}
+      {/* COMPACT CALM ANSWER FOOTER + NORMAL-FLOW LEITNER RATING STRIP + PROGRESSIVE REFERENCE DRAWER */}
       {showAnswerPanel && (
-        <div className="mt-5 pt-5 border-t border-hairline-default space-y-5 ui-answer-reveal">
-          <div
-            ref={statusRef}
-            tabIndex={-1}
-            role="status"
-            className={[
-              'rounded-[2px] border px-4 py-3 text-sm font-medium focus:outline-none space-y-2.5',
-              statusBoxClass[feedbackTone],
-            ].join(' ')}
-          >
-            <div className="flex items-start gap-2.5">
-              {feedbackTone === 'ok' || feedbackTone === 'info' ? (
-                <CheckCircle2 className="size-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
-              ) : feedbackTone === 'warn' ? (
-                <AlertCircle className="size-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <XCircle className="size-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
-              )}
-              <div className="min-w-0 space-y-0.5">
-                <p className="leading-relaxed">{feedbackText}</p>
-                {usedHeavyHints && wasObjectiveCorrect && (
-                  <p className="text-xs opacity-90 tabular-nums-data">
-                    已提示 {revealedLetters}/{cleanAnswerLetterCount} 字母
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Monospace character-level spelling diff for close_typo & wrong */}
-            {spellingDiff && (
+        <div className="mt-4 pt-4 border-t border-hairline-default space-y-3.5 ui-answer-reveal">
+          {/* 1. Compact Verdict + Utility Action Row */}
+          {wasObjectiveCorrect ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div
-                data-testid="spelling-diff"
-                className="rounded-[2px] bg-paper-surface border border-hairline-default px-3.5 py-2.5 text-xs text-ink-primary space-y-1.5"
+                ref={statusRef}
+                tabIndex={-1}
+                role="status"
+                className={[
+                  'flex-1 min-w-0 flex items-center gap-2 rounded-[2px] border px-3 py-2 min-h-11 text-sm font-medium focus:outline-none',
+                  statusBoxClass[feedbackTone],
+                ].join(' ')}
               >
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="w-10 shrink-0 text-ink-tertiary font-sans font-medium">
-                    輸入
-                  </span>
-                  <span lang="en" className="font-ipa text-sm tracking-wide break-all">
-                    {spellingDiff.typedSegments.map((seg, idx) => (
-                      <span
-                        key={idx}
-                        className={
-                          seg.kind === 'same'
-                            ? 'text-ink-primary'
-                            : 'bg-status-err-bg text-status-err-text rounded-[2px] px-0.5 line-through decoration-1'
-                        }
-                      >
-                        {seg.text}
-                      </span>
-                    ))}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="w-10 shrink-0 text-ink-tertiary font-sans font-medium">
-                    答案
-                  </span>
-                  <span lang="en" className="font-ipa text-sm tracking-wide break-all">
-                    {spellingDiff.expectedSegments.map((seg, idx) => (
-                      <span
-                        key={idx}
-                        className={
-                          seg.kind === 'same'
-                            ? 'text-ink-primary'
-                            : 'bg-status-ok-bg text-status-ok-text font-semibold rounded-[2px] px-0.5 underline decoration-2'
-                        }
-                      >
-                        {seg.text}
-                      </span>
-                    ))}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {isWrongAnswerRevealed && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <button
-                type="button"
-                onClick={() => void handleAskGeminiWrong()}
-                disabled={geminiStatus === 'copying'}
-                className="inline-flex max-w-full min-h-11 items-center justify-center gap-2 rounded-none border border-hairline-default bg-paper-canvas px-3.5 py-2 text-sm font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:border-hairline-strong disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <ArrowUpRight
-                  className="size-4 shrink-0 text-ink-secondary"
-                  strokeWidth={1.5}
+                <CheckCircle2
+                  className="size-4 shrink-0"
+                  strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>問 Gemini 點解錯</span>
-              </button>
-              {geminiStatusMessage && (
-                <p
-                  aria-live="polite"
-                  className={[
-                    'text-xs leading-snug',
-                    geminiStatus === 'failed'
-                      ? 'text-status-err-text'
-                      : 'text-ink-secondary',
-                  ].join(' ')}
-                >
-                  {geminiStatusMessage}
-                </p>
-              )}
-            </div>
-          )}
+                <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="leading-snug">{feedbackText}</span>
+                  {stage !== 'learn_mcq' && (
+                    <span className="inline-flex flex-wrap items-baseline gap-x-1.5 text-ink-primary">
+                      <span lang="en" className="font-semibold">
+                        {entry.word}
+                      </span>
+                      <span className="font-ipa text-xs text-ink-secondary">
+                        {entry.ipa}
+                      </span>
+                    </span>
+                  )}
+                  {usedHeavyHints && (
+                    <span className="text-xs text-ink-secondary tabular-nums-data">
+                      已提示 {revealedLetters}/{cleanAnswerLetterCount} 字母
+                    </span>
+                  )}
+                </div>
+              </div>
 
-          {/* Monumental Bilingual Lexical Lockup (Bodoni Moda Latin Headword + IBM Plex Mono IPA) */}
-          <div className="space-y-2.5">
-            <h2
-              lang="en"
-              className="type-display-word text-ink-primary [overflow-wrap:anywhere] hyphens-auto"
-            >
-              {entry.word}
-            </h2>
-
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="font-ipa text-sm text-ink-tertiary">{entry.ipa}</span>
-
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => speakForTarget('word', entry.word)}
@@ -1203,72 +1223,160 @@ export function StudyCardPrompt({
                 </button>
               </div>
             </div>
+          ) : (
+            <div className="space-y-3">
+              <div
+                ref={statusRef}
+                tabIndex={-1}
+                role="status"
+                className={[
+                  'rounded-[2px] border px-3.5 py-2.5 text-sm font-medium focus:outline-none space-y-2',
+                  statusBoxClass[feedbackTone],
+                ].join(' ')}
+              >
+                <div className="flex items-start gap-2">
+                  {feedbackTone === 'warn' ? (
+                    <AlertCircle
+                      className="size-4 shrink-0 mt-0.5"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <XCircle
+                      className="size-4 shrink-0 mt-0.5"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <p className="min-w-0 leading-snug">{feedbackText}</p>
+                </div>
 
-            <p className="text-base sm:text-lg text-ink-primary leading-relaxed">
-              {entry.zhMeaning}
-            </p>
-          </div>
-
-          {/* Upgrade Anchor + Complete Example (hairline-ruled, zero nested cards) */}
-          <div className="border-t border-hairline-default pt-3.5 space-y-2">
-            <p className="text-sm text-ink-secondary">
-              <span className="text-xs font-medium text-ink-tertiary mr-2">Band 8</span>
-              <span lang="en" className="font-medium text-pine-ink">
-                {entry.upgradeFrom}
-              </span>
-            </p>
-            <p lang="en" className="font-sans text-base leading-relaxed text-ink-primary max-w-[65ch]">
-              {entry.exampleSentence}
-            </p>
-          </div>
-
-          {/* Architectural Hairline Lexical Ledger */}
-          <div className="arch-ledger divide-y divide-hairline-default text-sm border-y border-hairline-default">
-            <div className="py-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="min-w-0">
-                <p className="type-caption text-ink-tertiary">搭配</p>
-                <p lang="en" className="mt-1 text-sm sm:text-base text-ink-primary leading-snug">
-                  {entry.collocations.join(' · ')}
-                </p>
+                {/* Monospace character-level spelling diff for close_typo & wrong */}
+                {spellingDiff && (
+                  <div
+                    data-testid="spelling-diff"
+                    className="rounded-[2px] bg-paper-surface border border-hairline-default px-3 py-2 text-xs text-ink-primary space-y-1"
+                  >
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="w-10 shrink-0 text-ink-tertiary font-sans font-medium">
+                        輸入
+                      </span>
+                      <span lang="en" className="font-ipa text-sm tracking-wide break-all">
+                        {spellingDiff.typedSegments.map((seg, idx) => (
+                          <span
+                            key={idx}
+                            className={
+                              seg.kind === 'same'
+                                ? 'text-ink-primary'
+                                : 'bg-status-err-bg text-status-err-text rounded-[2px] px-0.5 line-through decoration-1'
+                            }
+                          >
+                            {seg.text}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="w-10 shrink-0 text-ink-tertiary font-sans font-medium">
+                        答案
+                      </span>
+                      <span lang="en" className="font-ipa text-sm tracking-wide break-all">
+                        {spellingDiff.expectedSegments.map((seg, idx) => (
+                          <span
+                            key={idx}
+                            className={
+                              seg.kind === 'same'
+                                ? 'text-ink-primary'
+                                : 'bg-status-ok-bg text-status-ok-text font-semibold rounded-[2px] px-0.5 underline decoration-2'
+                            }
+                          >
+                            {seg.text}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="min-w-0">
-                <p className="type-caption text-ink-tertiary">同義</p>
-                <p lang="en" className="mt-1 text-sm sm:text-base text-ink-secondary leading-snug">
-                  {entry.paraphrases.join(' · ')}
-                </p>
-              </div>
-            </div>
 
-            {wordFamilyItems.length > 0 && (
-              <div className="py-2.5 flex flex-col sm:flex-row sm:gap-4">
-                <span className="w-16 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary">
-                  詞族
-                </span>
-                <p className="text-sm sm:text-base text-ink-secondary">
-                  {wordFamilyItems.map((wf, idx) => (
-                    <span key={wf.label}>
-                      {idx > 0 ? ' · ' : ''}
-                      <span>{wf.label} </span>
-                      <span lang="en">{wf.value}</span>
+              {/* Concise lexical refresher (omit duplicate zhMeaning on Stage 1B MCQ where it stays mounted above) */}
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                  <span
+                    lang="en"
+                    className="text-xl font-semibold text-ink-primary leading-tight [overflow-wrap:anywhere]"
+                  >
+                    {entry.word}
+                  </span>
+                  <span className="font-ipa text-xs text-ink-tertiary">{entry.ipa}</span>
+                  <span className="text-xs text-ink-tertiary">
+                    Band 8 ·{' '}
+                    <span lang="en" className="font-medium text-pine-ink">
+                      {entry.upgradeFrom}
                     </span>
-                  ))}
-                </p>
+                  </span>
+                </div>
+                {stage !== 'learn_mcq' && (
+                  <p className="text-sm text-ink-secondary leading-snug">
+                    {entry.zhMeaning}
+                  </p>
+                )}
               </div>
-            )}
 
-            <div className="py-3 flex flex-col sm:flex-row sm:gap-4">
-              <span className="w-16 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary inline-flex items-center gap-1.5">
-                <Lightbulb className="size-3.5 shrink-0 text-pine-ink" strokeWidth={1.5} aria-hidden="true" />
-                <span>貼士</span>
-              </span>
-              <p className="text-sm sm:text-base text-ink-primary leading-relaxed">
-                {entry.ieltsTip}
-              </p>
+              {/* Grouped inline action strip: 單字 + 例句 + 問 Gemini 點解錯 */}
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => speakForTarget('word', entry.word)}
+                  disabled={!speech.isSupported}
+                  className="inline-flex max-w-full min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[2px] border border-hairline-strong bg-paper-canvas px-2.5 sm:px-3 py-2 text-sm font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Volume2 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{speech.isSpeaking && speakingTarget === 'word' ? '播放中…' : '單字'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => speakForTarget('example', entry.exampleSentence)}
+                  disabled={!speech.isSupported}
+                  className="inline-flex max-w-full min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[2px] border border-hairline-default bg-transparent px-2.5 sm:px-3 py-2 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:text-ink-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Volume2 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{speech.isSpeaking && speakingTarget === 'example' ? '播放中…' : '例句'}</span>
+                </button>
+                {isWrongAnswerRevealed && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAskGeminiWrong()}
+                    disabled={geminiStatus === 'copying'}
+                    className="inline-flex max-w-full min-h-11 items-center justify-center gap-1.5 rounded-none border border-hairline-default bg-paper-canvas px-2.5 sm:px-3 py-2 text-sm font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:border-hairline-strong disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <ArrowUpRight
+                      className="size-4 shrink-0 text-ink-secondary"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <span>問 Gemini 點解錯</span>
+                  </button>
+                )}
+                {geminiStatusMessage && (
+                  <p
+                    aria-live="polite"
+                    className={[
+                      'w-full text-xs leading-snug',
+                      geminiStatus === 'failed'
+                        ? 'text-status-err-text'
+                        : 'text-ink-secondary',
+                    ].join(' ')}
+                  >
+                    {geminiStatusMessage}
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Sticky Bottom 3-Button Architectural Leitner Rating Strip */}
-          <div className="sticky bottom-0 z-20 -mx-5 sm:-mx-8 px-5 sm:px-8 pt-3.5 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] bg-paper-surface border-t border-hairline-strong space-y-2">
+          {/* 2. Normal-Flow 3-Button Architectural Leitner Rating Strip (zero sticky clipping) */}
+          <div className="border-t border-hairline-strong pt-3.5 space-y-2">
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,4.5rem),1fr))] gap-2">
               <button
                 type="button"
@@ -1277,11 +1385,16 @@ export function StudyCardPrompt({
                   'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-14 rounded-[2px] border px-1.5 sm:px-2 py-2.5',
                   'cursor-pointer ui-pressable motion-reduce:transition-none',
                   recommendedRating === 'again'
-                    ? 'bg-status-err-bg border-status-err-border text-status-err-text ring-1 ring-status-err-border'
+                    ? 'bg-status-err-solid border-status-err-solid text-on-accent font-semibold hover:opacity-90'
                     : 'bg-paper-surface border-hairline-default text-status-err-text hover:bg-status-err-bg hover:border-status-err-border',
                 ].join(' ')}
               >
-                <span className="text-sm font-medium leading-tight">
+                <span
+                  className={[
+                    'text-sm leading-tight',
+                    recommendedRating === 'again' ? 'font-semibold' : 'font-medium',
+                  ].join(' ')}
+                >
                   重溫{' '}
                   <kbd className="hidden sm:inline font-ipa text-[11px]">
                     [1]
@@ -1299,11 +1412,16 @@ export function StudyCardPrompt({
                   'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-14 rounded-[2px] border px-1.5 sm:px-2 py-2.5',
                   'cursor-pointer ui-pressable motion-reduce:transition-none',
                   recommendedRating === 'hard'
-                    ? 'bg-status-warn-bg border-status-warn-border text-status-warn-text ring-1 ring-status-warn-border'
+                    ? 'bg-status-warn-bg border-status-warn-text text-status-warn-text ring-1 ring-status-warn-text font-semibold'
                     : 'bg-paper-surface border-hairline-default text-status-warn-text hover:bg-status-warn-bg hover:border-status-warn-border',
                 ].join(' ')}
               >
-                <span className="text-sm font-medium leading-tight">
+                <span
+                  className={[
+                    'text-sm leading-tight',
+                    recommendedRating === 'hard' ? 'font-semibold' : 'font-medium',
+                  ].join(' ')}
+                >
                   有啲難{' '}
                   <kbd className="hidden sm:inline font-ipa text-[11px]">
                     [2]
@@ -1321,11 +1439,16 @@ export function StudyCardPrompt({
                   'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-14 rounded-[2px] border px-1.5 sm:px-2 py-2.5',
                   'cursor-pointer ui-pressable motion-reduce:transition-none',
                   recommendedRating === 'good'
-                    ? 'bg-pine-solid border-pine-solid text-on-accent hover:bg-pine-hover'
+                    ? 'bg-pine-solid border-pine-solid text-on-accent font-semibold hover:bg-pine-hover'
                     : 'bg-paper-surface border-hairline-default text-pine-ink hover:bg-pine-tint hover:border-pine-tint-border',
                 ].join(' ')}
               >
-                <span className="text-sm font-medium leading-tight">
+                <span
+                  className={[
+                    'text-sm leading-tight',
+                    recommendedRating === 'good' ? 'font-semibold' : 'font-medium',
+                  ].join(' ')}
+                >
                   識晒{' '}
                   <kbd className="hidden sm:inline font-ipa text-[11px]">
                     [3]
@@ -1340,6 +1463,129 @@ export function StudyCardPrompt({
             <p className="hidden sm:block text-center font-ipa text-xs text-ink-muted">
               1–3 · R · Space
             </p>
+          </div>
+
+          {/* 3. Progressive Disclosure Reference Drawer (collapsed by default, expands cleanly downward) */}
+          <div className="border-t border-hairline-default pt-1.5">
+            <button
+              type="button"
+              aria-expanded={showDetails}
+              aria-controls={detailsPanelId}
+              onClick={() => setShowDetails((prev) => !prev)}
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-[2px] px-1 py-2 text-left text-xs sm:text-sm font-medium text-ink-secondary cursor-pointer ui-pressable ui-hover-surface motion-reduce:transition-none hover:text-ink-primary"
+            >
+              <span className="min-w-0 truncate">
+                {showDetails ? '收起詳情' : '展開詳情 · 例句／搭配／詞族／貼士'}
+              </span>
+              <ChevronDown
+                className={[
+                  'size-4 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none',
+                  showDetails ? 'rotate-180 text-ink-primary' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+            </button>
+
+            {showDetails && (
+              <div
+                id={detailsPanelId}
+                className="mt-2 border-t border-hairline-default pt-3 space-y-3 text-sm"
+              >
+                {wasObjectiveCorrect && (
+                  <div className="space-y-1.5">
+                    {stage === 'learn_mcq' && (
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                        <span lang="en" className="text-lg font-semibold text-ink-primary">
+                          {entry.word}
+                        </span>
+                        <span className="font-ipa text-xs text-ink-tertiary">
+                          {entry.ipa}
+                        </span>
+                      </div>
+                    )}
+                    {stage !== 'learn_mcq' && (
+                      <p className="text-sm text-ink-primary leading-relaxed">
+                        {entry.zhMeaning}
+                      </p>
+                    )}
+                    <p className="text-sm text-ink-secondary">
+                      <span className="text-xs font-medium text-ink-tertiary mr-2">Band 8</span>
+                      <span lang="en" className="font-medium text-pine-ink">
+                        {entry.upgradeFrom}
+                      </span>
+                    </p>
+                  </div>
+                )}
+
+                <div
+                  className={[
+                    'space-y-1',
+                    wasObjectiveCorrect ? 'border-t border-hairline-default pt-3' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <p className="type-caption text-ink-tertiary">例句</p>
+                  <p
+                    lang="en"
+                    className="font-sans text-sm sm:text-base leading-relaxed text-ink-primary max-w-[65ch]"
+                  >
+                    {entry.exampleSentence}
+                  </p>
+                </div>
+
+                <div className="arch-ledger divide-y divide-hairline-default border-y border-hairline-default">
+                  <div className="py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <p className="type-caption text-ink-tertiary">搭配</p>
+                      <p lang="en" className="mt-1 text-sm text-ink-primary leading-snug">
+                        {entry.collocations.join(' · ')}
+                      </p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="type-caption text-ink-tertiary">同義</p>
+                      <p lang="en" className="mt-1 text-sm text-ink-secondary leading-snug">
+                        {entry.paraphrases.join(' · ')}
+                      </p>
+                    </div>
+                  </div>
+
+                  {wordFamilyItems.length > 0 && (
+                    <div className="py-2.5 flex flex-col sm:flex-row sm:gap-4">
+                      <span className="w-16 shrink-0 text-xs font-medium text-ink-tertiary">
+                        詞族
+                      </span>
+                      <p className="text-sm text-ink-secondary">
+                        {wordFamilyItems.map((wf, idx) => (
+                          <span key={wf.label}>
+                            {idx > 0 ? ' · ' : ''}
+                            <span>{wf.label} </span>
+                            <span lang="en">{wf.value}</span>
+                          </span>
+                        ))}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="py-2.5 flex flex-col sm:flex-row sm:gap-4">
+                    <span className="w-16 shrink-0 text-xs font-medium text-ink-tertiary inline-flex items-center gap-1.5">
+                      <Lightbulb
+                        className="size-3.5 shrink-0 text-pine-ink"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                      <span>貼士</span>
+                    </span>
+                    <p className="text-sm text-ink-primary leading-relaxed">
+                      {entry.ieltsTip}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

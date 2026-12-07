@@ -519,7 +519,7 @@ export function StudySession({
                 {cardsReviewed > 0 ? `已完成 ${cardsReviewed} 張，確定離開？` : '確定離開？'}
               </p>
               {cardsReviewed > 0 && !existingTodayLog && (
-                <p className="text-xs opacity-90">
+                <p className="text-xs">
                   {cardsReviewed >= FLOOR2_CARD_COUNT
                     ? '將保留今日打卡'
                     : `再完成 ${FLOOR2_CARD_COUNT - cardsReviewed} 張即可打卡`}

@@ -241,11 +241,11 @@ export function StudyCompleteView({
 
               return (
                 <li key={entry.id} className="px-4 sm:px-5 py-3.5 space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0 flex-1 pt-1.5">
                       <span
                         lang="en"
-                        className="type-ledger-word text-ink-primary"
+                        className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
                       >
                         {entry.word}
                       </span>
@@ -255,7 +255,11 @@ export function StudyCompleteView({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <Badge tone={badgeMeta.tone} size="sm" className="rounded-[2px]">
+                      <Badge
+                        tone={badgeMeta.tone}
+                        size="sm"
+                        className="rounded-[2px] whitespace-nowrap"
+                      >
                         {badgeMeta.label}
                       </Badge>
                       {speech.isSupported && (

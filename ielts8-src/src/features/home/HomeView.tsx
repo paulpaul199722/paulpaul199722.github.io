@@ -1,15 +1,18 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Clock,
   Play,
   Plus,
+  Volume2,
 } from 'lucide-react';
 import type { SessionMode } from '../../types/ielts';
 import { useAppStore } from '../../context/AppStore';
 import { VOCAB_LIST } from '../../data/vocab';
+import { useSpeech } from '../../hooks/useSpeech';
 import {
   DAILY_NEW_WORD_LIMIT,
   buildSessionQueue,
@@ -38,6 +41,11 @@ function formatDurationLabel(seconds: number): string {
 
 export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   const { state } = useAppStore();
+  const [expandedWordId, setExpandedWordId] = useState<string | null>(null);
+  const speech = useSpeech({
+    accent: state.settings.accent,
+    rate: state.settings.speechRate,
+  });
 
   const {
     todayDateShort,
@@ -334,32 +342,120 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
           </div>
 
           <ol className="arch-ledger divide-y divide-hairline-default border-y border-hairline-default bg-paper-surface">
-            {previewItems.map((item, idx) => (
-              <li
-                key={item.entry.id}
-                className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-x-4 gap-y-1"
-              >
-                <div className="min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 shrink-0">
-                  <span
-                    aria-hidden="true"
-                    className="font-ipa text-xs text-ink-tertiary tabular-nums-data"
-                  >
-                    {String(idx + 1).padStart(2, '0')}
-                  </span>
-                  <span
-                    lang="en"
-                    translate="no"
-                    className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
-                  >
-                    {item.entry.word}
-                  </span>
-                </div>
+            {previewItems.map((item, idx) => {
+              const { entry } = item;
+              const isExpanded = expandedWordId === entry.id;
+              const drawerId = `home-preview-drawer-${entry.id}`;
+              const isSpeakingWord =
+                speech.isSpeaking &&
+                speech.activeAudioKey?.wordId === entry.id &&
+                speech.activeAudioKey?.kind === 'word';
 
-                <p className="min-w-0 text-sm text-ink-secondary leading-relaxed">
-                  {item.entry.zhMeaning}
-                </p>
-              </li>
-            ))}
+              return (
+                <li key={entry.id}>
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-controls={drawerId}
+                    onClick={() => {
+                      if (isExpanded && speech.activeAudioKey?.wordId === entry.id) {
+                        speech.stop();
+                      }
+                      setExpandedWordId((prev) => (prev === entry.id ? null : entry.id));
+                    }}
+                    className="w-full min-h-11 px-4 sm:px-5 py-3 flex items-start justify-between gap-3 text-left cursor-pointer ui-pressable ui-hover-surface motion-reduce:transition-none"
+                  >
+                    <span className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-x-4 gap-y-1">
+                      <span className="min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 shrink-0">
+                        <span
+                          aria-hidden="true"
+                          className="font-ipa text-xs text-ink-tertiary tabular-nums-data"
+                        >
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span
+                          lang="en"
+                          translate="no"
+                          className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
+                        >
+                          {entry.word}
+                        </span>
+                      </span>
+
+                      <span className="min-w-0 text-sm text-ink-secondary leading-relaxed">
+                        {entry.zhMeaning}
+                      </span>
+                    </span>
+
+                    <ChevronDown
+                      className={[
+                        'size-4 shrink-0 mt-1 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none',
+                        isExpanded ? 'rotate-180 text-ink-primary' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {isExpanded && (
+                    <div
+                      id={drawerId}
+                      className="border-t border-hairline-default bg-paper-canvas px-4 sm:px-5 py-3.5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="font-ipa text-xs text-ink-tertiary">{entry.ipa}</p>
+                          <p className="text-sm text-ink-secondary">
+                            <span className="text-xs font-medium text-ink-tertiary mr-1.5">
+                              Band 8
+                            </span>
+                            <span lang="en" className="font-medium text-pine-ink">
+                              {entry.upgradeFrom}
+                            </span>
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!speech.isSupported}
+                          aria-label={`朗讀單字 ${entry.word}`}
+                          onClick={() =>
+                            speech.speak(entry.word, {
+                              audioKey: { wordId: entry.id, kind: 'word' },
+                            })
+                          }
+                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-[2px] border border-hairline-strong bg-paper-surface px-3 py-2 text-sm font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Volume2
+                            className="size-4 shrink-0"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          <span>{isSpeakingWord ? '播放中…' : '朗讀'}</span>
+                        </button>
+                      </div>
+
+                      <div className="border-t border-hairline-default pt-2.5">
+                        <p className="type-caption text-ink-tertiary">搭配</p>
+                        <ul className="mt-1 space-y-1">
+                          {entry.collocations.slice(0, 2).map((collocation) => (
+                            <li
+                              key={collocation}
+                              lang="en"
+                              className="text-sm text-ink-primary leading-snug"
+                            >
+                              {collocation}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ol>
         </section>
       )}

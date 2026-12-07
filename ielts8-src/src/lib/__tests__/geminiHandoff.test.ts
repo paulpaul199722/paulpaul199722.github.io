@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VOCAB_LIST } from '../../data/vocab';
 import type { BoxLevel, VocabEntry, WordProgress } from '../../types/ielts';
+import { buildIeltsExaminerPrompt } from '../aiReview';
 import {
   DEFAULT_GEMINI_APP_URL,
   DEFAULT_GEMINI_SKILL_NAME,
@@ -9,10 +10,12 @@ import {
   buildWeakWordsDialoguePrompt,
   calculateIeltsOverallBand,
   handoffToGemini,
+  isOutgoingExaminerPrompt,
   normalizeGeminiSkillName,
   parseGeminiFeedbackScores,
   selectWeakWordsForRadio,
   stripTrailingScoreBlock,
+  supportsMobileNativeShare,
 } from '../geminiHandoff';
 
 function makeProgress(
@@ -195,6 +198,32 @@ describe('geminiHandoff', () => {
           'Task Response: 7.5\nLexical Resource: 8.0',
         ),
       ).toBeNull();
+    });
+
+    it('detects outgoing examiner prompt via isOutgoingExaminerPrompt and returns null from parseGeminiFeedbackScores instead of fake 7.0', () => {
+      const outgoingPrompt = buildIeltsExaminerPrompt({
+        topicLabel: '萬用論證 (Universal Argument)',
+        promptTitle: 'Sample Title',
+        targetWords: VOCAB_LIST.slice(0, 5),
+        usedWords: ['v001'],
+        content: 'Public subsidies mitigate long-term shocks.',
+        wordCount: 6,
+      });
+
+      expect(isOutgoingExaminerPrompt(outgoingPrompt)).toBe(true);
+      expect(parseGeminiFeedbackScores(outgoingPrompt)).toBeNull();
+
+      // Verbatim placeholder topFix alone is also rejected
+      const placeholderSnippet =
+        '```ielts8-score\n{"tr": 7.0, "cc": 7.0, "lr": 7.0, "gra": 7.0, "overall": 7.0, "topFix": "1 句具體可執行的即時改進重點"}\n```';
+      expect(isOutgoingExaminerPrompt(placeholderSnippet)).toBe(true);
+      expect(parseGeminiFeedbackScores(placeholderSnippet)).toBeNull();
+
+      // Genuine examiner feedback is NOT flagged
+      const realReply =
+        '### 1. 評分\n表現穩健。\n```ielts8-score\n{"tr": 7.0, "cc": 7.0, "lr": 7.0, "gra": 7.0, "overall": 7.0, "topFix": "增加具體數據例證支撐論點。"}\n```';
+      expect(isOutgoingExaminerPrompt(realReply)).toBe(false);
+      expect(parseGeminiFeedbackScores(realReply)?.overall).toBe(7.0);
     });
   });
 
@@ -564,6 +593,48 @@ describe('geminiHandoff', () => {
         opened: false,
         method: 'none',
       });
+    });
+
+    it('times out cleanly without hanging when navigator.share never settles and detects touch-only native share', async () => {
+      vi.useFakeTimers();
+      try {
+        const neverSettlingShare = vi.fn(() => new Promise<void>(() => {}));
+        Object.defineProperty(navigator, 'share', {
+          configurable: true,
+          value: neverSettlingShare,
+        });
+        Object.defineProperty(navigator, 'canShare', {
+          configurable: true,
+          value: vi.fn().mockReturnValue(true),
+        });
+        Object.defineProperty(navigator, 'maxTouchPoints', {
+          configurable: true,
+          value: 0,
+        });
+        expect(supportsMobileNativeShare()).toBe(false);
+
+        Object.defineProperty(navigator, 'maxTouchPoints', {
+          configurable: true,
+          value: 5,
+        });
+        expect(supportsMobileNativeShare()).toBe(true);
+
+        const pending = handoffToGemini('/ielts8-examiner Radio prompt', {
+          preferShare: true,
+          shareTimeoutMs: 1000,
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+        const res = await pending;
+        expect(res).toEqual({
+          copied: false,
+          shared: false,
+          opened: false,
+          method: 'none',
+          timedOut: true,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

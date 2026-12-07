@@ -8,7 +8,15 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { ArrowRight, Check, Copy, Edit3, Share2 } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Edit3,
+  Share2,
+} from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { VOCAB_LIST } from '../../data/vocab';
 import {
@@ -17,6 +25,7 @@ import {
   normalizeGeminiSkillName,
   parseGeminiFeedbackScores,
   selectWeakWordsForRadio,
+  supportsMobileNativeShare,
   type ParsedGeminiScores,
 } from '../../lib/geminiHandoff';
 import {
@@ -207,17 +216,14 @@ const BOX_TIERS: ReadonlyArray<{
   { box: 0, label: 'Box 0', barCls: 'bg-box-bar-0' },
 ];
 
-const TREND_SVG_WIDTH = 520;
-const TREND_SVG_HEIGHT = 200;
-const TREND_PAD_LEFT = 42;
-const TREND_PAD_RIGHT = 24;
-const TREND_PAD_TOP = 18;
-const TREND_PAD_BOTTOM = 32;
-const TREND_PLOT_WIDTH = TREND_SVG_WIDTH - TREND_PAD_LEFT - TREND_PAD_RIGHT;
-const TREND_PLOT_HEIGHT = TREND_SVG_HEIGHT - TREND_PAD_TOP - TREND_PAD_BOTTOM;
+const TREND_DEFAULT_SVG_WIDTH = 520;
+const TREND_PAD_LEFT = 40;
+const TREND_PAD_RIGHT = 22;
+const TREND_PAD_TOP = 22;
+const TREND_PAD_BOTTOM = 30;
 const TREND_GRID_BANDS = [5, 6, 7, 8, 9] as const;
-const TREND_MIN_LABEL_GAP_X = 92;
 const RADIO_HANDOFF_TITLE = 'IELTS8 本週弱詞英式電台獨白';
+const RADIO_SHARE_TIMEOUT_MS = 3500;
 
 const WRITING_CRITERIA_FIELDS: ReadonlyArray<{
   key: 'tr' | 'cc' | 'lr' | 'gra';
@@ -244,6 +250,9 @@ interface TrendChartPoint {
 }
 
 interface WritingTrendChartModel {
+  svgWidth: number;
+  svgHeight: number;
+  plotHeight: number;
   points: TrendChartPoint[];
   gridLines: Array<{ band: number; y: number; isTarget: boolean }>;
   visibleDateIndices: Set<number>;
@@ -294,12 +303,23 @@ function formatBandDelta(delta: number): string {
 }
 
 /**
- * Builds finite architectural SVG coordinates, hairline gridlines (5.0–9.0 with
- * Band 8.0 target datum), and collision-free X-axis date indices.
+ * Builds finite architectural SVG coordinates at 1:1 CSS pixel scale for the
+ * container width so axis typography stays crisp (>= 12px on 390px mobile and
+ * desktop alike), hairline gridlines span 5.0–9.0, and X-axis dates never overlap.
  */
 function buildWritingTrendChartModel(
   scoredWritings: readonly ScoredWritingEntry[],
+  rawSvgWidth = TREND_DEFAULT_SVG_WIDTH,
 ): WritingTrendChartModel {
+  const svgWidth =
+    Number.isFinite(rawSvgWidth) && rawSvgWidth >= 220
+      ? Math.round(Math.min(1000, rawSvgWidth))
+      : TREND_DEFAULT_SVG_WIDTH;
+  const svgHeight = svgWidth < 460 ? 184 : 200;
+  const plotWidth = Math.max(120, svgWidth - TREND_PAD_LEFT - TREND_PAD_RIGHT);
+  const plotHeight = svgHeight - TREND_PAD_TOP - TREND_PAD_BOTTOM;
+  const minLabelGapX = svgWidth < 460 ? 78 : 92;
+
   const overalls = scoredWritings.map((item) => item.scores.overall);
   const minOverall = overalls.length > 0 ? Math.min(...overalls) : 5;
   const maxOverall = overalls.length > 0 ? Math.max(...overalls) : 9;
@@ -310,15 +330,15 @@ function buildWritingTrendChartModel(
   const yForBand = (band: number): number => {
     const clamped = Math.min(yMax, Math.max(yMin, band));
     const ratio = (yMax - clamped) / ySpan;
-    return Number((TREND_PAD_TOP + ratio * TREND_PLOT_HEIGHT).toFixed(2));
+    return Number((TREND_PAD_TOP + ratio * plotHeight).toFixed(2));
   };
 
   const count = scoredWritings.length;
   const points: TrendChartPoint[] = scoredWritings.map((item, idx) => {
     const rawX =
       count === 1
-        ? TREND_PAD_LEFT + TREND_PLOT_WIDTH / 2
-        : TREND_PAD_LEFT + (idx / (count - 1)) * TREND_PLOT_WIDTH;
+        ? TREND_PAD_LEFT + plotWidth / 2
+        : TREND_PAD_LEFT + (idx / (count - 1)) * plotWidth;
     return {
       id: item.entry.id,
       date: item.entry.date,
@@ -347,8 +367,8 @@ function buildWritingTrendChartModel(
     for (let i = 1; i < endIdx; i += 1) {
       const currX = points[i].x;
       if (
-        currX - lastShownX >= TREND_MIN_LABEL_GAP_X &&
-        endX - currX >= TREND_MIN_LABEL_GAP_X
+        currX - lastShownX >= minLabelGapX &&
+        endX - currX >= minLabelGapX
       ) {
         visibleDateIndices.add(i);
         lastShownX = currX;
@@ -361,6 +381,9 @@ function buildWritingTrendChartModel(
     points.length >= 2 ? points.map((pt) => `${pt.x},${pt.y}`).join(' ') : '';
 
   return {
+    svgWidth,
+    svgHeight,
+    plotHeight,
     points,
     gridLines,
     visibleDateIndices,
@@ -382,16 +405,24 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 
   const [editingQuarter, setEditingQuarter] = useState<QuarterId | null>(null);
+  const [confirmClearQuarter, setConfirmClearQuarter] = useState<QuarterId | null>(null);
   const [draft, setDraft] = useState<CheckinDraft>(() => toDraft());
   const [checkinError, setCheckinError] = useState<string | null>(null);
   const [savedQuarterNotice, setSavedQuarterNotice] = useState<QuarterId | null>(null);
 
   const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
+  const [heatmapCanScrollRight, setHeatmapCanScrollRight] = useState(false);
   const cellRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const trendChartWrapRef = useRef<HTMLDivElement | null>(null);
+  const [trendSvgWidth, setTrendSvgWidth] = useState(TREND_DEFAULT_SVG_WIDTH);
+  const [selectedWritingId, setSelectedWritingId] = useState<string | null>(null);
   const trendChartTitleId = useId();
 
   const [radioNotice, setRadioNotice] = useState<RadioNotice | null>(null);
-  const [isHandingOffRadio, setIsHandingOffRadio] = useState(false);
+  const [radioAction, setRadioAction] = useState<'copy' | 'share' | null>(null);
+  const [radioCopied, setRadioCopied] = useState(false);
+  const radioAttemptRef = useRef(0);
+  const radioCopyTimerRef = useRef<number | null>(null);
 
   const todayStr = formatLocalDate();
   const hasCheckedInToday = Boolean(state.dailyLogs[todayStr]);
@@ -473,11 +504,28 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
     return map;
   }, [heatmapGrid.days, heatmapGrid.weeks]);
 
+  const updateHeatmapScrollFade = useCallback(() => {
+    const container = heatmapScrollRef.current;
+    if (!container) return;
+    const remainingRight =
+      container.scrollWidth - container.clientWidth - container.scrollLeft;
+    setHeatmapCanScrollRight(remainingRight > 4);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (radioCopyTimerRef.current !== null) {
+        window.clearTimeout(radioCopyTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const container = heatmapScrollRef.current;
     if (!container) return;
     if (heatmapView !== '2027') {
       container.scrollLeft = 0;
+      updateHeatmapScrollFade();
       return;
     }
 
@@ -498,11 +546,15 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
     }
     if (targetWIdx <= 0) {
       container.scrollLeft = 0;
+      updateHeatmapScrollFade();
       return;
     }
 
     const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
-    if (maxScroll <= 0) return;
+    if (maxScroll <= 0) {
+      updateHeatmapScrollFade();
+      return;
+    }
 
     const targetCell =
       heatmapGrid.weeks[targetWIdx].find((c) => c?.date === todayStr) ??
@@ -520,7 +572,37 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
 
     const desired = Math.round(offsetInContainer - container.clientWidth * 0.65);
     container.scrollLeft = Math.max(0, Math.min(maxScroll, desired));
-  }, [heatmapGrid.weeks, heatmapView, todayStr]);
+    updateHeatmapScrollFade();
+  }, [heatmapGrid.weeks, heatmapView, todayStr, updateHeatmapScrollFade]);
+
+  useEffect(() => {
+    updateHeatmapScrollFade();
+    if (typeof window === 'undefined') return;
+    window.addEventListener('resize', updateHeatmapScrollFade);
+    return () => window.removeEventListener('resize', updateHeatmapScrollFade);
+  }, [updateHeatmapScrollFade]);
+
+  const activeDayIndex = useMemo(() => {
+    if (!activeDetailCell) return -1;
+    return dayLocationMap.get(activeDetailCell.date)?.flatIdx ?? -1;
+  }, [activeDetailCell, dayLocationMap]);
+
+  const handleStepDay = useCallback(
+    (delta: -1 | 1) => {
+      if (activeDayIndex < 0) return;
+      const nextCell = heatmapGrid.days[activeDayIndex + delta];
+      if (!nextCell) return;
+      setPinnedDate(nextCell.date);
+      setHoveredDate(null);
+      const nextBtn = cellRefs.current[nextCell.date];
+      nextBtn?.scrollIntoView?.({
+        behavior: 'smooth',
+        inline: 'nearest',
+        block: 'nearest',
+      });
+    },
+    [activeDayIndex, heatmapGrid.days],
+  );
 
   const handleHeatmapKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, cell: HeatmapDayCell) => {
@@ -611,6 +693,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
 
   const openEditorForQuarter = (quarter: QuarterId) => {
     setEditingQuarter(quarter);
+    setConfirmClearQuarter(null);
     setDraft(toDraft(state.checkins[quarter]));
     setCheckinError(null);
     setSavedQuarterNotice(null);
@@ -623,6 +706,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
       updatedAt: new Date().toISOString(),
     });
     setCheckinError(null);
+    setConfirmClearQuarter(null);
     setEditingQuarter(null);
     setSavedQuarterNotice(null);
   };
@@ -663,6 +747,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
 
     saveCheckin(nextCheckin);
     setCheckinError(null);
+    setConfirmClearQuarter(null);
     setEditingQuarter(null);
     setSavedQuarterNotice(hasCheckinContent(nextCheckin) ? quarter : null);
   };
@@ -694,18 +779,54 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
     return parsed;
   }, [state.writings]);
 
+  useEffect(() => {
+    const el = trendChartWrapRef.current;
+    if (!el) return;
+    const measure = () => {
+      const width = Math.round(el.clientWidth);
+      if (Number.isFinite(width) && width >= 220) {
+        setTrendSvgWidth(Math.min(1000, width));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [scoredWritings.length]);
+
   const trendChart = useMemo(
-    () => (scoredWritings.length > 0 ? buildWritingTrendChartModel(scoredWritings) : null),
-    [scoredWritings],
+    () =>
+      scoredWritings.length > 0
+        ? buildWritingTrendChartModel(scoredWritings, trendSvgWidth)
+        : null,
+    [scoredWritings, trendSvgWidth],
   );
 
   const latestScored =
     scoredWritings.length > 0 ? scoredWritings[scoredWritings.length - 1] : null;
-  const previousScored =
-    scoredWritings.length >= 2 ? scoredWritings[scoredWritings.length - 2] : null;
-  const latestBandDelta =
-    latestScored && previousScored
-      ? Math.round((latestScored.scores.overall - previousScored.scores.overall) * 10) / 10
+  const selectedScoredIndex = useMemo(() => {
+    if (scoredWritings.length === 0) return -1;
+    if (selectedWritingId) {
+      const matchIdx = scoredWritings.findIndex((item) => item.entry.id === selectedWritingId);
+      if (matchIdx >= 0) return matchIdx;
+    }
+    return scoredWritings.length - 1;
+  }, [scoredWritings, selectedWritingId]);
+
+  const inspectedScored =
+    selectedScoredIndex >= 0 ? scoredWritings[selectedScoredIndex] : null;
+  const isInspectingLatest =
+    selectedScoredIndex >= 0 && selectedScoredIndex === scoredWritings.length - 1;
+  const inspectedPreviousScored =
+    selectedScoredIndex > 0 ? scoredWritings[selectedScoredIndex - 1] : null;
+  const inspectedBandDelta =
+    inspectedScored && inspectedPreviousScored
+      ? Math.round((inspectedScored.scores.overall - inspectedPreviousScored.scores.overall) * 10) /
+        10
       : null;
 
   const trendChartAriaLabel = useMemo(() => {
@@ -723,11 +844,15 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
   );
 
   const resolvedSkillName = normalizeGeminiSkillName(state.settings.geminiSkillName);
+  const canShowNativeShare = supportsMobileNativeShare();
 
   const handleRadioHandoff = useCallback(
     async (preferShare: boolean) => {
-      if (isHandingOffRadio) return;
-      setIsHandingOffRadio(true);
+      const requestedAction: 'copy' | 'share' = preferShare ? 'share' : 'copy';
+      if (radioAction === requestedAction) return;
+
+      const attemptId = ++radioAttemptRef.current;
+      setRadioAction(requestedAction);
       try {
         const prompt = buildWeakWordsDialoguePrompt({
           skillName: resolvedSkillName,
@@ -737,7 +862,10 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
         const result = await handoffToGemini(prompt, {
           title: RADIO_HANDOFF_TITLE,
           preferShare,
+          ...(preferShare ? { shareTimeoutMs: RADIO_SHARE_TIMEOUT_MS } : {}),
         });
+
+        if (attemptId !== radioAttemptRef.current) return;
 
         if (result.shared) {
           setRadioNotice({
@@ -745,14 +873,35 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
             text: '已開啟分享選單，可將電台獨白 Prompt 傳送至 Gemini 朗讀。',
           });
         } else if (result.copied && result.opened) {
+          setRadioCopied(true);
+          if (radioCopyTimerRef.current !== null) {
+            window.clearTimeout(radioCopyTimerRef.current);
+          }
+          radioCopyTimerRef.current = window.setTimeout(() => {
+            setRadioCopied(false);
+            radioCopyTimerRef.current = null;
+          }, 2500);
           setRadioNotice({
             tone: 'ok',
             text: '已複製電台獨白 Prompt 並開啟 Gemini，貼上執行後即可點選「朗讀」。',
           });
         } else if (result.copied) {
+          setRadioCopied(true);
+          if (radioCopyTimerRef.current !== null) {
+            window.clearTimeout(radioCopyTimerRef.current);
+          }
+          radioCopyTimerRef.current = window.setTimeout(() => {
+            setRadioCopied(false);
+            radioCopyTimerRef.current = null;
+          }, 2500);
           setRadioNotice({
             tone: 'ok',
             text: '已複製電台獨白 Prompt，請前往 Gemini 貼上並點選「朗讀」。',
+          });
+        } else if (result.timedOut) {
+          setRadioNotice({
+            tone: 'neutral',
+            text: '系統分享視窗未回應，請改按「複製電台獨白 Prompt 去 Gemini」。',
           });
         } else if (preferShare) {
           setRadioNotice({
@@ -766,10 +915,12 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
           });
         }
       } finally {
-        setIsHandingOffRadio(false);
+        if (attemptId === radioAttemptRef.current) {
+          setRadioAction(null);
+        }
       }
     },
-    [isHandingOffRadio, radioSelection.words, resolvedSkillName, state.progress],
+    [radioAction, radioSelection.words, resolvedSkillName, state.progress],
   );
 
   return (
@@ -862,9 +1013,9 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
           />
         </div>
 
-        {/* Hairline-divided KPI row (2-col compact on mobile, 3-col on @md/exec) */}
-        <div className="mt-4 grid grid-cols-2 border-y border-hairline-default @md/exec:grid-cols-3">
-          <div className="col-span-2 min-w-0 border-b border-hairline-default py-4 @md/exec:col-span-1 @md/exec:border-b-0 @md/exec:border-r @md/exec:pr-5">
+        {/* Hairline-divided 2-col KPI row (no duplicate 目前連續 so Heatmap rises into mobile first screen) */}
+        <div className="mt-4 grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] border-y border-hairline-default">
+          <div className="min-w-0 border-r border-hairline-default py-3.5 pr-3 sm:py-4 sm:pr-5">
             <p className="type-label truncate text-ink-tertiary">
               {heatmapView === '2026-12' ? 'Beta 打卡' : '2027 目標'}
             </p>
@@ -882,24 +1033,14 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
               value={heatmapView === '2026-12' ? kpi.checkedInDays2026Beta : kpi.checkedInDays2027}
               max={heatmapView === '2026-12' ? BETA_DEC_DAYS : kpi.year2027Goal}
               size="sm"
-              className="mt-3"
+              className="mt-2.5"
             />
             <p className="mt-2 font-sans type-caption tabular-nums-data break-words">
               10分 {heatmapGrid.daily10Days} · 2分 {heatmapGrid.floor2Days}
             </p>
           </div>
 
-          <div className="min-w-0 border-r border-hairline-default py-4 pr-3 @md/exec:px-5">
-            <p className="type-label truncate text-ink-tertiary">目前連續</p>
-            <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5">
-              <span translate="no" className="type-display-num text-ink-primary">
-                {numberFormatter.format(kpi.currentStreak)}
-              </span>
-              <span className="text-sm text-ink-tertiary">日</span>
-            </div>
-          </div>
-
-          <div className="min-w-0 py-4 pl-3 @md/exec:pl-5">
+          <div className="min-w-0 py-3.5 pl-3 sm:py-4 sm:pl-5">
             <p className="type-label truncate text-ink-tertiary">最長連續</p>
             <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5">
               <span translate="no" className="type-display-num text-ink-primary">
@@ -911,18 +1052,20 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
         </div>
 
         {/* 365-Day Architectural Heatmap Sheet */}
-        <div className="mt-5 min-w-0 max-w-full bg-paper-surface border border-hairline-default rounded-none p-4 sm:p-5">
-          <div
-            ref={heatmapScrollRef}
-            className="overflow-x-auto px-1 pt-1 pb-2"
-            onMouseLeave={() => setHoveredDate(null)}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setHoveredDate(null);
-              }
-            }}
-          >
-            <div className="inline-block min-w-max">
+        <div className="mt-4 sm:mt-5 min-w-0 max-w-full bg-paper-surface border border-hairline-default rounded-none p-4 sm:p-5">
+          <div className="relative">
+            <div
+              ref={heatmapScrollRef}
+              onScroll={updateHeatmapScrollFade}
+              className="overflow-x-auto px-1 pt-1 pb-2"
+              onMouseLeave={() => setHoveredDate(null)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setHoveredDate(null);
+                }
+              }}
+            >
+              <div className="inline-block min-w-max pr-4">
               {/* Month labels row (aligned to w-4 rail + gap-1.5 = 22px) */}
               <div className="mb-1.5 flex items-center pl-[22px]">
                 <div
@@ -1027,10 +1170,17 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                   ))}
                 </div>
               </div>
+              </div>
             </div>
+            {heatmapCanScrollRight && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--paper-surface)] to-transparent"
+              />
+            )}
           </div>
 
-          {/* Legend & Selected-Day Inspector Hairline Bar */}
+          {/* Legend & Selected-Day Inspector Hairline Bar with >=44px Day Stepper */}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-hairline-default pt-3.5">
             <div className="flex flex-wrap items-center gap-3.5 text-xs text-ink-secondary">
               <span className="inline-flex items-center gap-1.5">
@@ -1057,36 +1207,58 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
             </div>
 
             {activeDetailCell && (
-              <div
-                aria-live="polite"
-                className="flex max-w-full min-w-0 flex-wrap items-center gap-2.5 border-l-2 border-ink-primary border-y border-r border-hairline-default bg-paper-canvas px-3.5 py-2 text-sm rounded-none"
-              >
-                <span className="font-ipa font-medium text-ink-primary tabular-nums-data">
-                  {activeDetailCell.date}
-                </span>
-                {activeDetailCell.log ? (
-                  <>
-                    <Badge tone={activeDetailCell.log.mode === 'daily10' ? 'ok' : 'pine'}>
-                      {activeDetailCell.log.mode === 'daily10' ? '10 分鐘' : '2 分鐘'}
-                    </Badge>
-                    <span className="font-sans text-ink-secondary tabular-nums-data">
-                      {activeDetailCell.log.cardsReviewed} 詞
-                    </span>
-                    <span className="font-sans text-ink-tertiary tabular-nums-data">
-                      {activeDetailCell.log.totalAttempts > 0
-                        ? `${Math.round(
-                            (activeDetailCell.log.correctCount /
-                              activeDetailCell.log.totalAttempts) *
-                              100,
-                          )}%`
-                        : '—'}
-                    </span>
-                  </>
-                ) : (
-                  <span className="text-ink-tertiary">
-                    {activeDetailCell.isFuture ? '未到日期' : '未打卡'}
+              <div className="flex max-w-full min-w-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="上一日"
+                  disabled={activeDayIndex <= 0}
+                  onClick={() => handleStepDay(-1)}
+                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-[2px] border border-hairline-default bg-paper-canvas text-ink-secondary hover:border-hairline-strong hover:text-ink-primary disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ui-pressable"
+                >
+                  <ChevronLeft className="size-4" aria-hidden="true" />
+                </button>
+                <div
+                  aria-live="polite"
+                  className="flex min-h-11 max-w-full min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 border-l-2 border-ink-primary border-y border-r border-hairline-default bg-paper-canvas px-3 py-1.5 text-sm rounded-none"
+                >
+                  <span className="font-ipa font-medium text-ink-primary tabular-nums-data">
+                    {activeDetailCell.date}
                   </span>
-                )}
+                  {activeDetailCell.log ? (
+                    <>
+                      <Badge tone={activeDetailCell.log.mode === 'daily10' ? 'ok' : 'pine'}>
+                        {activeDetailCell.log.mode === 'daily10' ? '10 分鐘' : '2 分鐘'}
+                      </Badge>
+                      <span className="font-sans text-ink-secondary tabular-nums-data">
+                        {activeDetailCell.log.cardsReviewed} 詞
+                      </span>
+                      <span className="font-sans text-ink-tertiary tabular-nums-data">
+                        {activeDetailCell.log.totalAttempts > 0
+                          ? `${Math.round(
+                              (activeDetailCell.log.correctCount /
+                                activeDetailCell.log.totalAttempts) *
+                                100,
+                            )}%`
+                          : '—'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-ink-tertiary">
+                      {activeDetailCell.isFuture ? '未到日期' : '未打卡'}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="下一日"
+                  disabled={
+                    activeDayIndex < 0 || activeDayIndex >= heatmapGrid.days.length - 1
+                  }
+                  onClick={() => handleStepDay(1)}
+                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-[2px] border border-hairline-default bg-paper-canvas text-ink-secondary hover:border-hairline-strong hover:text-ink-primary disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ui-pressable"
+                >
+                  <ChevronRight className="size-4" aria-hidden="true" />
+                </button>
               </div>
             )}
           </div>
@@ -1303,7 +1475,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
           )}
         </div>
 
-        {!latestScored || !trendChart ? (
+        {!inspectedScored || !trendChart ? (
           <div className="mt-4 border border-hairline-default bg-paper-surface p-4 sm:p-5 rounded-none">
             <p className="type-body text-sm text-ink-secondary">
               尚無寫作評分紀錄。於「週日產出」貼上 Gemini 批改結果，或經由 Supabase MCP 寫入評分後，此處將自動繪製 Overall 與四項指標趨勢。
@@ -1316,32 +1488,43 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
           </div>
         ) : (
           <div className="mt-4 min-w-0 max-w-full bg-paper-surface border border-hairline-default rounded-none p-4 sm:p-5">
-            {/* Latest Band & 4-Criterion Breakdown */}
+            {/* Inspected / Latest Band & 4-Criterion Breakdown */}
             <div className="flex flex-col gap-4 border-b border-hairline-default pb-4 md:flex-row md:items-end md:justify-between">
               <div className="min-w-0">
-                <p className="type-label text-ink-tertiary">
-                  最新寫作 Overall ·{' '}
-                  <span className="font-ipa tabular-nums-data">{latestScored.entry.date}</span>
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="type-label text-ink-tertiary">
+                    {isInspectingLatest ? '最新寫作 Overall' : '檢視寫作 Overall'} ·{' '}
+                    <span className="font-ipa tabular-nums-data">{inspectedScored.entry.date}</span>
+                  </p>
+                  {!isInspectingLatest && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setSelectedWritingId(null)}
+                    >
+                      回到最新
+                    </Button>
+                  )}
+                </div>
                 <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                   <span translate="no" className="type-display-num text-ink-primary">
-                    {latestScored.scores.overall.toFixed(1)}
+                    {inspectedScored.scores.overall.toFixed(1)}
                   </span>
                   <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data">
                     / 9.0
                   </span>
-                  {latestBandDelta !== null && (
+                  {inspectedBandDelta !== null && (
                     <span
                       className={[
                         'font-ipa text-sm font-medium tabular-nums-data',
-                        latestBandDelta > 0
+                        inspectedBandDelta > 0
                           ? 'text-pine-ink'
-                          : latestBandDelta < 0
+                          : inspectedBandDelta < 0
                             ? 'text-status-warn-text'
                             : 'text-ink-tertiary',
                       ].join(' ')}
                     >
-                      較上篇 {formatBandDelta(latestBandDelta)}
+                      較上篇 {formatBandDelta(inspectedBandDelta)}
                     </span>
                   )}
                 </div>
@@ -1354,18 +1537,18 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                       {item.label}
                     </span>
                     <span className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data">
-                      {latestScored.scores[item.key].toFixed(1)}
+                      {inspectedScored.scores[item.key].toFixed(1)}
                     </span>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Responsive Architectural Hairline SVG Line Chart */}
-            <div className="mt-4 w-full min-w-0">
+            {/* Responsive 1:1 Pixel-Scaled Architectural Hairline SVG Line Chart */}
+            <div ref={trendChartWrapRef} className="mt-4 w-full min-w-0">
               <svg
                 role="img"
-                viewBox={`0 0 ${TREND_SVG_WIDTH} ${TREND_SVG_HEIGHT}`}
+                viewBox={`0 0 ${trendChart.svgWidth} ${trendChart.svgHeight}`}
                 aria-label={trendChartAriaLabel}
                 aria-labelledby={trendChartTitleId}
                 className="block w-full h-auto"
@@ -1378,7 +1561,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                     <line
                       x1={TREND_PAD_LEFT}
                       y1={line.y}
-                      x2={TREND_SVG_WIDTH - TREND_PAD_RIGHT}
+                      x2={trendChart.svgWidth - TREND_PAD_RIGHT}
                       y2={line.y}
                       stroke={line.isTarget ? 'var(--pine-ink)' : 'var(--hairline-default)'}
                       strokeOpacity={line.isTarget ? 0.65 : 1}
@@ -1406,7 +1589,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                   x1={TREND_PAD_LEFT}
                   y1={TREND_PAD_TOP}
                   x2={TREND_PAD_LEFT}
-                  y2={TREND_PAD_TOP + TREND_PLOT_HEIGHT}
+                  y2={TREND_PAD_TOP + trendChart.plotHeight}
                   stroke="var(--hairline-default)"
                   strokeWidth={1}
                   vectorEffect="non-scaling-stroke"
@@ -1418,7 +1601,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                     x1={trendChart.points[0].x}
                     y1={trendChart.points[0].y}
                     x2={trendChart.points[0].x}
-                    y2={TREND_PAD_TOP + TREND_PLOT_HEIGHT}
+                    y2={TREND_PAD_TOP + trendChart.plotHeight}
                     stroke="var(--hairline-strong)"
                     strokeWidth={1}
                     strokeDasharray="2 3"
@@ -1435,10 +1618,10 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                   />
                 )}
 
-                {/* Data Point Nodes & Thinned X-Axis Date Ticks */}
+                {/* Thinned X-Axis Date Ticks */}
                 {trendChart.points.map((pt, idx) => {
-                  const isLatest = idx === trendChart.points.length - 1;
                   const showDateLabel = trendChart.visibleDateIndices.has(idx);
+                  if (!showDateLabel) return null;
                   const textAnchor =
                     trendChart.points.length === 1
                       ? 'middle'
@@ -1447,37 +1630,67 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                         : idx === trendChart.points.length - 1
                           ? 'end'
                           : 'middle';
+                  return (
+                    <g key={`tick-${pt.id}`}>
+                      <line
+                        x1={pt.x}
+                        y1={TREND_PAD_TOP + trendChart.plotHeight}
+                        x2={pt.x}
+                        y2={TREND_PAD_TOP + trendChart.plotHeight + 4}
+                        stroke="var(--hairline-strong)"
+                        strokeWidth={1}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <text
+                        x={pt.x}
+                        y={TREND_PAD_TOP + trendChart.plotHeight + 18}
+                        textAnchor={textAnchor}
+                        fill="var(--ink-tertiary)"
+                        fontSize={12}
+                        fontFamily="var(--font-mono)"
+                        style={{ fontVariantNumeric: 'tabular-nums' }}
+                      >
+                        {pt.shortDate}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Interactive Data Point Nodes with Large Touch/Keyboard Hit Targets */}
+                {trendChart.points.map((pt, idx) => {
+                  const isLatest = idx === trendChart.points.length - 1;
+                  const isSelected = pt.id === inspectedScored.entry.id;
 
                   return (
-                    <g key={pt.id}>
+                    <g
+                      key={pt.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${pt.date} Overall ${pt.scores.overall.toFixed(1)}（TR ${pt.scores.tr.toFixed(1)}、CC ${pt.scores.cc.toFixed(1)}、LR ${pt.scores.lr.toFixed(1)}、GRA ${pt.scores.gra.toFixed(1)}）`}
+                      aria-pressed={isSelected}
+                      onClick={() => setSelectedWritingId(pt.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedWritingId(pt.id);
+                        } else if (e.key === 'ArrowLeft' && idx > 0) {
+                          e.preventDefault();
+                          setSelectedWritingId(trendChart.points[idx - 1].id);
+                        } else if (
+                          e.key === 'ArrowRight' &&
+                          idx < trendChart.points.length - 1
+                        ) {
+                          e.preventDefault();
+                          setSelectedWritingId(trendChart.points[idx + 1].id);
+                        }
+                      }}
+                      className="cursor-pointer focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]"
+                    >
                       <title>
                         {`${pt.date}: Overall ${pt.scores.overall.toFixed(1)} (TR ${pt.scores.tr.toFixed(1)}, CC ${pt.scores.cc.toFixed(1)}, LR ${pt.scores.lr.toFixed(1)}, GRA ${pt.scores.gra.toFixed(1)})`}
                       </title>
-                      {showDateLabel && (
-                        <>
-                          <line
-                            x1={pt.x}
-                            y1={TREND_PAD_TOP + TREND_PLOT_HEIGHT}
-                            x2={pt.x}
-                            y2={TREND_PAD_TOP + TREND_PLOT_HEIGHT + 4}
-                            stroke="var(--hairline-strong)"
-                            strokeWidth={1}
-                            vectorEffect="non-scaling-stroke"
-                          />
-                          <text
-                            x={pt.x}
-                            y={TREND_PAD_TOP + TREND_PLOT_HEIGHT + 18}
-                            textAnchor={textAnchor}
-                            fill="var(--ink-tertiary)"
-                            fontSize={12}
-                            fontFamily="var(--font-mono)"
-                            style={{ fontVariantNumeric: 'tabular-nums' }}
-                          >
-                            {pt.shortDate}
-                          </text>
-                        </>
-                      )}
-                      {isLatest ? (
+                      <circle cx={pt.x} cy={pt.y} r={22} fill="transparent" />
+                      {isSelected ? (
                         <>
                           <circle
                             cx={pt.x}
@@ -1485,13 +1698,13 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                             r={8}
                             fill="none"
                             stroke="var(--pine-ink)"
-                            strokeOpacity={0.4}
-                            strokeWidth={1}
+                            strokeOpacity={0.45}
+                            strokeWidth={1.25}
                           />
                           <circle
                             cx={pt.x}
                             cy={pt.y}
-                            r={4}
+                            r={4.25}
                             fill="var(--pine-ink)"
                             stroke="var(--paper-surface)"
                             strokeWidth={1.5}
@@ -1501,9 +1714,9 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={3.25}
+                          r={3.5}
                           fill="var(--paper-surface)"
-                          stroke="var(--ink-primary)"
+                          stroke={isLatest ? 'var(--pine-ink)' : 'var(--ink-primary)'}
                           strokeWidth={1.5}
                         />
                       )}
@@ -1513,7 +1726,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
               </svg>
             </div>
 
-            {/* Quiet Legend & Latest Top Fix */}
+            {/* Quiet Legend & Selected Top Fix */}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-default pt-3 text-xs text-ink-tertiary">
               <div className="flex flex-wrap items-center gap-4">
                 <span className="inline-flex items-center gap-1.5">
@@ -1542,7 +1755,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                     />
                     <circle cx="7" cy="7" r="3" fill="var(--pine-ink)" />
                   </svg>
-                  <span>最新評分</span>
+                  <span>點選節點檢視分項</span>
                 </span>
               </div>
               {trendChart.points.length >= 2 && (
@@ -1552,11 +1765,11 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
               )}
             </div>
 
-            {latestScored.scores.topFix && (
+            {inspectedScored.scores.topFix && (
               <div className="mt-3 border-t border-hairline-default pt-3">
                 <p className="text-xs font-medium text-ink-tertiary">首要改進重點</p>
                 <p className="mt-1 type-body text-sm text-ink-secondary break-words max-w-[68ch]">
-                  {latestScored.scores.topFix}
+                  {inspectedScored.scores.topFix}
                 </p>
               </div>
             )}
@@ -1631,35 +1844,40 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
             variant="primary"
             size="md"
             multiline
-            loading={isHandingOffRadio}
+            loading={radioAction === 'copy'}
             disabled={radioSelection.words.length === 0}
-            leftIcon={<Copy className="size-4" />}
+            leftIcon={
+              radioCopied ? <Check className="size-4" /> : <Copy className="size-4" />
+            }
             onClick={() => void handleRadioHandoff(false)}
           >
             複製電台獨白 Prompt 去 Gemini
           </Button>
-          <Button
-            variant="secondary"
-            size="md"
-            disabled={isHandingOffRadio || radioSelection.words.length === 0}
-            leftIcon={<Share2 className="size-4" />}
-            onClick={() => void handleRadioHandoff(true)}
-          >
-            分享 Prompt
-          </Button>
+          {canShowNativeShare && (
+            <Button
+              variant="secondary"
+              size="md"
+              loading={radioAction === 'share'}
+              disabled={radioAction === 'copy' || radioSelection.words.length === 0}
+              leftIcon={<Share2 className="size-4" />}
+              onClick={() => void handleRadioHandoff(true)}
+            >
+              分享 Prompt
+            </Button>
+          )}
         </div>
 
         {radioNotice && (
           <p
-            role="status"
+            role={radioNotice.tone === 'warn' ? 'alert' : 'status'}
             aria-live="polite"
             className={[
-              'mt-3 text-sm',
+              'mt-3 rounded-none border px-3.5 py-2.5 text-sm',
               radioNotice.tone === 'ok'
-                ? 'text-status-ok-text'
+                ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
                 : radioNotice.tone === 'warn'
-                  ? 'text-status-warn-text'
-                  : 'text-ink-secondary',
+                  ? 'bg-status-warn-bg border-status-warn-border text-status-warn-text'
+                  : 'bg-paper-surface border-hairline-default text-ink-secondary',
             ].join(' ')}
           >
             {radioNotice.text}
@@ -1747,9 +1965,14 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                     variant="secondary"
                     size="sm"
                     leftIcon={<Edit3 className="size-3.5" />}
-                    onClick={() =>
-                      isEditing ? setEditingQuarter(null) : openEditorForQuarter(q.id)
-                    }
+                    onClick={() => {
+                      if (isEditing) {
+                        setEditingQuarter(null);
+                        setConfirmClearQuarter(null);
+                      } else {
+                        openEditorForQuarter(q.id);
+                      }
+                    }}
                     aria-expanded={isEditing}
                   >
                     {isEditing ? '收起' : hasContent ? '編輯' : '記錄'}
@@ -1889,15 +2112,39 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        {hasContent && (
+                        {hasContent && confirmClearQuarter !== q.id && (
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => handleClearCheckin(q.id)}
+                            onClick={() => setConfirmClearQuarter(q.id)}
                             className="text-status-err-text"
                           >
                             清除
                           </Button>
+                        )}
+                        {hasContent && confirmClearQuarter === q.id && (
+                          <div
+                            role="alert"
+                            className="flex flex-wrap items-center gap-2 rounded-[2px] border border-status-err-border bg-status-err-bg px-3 py-1.5"
+                          >
+                            <span className="text-xs font-medium text-status-err-text">
+                              確定清除此季紀錄？
+                            </span>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              onClick={() => handleClearCheckin(q.id)}
+                            >
+                              確認清除
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setConfirmClearQuarter(null)}
+                            >
+                              取消清除
+                            </Button>
+                          </div>
                         )}
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1906,6 +2153,7 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
                           size="sm"
                           onClick={() => {
                             setEditingQuarter(null);
+                            setConfirmClearQuarter(null);
                             setCheckinError(null);
                           }}
                         >

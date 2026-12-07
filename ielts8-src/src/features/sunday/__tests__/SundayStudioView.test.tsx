@@ -659,4 +659,134 @@ describe('SundayStudioView', () => {
       vi.useRealTimers();
     }
   });
+
+  it('rejects accidentally pasted outgoing examiner prompt without corrupting record, places chip detail inline above textarea, scrolls up on history load, and removes duplicate 收合 button', async () => {
+    let clipboardBuf = '';
+    const writeText = vi.fn(async (text: string) => {
+      clipboardBuf = text;
+    });
+    const readText = vi.fn(async () => clipboardBuf);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText, readText },
+    });
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const scrollSpy = vi.fn();
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollSpy;
+
+    try {
+      render(
+        <AppStoreProvider>
+          <SundayStudioView onOpenSyncModal={vi.fn()} />
+        </AppStoreProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      fireEvent.change(screen.getByLabelText('主題'), {
+        target: { value: 'argument' },
+      });
+      const textarea = screen.getByLabelText('短文');
+      fireEvent.change(textarea, {
+        target: { value: 'Targeted policies can mitigate fiscal volatility effectively.' },
+      });
+
+      // P0 #2: Tapping a target word chip opens detail inline BEFORE the essay textarea
+      fireEvent.click(screen.getByRole('button', { name: /mitigate/i }));
+      const chipDetail = screen.getByLabelText('mitigate 詞彙詳情');
+      expect(
+        Boolean(chipDetail.compareDocumentPosition(textarea) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ).toBe(true);
+
+      // P2 #10: Primary Gemini buttons use w-full sm:w-auto on mobile
+      const copyPromptBtn = screen.getByRole('button', { name: '複製 Prompt 去 Gemini 批改' });
+      const pasteBtn = screen.getByRole('button', { name: '貼上 Gemini 評語並自動記分' });
+      expect(copyPromptBtn.className).toContain('w-full');
+      expect(copyPromptBtn.className).toContain('sm:w-auto');
+      expect(pasteBtn.className).toContain('w-full');
+      expect(pasteBtn.className).toContain('sm:w-auto');
+
+      // P0 #1: Copy outgoing prompt then immediately tap paste -> MUST reject & open manual paste panel without saving fake 7.0!
+      await act(async () => {
+        fireEvent.click(copyPromptBtn);
+      });
+      expect(clipboardBuf).toContain('## 寫作任務資料');
+
+      await act(async () => {
+        fireEvent.click(pasteBtn);
+      });
+
+      expect(screen.getByRole('alert').textContent).toContain(
+        '剪貼簿仍是剛複製的批改 Prompt，請先到 Gemini 貼上並複製考官回覆，再回來貼上。',
+      );
+      expect(screen.getByLabelText('貼上 Gemini 完整評語')).toBeTruthy();
+      expect(loadLocalState('default').writings).toHaveLength(0);
+      expect(screen.queryByLabelText(/IELTS 評分摘要/)).toBeNull();
+
+      // P2 #10: Manual paste panel has ONLY top 收合貼上欄 toggle (zero duplicate bottom 收合 button)
+      expect(screen.getByRole('button', { name: '收合貼上欄' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '收合' })).toBeNull();
+
+      // Save a legitimate entry, then load it from history -> P1 #4 scrolls back up to editor
+      fireEvent.click(screen.getByRole('button', { name: '保存' }));
+      scrollSpy.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: '載入修改' }));
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      });
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
+
+  it('resets fallback timer to 01:00 and unifies status notice on Speaking 完成 without stacking banners', async () => {
+    vi.useFakeTimers();
+    try {
+      const writeText = vi.fn(async (_text: string) => undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText },
+      });
+      vi.spyOn(window, 'open').mockImplementation(() => null);
+
+      render(
+        <AppStoreProvider>
+          <SundayStudioView onOpenSyncModal={vi.fn()} />
+        </AppStoreProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
+
+      // Start fallback timer and advance 2 seconds -> 00:58
+      fireEvent.click(screen.getByRole('button', { name: '純計時' }));
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      expect(screen.getByText('00:58')).toBeTruthy();
+
+      // Copy Live prompt -> shows live handoff notice
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '複製去 Gemini Live 練口試' }));
+      });
+      expect(screen.getByText(/已複製口試 Prompt/)).toBeTruthy();
+
+      // Tap 完成 -> timer resets cleanly to 01:00, live notice is replaced (never stacked!) by 已記錄
+      fireEvent.click(screen.getByRole('button', { name: '完成' }));
+      expect(screen.getByText('01:00')).toBeTruthy();
+      expect(screen.queryByText('00:58')).toBeNull();
+      expect(screen.getByText('已記錄')).toBeTruthy();
+      expect(screen.queryByText(/已複製口試 Prompt/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

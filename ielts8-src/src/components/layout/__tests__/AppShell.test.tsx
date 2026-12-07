@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ToastViewport } from '../../ui/Toast';
 import { AppShell } from '../AppShell';
 
 describe('AppShell', () => {
@@ -38,6 +39,8 @@ describe('AppShell', () => {
 
     const spinnerSvg = syncBtn.querySelector('svg');
     expect(spinnerSvg?.getAttribute('class') ?? '').toContain('motion-reduce:animate-none');
+    // Includes quiet Settings2 affordance icon inside the header sync/settings button
+    expect(syncBtn.querySelectorAll('svg').length).toBeGreaterThanOrEqual(2);
 
     const desktopNav = screen.getByRole('navigation', { name: '主要導覽' });
     expect(desktopNav.className).toContain('order-3');
@@ -117,5 +120,32 @@ describe('AppShell', () => {
         value: origInnerHeight,
       });
     }
+  });
+
+  it('layers ToastViewport above modals (z-[60]) and moves compactBottom study toasts below top bar on mobile', () => {
+    const { rerender } = render(
+      <ToastViewport
+        toasts={[{ id: 't1', message: '已儲存設定', tone: 'ok' }]}
+        compactBottom={false}
+      />,
+    );
+
+    const status = screen.getByRole('status');
+    const viewport = status.parentElement!;
+    expect(viewport.className).toContain('z-[60]');
+    expect(viewport.className).toContain('bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]');
+
+    rerender(
+      <ToastViewport
+        toasts={[{ id: 't2', message: 'mitigate · 今輪再溫', tone: 'info' }]}
+        compactBottom
+      />,
+    );
+
+    expect(viewport.className).toContain('z-[60]');
+    expect(viewport.className).toContain('top-[calc(4.75rem+env(safe-area-inset-top,0px))]');
+    expect(viewport.className).toContain('bottom-auto');
+    expect(viewport.className).toContain('sm:top-auto');
+    expect(viewport.className).toContain('sm:bottom-6');
   });
 });
