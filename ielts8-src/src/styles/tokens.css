@@ -1,0 +1,290 @@
+/**
+ * IELTS 8.0 Architectural Museum Design Tokens
+ * Dual-layer /home/ v2 Limestone Concrete (#E6E6E2) & Obsidian Gallery (#0A0B0C)
+ * primitives mapped to semantic Tailwind v4 aliases with WCAG AA/AAA contrast.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Typography Families (Atkinson Hyperlegible Next + Mono + Noto Sans TC) */
+  --font-display: "Atkinson Hyperlegible Next", "Noto Sans TC", "PingFang HK", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: var(--font-display);
+  --font-sans: "Atkinson Hyperlegible Next", "Noto Sans TC", "PingFang HK", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Canonical /home/ v2 Light Primitives (Architectural Limestone Concrete) */
+  --bg: #E6E6E2;
+  --surface: #EFEFEC;
+  --surface-recessed: #DDDCD6;
+  --surface-hover: #D4D3CC;
+  --backdrop: rgba(17, 17, 16, 0.46);
+
+  --ink: #111110;
+  --ink-secondary: #3B3A36;
+  --ink-muted: #5F5C56;
+
+  --hairline: rgba(17, 17, 16, 0.14);
+  --hairline-strong: rgba(17, 17, 16, 0.48);
+  --selection-bg: rgba(17, 17, 16, 0.14);
+
+  --btn-primary-bg: var(--ink);
+  --btn-primary-fg: var(--surface);
+
+  /* Semantic Surface & Ink Aliases */
+  --paper-canvas: var(--bg);
+  --paper-surface: var(--surface);
+  --paper-recessed: var(--surface-recessed);
+  --paper-hover: var(--surface-hover);
+  --paper-backdrop: var(--backdrop);
+
+  --ink-primary: var(--ink);
+  --ink-tertiary: var(--ink-muted);
+
+  --hairline-subtle: var(--hairline);
+  --hairline-default: var(--hairline);
+  --focus-ring: var(--ink);
+  --on-accent: var(--btn-primary-fg);
+
+  /* Restrained Functional Semantic Accents (Zero Decorative Chrome Color) */
+  --pine-solid: #1F4E3D;
+  --pine-hover: #183E30;
+  --pine-active: #123025;
+  --pine-ink: #1F4E3D;
+  --pine-tint: #E2EAE5;
+  --pine-tint-border: color-mix(in oklch, #1F4E3D 38%, transparent);
+
+  --status-ok-bg: #E2EAE5;
+  --status-ok-border: color-mix(in oklch, #1F4E3D 38%, transparent);
+  --status-ok-text: #1F4E3D;
+
+  --status-warn-bg: #F3EFE6;
+  --status-warn-border: color-mix(in oklch, #8F6024 40%, transparent);
+  --status-warn-text: #8F6024;
+
+  --status-err-bg: #EDE0DD;
+  --status-err-border: color-mix(in oklch, #A63A2B 38%, transparent);
+  --status-err-text: #A63A2B;
+  --status-err-solid: #A63A2B;
+  --status-err-hover: #8C2F22;
+
+  --status-info-bg: #E2E7EA;
+  --status-info-border: color-mix(in oklch, #2F4E66 36%, transparent);
+  --status-info-text: #2F4E66;
+
+  /* 365-Day Habit Heatmap Tokens */
+  --heatmap-empty: #DDDCD6;
+  --heatmap-floor2: #6C9383;
+  --heatmap-daily10: #1F4E3D;
+  --heatmap-today-ring: #111110;
+
+  /* Leitner Box 0-5 Stepped Distribution Tokens */
+  --box-bar-5: #1F4E3D;
+  --box-bar-4: #366352;
+  --box-bar-3: #537C6C;
+  --box-bar-2: #76978A;
+  --box-bar-1: #9FB5AC;
+  --box-bar-0: #8F6024;
+
+  /* Architectural Daylight & Fluted-Glass CSS Fallback Tokens */
+  --light-angle: 124deg;
+  --wall-lit: #ECECE8;
+  --wall-mid: #E6E6E2;
+  --wall-shadow: #D7D8D3;
+  --blade-highlight: rgba(252, 252, 249, 0.44);
+  --blade-body: rgba(230, 230, 226, 0.16);
+  --blade-shadow: rgba(17, 17, 16, 0.08);
+  --blade-edge: rgba(252, 252, 249, 0.58);
+
+  /* Sharp Architectural Geometry & Zero Drop Shadows */
+  --radius-none: 0px;
+  --radius-sharp: 2px;
+  --radius-control: 2px;
+  --radius-inner: 2px;
+  --radius-card: 0px;
+  --radius-sheet: 2px;
+
+  --shadow-card: none;
+  --shadow-popover: none;
+  --shadow-modal: none;
+
+  /* Motion Curves & Durations (/home/ parity) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-press: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-icon: cubic-bezier(0.2, 0, 0, 1);
+  --dur-press: 110ms;
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+
+  /* Browser Chrome Hex Sync */
+  --chrome-bg-hex: #E6E6E2;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0A0B0C;
+    --surface: #131416;
+    --surface-recessed: #191B1E;
+    --surface-hover: #202226;
+    --backdrop: rgba(0, 0, 0, 0.72);
+
+    --ink: #F2EFE9;
+    --ink-secondary: #C5C1B8;
+    --ink-muted: #98948C;
+
+    --hairline: rgba(242, 239, 233, 0.15);
+    --hairline-strong: rgba(242, 239, 233, 0.48);
+    --selection-bg: rgba(242, 239, 233, 0.20);
+
+    --btn-primary-bg: var(--ink);
+    --btn-primary-fg: var(--bg);
+
+    --paper-canvas: var(--bg);
+    --paper-surface: var(--surface);
+    --paper-recessed: var(--surface-recessed);
+    --paper-hover: var(--surface-hover);
+    --paper-backdrop: var(--backdrop);
+
+    --ink-primary: var(--ink);
+    --ink-tertiary: var(--ink-muted);
+
+    --hairline-subtle: var(--hairline);
+    --hairline-default: var(--hairline);
+    --focus-ring: var(--ink);
+    --on-accent: var(--btn-primary-fg);
+
+    --pine-solid: #79BFA1;
+    --pine-hover: #8CCBB0;
+    --pine-active: #68AC8F;
+    --pine-ink: #79BFA1;
+    --pine-tint: #162922;
+    --pine-tint-border: color-mix(in oklch, #79BFA1 38%, transparent);
+
+    --status-ok-bg: #162922;
+    --status-ok-border: color-mix(in oklch, #79BFA1 38%, transparent);
+    --status-ok-text: #79BFA1;
+
+    --status-warn-bg: #231C11;
+    --status-warn-border: color-mix(in oklch, #D4A564 40%, transparent);
+    --status-warn-text: #D4A564;
+
+    --status-err-bg: #251412;
+    --status-err-border: color-mix(in oklch, #DF7A6B 38%, transparent);
+    --status-err-text: #DF7A6B;
+    --status-err-solid: #DF7A6B;
+    --status-err-hover: #E78D80;
+
+    --status-info-bg: #131D24;
+    --status-info-border: color-mix(in oklch, #8BB3CE 36%, transparent);
+    --status-info-text: #8BB3CE;
+
+    --heatmap-empty: #1C1E21;
+    --heatmap-floor2: #3B6655;
+    --heatmap-daily10: #79BFA1;
+    --heatmap-today-ring: #F2EFE9;
+
+    --box-bar-5: #79BFA1;
+    --box-bar-4: #61A287;
+    --box-bar-3: #4B856E;
+    --box-bar-2: #396956;
+    --box-bar-1: #2A4E40;
+    --box-bar-0: #D4A564;
+
+    --wall-lit: #181A1D;
+    --wall-mid: #0A0B0C;
+    --wall-shadow: #050607;
+    --blade-highlight: rgba(242, 239, 233, 0.11);
+    --blade-body: rgba(18, 20, 22, 0.34);
+    --blade-shadow: rgba(0, 0, 0, 0.44);
+    --blade-edge: rgba(242, 239, 233, 0.22);
+
+    --chrome-bg-hex: #0A0B0C;
+  }
+}
+
+:root[data-theme="dark"],
+:root.dark {
+  color-scheme: dark;
+
+  --bg: #0A0B0C;
+  --surface: #131416;
+  --surface-recessed: #191B1E;
+  --surface-hover: #202226;
+  --backdrop: rgba(0, 0, 0, 0.72);
+
+  --ink: #F2EFE9;
+  --ink-secondary: #C5C1B8;
+  --ink-muted: #98948C;
+
+  --hairline: rgba(242, 239, 233, 0.15);
+  --hairline-strong: rgba(242, 239, 233, 0.48);
+  --selection-bg: rgba(242, 239, 233, 0.20);
+
+  --btn-primary-bg: var(--ink);
+  --btn-primary-fg: var(--bg);
+
+  --paper-canvas: var(--bg);
+  --paper-surface: var(--surface);
+  --paper-recessed: var(--surface-recessed);
+  --paper-hover: var(--surface-hover);
+  --paper-backdrop: var(--backdrop);
+
+  --ink-primary: var(--ink);
+  --ink-tertiary: var(--ink-muted);
+
+  --hairline-subtle: var(--hairline);
+  --hairline-default: var(--hairline);
+  --focus-ring: var(--ink);
+  --on-accent: var(--btn-primary-fg);
+
+  --pine-solid: #79BFA1;
+  --pine-hover: #8CCBB0;
+  --pine-active: #68AC8F;
+  --pine-ink: #79BFA1;
+  --pine-tint: #162922;
+  --pine-tint-border: color-mix(in oklch, #79BFA1 38%, transparent);
+
+  --status-ok-bg: #162922;
+  --status-ok-border: color-mix(in oklch, #79BFA1 38%, transparent);
+  --status-ok-text: #79BFA1;
+
+  --status-warn-bg: #231C11;
+  --status-warn-border: color-mix(in oklch, #D4A564 40%, transparent);
+  --status-warn-text: #D4A564;
+
+  --status-err-bg: #251412;
+  --status-err-border: color-mix(in oklch, #DF7A6B 38%, transparent);
+  --status-err-text: #DF7A6B;
+  --status-err-solid: #DF7A6B;
+  --status-err-hover: #E78D80;
+
+  --status-info-bg: #131D24;
+  --status-info-border: color-mix(in oklch, #8BB3CE 36%, transparent);
+  --status-info-text: #8BB3CE;
+
+  --heatmap-empty: #1C1E21;
+  --heatmap-floor2: #3B6655;
+  --heatmap-daily10: #79BFA1;
+  --heatmap-today-ring: #F2EFE9;
+
+  --box-bar-5: #79BFA1;
+  --box-bar-4: #61A287;
+  --box-bar-3: #4B856E;
+  --box-bar-2: #396956;
+  --box-bar-1: #2A4E40;
+  --box-bar-0: #D4A564;
+
+  --wall-lit: #181A1D;
+  --wall-mid: #0A0B0C;
+  --wall-shadow: #050607;
+  --blade-highlight: rgba(242, 239, 233, 0.11);
+  --blade-body: rgba(18, 20, 22, 0.34);
+  --blade-shadow: rgba(0, 0, 0, 0.44);
+  --blade-edge: rgba(242, 239, 233, 0.22);
+
+  --chrome-bg-hex: #0A0B0C;
+}

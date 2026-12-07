@@ -1,0 +1,639 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { AppStoreProvider } from '../../../context/AppStore';
+import { VOCAB_BY_ID, VOCAB_LIST } from '../../../data/vocab';
+import * as useSpeechModule from '../../../hooks/useSpeech';
+import {
+  createDefaultAppState,
+  stateStorageKey,
+} from '../../../lib/storage';
+import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
+import { VocabBankView } from '../VocabBankView';
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
+
+function createOfflineSupabaseMock(): SupabaseClient {
+  return {
+    from() {
+      return {
+        select() {
+          const chain = {
+            eq: () => chain,
+            order: () => chain,
+            then: (resolve: (val: { data: unknown[]; error: null }) => void) =>
+              Promise.resolve({ data: [], error: null }).then(resolve),
+          };
+          return chain;
+        },
+        upsert: async () => ({ error: null }),
+        delete: () => ({
+          eq: () => ({
+            then: (r: (v: { error: null }) => void) =>
+              Promise.resolve({ error: null }).then(r),
+          }),
+        }),
+      };
+    },
+    channel() {
+      const ch = { on: () => ch, subscribe: () => ch };
+      return ch;
+    },
+    removeChannel: async () => 'ok',
+  } as unknown as SupabaseClient;
+}
+
+class FakeUtterance {
+  text: string;
+  lang = '';
+  rate = 1;
+  voice: SpeechSynthesisVoice | null = null;
+  onend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+class FakeAudio extends EventTarget {
+  static instances: FakeAudio[] = [];
+
+  src = '';
+  playbackRate = 1;
+  defaultPlaybackRate = 1;
+  currentTime = 0;
+  paused = true;
+  preservesPitch = false;
+  mozPreservesPitch = false;
+  webkitPreservesPitch = false;
+  onended: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onpause: (() => void) | null = null;
+
+  play = vi.fn(() => {
+    this.paused = false;
+    return Promise.resolve();
+  });
+
+  pause = vi.fn(() => {
+    this.paused = true;
+  });
+
+  constructor() {
+    super();
+    FakeAudio.instances.push(this);
+  }
+}
+
+describe('VocabBankView & 300-word bank regressions', () => {
+  beforeEach(() => {
+    FakeAudio.instances = [];
+    vi.stubGlobal('localStorage', createMemoryStorage());
+    setSupabaseClientOverride(createOfflineSupabaseMock());
+  });
+
+  afterEach(() => {
+    cleanup();
+    setSupabaseClientOverride(null);
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('filters 300 entries, toggles brass star, elevates headword in modal, and handles empty state reset', async () => {
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('heading', { level: 1, name: '詞庫' })).toBeTruthy();
+    expect(screen.getByText('300 / 300')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: '載入更多 (270)' }),
+    ).toBeTruthy();
+
+    const searchInput = screen.getByLabelText('搜尋單字或釋義') as HTMLInputElement;
+    expect(searchInput.placeholder).toBe('搜尋單字或釋義…');
+
+    fireEvent.change(searchInput, { target: { value: 'mitigate' } });
+    expect(screen.getByText('1 / 300')).toBeTruthy();
+
+    // Clear button sits inside a dedicated .absolute wrapper on the right
+    const clearBtn = screen.getByRole('button', { name: '清除搜尋內容' });
+    expect(clearBtn.parentElement?.className).toContain('absolute');
+    expect(clearBtn.parentElement?.className).toContain('right-1');
+
+    // Star uses Milled Brass semantic token
+    const starBtn = screen.getByRole('button', { name: '收藏 mitigate' });
+    fireEvent.click(starBtn);
+    const unstarBtn = screen.getByRole('button', { name: '取消收藏 mitigate' });
+    expect(unstarBtn.className).toContain('text-status-warn-text');
+
+    // Localized POS in row metadata
+    expect(screen.getByText(/動詞 · Band 7\.0 · 萬用論證/)).toBeTruthy();
+
+    // Open word detail modal — header shows topic · band without duplicating headword, hero renders mitigate once
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+    expect(
+      within(dialog).getByRole('heading', { level: 2, name: '萬用論證 · Band 7.0' }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getAllByRole('heading', { name: 'mitigate' }),
+    ).toHaveLength(1);
+    expect(within(dialog).getByText('reduce / lessen → mitigate')).toBeTruthy();
+    expect(within(dialog).getByText('Band 8')).toBeTruthy();
+    expect(within(dialog).getByText('用法')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Topic chips use compact md:px-2.5 so all 10 fit cleanly on 1 row at desktop 1280px
+    const topicGroup = screen.getByRole('group', { name: '按主題篩選' });
+    const topicChips = within(topicGroup).getAllByRole('button');
+    expect(topicChips).toHaveLength(10);
+    expect(topicChips[0].className).toContain('md:px-2.5');
+
+    // Empty state + reset
+    fireEvent.change(searchInput, { target: { value: 'nonexistentxyzword' } });
+    expect(screen.getByText('無符合詞條')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: '重設' })[1]);
+    expect(screen.getByText('300 / 300')).toBeTruthy();
+  });
+
+  it('searches acceptedForms inflections, US spellings, wordFamily derivatives, and hyphen-free queries', async () => {
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const searchInput = screen.getByLabelText('搜尋單字或釋義');
+
+    const cases: Array<[string, string]> = [
+      ['mitigated', 'mitigate'],
+      ['prioritized', 'prioritise'],
+      ['jeopardize', 'jeopardise'],
+      ['subsidized', 'subsidise'],
+      ['urbanization', 'urbanisation'],
+      ['pedestrianizes', 'pedestrianise'],
+      ['perpetual', 'perpetuate'],
+      ['cost effective', 'cost-effective'],
+    ];
+
+    for (const [query, expectedHeadword] of cases) {
+      fireEvent.change(searchInput, { target: { value: query } });
+      expect(screen.queryByText('無符合詞條')).toBeNull();
+      expect(screen.getByText(expectedHeadword)).toBeTruthy();
+    }
+  });
+
+  it('merges Topic and Scope without duplicate 萬用論證 or contradictory 0-result traps, and supports manual Box 5 / Box 0 mastery actions', async () => {
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const topicGroup = screen.getByRole('group', { name: '按主題篩選' });
+    // 萬用論證 appears once in the filter bar (no duplicate Scope tab)
+    expect(within(topicGroup).getAllByRole('button', { name: '萬用論證' })).toHaveLength(1);
+    expect(screen.queryByRole('tablist', { name: '按詞彙分類篩選' })).toBeNull();
+
+    // Universal 180 -> Thematic 120 -> Urban 17 -> Universal 180 never contradicts into 0
+    fireEvent.click(within(topicGroup).getByRole('button', { name: '萬用論證' }));
+    expect(screen.getByText('180 / 300')).toBeTruthy();
+
+    fireEvent.click(within(topicGroup).getByRole('button', { name: '七大主題' }));
+    expect(screen.getByText('120 / 300')).toBeTruthy();
+
+    fireEvent.click(within(topicGroup).getByRole('button', { name: '城市規劃' }));
+    expect(screen.getByText('17 / 300')).toBeTruthy();
+
+    fireEvent.click(within(topicGroup).getByRole('button', { name: '全部主題' }));
+    expect(screen.getByText('300 / 300')).toBeTruthy();
+
+    // Open mitigate modal -> mark Box 5 -> verify 熟字 count = 1 -> reset Box 0 -> verify 學習中 count = 1
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: '標記 Box 5' }),
+      );
+      await Promise.resolve();
+    });
+    expect(within(dialog).getByText('Box 5')).toBeTruthy();
+
+    const masteryGroup = screen.getByRole('group', { name: '按掌握程度篩選' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
+
+    fireEvent.click(within(masteryGroup).getByRole('button', { name: '熟字' }));
+    expect(screen.getByText('1 / 300')).toBeTruthy();
+
+    // Reopen and reset back to Box 0
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const reopened = screen.getByRole('dialog');
+    await act(async () => {
+      fireEvent.click(
+        within(reopened).getByRole('button', { name: '重設 Box 0' }),
+      );
+      await Promise.resolve();
+    });
+    expect(within(reopened).getByText('Box 0')).toBeTruthy();
+    fireEvent.click(within(reopened).getByRole('button', { name: '關閉' }));
+
+    fireEvent.click(within(masteryGroup).getByRole('button', { name: '學習中' }));
+    expect(screen.getByText('1 / 300')).toBeTruthy();
+  });
+
+  it('enforces linguistic quality across all 300 entries (US inflections, no opposite-polarity antonyms, no a/an giveaways, clean ellipses)', () => {
+    expect(VOCAB_BY_ID.v011.acceptedForms).toEqual(
+      expect.arrayContaining(['jeopardizes', 'jeopardized', 'jeopardizing']),
+    );
+    expect(VOCAB_BY_ID.v029.acceptedForms).toEqual(
+      expect.arrayContaining(['prioritizes', 'prioritized', 'prioritizing']),
+    );
+    expect(VOCAB_BY_ID.v030.acceptedForms).toEqual(
+      expect.arrayContaining(['subsidizes', 'subsidized', 'subsidizing']),
+    );
+    expect(VOCAB_BY_ID.v280.acceptedForms).toEqual(
+      expect.arrayContaining([
+        'pedestrianises',
+        'pedestrianizes',
+        'pedestrianized',
+        'pedestrianizing',
+        'pedestrianization',
+      ]),
+    );
+    expect(VOCAB_BY_ID.v291.acceptedForms).toEqual(
+      expect.arrayContaining([
+        'marginalizes',
+        'marginalized',
+        'marginalizing',
+        'marginalization',
+      ]),
+    );
+
+    // Antonyms removed & v109 aligned to positive "sustainable"
+    expect(VOCAB_BY_ID.v032.acceptedForms).not.toContain('unwarranted');
+    expect(VOCAB_BY_ID.v065.acceptedForms).not.toContain('intangible');
+    expect(VOCAB_BY_ID.v109.acceptedForms).not.toContain('unsustainable');
+    expect(VOCAB_BY_ID.v109.clozeAnswer).toBe('sustainable');
+    expect(VOCAB_BY_ID.v113.acceptedForms).not.toContain('non-renewable');
+    expect(VOCAB_BY_ID.v122.acceptedForms).not.toContain('illiteracy');
+    expect(VOCAB_BY_ID.v122.acceptedForms).not.toContain('illiterate');
+
+    const startsWithVowelSound = (word: string) => {
+      const w = word.trim().split(/\s+/)[0].toLowerCase();
+      if (
+        /^(unanimous|universal|unique|uniform|unit|united|union|utility|utilitarian|ubiquitous|usurp|user|useful|useless|usual|usually|european|euphemism|one|once)/.test(
+          w,
+        )
+      ) {
+        return false;
+      }
+      if (/^(hour|honest|honour|honor|heir)/.test(w)) return true;
+      return /^[aeiou]/.test(w);
+    };
+
+    for (const entry of VOCAB_LIST) {
+      // No ASCII "..." or double "……"
+      expect(entry.zhMeaning).not.toContain('...');
+      expect(entry.zhMeaning).not.toContain('……');
+      expect(entry.ieltsTip).not.toContain('...');
+      expect(entry.ieltsTip).not.toContain('……');
+
+      // No a/an article giveaway in Cloze MCQ
+      const before = entry.clozeSentence.split('______')[0];
+      const artMatch = before.match(/\b(a|an)\s+$/i);
+      if (artMatch) {
+        const expectVowel = artMatch[1].toLowerCase() === 'an';
+        for (const opt of [entry.clozeAnswer, ...entry.distractors]) {
+          expect(startsWithVowelSound(opt)).toBe(expectVowel);
+        }
+      }
+    }
+
+    expect(VOCAB_BY_ID.v270.ieltsTip).toContain('用法係 infrastructure is…');
+    expect(VOCAB_BY_ID.v270.ieltsTip).not.toContain('爲');
+  });
+
+  it('wires catalog list word playback and detail modal word/example playback to Kokoro audioKey with 1.0x/0.85x rates and calm hairline active states', async () => {
+    vi.stubEnv('BASE_URL', '/ielts8/');
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+
+    const actualUseSpeech = useSpeechModule.useSpeech;
+    const speakCalls: Array<{
+      text: string;
+      override?: useSpeechModule.SpeakCallOptions;
+    }> = [];
+
+    vi.spyOn(useSpeechModule, 'useSpeech').mockImplementation((options) => {
+      const real = actualUseSpeech(options);
+      return {
+        ...real,
+        speak: (text, override) => {
+          speakCalls.push({ text, override });
+          real.speak(text, override);
+        },
+      };
+    });
+
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 1. Catalog list row word playback (v001: mitigate)
+    const rowPlayMitigateBtn = screen.getByRole('button', {
+      name: '朗讀 mitigate',
+    });
+    expect(rowPlayMitigateBtn.getAttribute('data-playing')).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(rowPlayMitigateBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls).toHaveLength(1);
+    expect(speakCalls[0]).toEqual({
+      text: 'mitigate',
+      override: {
+        audioKey: { wordId: 'v001', kind: 'word' },
+      },
+    });
+    expect(FakeAudio.instances).toHaveLength(1);
+    const audio = FakeAudio.instances[0];
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-w.mp3');
+    expect(audio.playbackRate).toBe(1);
+    expect(audio.preservesPitch).toBe(true);
+    expect(rowPlayMitigateBtn.getAttribute('data-playing')).toBe('true');
+    expect(rowPlayMitigateBtn.className).toContain('border-hairline-strong');
+
+    // Natural end clears calm active hairline indicator
+    act(() => {
+      audio.dispatchEvent(new Event('ended'));
+    });
+    expect(rowPlayMitigateBtn.getAttribute('data-playing')).toBeNull();
+
+    // 2. Entry #300 in catalog list also passes exact audioKey
+    const lastEntry = VOCAB_LIST[VOCAB_LIST.length - 1];
+    const searchInput = screen.getByLabelText('搜尋單字或釋義');
+    fireEvent.change(searchInput, { target: { value: lastEntry.word } });
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: `朗讀 ${lastEntry.word}` }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[1]).toEqual({
+      text: lastEntry.word,
+      override: {
+        audioKey: { wordId: lastEntry.id, kind: 'word' },
+      },
+    });
+    expect(audio.src).toBe(`/ielts8/audio/en-GB/${lastEntry.id}-w.mp3`);
+
+    // Clear search back to full list and open mitigate detail modal
+    fireEvent.click(screen.getByRole('button', { name: '清除搜尋內容' }));
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+
+    const modalWordBtn = within(dialog).getByRole('button', { name: '發音' });
+    const modalWordSlowBtn = within(dialog).getByRole('button', {
+      name: '0.85x 慢速發音',
+    });
+    const modalExampleBtn = within(dialog).getByRole('button', {
+      name: '朗讀',
+    });
+    const modalExampleSlowBtn = within(dialog).getByRole('button', {
+      name: '0.85x 慢速朗讀例句',
+    });
+
+    // 3. Modal headword normal playback -> kind: 'word', rate 1.0x
+    await act(async () => {
+      fireEvent.click(modalWordBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[2]).toEqual({
+      text: 'mitigate',
+      override: {
+        audioKey: { wordId: 'v001', kind: 'word' },
+      },
+    });
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-w.mp3');
+    expect(audio.playbackRate).toBe(1);
+    expect(modalWordBtn.getAttribute('data-playing')).toBe('true');
+    expect(modalWordSlowBtn.getAttribute('data-playing')).toBeNull();
+
+    // 4. Modal headword 0.85x slow playback -> kind: 'word', rate: 0.85
+    await act(async () => {
+      fireEvent.click(modalWordSlowBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[3]).toEqual({
+      text: 'mitigate',
+      override: {
+        rate: 0.85,
+        audioKey: { wordId: 'v001', kind: 'word' },
+      },
+    });
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-w.mp3');
+    expect(audio.playbackRate).toBe(0.85);
+    expect(audio.preservesPitch).toBe(true);
+    expect(modalWordSlowBtn.getAttribute('data-playing')).toBe('true');
+    expect(modalWordBtn.getAttribute('data-playing')).toBeNull();
+
+    // 5. Modal example sentence normal playback -> kind: 'example', rate 1.0x
+    await act(async () => {
+      fireEvent.click(modalExampleBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[4]).toEqual({
+      text: VOCAB_BY_ID.v001.exampleSentence,
+      override: {
+        audioKey: { wordId: 'v001', kind: 'example' },
+      },
+    });
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-ex.mp3');
+    expect(audio.playbackRate).toBe(1);
+    expect(modalExampleBtn.getAttribute('data-playing')).toBe('true');
+    expect(modalExampleSlowBtn.getAttribute('data-playing')).toBeNull();
+    expect(modalWordSlowBtn.getAttribute('data-playing')).toBeNull();
+
+    // 6. Modal example sentence 0.85x slow playback -> kind: 'example', rate: 0.85
+    await act(async () => {
+      fireEvent.click(modalExampleSlowBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[5]).toEqual({
+      text: VOCAB_BY_ID.v001.exampleSentence,
+      override: {
+        rate: 0.85,
+        audioKey: { wordId: 'v001', kind: 'example' },
+      },
+    });
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-ex.mp3');
+    expect(audio.playbackRate).toBe(0.85);
+    expect(audio.preservesPitch).toBe(true);
+    expect(modalExampleSlowBtn.getAttribute('data-playing')).toBe('true');
+    expect(modalExampleBtn.getAttribute('data-playing')).toBeNull();
+
+    // Closing modal stops active audio playback cleanly
+    const pauseCallsBeforeClose = audio.pause.mock.calls.length;
+    fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
+    expect(audio.pause.mock.calls.length).toBeGreaterThan(pauseCallsBeforeClose);
+  });
+
+  it('preserves user-configured slow speechRate (0.85x) and en-US accent settings while passing audioKey on catalog and modal playback', async () => {
+    vi.stubEnv('BASE_URL', '/ielts8/');
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+
+    const spokenUtterances: FakeUtterance[] = [];
+    vi.stubGlobal('speechSynthesis', {
+      getVoices: () => [
+        {
+          name: 'Samantha (Enhanced)',
+          voiceURI: 'Samantha (Enhanced)',
+          lang: 'en-US',
+          default: false,
+          localService: true,
+        } satisfies SpeechSynthesisVoice,
+      ],
+      cancel: vi.fn(),
+      resume: vi.fn(),
+      speak: vi.fn((u: FakeUtterance) => {
+        spokenUtterances.push(u);
+      }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      onvoiceschanged: null,
+    });
+
+    // Case A: en-GB + global speechRate = 0.85 -> plays Kokoro MP3 at 0.85x
+    const gbSlowState = createDefaultAppState();
+    gbSlowState.settings.accent = 'en-GB';
+    gbSlowState.settings.speechRate = 0.85;
+    window.localStorage.setItem(
+      stateStorageKey('default'),
+      JSON.stringify(gbSlowState),
+    );
+
+    const { unmount } = render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '朗讀 mitigate' }));
+      await Promise.resolve();
+    });
+
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(FakeAudio.instances[0].src).toBe('/ielts8/audio/en-GB/v001-w.mp3');
+    expect(FakeAudio.instances[0].playbackRate).toBe(0.85);
+    expect(FakeAudio.instances[0].preservesPitch).toBe(true);
+
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '朗讀' }));
+      await Promise.resolve();
+    });
+    expect(FakeAudio.instances[0].src).toBe('/ielts8/audio/en-GB/v001-ex.mp3');
+    expect(FakeAudio.instances[0].playbackRate).toBe(0.85);
+
+    unmount();
+
+    // Case B: en-US + global speechRate = 0.85 -> still passes audioKey, routes to US speechSynthesis at 0.85x
+    FakeAudio.instances = [];
+    const usSlowState = createDefaultAppState();
+    usSlowState.settings.accent = 'en-US';
+    usSlowState.settings.speechRate = 0.85;
+    window.localStorage.setItem(
+      stateStorageKey('default'),
+      JSON.stringify(usSlowState),
+    );
+
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: '朗讀 mitigate' }));
+    });
+
+    expect(FakeAudio.instances).toHaveLength(0);
+    expect(spokenUtterances).toHaveLength(1);
+    expect(spokenUtterances[0].text).toBe('mitigate');
+    expect(spokenUtterances[0].rate).toBe(0.85);
+    expect(spokenUtterances[0].lang).toBe('en-US');
+  });
+});

@@ -1,0 +1,1003 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { AppStoreProvider } from '../../../context/AppStore';
+import { VOCAB_LIST } from '../../../data/vocab';
+import { createDefaultAppState, saveLocalState } from '../../../lib/storage';
+import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
+import { DashboardView } from '../DashboardView';
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
+
+function createOfflineSupabaseMock(): SupabaseClient {
+  return {
+    from() {
+      return {
+        select() {
+          const chain = {
+            eq: () => chain,
+            order: () => chain,
+            then: (resolve: (val: { data: unknown[]; error: null }) => void) =>
+              Promise.resolve({ data: [], error: null }).then(resolve),
+          };
+          return chain;
+        },
+        upsert: async () => ({ error: null }),
+        delete: () => ({
+          eq: () => ({
+            then: (r: (v: { error: null }) => void) =>
+              Promise.resolve({ error: null }).then(r),
+          }),
+        }),
+      };
+    },
+    channel() {
+      const ch = { on: () => ch, subscribe: () => ch };
+      return ch;
+    },
+    removeChannel: async () => 'ok',
+  } as unknown as SupabaseClient;
+}
+
+async function flushStoreSync() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+function toYmd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+describe('DashboardView', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createMemoryStorage());
+    setSupabaseClientOverride(createOfflineSupabaseMock());
+  });
+
+  afterEach(() => {
+    cleanup();
+    setSupabaseClientOverride(null);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('renders 3 KPI layers, switches heatmap years, shows realistic retention denominators, and saves Band 8.0 overall', async () => {
+    const state = createDefaultAppState('default');
+    const now = new Date();
+    const todayIso = now.toISOString();
+    const todayYmd = toYmd(now);
+
+    state.dailyLogs[todayYmd] = {
+      date: todayYmd,
+      mode: 'daily10',
+      cardsReviewed: 15,
+      newWordsLearned: 4,
+      correctCount: 17,
+      totalAttempts: 20,
+      durationSec: 540,
+      updatedAt: todayIso,
+    };
+    state.dailyLogs['2026-12-03'] = {
+      date: '2026-12-03',
+      mode: 'floor2',
+      cardsReviewed: 3,
+      newWordsLearned: 0,
+      correctCount: 3,
+      totalAttempts: 3,
+      durationSec: 110,
+      updatedAt: todayIso,
+    };
+    state.progress[VOCAB_LIST[0].id] = {
+      box: 5,
+      nextReviewAt: todayIso,
+      lastReviewedAt: todayIso,
+      attempts: 6,
+      correctCount: 6,
+      wrongCount: 0,
+      streak: 6,
+      learnedDate: '2026-12-01',
+      updatedAt: todayIso,
+    };
+    saveLocalState(state);
+
+    const onNavigateTab = vi.fn();
+    render(
+      <AppStoreProvider>
+        <DashboardView onNavigateTab={onNavigateTab} />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    expect(screen.getByText('執行紀錄')).toBeTruthy();
+    expect(screen.getByText('留存掌握')).toBeTruthy();
+    expect(screen.getByText('主動產出')).toBeTruthy();
+    expect(screen.getByText('80–90% 黃金區')).toBeTruthy();
+    expect(screen.getByText('Q1 目標 250')).toBeTruthy();
+    expect(screen.getByText('詞庫 300')).toBeTruthy();
+    expect(screen.getByText('Box 0 0')).toBeTruthy();
+    expect(screen.getByText('/ 5 詞')).toBeTruthy();
+    expect(screen.getByText('/ 250 詞')).toBeTruthy();
+
+    // Switch to 2026-12 Beta tab and verify contextual KPI + click 2026-12-03 cell
+    fireEvent.click(screen.getByRole('tab', { name: '2026-12 Beta' }));
+    expect(screen.getByText('Beta 打卡')).toBeTruthy();
+    const betaCell = screen.getByRole('button', { name: /2026-12-03：2 分鐘保底/ });
+    fireEvent.click(betaCell);
+    expect(screen.getByText('2026-12-03')).toBeTruthy();
+    expect(screen.getByText('3 詞')).toBeTruthy();
+
+    // Switch to 2027 365-day heatmap tab
+    fireEvent.click(screen.getByRole('tab', { name: '2027 全年' }));
+    expect(screen.getByText('2027 目標')).toBeTruthy();
+    expect(screen.getByRole('region', { name: '2027 每日溫習打卡熱力圖' })).toBeTruthy();
+
+    // Edit 2026-12 quarterly baseline and verify IELTS 0.5 rounding (7.75 -> 8.0)
+    const recordButtons = screen.getAllByRole('button', { name: '記錄' });
+    fireEvent.click(recordButtons[0]);
+
+    fireEvent.change(screen.getByLabelText('詞量估計'), {
+      target: { value: '7800' },
+    });
+    fireEvent.change(screen.getByLabelText('生字數 / 300'), {
+      target: { value: '7' },
+    });
+    fireEvent.change(screen.getAllByLabelText('Listening')[0], { target: { value: '7.5' } });
+    fireEvent.change(screen.getAllByLabelText('Reading')[0], { target: { value: '8.0' } });
+    expect(screen.getByText('填齊 4 科自動計算 Overall')).toBeTruthy();
+
+    fireEvent.change(screen.getAllByLabelText('Writing')[0], { target: { value: '8.0' } });
+    fireEvent.change(screen.getAllByLabelText('Speaking')[0], { target: { value: '7.5' } });
+
+    expect(screen.getByText(/Overall 8\.0 · 達標/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '儲存' }));
+    expect(screen.getByText('Overall 8.0 · 達標')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '前往週日產出' }));
+    expect(onNavigateTab).toHaveBeenCalledWith('sunday');
+  });
+
+  it('uses roving tabIndex (1 tab stop) and arrow keys across the 365-day heatmap', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 2, 15, 10, 30, 0));
+
+    const state = createDefaultAppState('default');
+    state.dailyLogs['2027-03-15'] = {
+      date: '2027-03-15',
+      mode: 'daily10',
+      cardsReviewed: 18,
+      newWordsLearned: 4,
+      correctCount: 16,
+      totalAttempts: 18,
+      durationSec: 600,
+      updatedAt: new Date().toISOString(),
+    };
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    const region = screen.getByRole('region', { name: '2027 每日溫習打卡熱力圖' });
+    const dayButtons = Array.from(region.querySelectorAll('button'));
+    expect(dayButtons).toHaveLength(365);
+
+    const tabbable = dayButtons.filter((btn) => btn.tabIndex === 0);
+    expect(tabbable).toHaveLength(1);
+    expect(tabbable[0].getAttribute('aria-label')).toContain('2027-03-15');
+
+    // ArrowDown moves +1 day (2027-03-15 -> 2027-03-16), ArrowRight moves +7 days (2027-03-23)
+    fireEvent.keyDown(tabbable[0], { key: 'ArrowDown' });
+    expect(screen.getByText('2027-03-16')).toBeTruthy();
+
+    const mar16Btn = screen.getByRole('button', { name: /^2027-03-16：/ });
+    expect(mar16Btn.tabIndex).toBe(0);
+
+    fireEvent.keyDown(mar16Btn, { key: 'ArrowRight' });
+    expect(screen.getByText('2027-03-23')).toBeTruthy();
+
+    fireEvent.keyDown(screen.getByRole('button', { name: /^2027-03-23：/ }), { key: 'Home' });
+    expect(screen.getByText('2027-01-01')).toBeTruthy();
+
+    fireEvent.keyDown(screen.getByRole('button', { name: /^2027-01-01：/ }), { key: 'End' });
+    expect(screen.getByText('2027-12-31')).toBeTruthy();
+  });
+
+  it('auto-scrolls narrow 365-day heatmap viewport near Today in August 2027', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 7, 20, 10, 30, 0));
+
+    const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    const origScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get() {
+        return this.classList?.contains('overflow-x-auto') ? 311 : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+      configurable: true,
+      get() {
+        return this.classList?.contains('overflow-x-auto') ? 922 : 0;
+      },
+    });
+
+    try {
+      const state = createDefaultAppState('default');
+      state.dailyLogs['2027-08-20'] = {
+        date: '2027-08-20',
+        mode: 'daily10',
+        cardsReviewed: 18,
+        newWordsLearned: 3,
+        correctCount: 16,
+        totalAttempts: 18,
+        durationSec: 590,
+        updatedAt: new Date().toISOString(),
+      };
+      saveLocalState(state);
+
+      render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+
+      await flushStoreSync();
+
+      const region = screen.getByRole('region', { name: '2027 每日溫習打卡熱力圖' });
+      const scroller = region.closest('.overflow-x-auto') as HTMLElement;
+      expect(scroller.scrollLeft).toBeGreaterThan(250);
+      expect(scroller.scrollLeft).toBeLessThanOrEqual(922 - 311);
+    } finally {
+      if (origClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+      } else {
+        delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      }
+      if (origScrollWidth) {
+        Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
+      } else {
+        delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+      }
+    }
+  });
+
+  it('validates invalid quarterly bands via inline HK alert (noValidate) and cleanly clears empty check-ins', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '記錄' })[1]); // 2027 Q1
+
+    const form = screen.getByRole('button', { name: '儲存' }).closest('form')!;
+    expect(form.hasAttribute('novalidate')).toBe(true);
+
+    // Out-of-range 10, -1 and non-0.5 step 7.3 must show custom Cantonese role="alert"
+    fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '10' } });
+    fireEvent.submit(form);
+    expect(screen.getByRole('alert').textContent).toContain('0.0 至 9.0');
+
+    fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '-1' } });
+    fireEvent.submit(form);
+    expect(screen.getByRole('alert').textContent).toContain('0.0 至 9.0');
+
+    fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '7.3' } });
+    fireEvent.submit(form);
+    expect(screen.getByRole('alert').textContent).toContain('0.0 至 9.0');
+
+    // Save boundary 0 and 9, then 8.5 / 8.5 / 7.0 / 7.0 -> 8.0
+    fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Reading'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Writing'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Speaking'), { target: { value: '0' } });
+    fireEvent.submit(form);
+    expect(screen.getByText('Overall 0.0')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '編輯' }));
+    const formAfterZero = screen.getByRole('button', { name: '儲存' }).closest('form')!;
+    fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '8.5' } });
+    fireEvent.change(screen.getByLabelText('Reading'), { target: { value: '8.5' } });
+    fireEvent.change(screen.getByLabelText('Writing'), { target: { value: '7.0' } });
+    fireEvent.change(screen.getByLabelText('Speaking'), { target: { value: '7.0' } });
+    fireEvent.submit(formAfterZero);
+    expect(screen.getByText('Overall 8.0 · 達標')).toBeTruthy();
+
+    // Manually blanking all fields and saving must also clear cleanly (no zombie empty row)
+    fireEvent.click(screen.getByRole('button', { name: '編輯' }));
+    const formToClear = screen.getByRole('button', { name: '儲存' }).closest('form')!;
+    fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Reading'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Writing'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Speaking'), { target: { value: '' } });
+    fireEvent.submit(formToClear);
+    expect(screen.queryByText('Overall 8.0 · 達標')).toBeNull();
+    expect(screen.getAllByText('未記錄')).toHaveLength(5);
+
+    // Save 9.0, then clear via 清除 button
+    fireEvent.click(screen.getAllByRole('button', { name: '記錄' })[1]);
+    const formNine = screen.getByRole('button', { name: '儲存' }).closest('form')!;
+    fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '9' } });
+    fireEvent.change(screen.getByLabelText('Reading'), { target: { value: '9' } });
+    fireEvent.change(screen.getByLabelText('Writing'), { target: { value: '9' } });
+    fireEvent.change(screen.getByLabelText('Speaking'), { target: { value: '9' } });
+    fireEvent.submit(formNine);
+    expect(screen.getByText('Overall 9.0 · 達標')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '編輯' }));
+    // Two-step inline confirmation: 1st click on 清除 asks confirmation without deleting yet
+    fireEvent.click(screen.getByRole('button', { name: '清除' }));
+    expect(screen.getByText('確定清除此季紀錄？')).toBeTruthy();
+    expect(screen.getAllByText('Overall 9.0 · 達標').length).toBeGreaterThanOrEqual(1);
+
+    // Cancelling confirmation preserves data
+    fireEvent.click(screen.getByRole('button', { name: '取消清除' }));
+    expect(screen.queryByText('確定清除此季紀錄？')).toBeNull();
+    expect(screen.getAllByText('Overall 9.0 · 達標').length).toBeGreaterThanOrEqual(1);
+
+    // Confirming clears cleanly
+    fireEvent.click(screen.getByRole('button', { name: '清除' }));
+    fireEvent.click(screen.getByRole('button', { name: '確認清除' }));
+    expect(screen.queryByText('Overall 9.0 · 達標')).toBeNull();
+    expect(screen.getAllByText('未記錄')).toHaveLength(5);
+  });
+
+  it('displays unified accuracy health labels across all 5 states', async () => {
+    const cases: Array<{ correct: number; attempts: number; expected: string }> = [
+      { correct: 3, attempts: 4, expected: '樣本累積中' },
+      { correct: 11, attempts: 16, expected: '<80% 建議減速' },
+      { correct: 17, attempts: 20, expected: '80–90% 黃金區' },
+      { correct: 23, attempts: 25, expected: '90–95% 穩定' },
+      { correct: 20, attempts: 20, expected: '>95% 輕鬆' },
+    ];
+
+    for (const c of cases) {
+      cleanup();
+      localStorage.clear();
+      const state = createDefaultAppState('default');
+      const now = new Date();
+      const todayYmd = toYmd(now);
+      state.dailyLogs[todayYmd] = {
+        date: todayYmd,
+        mode: 'daily10',
+        cardsReviewed: c.attempts,
+        newWordsLearned: 2,
+        correctCount: c.correct,
+        totalAttempts: c.attempts,
+        durationSec: 400,
+        updatedAt: now.toISOString(),
+      };
+      saveLocalState(state);
+
+      render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+
+      await flushStoreSync();
+
+      expect(screen.getByText(c.expected)).toBeTruthy();
+    }
+  });
+
+  it('renders minimalist empty state for writing Band trend when 0 scored entries exist', async () => {
+    const state = createDefaultAppState('default');
+    state.writings = [
+      {
+        id: 'w-unscored',
+        date: '2026-12-06',
+        topic: 'argument',
+        promptTitle: 'Unscored Draft',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Some draft essay without parsed band scores yet.',
+        wordCount: 8,
+        aiFeedback: 'Nice structure overall, keep developing concrete examples.',
+        createdAt: '2026-12-06T10:00:00.000Z',
+        updatedAt: '2026-12-06T10:00:00.000Z',
+      },
+    ];
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    expect(screen.getByText('寫作 Band 趨勢')).toBeTruthy();
+    expect(screen.getByText(/尚無寫作評分紀錄/)).toBeTruthy();
+    expect(screen.getByText(/目前已儲存 1 篇產出草稿/)).toBeTruthy();
+    expect(screen.queryByRole('img', { name: /寫作 Band 趨勢圖/ })).toBeNull();
+  });
+
+  it('renders valid SVG with zero NaN coordinates for a single scored writing entry', async () => {
+    const state = createDefaultAppState('default');
+    state.writings = [
+      {
+        id: 'w-single',
+        date: '2026-12-07',
+        topic: 'environment',
+        promptTitle: 'Carbon Pricing Policy',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay body...',
+        wordCount: 265,
+        aiFeedback: [
+          'Strong analytical framing with clear progression.',
+          '',
+          '```ielts8-score',
+          '{"tr":7.0,"cc":7.5,"lr":7.0,"gra":6.5,"overall":7.0,"topFix":"Tighten topic sentence cohesion"}',
+          '```',
+        ].join('\n'),
+        createdAt: '2026-12-07T09:00:00.000Z',
+        updatedAt: '2026-12-07T09:00:00.000Z',
+      },
+    ];
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    const section = screen.getByRole('region', { name: '寫作 Band 趨勢' });
+    expect(within(section).getByText('1 篇已評分')).toBeTruthy();
+    expect(within(section).getByText('Tighten topic sentence cohesion')).toBeTruthy();
+    expect(within(section).queryByText(/較上篇/)).toBeNull();
+    expect(within(section).getByText('6.5')).toBeTruthy();
+    expect(within(section).getByText('7.5')).toBeTruthy();
+
+    const svg = within(section).getByRole('img', { name: /寫作 Band 趨勢圖：共 1 篇評分/ });
+    expect(svg.querySelector('polyline')).toBeNull();
+
+    const circles = Array.from(svg.querySelectorAll('circle'));
+    expect(circles.length).toBeGreaterThanOrEqual(1);
+    for (const el of svg.querySelectorAll('circle, line, text')) {
+      for (const attr of ['cx', 'cy', 'r', 'x', 'y', 'x1', 'y1', 'x2', 'y2']) {
+        const val = el.getAttribute(attr);
+        if (val !== null) {
+          expect(val).not.toContain('NaN');
+          expect(Number.isFinite(Number(val))).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('parses bare JSON and fenced ielts8-score entries chronologically, plots polyline, and thins X-axis dates', async () => {
+    const state = createDefaultAppState('default');
+    // Intentionally stored out of chronological order (newest-first mixed)
+    state.writings = [
+      {
+        id: 'w-7',
+        date: '2027-02-14',
+        topic: 'technology',
+        promptTitle: 'AI Regulation',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 7',
+        wordCount: 280,
+        aiFeedback:
+          'Balanced evaluation.\n\n```ielts8-score\n{"tr":7.5,"cc":8.0,"lr":7.5,"gra":8.0,"overall":8.0,"topFix":"Sharpen counter-argument concession"}\n```',
+        createdAt: '2027-02-14T11:00:00.000Z',
+        updatedAt: '2027-02-14T11:00:00.000Z',
+      },
+      {
+        id: 'w-6',
+        date: '2027-02-07',
+        topic: 'economy',
+        promptTitle: 'Fiscal Policy',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 6',
+        wordCount: 270,
+        aiFeedback:
+          'Gemini copy stripped fences {"tr":7.5,"cc":7.5,"lr":7.5,"gra":7.5,"overall":7.5,"topFix":"Vary passive structures"}',
+        createdAt: '2027-02-07T11:00:00.000Z',
+        updatedAt: '2027-02-07T11:00:00.000Z',
+      },
+      {
+        id: 'w-1',
+        date: '2026-12-06',
+        topic: 'argument',
+        promptTitle: 'Short-term vs Long-term',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 1',
+        wordCount: 250,
+        aiFeedback:
+          'Baseline review {"tr":6.0,"cc":6.5,"lr":6.0,"gra":6.0,"overall":6.0}',
+        createdAt: '2026-12-06T11:00:00.000Z',
+        updatedAt: '2026-12-06T11:00:00.000Z',
+      },
+      {
+        id: 'w-3',
+        date: '2026-12-20',
+        topic: 'education',
+        promptTitle: 'University Funding',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 3',
+        wordCount: 260,
+        aiFeedback:
+          '```ielts8-score\n{"tr":6.5,"cc":6.5,"lr":7.0,"gra":6.5,"overall":6.5}\n```',
+        createdAt: '2026-12-20T11:00:00.000Z',
+        updatedAt: '2026-12-20T11:00:00.000Z',
+      },
+      {
+        id: 'w-2',
+        date: '2026-12-13',
+        topic: 'urban',
+        promptTitle: 'Public Transit',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 2',
+        wordCount: 255,
+        aiFeedback:
+          'Review body {"tr":6.5,"cc":6.0,"lr":6.5,"gra":6.5,"overall":6.5}',
+        createdAt: '2026-12-13T11:00:00.000Z',
+        updatedAt: '2026-12-13T11:00:00.000Z',
+      },
+      {
+        id: 'w-4',
+        date: '2027-01-10',
+        topic: 'health',
+        promptTitle: 'Preventive Care',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 4',
+        wordCount: 268,
+        aiFeedback:
+          '```ielts8-score\n{"tr":7.0,"cc":7.0,"lr":7.0,"gra":7.0,"overall":7.0}\n```',
+        createdAt: '2027-01-10T11:00:00.000Z',
+        updatedAt: '2027-01-10T11:00:00.000Z',
+      },
+      {
+        id: 'w-5',
+        date: '2027-01-24',
+        topic: 'society',
+        promptTitle: 'Media Literacy',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 5',
+        wordCount: 274,
+        aiFeedback:
+          'Review body {"tr":7.0,"cc":7.5,"lr":7.0,"gra":7.0,"overall":7.0}',
+        createdAt: '2027-01-24T11:00:00.000Z',
+        updatedAt: '2027-01-24T11:00:00.000Z',
+      },
+    ];
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    const section = screen.getByRole('region', { name: '寫作 Band 趨勢' });
+    expect(within(section).getByText('7 篇已評分')).toBeTruthy();
+    expect(within(section).getByText('較上篇 +0.5')).toBeTruthy();
+    expect(within(section).getByText('Sharpen counter-argument concession')).toBeTruthy();
+    expect(within(section).getByText('區間 6.0–8.0')).toBeTruthy();
+
+    const svg = within(section).getByRole('img', {
+      name: /寫作 Band 趨勢圖：共 7 篇評分，由 2026-12-06 Band 6\.0 至 2027-02-14 Band 8\.0/,
+    });
+    const polyline = svg.querySelector('polyline');
+    expect(polyline).toBeTruthy();
+    const coords = (polyline!.getAttribute('points') ?? '').trim().split(/\s+/);
+    expect(coords).toHaveLength(7);
+
+    let prevX = -Infinity;
+    for (const pair of coords) {
+      expect(pair).not.toContain('NaN');
+      const [xStr, yStr] = pair.split(',');
+      const x = Number(xStr);
+      const y = Number(yStr);
+      expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+      expect(x).toBeGreaterThan(prevX);
+      prevX = x;
+    }
+
+    // X-axis date labels should be thinned (< 7 date labels) and preserve first & last
+    const allTexts = Array.from(svg.querySelectorAll('text')).map((t) => t.textContent);
+    expect(allTexts).toContain('12/06');
+    expect(allTexts).toContain('02/14');
+    const dateLabels = allTexts.filter((txt) => /^\d{2}\/\d{2}$/.test(txt ?? ''));
+    expect(dateLabels.length).toBeLessThan(7);
+
+    // P1 #7: Interactive Band Trend points update header + 4 criteria + topFix + 回到最新
+    const pointBtns = within(svg).getAllByRole('button');
+    expect(pointBtns).toHaveLength(7);
+    const feb07Btn = within(svg).getByRole('button', { name: /2027-02-07 Overall 7\.5/ });
+    fireEvent.click(feb07Btn);
+    expect(within(section).getByText(/檢視寫作 Overall/)).toBeTruthy();
+    expect(within(section).getByText('Vary passive structures')).toBeTruthy();
+    expect(within(section).getByText('較上篇 +0.5')).toBeTruthy();
+
+    // Keyboard Enter on oldest point (2026-12-06 Overall 6.0)
+    const dec06Btn = within(svg).getByRole('button', { name: /2026-12-06 Overall 6\.0/ });
+    fireEvent.keyDown(dec06Btn, { key: 'Enter' });
+    expect(within(section).queryByText(/較上篇/)).toBeNull();
+    expect(within(section).queryByText('Vary passive structures')).toBeNull();
+
+    // 回到最新 restores latest entry
+    fireEvent.click(within(section).getByRole('button', { name: '回到最新' }));
+    expect(within(section).getByText(/最新寫作 Overall/)).toBeTruthy();
+    expect(within(section).getByText('Sharpen counter-argument concession')).toBeTruthy();
+  });
+
+  it('renders Box 1-2 weak word BBC radio monologue section and handles copy + share Gemini handoff', async () => {
+    const state = createDefaultAppState('default');
+    state.settings.geminiSkillName = 'bbc-ielts-coach';
+    const nowIso = new Date().toISOString();
+
+    // 4 mastered Box 5 words (should NOT be selected ahead of 11 weak words)
+    for (let i = 0; i < 4; i += 1) {
+      state.progress[VOCAB_LIST[i].id] = {
+        box: 5,
+        nextReviewAt: '2099-01-01T00:00:00.000Z',
+        lastReviewedAt: nowIso,
+        attempts: 8,
+        correctCount: 8,
+        wrongCount: 0,
+        streak: 8,
+        learnedDate: '2026-12-01',
+        updatedAt: nowIso,
+      };
+    }
+
+    // 11 weak Box 1-2 words
+    const weakEntries = VOCAB_LIST.slice(10, 21);
+    weakEntries.forEach((entry, idx) => {
+      state.progress[entry.id] = {
+        box: idx % 2 === 0 ? 1 : 2,
+        nextReviewAt: '2026-12-01T00:00:00.000Z',
+        lastReviewedAt: nowIso,
+        attempts: 4,
+        correctCount: 1,
+        wrongCount: 3,
+        streak: 0,
+        learnedDate: '2026-12-02',
+        updatedAt: nowIso,
+      };
+    });
+
+    saveLocalState(state);
+
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    const openMock = vi.fn().mockReturnValue({});
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+    const origCanShare = Object.getOwnPropertyDescriptor(navigator, 'canShare');
+    const origTouchPoints = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints');
+    const origOpen = window.open;
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    // Enable touch + native share before mount to test mobile share button alongside copy
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: shareMock,
+    });
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      value: vi.fn().mockReturnValue(true),
+    });
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 5,
+    });
+    window.open = openMock;
+
+    try {
+      render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+
+      await flushStoreSync();
+
+      const radioSection = screen.getByRole('region', {
+        name: '本週弱詞 3 分鐘英式電台獨白',
+      });
+      expect(within(radioSection).getByText('11')).toBeTruthy();
+      expect(within(radioSection).getByText('/bbc-ielts-coach')).toBeTruthy();
+      expect(within(radioSection).getByText('本次選取 11 詞 · 已學共 15 詞')).toBeTruthy();
+
+      const wordList = within(radioSection).getByRole('list', {
+        name: '本次電台獨白詞彙清單',
+      });
+      const items = within(wordList).getAllByRole('listitem');
+      expect(items).toHaveLength(11);
+
+      for (const weak of weakEntries) {
+        expect(within(wordList).getByText(weak.word)).toBeTruthy();
+      }
+      for (const strong of VOCAB_LIST.slice(0, 4)) {
+        expect(within(wordList).queryByText(strong.word)).toBeNull();
+      }
+
+      // Copy prompt handoff
+      fireEvent.click(
+        within(radioSection).getByRole('button', {
+          name: '複製電台獨白 Prompt 去 Gemini',
+        }),
+      );
+
+      await waitFor(() => {
+        expect(within(radioSection).getByRole('status').textContent).toContain(
+          '已複製電台獨白 Prompt',
+        );
+      });
+
+      expect(writeTextMock).toHaveBeenCalledTimes(1);
+      const copiedPrompt = writeTextMock.mock.calls[0][0] as string;
+      expect(copiedPrompt.startsWith('/bbc-ielts-coach\n')).toBe(true);
+      expect(copiedPrompt).toContain('Solo British Radio Presenter Monologue');
+      expect(copiedPrompt).toContain('NO multi-speaker dialogue tags');
+      expect(copiedPrompt).not.toMatch(/\bHost\s*[AB]\b/i);
+      for (const weak of weakEntries) {
+        expect(copiedPrompt).toContain(weak.word);
+      }
+
+      expect(openMock).toHaveBeenCalledWith(
+        'https://gemini.google.com/app',
+        '_blank',
+        'noopener,noreferrer',
+      );
+
+      // Native share handoff (touch device)
+      fireEvent.click(within(radioSection).getByRole('button', { name: '分享 Prompt' }));
+
+      await waitFor(() => {
+        expect(within(radioSection).getByRole('status').textContent).toContain(
+          '已開啟分享選單',
+        );
+      });
+      expect(shareMock).toHaveBeenCalledTimes(1);
+      expect(shareMock.mock.calls[0][0]).toEqual({
+        title: 'IELTS8 本週弱詞英式電台獨白',
+        text: copiedPrompt,
+      });
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, 'clipboard', origClipboard);
+      } else {
+        delete (navigator as { clipboard?: Clipboard }).clipboard;
+      }
+      if (origShare) {
+        Object.defineProperty(navigator, 'share', origShare);
+      } else {
+        delete (navigator as { share?: Navigator['share'] }).share;
+      }
+      if (origCanShare) {
+        Object.defineProperty(navigator, 'canShare', origCanShare);
+      } else {
+        delete (navigator as { canShare?: Navigator['canShare'] }).canShare;
+      }
+      if (origTouchPoints) {
+        Object.defineProperty(navigator, 'maxTouchPoints', origTouchPoints);
+      } else {
+        delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+      }
+      window.open = origOpen;
+    }
+  });
+
+  it('hides 分享 Prompt on non-touch desktop, isolates per-button loading so hanging share never locks Copy, omits duplicate 目前連續, and steps heatmap days via >=44px controls', async () => {
+    const state = createDefaultAppState('default');
+    state.dailyLogs['2026-12-03'] = {
+      date: '2026-12-03',
+      mode: 'floor2',
+      cardsReviewed: 3,
+      newWordsLearned: 0,
+      correctCount: 3,
+      totalAttempts: 3,
+      durationSec: 110,
+      updatedAt: new Date().toISOString(),
+    };
+    saveLocalState(state);
+
+    const origShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+    const origCanShare = Object.getOwnPropertyDescriptor(navigator, 'canShare');
+    const origTouchPoints = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints');
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origOpen = window.open;
+
+    try {
+      // 1. Desktop (no touch): 分享 Prompt hidden, no duplicate 目前連續, day stepper buttons work
+      Object.defineProperty(navigator, 'maxTouchPoints', {
+        configurable: true,
+        value: 0,
+      });
+      delete (navigator as { share?: Navigator['share'] }).share;
+
+      const { unmount } = render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+      await flushStoreSync();
+
+      expect(screen.queryByText('目前連續')).toBeNull();
+      expect(screen.queryByRole('button', { name: '分享 Prompt' })).toBeNull();
+
+      // Switch to 2026-12 Beta and use >=44px day stepper controls
+      fireEvent.click(screen.getByRole('tab', { name: '2026-12 Beta' }));
+      fireEvent.click(screen.getByRole('button', { name: /2026-12-03：2 分鐘保底/ }));
+      expect(screen.getByText('2026-12-03')).toBeTruthy();
+
+      const prevDayBtn = screen.getByRole('button', { name: '上一日' });
+      const nextDayBtn = screen.getByRole('button', { name: '下一日' });
+      expect(prevDayBtn.className).toContain('min-h-11');
+      expect(prevDayBtn.className).toContain('min-w-11');
+      expect(nextDayBtn.className).toContain('min-h-11');
+      expect(nextDayBtn.className).toContain('min-w-11');
+
+      fireEvent.click(nextDayBtn);
+      expect(screen.getByText('2026-12-04')).toBeTruthy();
+      fireEvent.click(prevDayBtn);
+      expect(screen.getByText('2026-12-03')).toBeTruthy();
+
+      unmount();
+
+      // 2. Touch device with hanging navigator.share: ONLY 分享 Prompt spins, Copy stays enabled & works immediately!
+      const writeTextMock = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: writeTextMock },
+      });
+      Object.defineProperty(navigator, 'share', {
+        configurable: true,
+        value: vi.fn(() => new Promise<void>(() => {})),
+      });
+      Object.defineProperty(navigator, 'canShare', {
+        configurable: true,
+        value: vi.fn().mockReturnValue(true),
+      });
+      Object.defineProperty(navigator, 'maxTouchPoints', {
+        configurable: true,
+        value: 5,
+      });
+      window.open = vi.fn().mockReturnValue({});
+
+      render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+      await flushStoreSync();
+
+      const radioSection = screen.getByRole('region', {
+        name: '本週弱詞 3 分鐘英式電台獨白',
+      });
+      const copyBtn = within(radioSection).getByRole('button', {
+        name: '複製電台獨白 Prompt 去 Gemini',
+      }) as HTMLButtonElement;
+      const shareBtn = within(radioSection).getByRole('button', {
+        name: '分享 Prompt',
+      }) as HTMLButtonElement;
+
+      fireEvent.click(shareBtn);
+      expect(shareBtn.getAttribute('aria-busy')).toBe('true');
+      expect(copyBtn.getAttribute('aria-busy')).toBeNull();
+      expect(copyBtn.disabled).toBe(false);
+
+      // Clicking Copy immediately succeeds and supersedes the hanging share
+      fireEvent.click(copyBtn);
+      await waitFor(() => {
+        expect(within(radioSection).getByRole('status').textContent).toContain(
+          '已複製電台獨白 Prompt',
+        );
+      });
+      expect(writeTextMock).toHaveBeenCalledTimes(1);
+    } finally {
+      if (origShare) {
+        Object.defineProperty(navigator, 'share', origShare);
+      } else {
+        delete (navigator as { share?: Navigator['share'] }).share;
+      }
+      if (origCanShare) {
+        Object.defineProperty(navigator, 'canShare', origCanShare);
+      } else {
+        delete (navigator as { canShare?: Navigator['canShare'] }).canShare;
+      }
+      if (origTouchPoints) {
+        Object.defineProperty(navigator, 'maxTouchPoints', origTouchPoints);
+      } else {
+        delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+      }
+      if (origClipboard) {
+        Object.defineProperty(navigator, 'clipboard', origClipboard);
+      } else {
+        delete (navigator as { clipboard?: Clipboard }).clipboard;
+      }
+      window.open = origOpen;
+    }
+  });
+
+  it('backfills radio monologue list to 10 starter words when 0 weak words are learned', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    const radioSection = screen.getByRole('region', {
+      name: '本週弱詞 3 分鐘英式電台獨白',
+    });
+    expect(within(radioSection).getByText('/ielts8-examiner')).toBeTruthy();
+    expect(within(radioSection).getByText('本次選取 10 詞（含精選 Starter 補齊 10 詞）')).toBeTruthy();
+
+    const wordList = within(radioSection).getByRole('list', {
+      name: '本次電台獨白詞彙清單',
+    });
+    expect(within(wordList).getAllByRole('listitem')).toHaveLength(10);
+    expect(within(wordList).getAllByText('Starter')).toHaveLength(10);
+  });
+});

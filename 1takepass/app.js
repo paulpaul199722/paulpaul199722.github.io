@@ -40,23 +40,99 @@
     });
   }
 
+  // ==================== SAFE STORAGE HELPERS ====================
+  function lsGet(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function lsSet(key, val) {
+    try {
+      window.localStorage.setItem(key, val);
+      return true;
+    } catch (err) {
+      console.warn("localStorage write failed:", err);
+      return false;
+    }
+  }
+
+  function lsRemove(key) {
+    try {
+      window.localStorage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function ssGet(key) {
+    try {
+      return window.sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function ssSet(key, val) {
+    try {
+      window.sessionStorage.setItem(key, val);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function ssRemove(key) {
+    try {
+      window.sessionStorage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const DEFAULT_STATS = () => ({
+    total_answered: 0,
+    total_correct: 0,
+    best_combo: 0,
+    current_combo: 0,
+    exams_passed: 0,
+    xp: 0
+  });
+
   // ==================== STATE ====================
   let db = null;
   let realtimeChannel = null;
   let lastSyncFetchAt = 0;
-  let profileId = localStorage.getItem("onetake_profile") || "default";
-  let soundOn = localStorage.getItem("onetake_sound") !== "off";
-  let revealAtEndPref = localStorage.getItem("onetake_reveal_end") === "1";
+  let profileId = lsGet("onetake_profile") || "default";
+  let soundOn = lsGet("onetake_sound") !== "off";
+  let revealAtEndPref = lsGet("onetake_reveal_end") === "1";
   let progressMap = {};
-  let stats = { total_answered: 0, total_correct: 0, best_combo: 0, current_combo: 0, exams_passed: 0, xp: 0 };
+  let stats = DEFAULT_STATS();
   let examHistory = [];
+  let pendingSyncIds = new Set();
+  let pendingStatsSync = false;
+  let statsSyncSeq = 0;
+  const inFlightExamIds = new Set();
   let syncState = { ok: null, text: "同步中" };
 
   let session = null;
   let summaryFilter = "all";
   let mistakeFilter = "active";
+  let mistakeReasonFilter = null;
+  let studyFilter = "all";
+  let summarySourceTab = "home";
+  let lastSummaryPassed = false;
+  let mounted3dView = null;
+  let lastEmotionText = "";
+  let quiz3dOn = lsGet("onetake_quiz_3d") !== "off";
   let noticeTimer = null;
   let lastFocusedEl = null;
+
+  const has3D = () => Boolean(window.OneTake3D);
 
   const Q_BY_ID = Object.fromEntries(window.QUESTIONS.map((q) => [q.id, q]));
   const $ = (id) => document.getElementById(id);
@@ -155,11 +231,17 @@
         beep(250, now + 0.09, 0.14, 0.035, "sine");
       } else if (kind === "pass") {
         [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => beep(f, now + i * 0.08, 0.25));
+      } else if (kind === "horn") {
+        beep(440, now, 0.09, 0.055, "sawtooth");
+        beep(554.37, now, 0.09, 0.045, "triangle");
+        beep(440, now + 0.12, 0.13, 0.055, "sawtooth");
+        beep(554.37, now + 0.12, 0.13, 0.045, "triangle");
       }
     } catch (err) {
       console.warn("Audio feedback unavailable:", err);
     }
   }
+  window.playOneTakeHorn = () => playTone("horn");
 
   function burstConfetti(count = 44) {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -209,29 +291,130 @@
   }
 
   // ==================== STORAGE & SUPABASE ====================
-  const cacheKey = (k) => `onetake_${profileId}_${k}`;
+  const cacheKeyFor = (pid, k) => `onetake_${pid}_${k}`;
+  const cacheKey = (k) => cacheKeyFor(profileId, k);
+  const draftSessionKey = (pid = profileId) => `onetake_${pid}_draft_session`;
+
+  function saveDraftSession() {
+    if (!session || session.submitted || Object.keys(session.answers).length === 0) {
+      clearDraftSession(profileId);
+      return;
+    }
+    const payload = {
+      mode: session.mode,
+      label: session.label,
+      qIds: session.questions.map((q) => q.id),
+      revealAtEnd: !!session.revealAtEnd,
+      index: session.index,
+      answers: session.answers,
+      combo: session.combo || 0
+    };
+    ssSet(draftSessionKey(profileId), JSON.stringify(payload));
+  }
+
+  function clearDraftSession(pid = profileId) {
+    ssRemove(draftSessionKey(pid));
+  }
+
+  function restoreDraftSession(pid = profileId) {
+    const rawStr = ssGet(draftSessionKey(pid));
+    if (!rawStr) return;
+    try {
+      const raw = JSON.parse(rawStr);
+      if (!raw || typeof raw !== "object" || !Array.isArray(raw.qIds) || raw.qIds.length === 0) {
+        clearDraftSession(pid);
+        return;
+      }
+      const questions = raw.qIds.map((id) => Q_BY_ID[id]).filter(Boolean);
+      if (questions.length !== raw.qIds.length) {
+        clearDraftSession(pid);
+        return;
+      }
+      const rawAnswers = raw.answers && typeof raw.answers === "object" && !Array.isArray(raw.answers) ? raw.answers : {};
+      const answers = {};
+      for (const [k, v] of Object.entries(rawAnswers)) {
+        const idx = Number(k);
+        if (Number.isInteger(idx) && idx >= 0 && idx < questions.length && v && typeof v === "object") {
+          answers[idx] = v;
+        }
+      }
+      if (Object.keys(answers).length === 0) {
+        clearDraftSession(pid);
+        return;
+      }
+      const rawIdx = Number(raw.index);
+      const index = Number.isInteger(rawIdx) ? Math.max(0, Math.min(questions.length - 1, rawIdx)) : 0;
+      session = {
+        mode: typeof raw.mode === "string" ? raw.mode : "exam",
+        label: typeof raw.label === "string" ? raw.label : "模擬試",
+        questions,
+        revealAtEnd: !!raw.revealAtEnd,
+        index,
+        answers,
+        combo: Number.isFinite(raw.combo) && raw.combo > 0 ? Math.floor(raw.combo) : 0,
+        submitted: false
+      };
+    } catch {
+      clearDraftSession(pid);
+    }
+  }
+
+  const hasUnsyncedLocalExams = () =>
+    examHistory.some((e) => typeof e?.id === "string" && e.id.startsWith("local-"));
+
+  function updateSyncedBadgeIfClean() {
+    if (pendingSyncIds.size === 0 && !pendingStatsSync && !hasUnsyncedLocalExams()) {
+      setSyncUI(true, "已同步");
+    }
+  }
+
+  function isEditingNoteInput() {
+    return !!document.activeElement?.matches?.(".js-review-note, #input-personal-note");
+  }
+
+  function savePendingFlags() {
+    if (pendingSyncIds.size > 0) {
+      lsSet(cacheKey("pending_sync"), JSON.stringify(Array.from(pendingSyncIds)));
+    } else {
+      lsRemove(cacheKey("pending_sync"));
+    }
+    if (pendingStatsSync) {
+      lsSet(cacheKey("pending_stats"), "true");
+    } else {
+      lsRemove(cacheKey("pending_stats"));
+    }
+  }
 
   function loadLocalCache() {
     try {
-      progressMap = JSON.parse(localStorage.getItem(cacheKey("progress")) || "{}");
-      const s = JSON.parse(localStorage.getItem(cacheKey("stats")) || "null");
-      if (s) stats = { ...stats, ...s };
-      examHistory = JSON.parse(localStorage.getItem(cacheKey("exams")) || "[]");
+      const rawProg = JSON.parse(lsGet(cacheKey("progress")) || "{}");
+      progressMap = rawProg && typeof rawProg === "object" && !Array.isArray(rawProg) ? rawProg : {};
+      const s = JSON.parse(lsGet(cacheKey("stats")) || "null");
+      stats = {
+        ...DEFAULT_STATS(),
+        ...(s && typeof s === "object" && !Array.isArray(s) ? s : {})
+      };
+      const rawExams = JSON.parse(lsGet(cacheKey("exams")) || "[]");
+      examHistory = Array.isArray(rawExams) ? rawExams.filter((e) => e && typeof e === "object") : [];
+      const rawPending = JSON.parse(lsGet(cacheKey("pending_sync")) || "[]");
+      pendingSyncIds = new Set(Array.isArray(rawPending) ? rawPending.filter((id) => typeof id === "string") : []);
+      const rawPendingStats = lsGet(cacheKey("pending_stats"));
+      pendingStatsSync = rawPendingStats === "true" || rawPendingStats === "1";
     } catch (err) {
       console.warn("Local cache reset due to parse error:", err);
       progressMap = {};
+      stats = DEFAULT_STATS();
       examHistory = [];
+      pendingSyncIds = new Set();
+      pendingStatsSync = false;
     }
   }
 
   function saveLocalCache() {
-    try {
-      localStorage.setItem(cacheKey("progress"), JSON.stringify(progressMap));
-      localStorage.setItem(cacheKey("stats"), JSON.stringify(stats));
-      localStorage.setItem(cacheKey("exams"), JSON.stringify(examHistory.slice(0, 40)));
-    } catch (err) {
-      console.warn("Local storage quota/write warning:", err);
-    }
+    lsSet(cacheKey("progress"), JSON.stringify(progressMap));
+    lsSet(cacheKey("stats"), JSON.stringify(stats));
+    lsSet(cacheKey("exams"), JSON.stringify(examHistory.slice(0, 40)));
+    savePendingFlags();
   }
 
   function setSyncUI(ok, text) {
@@ -241,58 +424,99 @@
       dot.classList.toggle("is-online", ok === true);
       dot.classList.toggle("is-error", ok === false);
     }
-    if ($("sync-label")) $("sync-label").textContent = text;
+    if ($("sync-label")) {
+      $("sync-label").textContent = profileId !== "default" && ok === true ? `${text} · ${profileId}` : text;
+    }
+    if ($("btn-sync")) {
+      $("btn-sync").title = `同步狀態：${text}（代號：${profileId}）`;
+    }
     if ($("sync-status-detail")) {
       $("sync-status-detail").innerHTML =
         `狀態：<strong>${esc(text)}</strong> · 代號：<code>${esc(profileId)}</code> · 已記錄：<strong class="tnum">${Object.keys(progressMap).length} / ${window.QUESTIONS.length}</strong>`;
     }
   }
 
+  function removeRealtimeChannel() {
+    if (db && realtimeChannel) {
+      try {
+        db.removeChannel(realtimeChannel);
+      } catch (err) {
+        console.warn("Realtime unsubscribe warning:", err);
+      }
+    }
+    realtimeChannel = null;
+  }
+
   function subscribeRealtime() {
     if (!db) return;
-    if (realtimeChannel) {
-      db.removeChannel(realtimeChannel);
-      realtimeChannel = null;
-    }
+    removeRealtimeChannel();
+    const subProfile = profileId;
     try {
       realtimeChannel = db
-        .channel(`onetake-prog-${profileId}`)
+        .channel(`onetake-prog-${subProfile}`)
         .on(
           "postgres_changes",
           {
             event: "*",
             schema: "public",
             table: "onetake_progress",
-            filter: `profile_id=eq.${profileId}`
+            filter: `profile_id=eq.${subProfile}`
           },
           (payload) => {
+            if (profileId !== subProfile) return;
             if (payload.eventType === "DELETE") {
+              if (payload.old?.profile_id && payload.old.profile_id !== profileId) return;
               const oldId = payload.old?.question_id;
               if (oldId && progressMap[oldId]) {
                 delete progressMap[oldId];
+                pendingSyncIds.delete(oldId);
                 saveLocalCache();
-                if ($("view-quiz").hidden) renderAll();
+                if ($("view-quiz").hidden) {
+                  renderAll({ preserveNoteInput: true, preserveOpenMistakes: true });
+                }
               }
               return;
             }
             const row = payload.new;
             if (!row || !row.question_id) return;
+            if (row.profile_id && row.profile_id !== profileId) return;
             const local = progressMap[row.question_id];
-            if (!local || new Date(row.updated_at) >= new Date(local.updated_at || 0)) {
+            const rowTs = new Date(row.updated_at || 0).getTime();
+            const localTs = local ? new Date(local.updated_at || 0).getTime() : -Infinity;
+            const isSelfEcho =
+              !!local &&
+              rowTs === localTs &&
+              local.box === row.box &&
+              local.attempts === row.attempts &&
+              (local.mistake_reason || null) === (row.mistake_reason || null) &&
+              (local.personal_note || null) === (row.personal_note || null);
+            if (isSelfEcho) {
+              pendingSyncIds.delete(row.question_id);
+              savePendingFlags();
+              updateSyncedBadgeIfClean();
+              return;
+            }
+            if (!local || rowTs >= localTs) {
               progressMap[row.question_id] = row;
+              pendingSyncIds.delete(row.question_id);
               saveLocalCache();
-              if ($("view-quiz").hidden) renderAll();
-              else setSyncUI(true, "已同步");
+              if ($("view-quiz").hidden) {
+                renderAll({ preserveNoteInput: true, preserveOpenMistakes: true });
+              } else {
+                updateSyncedBadgeIfClean();
+              }
             }
           }
         )
         .subscribe();
     } catch (err) {
       console.warn("Realtime subscription unavailable:", err);
+      realtimeChannel = null;
     }
   }
 
   async function initSupabaseAndLoad({ silent = false } = {}) {
+    const activeProfile = profileId;
     if (!silent) {
       loadLocalCache();
       renderAll();
@@ -306,117 +530,280 @@
       if (!silent) setSyncUI(null, "同步中");
       lastSyncFetchAt = Date.now();
       const [progRes, statsRes, examRes] = await Promise.all([
-        db.from("onetake_progress").select("*").eq("profile_id", profileId),
-        db.from("onetake_stats").select("*").eq("profile_id", profileId).maybeSingle(),
-        db.from("onetake_exams").select("*").eq("profile_id", profileId).order("created_at", { ascending: false }).limit(30)
+        db.from("onetake_progress").select("*").eq("profile_id", activeProfile),
+        db.from("onetake_stats").select("*").eq("profile_id", activeProfile).maybeSingle(),
+        db.from("onetake_exams").select("*").eq("profile_id", activeProfile).order("created_at", { ascending: false }).limit(30)
       ]);
+      if (profileId !== activeProfile) return;
       if (progRes.error || statsRes.error || examRes.error) {
         throw progRes.error || statsRes.error || examRes.error;
       }
 
-      const merged = { ...progressMap };
-      for (const row of progRes.data || []) {
-        const local = merged[row.question_id];
-        if (!local || new Date(row.updated_at) >= new Date(local.updated_at || 0)) merged[row.question_id] = row;
-      }
-      progressMap = merged;
+      const remoteProg = progRes.data || [];
+      const remoteExams = examRes.data || [];
+      const remoteHasAnyData = remoteProg.length > 0 || !!statsRes.data || remoteExams.length > 0;
+      const hadCloudSync = lsGet(cacheKeyFor(activeProfile, "had_cloud_sync")) === "true";
 
-      if (statsRes.data) {
-        stats = {
-          total_answered: Math.max(stats.total_answered || 0, statsRes.data.total_answered || 0),
-          total_correct: Math.max(stats.total_correct || 0, statsRes.data.total_correct || 0),
-          best_combo: Math.max(stats.best_combo || 0, statsRes.data.best_combo || 0),
-          current_combo: statsRes.data.current_combo || 0,
-          exams_passed: Math.max(stats.exams_passed || 0, statsRes.data.exams_passed || 0),
-          xp: Math.max(stats.xp || 0, statsRes.data.xp || 0)
-        };
+      if (remoteHasAnyData) {
+        lsSet(cacheKeyFor(activeProfile, "had_cloud_sync"), "true");
       }
-      if (examRes.data) examHistory = examRes.data;
+
+      const remoteById = new Map();
+      for (const row of remoteProg) remoteById.set(row.question_id, row);
+
+      const localBeforeMerge = { ...progressMap };
+      const localStatsBeforeMerge = { ...stats };
+
+      // Safe cross-device reset: only clear non-pending local progress/stats when cloud is completely empty
+      // AND this profile was previously confirmed cloud-synced AND there are no pending local writes.
+      if (!remoteHasAnyData && hadCloudSync && pendingSyncIds.size === 0 && !pendingStatsSync) {
+        progressMap = {};
+        stats = DEFAULT_STATS();
+        lsRemove(cacheKeyFor(activeProfile, "had_cloud_sync"));
+      } else {
+        const merged = { ...progressMap };
+        for (const row of remoteProg) {
+          const local = merged[row.question_id];
+          if (!local || new Date(row.updated_at) >= new Date(local.updated_at || 0)) merged[row.question_id] = row;
+        }
+        progressMap = merged;
+
+        if (statsRes.data) {
+          const localTotal = localStatsBeforeMerge.total_answered || 0;
+          const remoteTotal = statsRes.data.total_answered || 0;
+          const useLocalCombo = localTotal > remoteTotal || (pendingStatsSync && localTotal === remoteTotal);
+          stats = {
+            total_answered: Math.max(stats.total_answered || 0, remoteTotal),
+            total_correct: Math.max(stats.total_correct || 0, statsRes.data.total_correct || 0),
+            best_combo: Math.max(stats.best_combo || 0, statsRes.data.best_combo || 0),
+            current_combo: useLocalCombo ? (localStatsBeforeMerge.current_combo || 0) : (statsRes.data.current_combo || 0),
+            exams_passed: Math.max(stats.exams_passed || 0, statsRes.data.exams_passed || 0),
+            xp: Math.max(stats.xp || 0, statsRes.data.xp || 0)
+          };
+        }
+      }
+
+      if (examRes.data) {
+        const unsyncedLocal = examHistory.filter((e) => typeof e?.id === "string" && e.id.startsWith("local-"));
+        const seenIds = new Set();
+        const combined = [];
+        for (const item of [...unsyncedLocal, ...remoteExams]) {
+          if (!item || (item.id && seenIds.has(item.id))) continue;
+          if (item.id) seenIds.add(item.id);
+          combined.push(item);
+        }
+        combined.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+        examHistory = combined.slice(0, 40);
+      }
+
+      // Safe retry: push back ONLY explicitly tracked pending_sync items whose local row is newer than remote or missing remotely
+      const pendingToPush = [];
+      for (const qId of Array.from(pendingSyncIds)) {
+        const local = localBeforeMerge[qId];
+        if (!local) {
+          pendingSyncIds.delete(qId);
+          continue;
+        }
+        const remote = remoteById.get(qId);
+        const localTs = new Date(local.updated_at || 0).getTime();
+        const remoteTs = remote ? new Date(remote.updated_at || 0).getTime() : -Infinity;
+        if (!remote || localTs > remoteTs) {
+          pendingToPush.push(local);
+        } else {
+          pendingSyncIds.delete(qId);
+        }
+      }
+
       saveLocalCache();
-      setSyncUI(true, "已同步");
-      if (!silent || $("view-quiz").hidden) renderAll();
-      if (!silent) subscribeRealtime();
+
+      let pushOk = true;
+      if (pendingToPush.length > 0) {
+        const ok = await syncQuestionProgressBatch(pendingToPush);
+        if (!ok) pushOk = false;
+      }
+      if (profileId !== activeProfile) return;
+      if (pendingStatsSync) {
+        const ok = await syncStats();
+        if (!ok) pushOk = false;
+      }
+      if (profileId !== activeProfile) return;
+
+      const unsyncedExamsToPush = examHistory.filter(
+        (e) => typeof e?.id === "string" && e.id.startsWith("local-") && !inFlightExamIds.has(e.id)
+      );
+      for (const ex of unsyncedExamsToPush) {
+        const ok = await syncExamRecord(ex, { prepend: false });
+        if (!ok) pushOk = false;
+        if (profileId !== activeProfile) return;
+      }
+
+      if (pushOk && pendingSyncIds.size === 0 && !pendingStatsSync && !hasUnsyncedLocalExams()) {
+        setSyncUI(true, "已同步");
+      } else {
+        setSyncUI(false, "待同步");
+      }
+      if (!silent || $("view-quiz").hidden) {
+        renderAll({ preserveNoteInput: silent, preserveOpenMistakes: silent });
+      }
+      if (!silent || !realtimeChannel) subscribeRealtime();
     } catch (err) {
       console.warn("Supabase fallback:", err);
+      if (profileId !== activeProfile) return;
       setSyncUI(false, "離線");
     }
   }
 
-  async function syncQuestionProgress(rec) {
+  function toProgressPayload(rec, targetProfile = profileId) {
+    return {
+      profile_id: targetProfile,
+      question_id: rec.question_id,
+      attempts: rec.attempts,
+      correct_count: rec.correct_count,
+      wrong_count: rec.wrong_count,
+      box: rec.box,
+      streak: rec.streak,
+      last_result: rec.last_result,
+      last_selected_option: rec.last_selected_option,
+      mistake_reason: rec.mistake_reason || null,
+      personal_note: rec.personal_note || null,
+      next_review_at: rec.next_review_at,
+      last_answered_at: rec.last_answered_at,
+      updated_at: rec.updated_at
+    };
+  }
+
+  async function syncQuestionProgressBatch(recs) {
+    const list = Array.isArray(recs) ? recs.filter((r) => r && r.question_id) : [];
+    if (!list.length) return true;
+
+    const byId = new Map();
+    for (const r of list) byId.set(r.question_id, r);
+    const uniqueRecs = Array.from(byId.values());
+
+    const targetProfile = profileId;
+    for (const r of uniqueRecs) pendingSyncIds.add(r.question_id);
     saveLocalCache();
-    if (!db) return false;
+
+    if (!db) {
+      setSyncUI(false, "待同步");
+      return false;
+    }
     try {
-      const { error } = await db.from("onetake_progress").upsert({
-        profile_id: profileId,
-        question_id: rec.question_id,
-        attempts: rec.attempts,
-        correct_count: rec.correct_count,
-        wrong_count: rec.wrong_count,
-        box: rec.box,
-        streak: rec.streak,
-        last_result: rec.last_result,
-        last_selected_option: rec.last_selected_option,
-        mistake_reason: rec.mistake_reason || null,
-        personal_note: rec.personal_note || null,
-        next_review_at: rec.next_review_at,
-        last_answered_at: rec.last_answered_at,
-        updated_at: rec.updated_at
-      }, { onConflict: "profile_id,question_id" });
+      const payload = uniqueRecs.map((r) => toProgressPayload(r, targetProfile));
+      const { error } = await db
+        .from("onetake_progress")
+        .upsert(payload, { onConflict: "profile_id,question_id" });
       if (error) throw error;
-      setSyncUI(true, "已同步");
+      if (profileId !== targetProfile) return true;
+      lsSet(cacheKeyFor(targetProfile, "had_cloud_sync"), "true");
+      for (const r of uniqueRecs) {
+        if (!progressMap[r.question_id] || progressMap[r.question_id].updated_at === r.updated_at) {
+          pendingSyncIds.delete(r.question_id);
+        }
+      }
+      savePendingFlags();
+      updateSyncedBadgeIfClean();
       return true;
     } catch (err) {
       console.warn("Question progress sync failed:", err);
-      setSyncUI(false, "待同步");
+      if (profileId === targetProfile) setSyncUI(false, "待同步");
       return false;
     }
   }
 
+  async function syncQuestionProgress(rec) {
+    if (!rec) return false;
+    return syncQuestionProgressBatch([rec]);
+  }
+
   async function syncStats() {
+    const targetProfile = profileId;
+    const seq = ++statsSyncSeq;
+    pendingStatsSync = true;
     saveLocalCache();
-    if (!db) return;
+    if (!db) {
+      setSyncUI(false, "待同步");
+      return false;
+    }
     try {
       const { error } = await db.from("onetake_stats").upsert({
-        profile_id: profileId,
+        profile_id: targetProfile,
         ...stats,
         updated_at: new Date().toISOString()
       }, { onConflict: "profile_id" });
       if (error) throw error;
+      if (profileId !== targetProfile) return true;
+      lsSet(cacheKeyFor(targetProfile, "had_cloud_sync"), "true");
+      if (seq === statsSyncSeq) {
+        pendingStatsSync = false;
+        savePendingFlags();
+      }
+      updateSyncedBadgeIfClean();
+      return true;
     } catch (err) {
       console.warn("Stats sync failed:", err);
-      setSyncUI(false, "待同步");
+      if (profileId === targetProfile) setSyncUI(false, "待同步");
+      return false;
     }
   }
 
-  async function syncExamRecord(examRec) {
-    examHistory.unshift(examRec);
-    saveLocalCache();
-    if (!db) return;
+  async function syncExamRecord(examRec, { prepend = true } = {}) {
+    const targetProfile = profileId;
+    if (prepend) {
+      examHistory.unshift(examRec);
+      saveLocalCache();
+    }
+    if (!db) {
+      setSyncUI(false, "待同步");
+      return false;
+    }
+    const localId = examRec.id;
+    if (typeof localId === "string" && inFlightExamIds.has(localId)) {
+      return true;
+    }
+    if (typeof localId === "string") inFlightExamIds.add(localId);
     try {
-      const { data, error } = await db.from("onetake_exams").insert({
-        profile_id: profileId,
+      const payload = {
+        profile_id: targetProfile,
         mode: examRec.mode,
         total_questions: examRec.total_questions,
         correct_count: examRec.correct_count,
         passed: examRec.passed,
         answers: examRec.answers
-      }).select().single();
+      };
+      if (examRec.created_at) payload.created_at = examRec.created_at;
+      const { data, error } = await db.from("onetake_exams").insert(payload).select().single();
       if (error) throw error;
+      if (profileId !== targetProfile) return true;
+      lsSet(cacheKeyFor(targetProfile, "had_cloud_sync"), "true");
       if (data) {
-        examHistory[0] = data;
+        const idx = examHistory.findIndex((e) => e.id === localId);
+        const existingRemoteIdx = examHistory.findIndex((e) => e.id === data.id);
+        if (existingRemoteIdx !== -1 && existingRemoteIdx !== idx) {
+          if (idx !== -1) examHistory.splice(idx, 1);
+        } else if (idx !== -1) {
+          examHistory[idx] = data;
+        } else if (existingRemoteIdx === -1) {
+          examHistory.unshift(data);
+        }
         saveLocalCache();
-        setSyncUI(true, "已同步");
+        updateSyncedBadgeIfClean();
       }
+      return true;
     } catch (err) {
       console.warn("Exam record sync failed:", err);
-      setSyncUI(false, "待同步");
+      if (profileId === targetProfile) setSyncUI(false, "待同步");
+      return false;
+    } finally {
+      if (typeof localId === "string") inFlightExamIds.delete(localId);
     }
   }
 
   // ==================== SRS LOGIC ====================
+  const isMastered = (p) => (p?.box || 0) >= 2;
   const nextReviewIso = (box) => new Date(Date.now() + (BOX_INTERVAL_HOURS[box] ?? 24) * 3600000).toISOString();
 
-  function recordAnswer(qId, chosenOption, isRight) {
+  function recordAnswer(qId, chosenOption, isRight, { sync = true } = {}) {
     const nowIso = new Date().toISOString();
     const prev = progressMap[qId] || {
       profile_id: profileId, question_id: qId,
@@ -425,7 +812,12 @@
       mistake_reason: null, personal_note: null
     };
     const wasPreviouslyWrong = prev.wrong_count > 0 && (prev.last_result === "wrong" || prev.box <= 1);
-    const nextBox = isRight ? Math.min(5, (prev.box === 0 ? 1 : prev.box) + 1) : 0;
+    let nextBox = 0;
+    if (isRight) {
+      if (prev.attempts === 0) nextBox = 2;
+      else if (prev.box === 0) nextBox = 1;
+      else nextBox = Math.min(5, prev.box + 1);
+    }
 
     const updated = {
       ...prev,
@@ -453,8 +845,10 @@
       stats.xp = (stats.xp || 0) + 3;
     }
 
-    syncQuestionProgress(updated);
-    syncStats();
+    if (sync) {
+      syncQuestionProgress(updated);
+      syncStats();
+    }
     return { updated, wasPreviouslyWrong };
   }
 
@@ -469,7 +863,7 @@
   const getActiveMistakes = () =>
     window.QUESTIONS.filter((q) => {
       const p = progressMap[q.id];
-      return p && p.wrong_count > 0 && (p.box <= 1 || p.last_result === "wrong");
+      return p && p.wrong_count > 0 && (p.box === 0 || p.last_result === "wrong");
     });
 
   const getAllEverWrong = () => window.QUESTIONS.filter((q) => progressMap[q.id]?.wrong_count > 0);
@@ -501,17 +895,95 @@
     return a;
   }
 
-  function buildMockExam() {
+  function pickEmotion({ isRight, combo, wasPreviouslyWrong }) {
+    const bank = window.EMOTIONAL_BANK;
+    if (!bank) return null;
+    let pool, style;
+    if (!isRight) { pool = bank.comfort; style = "is-wrong"; }
+    else if (wasPreviouslyWrong) { pool = bank.redeemed; style = "is-redeemed"; }
+    else if (combo >= 6) { pool = bank.godlike; style = "is-streak"; }
+    else if (combo >= 3) { pool = bank.streak; style = "is-streak"; }
+    else { pool = bank.fresh; style = "is-right"; }
+    if (!pool?.length) return null;
+
+    let pick = pool[Math.floor(Math.random() * pool.length)];
+    for (let i = 0; i < 6 && pick.text === lastEmotionText; i++) {
+      pick = pool[Math.floor(Math.random() * pool.length)];
+    }
+    lastEmotionText = pick.text;
+    return {
+      badge: pick.badge.replace(/\{combo\}/g, String(combo)),
+      text: pick.text.replace(/\{combo\}/g, String(combo)),
+      style
+    };
+  }
+
+  function prioritizePool(qs, limit = 20) {
+    const now = Date.now();
     const score = (q) => {
       const p = progressMap[q.id];
-      if (!p) return 2 + Math.random();
-      if (p.box === 0) return 3.2 + Math.random();
-      if (new Date(p.next_review_at).getTime() <= Date.now()) return 2.5 + Math.random();
-      return (5 - p.box) * 0.3 + Math.random();
+      if (!p) return 2.2 + Math.random(); // prioritize unseen
+      if (p.box === 0) return 3.6 + Math.random(); // highest: active mistakes
+      if (new Date(p.next_review_at).getTime() <= now) return 2.8 + Math.random(); // due for SRS
+      return (5 - p.box) * 0.35 + Math.random(); // low mastery before fully mastered
     };
-    const imgs = [...window.QUESTIONS.filter((q) => q.type === "image")].sort((a, b) => score(b) - score(a)).slice(0, 10);
-    const txts = [...window.QUESTIONS.filter((q) => q.type === "text")].sort((a, b) => score(b) - score(a)).slice(0, 10);
+    const scored = qs.map((q) => ({ q, s: score(q) }));
+    scored.sort((a, b) => b.s - a.s);
+    return shuffle(scored.slice(0, limit).map((item) => item.q));
+  }
+
+  function buildMockExam() {
+    const imgs = prioritizePool(window.QUESTIONS.filter((q) => q.type === "image"), 10);
+    const txts = prioritizePool(window.QUESTIONS.filter((q) => q.type === "text"), 10);
     return shuffle([...imgs, ...txts]);
+  }
+
+  function buildQuizProgressPayload({ snap = false } = {}) {
+    if (!session) return null;
+    const total = session.questions.length;
+    const answered = Object.keys(session.answers).length;
+    const right = session.revealAtEnd
+      ? 0
+      : Object.values(session.answers).filter((a) => a.isRight).length;
+    return {
+      answered,
+      total,
+      right,
+      combo: session.revealAtEnd ? 0 : (session.combo || 0),
+      isExam: session.mode === "exam",
+      passMin: PASS_MIN,
+      revealAtEnd: !!session.revealAtEnd,
+      snap
+    };
+  }
+
+  function syncQuiz3DVisibility({ snap = true } = {}) {
+    const threeReady = has3D();
+    const btn = $("btn-toggle-quiz-3d");
+    if (btn) {
+      btn.hidden = !threeReady;
+      btn.setAttribute("aria-pressed", String(quiz3dOn));
+      btn.textContent = quiz3dOn ? "進度車" : "進度車 關";
+      btn.title = "顯示或收起 3D 情緒進度條";
+    }
+    const flatTrack = document.querySelector("#view-quiz .progress-track");
+    if (flatTrack) flatTrack.hidden = quiz3dOn && threeReady;
+
+    if (!$("view-quiz").hidden) {
+      if (quiz3dOn && threeReady) {
+        if (mounted3dView !== "quiz") {
+          window.OneTake3D.mount("quiz", { combo: session?.combo || 0 });
+          mounted3dView = "quiz";
+        }
+        const payload = buildQuizProgressPayload({ snap });
+        if (payload) window.OneTake3D.setProgress(payload);
+      } else {
+        if (threeReady && mounted3dView !== null) {
+          window.OneTake3D.mount(null);
+        }
+        mounted3dView = null;
+      }
+    }
   }
 
   function showView(v) {
@@ -520,12 +992,26 @@
       const el = $(`view-${id}`);
       if (el) el.hidden = id !== v;
     });
+    const highlightTab = v === "summary" ? summarySourceTab : v;
     document.querySelectorAll(".nav-tab").forEach((b) => {
-      const active = b.dataset.tab === v;
+      const active = b.dataset.tab === highlightTab;
       b.classList.toggle("is-active", active);
       if (active) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
+    if (v === "home") {
+      if (has3D()) {
+        window.OneTake3D.mount("home");
+        mounted3dView = "home";
+      } else {
+        mounted3dView = null;
+      }
+    } else if (v === "quiz") {
+      syncQuiz3DVisibility({ snap: true });
+    } else if (v !== "summary") {
+      if (has3D()) window.OneTake3D.mount(null);
+      mounted3dView = null;
+    }
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
@@ -544,6 +1030,7 @@
       return;
     }
     session = { mode, label, questions, revealAtEnd, index: 0, answers: {}, combo: 0, submitted: false };
+    clearDraftSession();
     $("quiz-mode-label").textContent = label;
     $("quiz-dots-panel").hidden = true;
     $("btn-toggle-dots").setAttribute("aria-expanded", "false");
@@ -552,17 +1039,39 @@
   }
 
   // ==================== RENDER HOME ====================
+  function renderResumeBar() {
+    const bar = $("resume-session-bar");
+    if (!bar) return;
+    const answeredCount = session ? Object.keys(session.answers).length : 0;
+    const resumable = !!session && !session.submitted && answeredCount > 0;
+    bar.hidden = !resumable;
+    if (!resumable) return;
+    $("resume-session-title").textContent = `未完成的${session.label}`;
+    $("resume-session-meta").textContent =
+      answeredCount === session.questions.length
+        ? `進度：已答 ${answeredCount} / ${session.questions.length} 題（尚未交卷）`
+        : `進度：已答 ${answeredCount} / ${session.questions.length} 題（停留於第 ${session.index + 1} 題）`;
+  }
+
   function renderHome() {
+    renderResumeBar();
     const total = window.QUESTIONS.length;
-    const mastered = window.QUESTIONS.filter((q) => (progressMap[q.id]?.box || 0) >= 3).length;
+    const mastered = window.QUESTIONS.filter((q) => isMastered(progressMap[q.id])).length;
+    const reviewedMastered = window.QUESTIONS.filter((q) => (progressMap[q.id]?.box || 0) >= 3).length;
     const activeMistakes = getActiveMistakes();
     const dueCount = Math.max(getDueQuestions().length, activeMistakes.length);
     const readiness = computeReadiness();
 
     $("readiness-pct").textContent = `${readiness}%`;
     $("readiness-bar-fill").style.transform = `scaleX(${(readiness / 100).toFixed(4)})`;
+    window.OneTake3D?.setReadiness(readiness);
 
-    $("stat-mastered").textContent = `${mastered} / ${total}`;
+    const masteredEl = $("stat-mastered");
+    const masteredTip = `已答對並鞏固的題目（Box 2+；其中 複習熟手 Box 3+：${reviewedMastered} 題）`;
+    masteredEl.textContent = `${mastered} / ${total}`;
+    masteredEl.title = masteredTip;
+    const masteredItem = $("stat-item-mastered") || masteredEl.closest(".stat-item");
+    if (masteredItem) masteredItem.title = masteredTip;
     $("stat-exams-passed").textContent = `${stats.exams_passed || 0} 次`;
     $("stat-active-mistakes").textContent = String(activeMistakes.length);
     $("btn-stat-mistakes").classList.toggle("has-mistakes", activeMistakes.length > 0);
@@ -587,7 +1096,7 @@
     const grid = $("chapter-grid");
     grid.innerHTML = window.CATEGORIES.map((cat) => {
       const qs = window.QUESTIONS.filter((q) => q.category === cat.id);
-      const done = qs.filter((q) => (progressMap[q.id]?.box || 0) >= 2).length;
+      const done = qs.filter((q) => isMastered(progressMap[q.id])).length;
       const err = qs.filter((q) => progressMap[q.id]?.box === 0).length;
       const ratio = qs.length ? done / qs.length : 0;
       return `
@@ -610,10 +1119,11 @@
       btn.onclick = () => {
         const cat = window.CATEGORIES.find((c) => c.id === btn.dataset.chapter);
         if (!cat) return;
+        const allCatQs = window.QUESTIONS.filter((q) => q.category === cat.id);
         startSession({
           mode: "chapter",
-          label: cat.short,
-          questions: shuffle(window.QUESTIONS.filter((q) => q.category === cat.id)),
+          label: `${cat.short} · 智能練習`,
+          questions: prioritizePool(allCatQs, 20),
           revealAtEnd: false
         });
       };
@@ -657,6 +1167,7 @@
     dots.querySelectorAll(".q-dot").forEach((d) => {
       d.onclick = () => {
         session.index = Number(d.dataset.qidx);
+        saveDraftSession();
         $("quiz-dots-panel").hidden = true;
         $("btn-toggle-dots").setAttribute("aria-expanded", "false");
         renderCurrentQuestion();
@@ -670,12 +1181,42 @@
     if (prevProg?.wrong_count > 0) metaParts.push(`<span class="meta-err tnum">曾錯 ${prevProg.wrong_count} 次</span>`);
     $("q-meta").innerHTML = metaParts.join(`<span class="meta-sep" aria-hidden="true">·</span>`);
 
+    const showNow = !!ans && !session.revealAtEnd;
+
+    const threeReady = has3D();
+    const quiz3dBtn = $("btn-toggle-quiz-3d");
+    if (quiz3dBtn) quiz3dBtn.hidden = !threeReady;
+    const flatTrack = document.querySelector("#view-quiz .progress-track");
+    if (flatTrack) flatTrack.hidden = quiz3dOn && threeReady;
+    if (quiz3dOn && threeReady) {
+      if (mounted3dView !== "quiz") {
+        window.OneTake3D.mount("quiz", { combo: session?.combo || 0 });
+        mounted3dView = "quiz";
+      }
+      const payload = buildQuizProgressPayload({ snap: false });
+      if (payload) window.OneTake3D.setProgress(payload);
+    } else if (threeReady && mounted3dView === "quiz") {
+      window.OneTake3D.mount(null);
+      mounted3dView = null;
+    }
+
     const visual = $("q-visual");
     if (q.sign && window.SIGN_ASSETS[q.sign]) {
       visual.hidden = false;
-      visual.innerHTML = window.renderSignImg(q.sign, { eager: true });
+      if (visual.dataset.signKey !== q.sign) {
+        visual.dataset.signKey = q.sign;
+        visual.innerHTML = window.renderSignImg(q.sign, { eager: true, hideAlt: !showNow });
+      } else {
+        const img = visual.querySelector("img.sign-img");
+        if (img) {
+          img.alt = showNow
+            ? window.SIGN_ASSETS[q.sign].alt
+            : "題目交通標誌或道路圖解（點擊放大查看）";
+        }
+      }
     } else {
       visual.hidden = true;
+      visual.dataset.signKey = "";
       visual.innerHTML = "";
     }
     const nextQ = session.questions[idx + 1];
@@ -686,7 +1227,6 @@
 
     $("q-prompt").textContent = q.prompt;
 
-    const showNow = !!ans && !session.revealAtEnd;
     const list = $("options-list");
     list.innerHTML = ["A", "B", "C"].map((letter) => {
       let cls = "option-btn";
@@ -720,7 +1260,10 @@
 
       const statusEl = $("explain-status");
       if (ans.isRight && ans.wasPreviouslyWrong) {
-        statusEl.textContent = "答對 · 錯題已掌握";
+        const achievedBox = ans.box ?? progressMap[q.id]?.box ?? 0;
+        statusEl.textContent = achievedBox === 1
+          ? "答對 · 錯題已清除（10 分鐘後再確認）"
+          : "答對 · 錯題已熟習";
         statusEl.className = "explain-status is-redeemed";
       } else if (ans.isRight) {
         statusEl.textContent = "答對";
@@ -731,6 +1274,18 @@
       }
 
       $("explain-page").textContent = `${shortOrigin(q)} · P.${q.source.page}`;
+
+      const emoEl = $("explain-emotion");
+      if (emoEl) {
+        if (ans.emotion) {
+          emoEl.hidden = false;
+          emoEl.className = `explain-emotion ${ans.emotion.style}`;
+          emoEl.innerHTML = `<strong>${esc(ans.emotion.badge)}</strong>${esc(ans.emotion.text)}`;
+        } else {
+          emoEl.hidden = true;
+          emoEl.innerHTML = "";
+        }
+      }
 
       // Show only the reason why the user's chosen option is wrong (avoid repeating option letter already highlighted above)
       if (!ans.isRight && q.whyWrong[ans.chosen]) {
@@ -766,11 +1321,11 @@
       $("explain-source-meta").textContent = fullSourceMeta(q, { includePage: false });
       $("explain-source-quote").textContent = `「${q.source.quote}」`;
 
-      // Reflection fold (only on wrong answers or questions that already have a saved reason/note)
+      // Reflection fold: open automatically on wrong answers so 1-tap mistake tagging is effortless
       const prog = progressMap[q.id];
       if (!ans.isRight || prog?.personal_note || prog?.mistake_reason) {
         reflectFold.hidden = false;
-        reflectFold.open = false;
+        reflectFold.open = !ans.isRight;
         renderReflection(q.id, prog);
       } else {
         reflectFold.hidden = true;
@@ -790,7 +1345,7 @@
     } else {
       $("btn-next-q").hidden = !ans || isLast;
       $("btn-submit-exam").hidden = !ans || !isLast;
-      $("btn-submit-exam").textContent = "查看成績";
+      $("btn-submit-exam").textContent = allDone ? "查看成績" : `查看成績（餘 ${total - answered} 題）`;
     }
   }
 
@@ -813,26 +1368,37 @@
   function renderReflection(qId, prog) {
     updateReflectPreview(prog);
     const chips = $("reason-chips");
-    chips.innerHTML = window.MISTAKE_REASONS.map((r) => {
-      const selected = prog?.mistake_reason === r.id;
-      return `<button type="button" class="reason-chip ${selected ? "is-selected" : ""}" aria-pressed="${selected}" data-reason="${r.id}">${esc(r.label)}</button>`;
-    }).join("");
+    const canTagReason = (prog?.wrong_count || 0) > 0;
+    chips.hidden = !canTagReason;
+    chips.innerHTML = canTagReason
+      ? window.MISTAKE_REASONS.map((r) => {
+          const selected = prog?.mistake_reason === r.id;
+          return `<button type="button" class="reason-chip ${selected ? "is-selected" : ""}" aria-pressed="${selected}" data-reason="${r.id}">${esc(r.label)}</button>`;
+        }).join("")
+      : "";
+    const input = $("input-personal-note");
+    const saveBtn = $("btn-save-note");
+    const hint = $("note-saved-hint");
+
     chips.querySelectorAll(".reason-chip").forEach((c) => {
       c.onclick = async () => {
         if (!progressMap[qId]) return;
         const nextVal = progressMap[qId].mistake_reason === c.dataset.reason ? null : c.dataset.reason;
         progressMap[qId].mistake_reason = nextVal;
         progressMap[qId].updated_at = new Date().toISOString();
+        chips.querySelectorAll(".reason-chip").forEach((b) => {
+          const sel = b.dataset.reason === nextVal;
+          b.classList.toggle("is-selected", sel);
+          b.setAttribute("aria-pressed", String(sel));
+        });
+        updateReflectPreview(progressMap[qId]);
         const synced = await syncQuestionProgress(progressMap[qId]);
-        renderReflection(qId, progressMap[qId]);
-        $("note-saved-hint").textContent = synced ? "已同步" : "已存本機";
-        $("note-saved-hint").hidden = false;
+        if (session?.questions[session.index]?.id !== qId) return;
+        hint.textContent = synced ? "已同步" : "已存本機";
+        hint.hidden = false;
       };
     });
 
-    const input = $("input-personal-note");
-    const saveBtn = $("btn-save-note");
-    const hint = $("note-saved-hint");
     input.value = prog?.personal_note || "";
     hint.hidden = true;
 
@@ -840,15 +1406,16 @@
       if (!progressMap[qId]) return;
       progressMap[qId].personal_note = input.value.trim();
       progressMap[qId].updated_at = new Date().toISOString();
-      const synced = await syncQuestionProgress(progressMap[qId]);
       updateReflectPreview(progressMap[qId]);
+      const synced = await syncQuestionProgress(progressMap[qId]);
+      if (session?.questions[session.index]?.id !== qId) return;
       hint.textContent = synced ? "已同步" : "已存本機";
       hint.hidden = false;
     };
 
     saveBtn.onclick = saveNote;
     input.onkeydown = (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         saveNote();
       }
@@ -864,34 +1431,72 @@
     const isRight = chosen === q.answer;
     if (session.revealAtEnd) {
       session.answers[idx] = { chosen, isRight };
+      saveDraftSession();
       renderCurrentQuestion();
       return;
     }
 
     session.combo = isRight ? session.combo + 1 : 0;
-    const { wasPreviouslyWrong } = recordAnswer(q.id, chosen, isRight);
-    session.answers[idx] = { chosen, isRight, wasPreviouslyWrong };
+    const { updated, wasPreviouslyWrong } = recordAnswer(q.id, chosen, isRight);
+    const emotion = pickEmotion({ isRight, combo: session.combo, wasPreviouslyWrong });
+    session.answers[idx] = { chosen, isRight, emotion, wasPreviouslyWrong, box: updated.box };
+    saveDraftSession();
 
     if (isRight) {
       playTone(wasPreviouslyWrong ? "redeemed" : "correct", session.combo);
     } else {
       playTone("wrong");
     }
+    const answered = Object.keys(session.answers).length;
+    const right = Object.values(session.answers).filter((a) => a.isRight).length;
+    if (quiz3dOn && has3D()) {
+      window.OneTake3D.reactAnswer({
+        isRight,
+        combo: session.combo,
+        wasPreviouslyWrong,
+        answered,
+        total: session.questions.length,
+        right,
+        isExam: session.mode === "exam",
+        passMin: PASS_MIN,
+        emotion
+      });
+    }
 
     renderCurrentQuestion();
     renderHome();
   }
 
-  function finishSession() {
+  function finishSession({ force = false } = {}) {
     if (!session || session.submitted) return;
-    session.submitted = true;
     const total = session.questions.length;
+    if (!force) {
+      const firstUnanswered = session.questions.findIndex((_, i) => !session.answers[i]);
+      if (firstUnanswered !== -1) {
+        const remaining = total - Object.keys(session.answers).length;
+        session.index = firstUnanswered;
+        saveDraftSession();
+        renderCurrentQuestion();
+        showNotice(`尚有 ${remaining} 題未作答，已跳至第 ${firstUnanswered + 1} 題。`, {
+          ctaText: "仍要交卷",
+          onCta: () => finishSession({ force: true }),
+          duration: 9000
+        });
+        return;
+      }
+    }
+    session.submitted = true;
+    clearDraftSession();
+    const batchRecs = [];
     if (session.revealAtEnd) {
       session.questions.forEach((q, i) => {
         const a = session.answers[i];
         const chosen = a ? a.chosen : null;
         const isRight = chosen === q.answer;
-        if (chosen) recordAnswer(q.id, chosen, isRight);
+        if (chosen) {
+          const { updated } = recordAnswer(q.id, chosen, isRight, { sync: false });
+          batchRecs.push(updated);
+        }
         session.answers[i] = { chosen: chosen || "未答", isRight };
       });
     }
@@ -904,15 +1509,25 @@
     const pct = Math.round((correctCount / total) * 100);
     const passed = total === EXAM_LEN ? correctCount >= PASS_MIN : pct >= 80;
 
+    let needStatsSync = batchRecs.length > 0;
     if (passed) {
-      stats.exams_passed = (stats.exams_passed || 0) + 1;
-      syncStats();
+      if (session.mode === "exam") {
+        stats.exams_passed = (stats.exams_passed || 0) + 1;
+        needStatsSync = true;
+      }
       playTone("pass");
       burstConfetti(44);
     }
 
+    if (batchRecs.length > 0) {
+      syncQuestionProgressBatch(batchRecs);
+    }
+    if (needStatsSync) {
+      syncStats();
+    }
+
     const examRec = {
-      id: `local-${Date.now()}`,
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       mode: session.mode,
       total_questions: total,
       correct_count: correctCount,
@@ -922,9 +1537,15 @@
     };
     syncExamRecord(examRec);
     summaryFilter = "all";
+    summarySourceTab = "home";
+    lastSummaryPassed = passed;
     renderSummary(examRec);
     renderAll();
     showView("summary");
+    if (has3D()) {
+      window.OneTake3D.mount("summary", { passed });
+      mounted3dView = "summary";
+    }
   }
 
   // ==================== SUMMARY & UNIFIED REVIEW CARDS ====================
@@ -932,10 +1553,11 @@
     const { total_questions: total, correct_count: correct, passed, answers } = rec;
     const pct = Math.round((correct / total) * 100);
     const wrongs = answers.filter((a) => !a.isRight);
+    lastSummaryPassed = !!passed;
 
     $("summary-hero").classList.toggle("is-fail", !passed);
     $("summary-status-pill").textContent = passed
-      ? (total === EXAM_LEN ? "模擬試及格" : "已達標")
+      ? (rec.mode === "exam" ? "模擬試及格" : "已達標")
       : "未達標";
     $("summary-score-title").textContent = `${correct} / ${total}（${pct}%）`;
     $("summary-message").textContent =
@@ -960,7 +1582,7 @@
       retryBtn.hidden = true;
     }
 
-    document.querySelectorAll("#summary-filters .filter-btn").forEach((p) => {
+    document.querySelectorAll("#summary-filters .filter-btn[data-sfilter]").forEach((p) => {
       const active = p.dataset.sfilter === summaryFilter;
       p.classList.toggle("is-active", active);
       p.setAttribute("aria-pressed", String(active));
@@ -976,10 +1598,35 @@
     });
 
     const listEl = $("summary-review-list");
+    const expandBtn = $("btn-toggle-expand-summary");
     if (filtered.length) {
-      listEl.innerHTML = filtered.map((r) => buildReviewCard(Q_BY_ID[r.qId], r, !r.isRight)).join("");
+      let openedWrongs = 0;
+      listEl.innerHTML = filtered.map((r) => {
+        const shouldOpen = !r.isRight && openedWrongs < 3;
+        if (shouldOpen) openedWrongs++;
+        return buildReviewCard(Q_BY_ID[r.qId], r, shouldOpen);
+      }).join("");
       bindReviewNotes(listEl);
+      if (expandBtn) {
+        expandBtn.hidden = false;
+        const syncExpandText = () => {
+          const items = Array.from(listEl.querySelectorAll("details.review-item"));
+          const allOpen = items.length > 0 && items.every((d) => d.open);
+          expandBtn.textContent = allOpen ? "全部收起" : "展開全部";
+        };
+        listEl.querySelectorAll("details.review-item").forEach((d) => {
+          d.addEventListener("toggle", syncExpandText);
+        });
+        syncExpandText();
+        expandBtn.onclick = () => {
+          const items = Array.from(listEl.querySelectorAll("details.review-item"));
+          const allOpen = items.every((d) => d.open);
+          items.forEach((d) => { d.open = !allOpen; });
+          syncExpandText();
+        };
+      }
     } else {
+      if (expandBtn) expandBtn.hidden = true;
       listEl.innerHTML = `
         <div class="empty-state">
           <span>此篩選條件下未有符合題目。</span>
@@ -994,9 +1641,11 @@
     const prog = progressMap[q.id];
     const isWrong = info ? !info.isRight : prog?.last_result === "wrong";
     const chosen = info ? info.chosen : prog?.last_selected_option;
-    const reasonLabel = window.MISTAKE_REASONS.find((r) => r.id === prog?.mistake_reason)?.label;
+    const canTagReason = !!prog && prog.wrong_count > 0;
+    const reasonLabel = canTagReason
+      ? window.MISTAKE_REASONS.find((r) => r.id === prog?.mistake_reason)?.label
+      : "";
 
-    // Header summarizes outcome ONCE (no duplicate "你選 X" or repeated page number below)
     let statusHtml = "";
     if (isWrong) {
       const wrongTag = chosen && chosen !== "未答" ? `誤選 ${esc(chosen)}` : "未作答";
@@ -1005,17 +1654,24 @@
       statusHtml = `<span class="ans-right">答對 ${q.answer}</span>`;
     }
 
-    const wrongLine = isWrong && chosen && q.whyWrong[chosen]
-      ? `<p class="explain-wrong-self"><strong>錯因：</strong>${esc(q.whyWrong[chosen])}</p>`
+    const wrongItems = ["A", "B", "C"]
+      .filter((l) => l !== q.answer)
+      .map((l) => {
+        const chosenTag = l === chosen ? `<strong>[你選]</strong> ` : "";
+        const optText = q.options[l] ? `（${esc(q.options[l])}）` : "";
+        return `<li><span class="wrong-tag">${l}</span><span>${chosenTag}${esc(q.whyWrong[l] || "")}${optText}</span></li>`;
+      })
+      .join("");
+
+    const reasonChipsHtml = canTagReason
+      ? `<div class="reason-chips">${window.MISTAKE_REASONS.map((r) => {
+          const selected = prog.mistake_reason === r.id;
+          return `<button type="button" class="reason-chip js-review-reason ${selected ? "is-selected" : ""}" aria-pressed="${selected}" data-qid="${q.id}" data-reason="${r.id}">${esc(r.label)}</button>`;
+        }).join("")}</div>`
       : "";
 
-    // Show concise mnemonic hook (or whyRight if no hook) — avoids repeating full correct answer already shown in header
-    const takeawayHtml = q.memoryHook
-      ? `<p class="explain-hook"><span class="hook-k">口訣</span><span>${esc(q.memoryHook)}</span></p>`
-      : `<p class="explain-main">${esc(q.whyRight)}</p>`;
-
     return `
-      <details class="review-item ${isWrong ? "is-wrong" : "is-right"}" ${openDefault ? "open" : ""}>
+      <details class="review-item ${isWrong ? "is-wrong" : "is-right"}" data-qid="${q.id}" ${openDefault ? "open" : ""}>
         <summary class="review-summary">
           <span class="review-dot" aria-hidden="true"></span>
           ${q.sign && window.SIGN_ASSETS[q.sign] ? `<div class="review-thumb">${window.renderSignImg(q.sign, { thumb: true })}</div>` : ""}
@@ -1024,20 +1680,22 @@
             <div class="review-ans-line">
               ${statusHtml}
               <span class="ans-opt">${esc(q.options[q.answer])}</span>
-              ${reasonLabel ? `<span>· ${esc(reasonLabel)}</span>` : ""}
+              <span class="js-review-reason-tag" data-qid="${q.id}"${reasonLabel ? "" : " hidden"}>${reasonLabel ? `· ${esc(reasonLabel)}` : ""}</span>
             </div>
           </div>
         </summary>
         <div class="review-body">
           ${q.sign && window.SIGN_ASSETS[q.sign] ? `<div class="q-visual">${window.renderSignImg(q.sign)}</div>` : ""}
-          ${wrongLine}
-          ${takeawayHtml}
+          <p class="explain-main"><strong>正解 ${q.answer}：</strong>${esc(q.whyRight)}</p>
+          ${wrongItems ? `<ul class="other-wrong-list">${wrongItems}</ul>` : ""}
+          ${q.memoryHook ? `<p class="explain-hook"><span class="hook-k">口訣</span><span>${esc(q.memoryHook)}</span></p>` : ""}
           <div class="source-block">
             <div class="source-loc">${esc(fullSourceMeta(q, { includePage: true }))}</div>
             <blockquote class="source-quote">「${esc(q.source.quote)}」</blockquote>
           </div>
           ${prog ? `<div class="review-note-wrap">
-            <span class="review-note-meta tnum">個人筆記 · 對 ${prog.correct_count} / 錯 ${prog.wrong_count}</span>
+            <span class="review-note-meta tnum">${canTagReason ? "錯因與筆記" : "個人筆記"} · 對 ${prog.correct_count} / 錯 ${prog.wrong_count}</span>
+            ${reasonChipsHtml}
             <div class="note-row">
               <input type="text" class="text-input js-review-note" data-qid="${q.id}" value="${esc(prog.personal_note || "")}" placeholder="寫低防錯提醒…" maxlength="120" autocomplete="off" aria-label="個人筆記">
               <button type="button" class="btn btn-secondary btn-sm js-save-review-note" data-qid="${q.id}">儲存</button>
@@ -1047,7 +1705,103 @@
       </details>`;
   }
 
+  function getOpenMistakeIds() {
+    const box = $("mistake-list");
+    if (!box) return new Set();
+    const ids = new Set();
+    box.querySelectorAll("details.review-item[open][data-qid]").forEach((d) => {
+      ids.add(d.dataset.qid);
+    });
+    return ids;
+  }
+
+  function renderMistakeReasonStats(everPool = getAllEverWrong()) {
+    const rc = {};
+    for (const q of everPool) {
+      const p = progressMap[q.id];
+      if (p?.mistake_reason) rc[p.mistake_reason] = (rc[p.mistake_reason] || 0) + 1;
+    }
+    const entries = window.MISTAKE_REASONS.filter((r) => rc[r.id] > 0);
+    if (mistakeReasonFilter && !rc[mistakeReasonFilter]) mistakeReasonFilter = null;
+    const reasonEl = $("reason-stats");
+    if (!reasonEl) return rc;
+    if (entries.length) {
+      reasonEl.hidden = false;
+      reasonEl.innerHTML = entries
+        .map((r) => {
+          const active = mistakeReasonFilter === r.id;
+          return `<button type="button" class="reason-stat-pill tnum ${active ? "is-active" : ""}" aria-pressed="${active}" data-rfilter="${r.id}">${esc(r.label)} × ${rc[r.id]}</button>`;
+        })
+        .join("");
+      reasonEl.querySelectorAll(".reason-stat-pill").forEach((b) => {
+        b.onclick = () => {
+          mistakeReasonFilter = mistakeReasonFilter === b.dataset.rfilter ? null : b.dataset.rfilter;
+          renderMistakeBook();
+        };
+      });
+    } else {
+      reasonEl.hidden = true;
+      reasonEl.innerHTML = "";
+    }
+    return rc;
+  }
+
+  function renderMistakeEmptyState(box) {
+    const msg = mistakeReasonFilter
+      ? "此錯因分類下未有符合錯題。"
+      : mistakeFilter === "active"
+      ? "目前零待擊破錯題。"
+      : "暫無錯題紀錄，先考一卷檢測盲點。";
+    box.innerHTML = `
+      <div class="empty-state">
+        <span>${msg}</span>
+        ${mistakeReasonFilter
+          ? `<button type="button" class="btn btn-secondary btn-sm js-clear-rfilter">清除錯因篩選</button>`
+          : `<button type="button" class="btn btn-primary btn-sm js-empty-launch">開始模擬試</button>`}
+      </div>`;
+    const clearBtn = box.querySelector(".js-clear-rfilter");
+    if (clearBtn) clearBtn.onclick = () => { mistakeReasonFilter = null; renderMistakeBook(); };
+    const btn = box.querySelector(".js-empty-launch");
+    if (btn) btn.onclick = launchExam;
+  }
+
   function bindReviewNotes(container) {
+    container.querySelectorAll(".js-review-reason").forEach((chip) => {
+      chip.onclick = async () => {
+        const qId = chip.dataset.qid;
+        const reasonId = chip.dataset.reason;
+        if (!progressMap[qId]) return;
+        const nextVal = progressMap[qId].mistake_reason === reasonId ? null : reasonId;
+        progressMap[qId].mistake_reason = nextVal;
+        progressMap[qId].updated_at = new Date().toISOString();
+        container.querySelectorAll(`.js-review-reason[data-qid="${qId}"]`).forEach((b) => {
+          const sel = b.dataset.reason === nextVal;
+          b.classList.toggle("is-selected", sel);
+          b.setAttribute("aria-pressed", String(sel));
+        });
+        const nextLabel = window.MISTAKE_REASONS.find((r) => r.id === nextVal)?.label || "";
+        container.querySelectorAll(`.js-review-reason-tag[data-qid="${qId}"]`).forEach((tag) => {
+          tag.textContent = nextLabel ? `· ${nextLabel}` : "";
+          tag.hidden = !nextLabel;
+        });
+        if (container.id === "mistake-list") {
+          const prevFilter = mistakeReasonFilter;
+          const openIds = getOpenMistakeIds();
+          renderMistakeReasonStats();
+          if (prevFilter) {
+            if (!mistakeReasonFilter) {
+              renderMistakeBook({ preserveOpenIds: openIds });
+            } else if (nextVal !== mistakeReasonFilter) {
+              chip.closest("details.review-item")?.remove();
+              if (!container.querySelector("details.review-item")) {
+                renderMistakeEmptyState(container);
+              }
+            }
+          }
+        }
+        await syncQuestionProgress(progressMap[qId]);
+      };
+    });
     container.querySelectorAll(".js-save-review-note").forEach((btn) => {
       const qId = btn.dataset.qid;
       const input = container.querySelector(`.js-review-note[data-qid="${qId}"]`);
@@ -1062,7 +1816,7 @@
       btn.onclick = save;
       if (input) {
         input.onkeydown = (e) => {
-          if (e.key === "Enter") {
+          if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             save();
           }
@@ -1072,81 +1826,114 @@
   }
 
   // ==================== MISTAKE BOOK, CONTRAST & HISTORY ====================
-  function renderMistakeBook() {
+  function renderMistakeBook({ preserveOpen = false, preserveOpenIds = null } = {}) {
+    const openIds = preserveOpenIds || (preserveOpen ? getOpenMistakeIds() : null);
     const counts = [0, 0, 0, 0, 0];
-    Object.values(progressMap).forEach((p) => {
+    for (const q of window.QUESTIONS) {
+      const p = progressMap[q.id];
+      if (!p) continue;
       if (p.box === 0) counts[0]++;
       else if (p.box === 1) counts[1]++;
       else if (p.box === 2) counts[2]++;
       else if (p.box === 3 || p.box === 4) counts[3]++;
       else if (p.box >= 5) counts[4]++;
-    });
+    }
     $("leitner-boxes").innerHTML = BOX_META.map(
       (b, i) => `<div class="lb-cell ${b.cls}"><strong>${counts[i]}</strong><span>${b.title}</span><small>${b.sub}</small></div>`
     ).join("");
 
-    const rc = {};
-    Object.values(progressMap).forEach((p) => { if (p.mistake_reason) rc[p.mistake_reason] = (rc[p.mistake_reason] || 0) + 1; });
-    const entries = window.MISTAKE_REASONS.filter((r) => rc[r.id] > 0);
-    const reasonEl = $("reason-stats");
-    if (entries.length) {
-      reasonEl.hidden = false;
-      reasonEl.innerHTML = entries.map((r) => `<span class="reason-stat-pill tnum">${esc(r.label)} × ${rc[r.id]}</span>`).join("");
-    } else {
-      reasonEl.hidden = true;
-      reasonEl.innerHTML = "";
-    }
+    const activePool = getActiveMistakes();
+    const everPool = getAllEverWrong();
+    renderMistakeReasonStats(everPool);
+
+    const filterCounts = {
+      active: activePool.length,
+      all: everPool.length,
+      image: everPool.filter((q) => q.type === "image").length,
+      text: everPool.filter((q) => q.type === "text").length
+    };
+    const filterLabels = { active: "待擊破", all: "全部曾錯", image: "圖片題", text: "文字題" };
 
     document.querySelectorAll("#mistake-filters .filter-btn").forEach((p) => {
-      const active = p.dataset.mfilter === mistakeFilter;
+      const f = p.dataset.mfilter;
+      const active = f === mistakeFilter;
+      p.textContent = filterCounts[f] > 0 ? `${filterLabels[f]} (${filterCounts[f]})` : filterLabels[f];
       p.classList.toggle("is-active", active);
       p.setAttribute("aria-pressed", String(active));
-      p.onclick = () => { mistakeFilter = p.dataset.mfilter; renderMistakeBook(); };
+      p.onclick = () => { mistakeFilter = f; renderMistakeBook(); };
     });
 
-    let list = mistakeFilter === "active" ? getActiveMistakes() : getAllEverWrong();
-    if (mistakeFilter === "image") list = getAllEverWrong().filter((q) => q.type === "image");
+    let list = mistakeFilter === "active" ? activePool : everPool;
+    if (mistakeFilter === "image") list = everPool.filter((q) => q.type === "image");
+    else if (mistakeFilter === "text") list = everPool.filter((q) => q.type === "text");
+    if (mistakeReasonFilter) {
+      list = list.filter((q) => progressMap[q.id]?.mistake_reason === mistakeReasonFilter);
+    }
 
     const box = $("mistake-list");
     if (list.length) {
-      box.innerHTML = list.map((q) => buildReviewCard(q, null, false)).join("");
+      box.innerHTML = list.map((q) => buildReviewCard(q, null, openIds ? openIds.has(q.id) : false)).join("");
       bindReviewNotes(box);
     } else {
-      const msg = mistakeFilter === "active" ? "目前零待擊破錯題。" : "暫無錯題紀錄，先考一卷檢測盲點。";
-      box.innerHTML = `
-        <div class="empty-state">
-          <span>${msg}</span>
-          <button type="button" class="btn btn-primary btn-sm js-empty-launch">開始模擬試</button>
-        </div>`;
-      const btn = box.querySelector(".js-empty-launch");
-      if (btn) btn.onclick = launchExam;
+      renderMistakeEmptyState(box);
     }
   }
 
   function renderStudyLab() {
-    const grid = $("contrast-grid");
-    if (grid.dataset.rendered) return;
-    grid.dataset.rendered = "1";
-    grid.innerHTML = window.CONTRAST_CARDS.map((c) => `
-      <article class="contrast-card">
-        <div class="contrast-head">
-          <h3>${esc(c.title)}</h3>
-          <span class="contrast-page tnum">${esc(c.page)}</span>
-        </div>
-        <div class="contrast-pair">
-          <div class="contrast-side">
-            <div class="contrast-svg">${window.renderSignImg(c.left.sign)}</div>
-            <strong>${esc(c.left.label)}</strong>
-            <p>${esc(c.left.rule)}</p>
+    const cards = window.CONTRAST_CARDS || [];
+    const heading = $("study-heading");
+    if (heading) heading.textContent = `${cards.length} 組高頻易混淆對比卡`;
+
+    const groupLabels = {
+      all: "全部",
+      command: "禁令指令",
+      warning: "警告路牌",
+      signals: "燈號手號",
+      markings: "地面標記",
+      numbers: "數字新例"
+    };
+    const counts = { all: cards.length };
+    for (const c of cards) counts[c.group] = (counts[c.group] || 0) + 1;
+
+    document.querySelectorAll("#study-filters .filter-btn").forEach((b) => {
+      const f = b.dataset.sfilter;
+      const active = f === studyFilter;
+      const n = counts[f] || 0;
+      b.textContent = `${groupLabels[f] || f} (${n})`;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-pressed", String(active));
+      b.onclick = () => {
+        if (studyFilter === f) return;
+        studyFilter = f;
+        renderStudyLab();
+      };
+    });
+
+    const filtered = studyFilter === "all" ? cards : cards.filter((c) => c.group === studyFilter);
+    const renderSide = (item) => `
+      <div class="contrast-side">
+        ${item.sign
+          ? `<div class="contrast-svg">${window.renderSignImg(item.sign)}</div>`
+          : `<div class="contrast-stat"><strong class="tnum">${esc(item.stat)}</strong><span>${esc(item.statSub || "")}</span></div>`}
+        <strong>${esc(item.label)}</strong>
+        <p>${esc(item.rule)}</p>
+      </div>`;
+
+    $("contrast-grid").innerHTML = filtered.map((c) => {
+      const list = Array.isArray(c.items) ? c.items : [c.left, c.right];
+      const trioCls = list.length >= 3 ? " is-trio" : "";
+      return `
+        <article class="contrast-card">
+          <div class="contrast-head">
+            <h3>${esc(c.title)}</h3>
+            <span class="contrast-page tnum">${esc(c.page)}</span>
           </div>
-          <div class="contrast-side">
-            <div class="contrast-svg">${window.renderSignImg(c.right.sign)}</div>
-            <strong>${esc(c.right.label)}</strong>
-            <p>${esc(c.right.rule)}</p>
+          <div class="contrast-pair${trioCls}">
+            ${list.map(renderSide).join("")}
           </div>
-        </div>
-        <div class="contrast-hook"><span class="hook-k">口訣</span><span>${esc(c.hook)}</span></div>
-      </article>`).join("");
+          <div class="contrast-hook"><span class="hook-k">口訣</span><span>${esc(c.hook)}</span></div>
+        </article>`;
+    }).join("");
   }
 
   function renderHistory() {
@@ -1183,15 +1970,23 @@
         const rec = examHistory[Number(b.dataset.hidx)];
         if (!rec) return;
         summaryFilter = "all";
+        summarySourceTab = "history";
+        lastSummaryPassed = !!rec.passed;
         renderSummary(rec);
         showView("summary");
+        if (has3D()) {
+          window.OneTake3D.mount("summary", { passed: !!rec.passed });
+          mounted3dView = "summary";
+        }
       };
     });
   }
 
-  function renderAll() {
+  function renderAll({ preserveNoteInput = false, preserveOpenMistakes = false } = {}) {
     renderHome();
-    renderMistakeBook();
+    if (!preserveNoteInput || !isEditingNoteInput()) {
+      renderMistakeBook({ preserveOpen: preserveOpenMistakes });
+    }
     renderStudyLab();
     renderHistory();
   }
@@ -1214,8 +2009,12 @@
     $("reset-error-msg").textContent = "";
     const confirmBtn = $("btn-confirm-reset");
     const cancelBtn = $("btn-cancel-reset");
+    const profileInput = $("input-profile-id");
+    const applyBtn = $("btn-apply-profile");
     confirmBtn.disabled = false;
     cancelBtn.disabled = false;
+    if (profileInput) profileInput.disabled = false;
+    if (applyBtn) applyBtn.disabled = false;
     confirmBtn.removeAttribute("aria-busy");
     confirmBtn.textContent = "確認清除全部資料";
   }
@@ -1234,12 +2033,17 @@
   async function clearAllDatabase() {
     if (isResettingDb) return;
     isResettingDb = true;
+    const targetProfile = profileId;
     const confirmBtn = $("btn-confirm-reset");
     const cancelBtn = $("btn-cancel-reset");
+    const profileInput = $("input-profile-id");
+    const applyBtn = $("btn-apply-profile");
     const errEl = $("reset-error-msg");
     errEl.hidden = true;
     confirmBtn.disabled = true;
     cancelBtn.disabled = true;
+    if (profileInput) profileInput.disabled = true;
+    if (applyBtn) applyBtn.disabled = true;
     confirmBtn.setAttribute("aria-busy", "true");
     confirmBtn.textContent = "清除中…";
 
@@ -1250,37 +2054,48 @@
       }
       if (db) {
         const [pDel, eDel, sDel] = await Promise.all([
-          db.from("onetake_progress").delete().eq("profile_id", profileId),
-          db.from("onetake_exams").delete().eq("profile_id", profileId),
-          db.from("onetake_stats").delete().eq("profile_id", profileId)
+          db.from("onetake_progress").delete().eq("profile_id", targetProfile),
+          db.from("onetake_exams").delete().eq("profile_id", targetProfile),
+          db.from("onetake_stats").delete().eq("profile_id", targetProfile)
         ]);
         const err = pDel.error || eDel.error || sDel.error;
         if (err) throw err;
         cloudCleared = true;
       }
 
-      localStorage.removeItem(cacheKey("progress"));
-      localStorage.removeItem(cacheKey("stats"));
-      localStorage.removeItem(cacheKey("exams"));
-      localStorage.removeItem("onetake_reveal_end");
+      lsRemove(cacheKeyFor(targetProfile, "progress"));
+      lsRemove(cacheKeyFor(targetProfile, "stats"));
+      lsRemove(cacheKeyFor(targetProfile, "exams"));
+      lsRemove(cacheKeyFor(targetProfile, "pending_sync"));
+      lsRemove(cacheKeyFor(targetProfile, "pending_stats"));
+      lsRemove(cacheKeyFor(targetProfile, "had_cloud_sync"));
+      lsRemove("onetake_reveal_end");
+      clearDraftSession(targetProfile);
 
-      progressMap = {};
-      examHistory = [];
-      stats = { total_answered: 0, total_correct: 0, best_combo: 0, current_combo: 0, exams_passed: 0, xp: 0 };
-      session = null;
-      summaryFilter = "all";
-      mistakeFilter = "active";
-      revealAtEndPref = false;
+      if (profileId === targetProfile) {
+        progressMap = {};
+        examHistory = [];
+        pendingSyncIds = new Set();
+        pendingStatsSync = false;
+        inFlightExamIds.clear();
+        statsSyncSeq++;
+        stats = DEFAULT_STATS();
+        session = null;
+        summaryFilter = "all";
+        mistakeFilter = "active";
+        mistakeReasonFilter = null;
+        revealAtEndPref = false;
 
-      setSyncUI(cloudCleared ? true : false, cloudCleared ? "已同步" : "離線");
+        setSyncUI(cloudCleared ? true : false, cloudCleared ? "已同步" : "離線");
+      }
       isResettingDb = false;
       closeSyncModal({ restoreFocus: false, force: true });
       showView("home");
       renderAll();
       showNotice(
         cloudCleared
-          ? `已清除代號「${profileId}」的雲端及本機資料，並還原至初始狀態。`
-          : `已清除代號「${profileId}」的本機資料（目前離線，雲端資料尚未清除）。`
+          ? `已清除代號「${targetProfile}」的雲端及本機資料，並還原至初始狀態。`
+          : `已清除代號「${targetProfile}」的本機資料（目前離線，雲端資料尚未清除）。`
       );
     } catch (err) {
       console.warn("Clear database failed:", err);
@@ -1288,10 +2103,14 @@
       errEl.hidden = false;
       confirmBtn.disabled = false;
       cancelBtn.disabled = false;
+      if (profileInput) profileInput.disabled = false;
+      if (applyBtn) applyBtn.disabled = false;
       confirmBtn.removeAttribute("aria-busy");
       confirmBtn.textContent = "確認清除全部資料";
     } finally {
       isResettingDb = false;
+      if (profileInput) profileInput.disabled = false;
+      if (applyBtn) applyBtn.disabled = false;
     }
   }
 
@@ -1316,8 +2135,10 @@
     resetConfirmUI();
     const target = restoreFocus ? lastFocusedEl : null;
     lastFocusedEl = null;
-    if (target && typeof target.focus === "function") {
-      requestAnimationFrame(() => target.focus());
+    if (target && target.isConnected && typeof target.focus === "function") {
+      requestAnimationFrame(() => {
+        if (target.isConnected) target.focus({ preventScroll: true });
+      });
     }
   }
 
@@ -1355,9 +2176,10 @@
       !!imgEl.closest("#view-quiz") &&
       !!session &&
       (!session.answers[session.index] || session.revealAtEnd);
+    const fullAssetAlt = imgEl.dataset?.signKey && window.SIGN_ASSETS?.[imgEl.dataset.signKey]?.alt;
     captionEl.textContent = inUnrevealedQuiz
       ? "點擊圖片切換放大倍率 · 按 Esc 關閉"
-      : (imgEl.alt || "圖片放大檢視");
+      : (fullAssetAlt || imgEl.alt || "圖片放大檢視");
 
     setLightboxZoom(false);
     backdrop.hidden = false;
@@ -1368,15 +2190,24 @@
 
   function closeLightbox({ restoreFocus = true } = {}) {
     const backdrop = $("image-lightbox");
-    if (!backdrop || backdrop.hidden) return;
+    if (!backdrop || backdrop.hidden || backdrop.classList.contains("is-closing")) return;
+    if (lightboxCloseTimer) {
+      clearTimeout(lightboxCloseTimer);
+      lightboxCloseTimer = null;
+    }
     const finish = () => {
       backdrop.hidden = true;
       backdrop.classList.remove("is-closing");
       setLightboxZoom(false);
       const target = restoreFocus ? lightboxTriggerEl : null;
       lightboxTriggerEl = null;
-      if (target && typeof target.focus === "function" && target.isConnected) {
-        requestAnimationFrame(() => target.focus());
+      if (target && target.isConnected) {
+        const focusTarget = target.tabIndex >= 0 ? target : target.closest("summary, button, a");
+        if (focusTarget && typeof focusTarget.focus === "function" && focusTarget.isConnected) {
+          requestAnimationFrame(() => {
+            if (focusTarget.isConnected) focusTarget.focus({ preventScroll: true });
+          });
+        }
       }
     };
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -1391,6 +2222,14 @@
   }
 
   // ==================== THEME, SOUND & EVENTS ====================
+  function isDarkThemeActive() {
+    const root = document.documentElement;
+    const attr = root.getAttribute("data-theme");
+    if (attr === "dark") return true;
+    if (attr === "light") return false;
+    return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  }
+
   function updateThemeColorMeta(isDark) {
     const color = isDark ? "#0B0E13" : "#FAF9F6";
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
@@ -1404,17 +2243,16 @@
 
     if (theme === "dark" || theme === "light") {
       root.setAttribute("data-theme", theme);
-      localStorage.setItem("onetake_theme", theme);
+      lsSet("onetake_theme", theme);
     }
-    const isDark =
-      root.getAttribute("data-theme") === "dark" ||
-      (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const isDark = isDarkThemeActive();
 
     const themeBtn = $("btn-theme");
     themeBtn.innerHTML = isDark ? ICONS.sun : ICONS.moon;
     themeBtn.setAttribute("aria-label", isDark ? "切換至淺色主題" : "切換至深色主題");
     themeBtn.title = isDark ? "切換至淺色主題" : "切換至深色主題";
     updateThemeColorMeta(isDark);
+    window.OneTake3D?.setTheme(isDark);
 
     if (suppressTransitions) {
       void root.offsetHeight;
@@ -1430,19 +2268,33 @@
   }
 
   function applyProfileFromModal() {
+    if (isResettingDb) return;
     const raw = $("input-profile-id").value.trim().replace(/[^a-zA-Z0-9_-]/g, "");
     if (!raw) {
       $("sync-status-detail").innerHTML = `<strong style="color:var(--red)">請輸入英數字、底線或連字號作同步代號。</strong>`;
       $("input-profile-id").focus();
       return;
     }
+    const prevProfile = profileId;
+    removeRealtimeChannel();
+    clearDraftSession(prevProfile);
     profileId = raw;
-    localStorage.setItem("onetake_profile", profileId);
+    lsSet("onetake_profile", profileId);
     progressMap = {};
     examHistory = [];
-    stats = { total_answered: 0, total_correct: 0, best_combo: 0, current_combo: 0, exams_passed: 0, xp: 0 };
+    pendingSyncIds = new Set();
+    pendingStatsSync = false;
+    inFlightExamIds.clear();
+    statsSyncSeq++;
+    stats = DEFAULT_STATS();
+    session = null;
+    summaryFilter = "all";
+    mistakeFilter = "active";
+    mistakeReasonFilter = null;
     clearNotice();
-    closeSyncModal();
+    const leaveView = !$("view-quiz").hidden || !$("view-summary").hidden;
+    closeSyncModal({ restoreFocus: !leaveView });
+    if (leaveView) showView("home");
     initSupabaseAndLoad();
   }
 
@@ -1453,25 +2305,56 @@
     $("btn-home-brand").onclick = () => { showView("home"); renderHome(); };
     $("btn-stat-mistakes").onclick = () => { showView("mistakes"); renderMistakeBook(); };
 
-    $("seg-instant").onclick = () => { revealAtEndPref = false; localStorage.setItem("onetake_reveal_end", "0"); renderHome(); };
-    $("seg-exam").onclick = () => { revealAtEndPref = true; localStorage.setItem("onetake_reveal_end", "1"); renderHome(); };
+    $("seg-instant").onclick = () => { revealAtEndPref = false; lsSet("onetake_reveal_end", "0"); renderHome(); };
+    $("seg-exam").onclick = () => { revealAtEndPref = true; lsSet("onetake_reveal_end", "1"); renderHome(); };
 
     $("btn-start-exam").onclick = launchExam;
     $("btn-new-exam").onclick = launchExam;
     $("btn-history-new-exam").onclick = launchExam;
 
-    $("btn-start-srs").onclick = () => {
-      let pool = getDueQuestions();
-      if (pool.length < 10) {
-        const extras = shuffle(window.QUESTIONS.filter((q) => !pool.some((p) => p.id === q.id))).slice(0, 12 - pool.length);
-        pool = [...pool, ...extras];
-      }
-      startSession({ mode: "srs", label: "到期複習", questions: pool.slice(0, 15), revealAtEnd: false });
+    $("btn-resume-session").onclick = () => {
+      if (!session || session.submitted) return;
+      $("quiz-mode-label").textContent = session.label;
+      showView("quiz");
+      renderCurrentQuestion();
+    };
+    $("btn-discard-session").onclick = () => {
+      session = null;
+      clearDraftSession();
+      renderHome();
     };
 
-    $("btn-mode-signs").onclick = () => startSession({ mode: "signs", label: "圖片路牌", questions: shuffle(window.QUESTIONS.filter((q) => q.type === "image")).slice(0, 20), revealAtEnd: false });
-    $("btn-mode-text").onclick = () => startSession({ mode: "practice", label: "文字數字", questions: shuffle(window.QUESTIONS.filter((q) => q.type === "text")).slice(0, 20), revealAtEnd: false });
-    $("btn-mode-traps").onclick = () => startSession({ mode: "practice", label: "高頻陷阱", questions: shuffle(window.QUESTIONS.filter((q) => !!q.trapTag)).slice(0, 20), revealAtEnd: false });
+    $("btn-start-srs").onclick = () => {
+      const due = getDueQuestions();
+      if (due.length > 0) {
+        startSession({ mode: "srs", label: "到期複習", questions: due.slice(0, 20), revealAtEnd: false });
+        return;
+      }
+      startSession({
+        mode: "srs",
+        label: "智能精選複習",
+        questions: prioritizePool(window.QUESTIONS, 15),
+        revealAtEnd: false
+      });
+      showNotice("目前零到期複習題，已自動精選 15 題未熟題目溫習。", { duration: 4500 });
+    };
+
+    const launchSigns = () => startSession({
+      mode: "signs",
+      label: "圖片路牌",
+      questions: prioritizePool(window.QUESTIONS.filter((q) => q.type === "image"), 20),
+      revealAtEnd: false
+    });
+    $("btn-mode-signs").onclick = launchSigns;
+    if ($("btn-study-drill-signs")) $("btn-study-drill-signs").onclick = launchSigns;
+    $("btn-mode-text").onclick = () => startSession({ mode: "practice", label: "文字數字", questions: prioritizePool(window.QUESTIONS.filter((q) => q.type === "text"), 20), revealAtEnd: false });
+    $("btn-mode-traps").onclick = () => startSession({ mode: "practice", label: "高頻陷阱", questions: prioritizePool(window.QUESTIONS.filter((q) => !!q.trapTag), 20), revealAtEnd: false });
+
+    $("btn-toggle-quiz-3d").onclick = () => {
+      quiz3dOn = !quiz3dOn;
+      lsSet("onetake_quiz_3d", quiz3dOn ? "on" : "off");
+      syncQuiz3DVisibility({ snap: true });
+    };
 
     $("btn-drill-mistakes-page").onclick = () => {
       const pool = getActiveMistakes().length ? getActiveMistakes() : getAllEverWrong();
@@ -1490,9 +2373,9 @@
     };
 
     $("btn-quiz-exit").onclick = () => { showView("home"); renderHome(); };
-    $("btn-prev-q").onclick = () => { if (session && session.index > 0) { session.index--; renderCurrentQuestion(); } };
-    $("btn-next-q").onclick = () => { if (session && session.index < session.questions.length - 1) { session.index++; renderCurrentQuestion(); window.scrollTo({ top: 0, behavior: "smooth" }); } };
-    $("btn-submit-exam").onclick = finishSession;
+    $("btn-prev-q").onclick = () => { if (session && session.index > 0) { session.index--; saveDraftSession(); renderCurrentQuestion(); } };
+    $("btn-next-q").onclick = () => { if (session && session.index < session.questions.length - 1) { session.index++; saveDraftSession(); renderCurrentQuestion(); window.scrollTo({ top: 0, behavior: "smooth" }); } };
+    $("btn-submit-exam").onclick = () => finishSession();
     $("btn-summary-home").onclick = () => { showView("home"); renderHome(); };
 
     document.addEventListener("keydown", (e) => {
@@ -1547,13 +2430,19 @@
       }
 
       if ($("view-quiz").hidden || !session) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return;
       if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
       if (document.activeElement?.matches?.("img.sign-img")) return;
       const k = e.key.toUpperCase();
       if (k === "A" || k === "1") handleOptionSelect("A");
       else if (k === "B" || k === "2") handleOptionSelect("B");
       else if (k === "C" || k === "3") handleOptionSelect("C");
-      else if (k === "ENTER" || k === "ARROWRIGHT") {
+      else if (k === "ARROWLEFT") {
+        if (!$("btn-prev-q").hidden) $("btn-prev-q").click();
+      } else if (k === "ARROWRIGHT") {
+        if (!$("btn-next-q").hidden) $("btn-next-q").click();
+      } else if (k === "ENTER") {
+        if (document.activeElement?.closest?.("button, summary, a, [role='button'], [role='radio']")) return;
         if (!$("btn-next-q").hidden) $("btn-next-q").click();
         else if (!$("btn-submit-exam").hidden) $("btn-submit-exam").click();
       }
@@ -1594,7 +2483,7 @@
 
     $("btn-sound").onclick = () => {
       soundOn = !soundOn;
-      localStorage.setItem("onetake_sound", soundOn ? "on" : "off");
+      lsSet("onetake_sound", soundOn ? "on" : "off");
       updateSoundBtn();
       if (soundOn) playTone("correct", 1);
     };
@@ -1604,6 +2493,41 @@
       const sysDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
       applyTheme(cur === "dark" || (!cur && sysDark) ? "light" : "dark", { suppressTransitions: true });
     };
+
+    if (window.matchMedia) {
+      const colorSchemeMq = window.matchMedia("(prefers-color-scheme: dark)");
+      const onColorSchemeChange = () => {
+        if (!document.documentElement.hasAttribute("data-theme")) {
+          applyTheme(null);
+        }
+      };
+      if (typeof colorSchemeMq.addEventListener === "function") {
+        colorSchemeMq.addEventListener("change", onColorSchemeChange);
+      } else if (typeof colorSchemeMq.addListener === "function") {
+        colorSchemeMq.addListener(onColorSchemeChange);
+      }
+    }
+
+    const handle3DReady = () => {
+      if (!window.OneTake3D) return;
+      mounted3dView = null;
+      window.OneTake3D.setTheme(isDarkThemeActive());
+      window.OneTake3D.setReadiness(computeReadiness());
+      if (!$("view-home").hidden) {
+        window.OneTake3D.mount("home");
+        mounted3dView = "home";
+      } else if (!$("view-quiz").hidden) {
+        syncQuiz3DVisibility({ snap: true });
+      } else if (!$("view-summary").hidden) {
+        window.OneTake3D.mount("summary", { passed: lastSummaryPassed });
+        mounted3dView = "summary";
+      } else {
+        window.OneTake3D.mount(null);
+        mounted3dView = null;
+      }
+    };
+    window.addEventListener("onetake:3d-ready", handle3DReady);
+    if (window.OneTake3D) handle3DReady();
 
     $("btn-sync").onclick = openSyncModal;
     $("btn-close-modal").onclick = () => closeSyncModal();
@@ -1616,7 +2540,7 @@
     };
     $("btn-confirm-reset").onclick = clearAllDatabase;
     $("input-profile-id").onkeydown = (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         applyProfileFromModal();
       }
@@ -1634,8 +2558,9 @@
   }
 
   hydrateIcons();
-  applyTheme(localStorage.getItem("onetake_theme"));
+  applyTheme(lsGet("onetake_theme"));
   updateSoundBtn();
+  restoreDraftSession();
   bindEvents();
   initSupabaseAndLoad();
 })();

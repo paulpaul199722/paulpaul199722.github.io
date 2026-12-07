@@ -1,0 +1,32 @@
+{
+  "name": "IELTS 8.0 每日 10 分鐘",
+  "short_name": "IELTS 8.0",
+  "description": "專為目標 IELTS 8.0 學習者設計：每日 10 分鐘高階學術詞彙間隔複習、語境填空與週日寫作訓練。",
+  "lang": "zh-Hant-HK",
+  "start_url": "/ielts8/",
+  "scope": "/ielts8/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#E6E6E2",
+  "theme_color": "#E6E6E2",
+  "icons": [
+    {
+      "src": "/ielts8/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/ielts8/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/ielts8/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
