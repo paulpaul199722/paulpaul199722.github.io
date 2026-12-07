@@ -7,11 +7,11 @@
 :root {
   color-scheme: light dark;
 
-  /* Typography Families */
-  --font-display: "Bodoni Moda", "Noto Sans TC", "PingFang HK", Georgia, serif;
+  /* Typography Families (Atkinson Hyperlegible Next + Mono + Noto Sans TC) */
+  --font-display: "Atkinson Hyperlegible Next", "Noto Sans TC", "PingFang HK", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-serif: var(--font-display);
-  --font-sans: "IBM Plex Sans", "Noto Sans TC", "PingFang HK", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Atkinson Hyperlegible Next", "Noto Sans TC", "PingFang HK", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Canonical /home/ v2 Light Primitives (Architectural Limestone Concrete) */
   --bg: #E6E6E2;

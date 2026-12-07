@@ -183,24 +183,24 @@
    Typography Roles, Architectural Surfaces & Fluted Glass Gallery Stage
    ========================================================================== */
 @layer components {
-  /* Strict Bodoni Moda Display Roles (Latin / Arabic numerals only, upright) */
+  /* High-Legibility Display Roles (Atkinson Hyperlegible Next, sturdy 600 upright) */
   .type-display-word {
     font-family: var(--font-display);
     font-style: normal;
-    font-weight: 400;
+    font-weight: 600;
     font-size: clamp(2.4rem, 5.5vw, 4.25rem);
-    line-height: 1.04;
-    letter-spacing: -0.025em;
+    line-height: 1.06;
+    letter-spacing: -0.015em;
     color: var(--ink-primary);
   }
 
   .type-headword {
     font-family: var(--font-display);
     font-style: normal;
-    font-weight: 400;
+    font-weight: 600;
     font-size: 2rem;
     line-height: 1.15;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.015em;
     color: var(--ink-primary);
   }
 
@@ -208,10 +208,10 @@
   .type-kpi {
     font-family: var(--font-display);
     font-style: normal;
-    font-weight: 400;
+    font-weight: 600;
     font-size: clamp(2rem, 3.6vw, 3.1rem);
-    line-height: 1.02;
-    letter-spacing: -0.02em;
+    line-height: 1.04;
+    letter-spacing: -0.015em;
     font-variant-numeric: tabular-nums;
     color: var(--ink-primary);
   }
@@ -219,7 +219,7 @@
   .type-masthead {
     font-family: var(--font-display);
     font-style: normal;
-    font-weight: 400;
+    font-weight: 600;
     font-size: 1.125rem;
     line-height: 1;
     letter-spacing: -0.015em;
@@ -229,20 +229,20 @@
   .type-ledger-word {
     font-family: var(--font-display);
     font-style: normal;
-    font-weight: 400;
+    font-weight: 600;
     font-size: clamp(1.25rem, 1.8vw, 1.625rem);
     line-height: 1.15;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.01em;
     color: var(--ink-primary);
   }
 
   .font-editorial {
     font-family: var(--font-display);
     font-style: normal;
-    font-weight: 400;
+    font-weight: 600;
   }
 
-  /* UI & CJK Prose Roles (IBM Plex Sans + Noto Sans TC) */
+  /* UI & CJK Prose Roles (Atkinson Hyperlegible Next + Noto Sans TC) */
   .type-title {
     font-family: var(--font-sans);
     font-style: normal;
@@ -313,7 +313,7 @@
   .font-ipa,
   .mono {
     font-family: var(--font-mono);
-    font-weight: 400;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
 
