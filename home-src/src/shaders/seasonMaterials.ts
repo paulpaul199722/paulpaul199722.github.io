@@ -34,6 +34,7 @@ export interface SeasonDebugStats {
   patchedSnow: number;
   patchedGlass: number;
   patchedExteriorGlass: number;
+  collapsedFoundationTris: number;
 }
 
 export interface SeasonMaterialsController {
@@ -89,6 +90,9 @@ const HEARTH_SPILL_COLOR = new THREE.Color(1.0, 0.36, 0.09); // 1950K rich firep
 const SCRATCH_COLOR_A = new THREE.Color();
 const SCRATCH_COLOR_B = new THREE.Color();
 const SCRATCH_VEC3 = new THREE.Vector3();
+const SCRATCH_TRI_V0 = new THREE.Vector3();
+const SCRATCH_TRI_V1 = new THREE.Vector3();
+const SCRATCH_TRI_V2 = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 // Math & Season Curve Helpers
@@ -329,10 +333,10 @@ const GLSL_FOLIAGE_ALPHA_CLIP = /* glsl */ `
     foliageCutoff = mix( 1.05, alphaTest, smoothstep( 0.12, 0.44, uSpringWeight ) );
   } else if ( uIsDeciduous > 0.5 && uWinterWeight > 0.01 ) {
     float dropCurve = smoothstep( 0.25, 0.95, uWinterWeight );
-    foliageCutoff = mix( alphaTest, 0.84, dropCurve );
+    foliageCutoff = mix( alphaTest, 0.96, dropCurve );
     float dropNoise = seasonNoise3D( vSeasonWorldPos * 3.8 + vec3( 5.3, 1.9, 8.7 ) );
-    float cardKeep = smoothstep( 0.62, 0.92, vFoliageCardRand );
-    diffuseColor.a -= dropCurve * ( ( 1.0 - cardKeep ) * 0.48 + dropNoise * 0.22 );
+    float cardKeep = smoothstep( 0.78, 0.98, vFoliageCardRand );
+    diffuseColor.a -= dropCurve * ( ( 1.0 - cardKeep * 0.35 ) * 0.62 + dropNoise * 0.26 );
   }
   #ifdef ALPHA_TO_COVERAGE
     float foliageAlphaFw = max( fwidth( diffuseColor.a ), 0.001 );
@@ -370,12 +374,12 @@ vec4 seasonGlassRainLayer( vec2 paneXY, float time, float colDensity, float rowH
   float dropY = 0.18 + 0.64 * fract( cellRand * 7.31 );
   vec2 headDelta = vec2( uv.x, ( uv.y - dropY ) * 1.85 );
   float headDist = length( headDelta );
-  float headRadius = mix( 0.08, 0.13, fract( cellRand * 19.1 ) );
+  float headRadius = mix( 0.11, 0.17, fract( cellRand * 19.1 ) );
   float headMask = smoothstep( headRadius, headRadius * 0.24, headDist ) * activeDrop;
 
   float behindHead = smoothstep( dropY - 0.02, dropY + 0.05, uv.y )
                    * ( 1.0 - smoothstep( dropY + 0.12, min( 0.99, dropY + 0.66 ), uv.y ) );
-  float trailWidth = mix( 0.034, 0.013, clamp( ( uv.y - dropY ) * 1.65, 0.0, 1.0 ) );
+  float trailWidth = mix( 0.052, 0.020, clamp( ( uv.y - dropY ) * 1.65, 0.0, 1.0 ) );
   float trailCore = smoothstep( trailWidth, trailWidth * 0.15, abs( uv.x ) ) * behindHead * activeDrop;
   float trailBeadCell = fract( uv.y * 14.0 + cellRand * 5.0 ) - 0.5;
   float trailBead = smoothstep( 0.34, 0.08, length( vec2( uv.x * 16.0, trailBeadCell * 1.4 ) ) ) * behindHead * activeDrop;
@@ -1657,10 +1661,29 @@ function createRefinedGlassMaterial(
     side: THREE.DoubleSide,
   });
 
-  mat.customProgramCacheKey = () => 'nordic-glass-fresnel-v2';
+  mat.customProgramCacheKey = () => 'nordic-glass-fresnel-v2b';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGlassBaseOpacity = uniforms.uGlassBaseOpacity;
     shader.uniforms.uGlassFresnelBoost = uniforms.uGlassFresnelBoost;
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+varying vec3 vSeasonWorldNormal;
+`,
+    );
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <worldpos_vertex>',
+      /* glsl */ `
+#include <worldpos_vertex>
+vec3 refinedGlassNormRaw = mat3( modelMatrix ) * objectNormal;
+vSeasonWorldNormal = length( refinedGlassNormRaw ) > 1e-5 ? normalize( refinedGlassNormRaw ) : vec3( 0.0, 0.0, 1.0 );
+`,
+    );
 
     shader.fragmentShader = injectSafe(
       shader.fragmentShader,
@@ -1669,6 +1692,7 @@ function createRefinedGlassMaterial(
 #include <common>
 uniform float uGlassBaseOpacity;
 uniform float uGlassFresnelBoost;
+varying vec3 vSeasonWorldNormal;
 `,
     );
 
@@ -1678,8 +1702,11 @@ uniform float uGlassFresnelBoost;
       /* glsl */ `
 vec3 glassNormal = length( geometryNormal ) > 1e-5 ? normalize( geometryNormal ) : vec3( 0.0, 0.0, 1.0 );
 vec3 glassViewDir = length( geometryViewDir ) > 1e-5 ? normalize( geometryViewDir ) : vec3( 0.0, 0.0, 1.0 );
-float glassFresnel = pow( clamp( 1.0 - abs( dot( glassNormal, glassViewDir ) ), 1e-4, 1.0 ), 3.6 );
-diffuseColor.a = clamp( uGlassBaseOpacity + glassFresnel * uGlassFresnelBoost, 0.03, 0.34 );
+vec3 glassWorldN = length( vSeasonWorldNormal ) > 1e-5 ? normalize( vSeasonWorldNormal ) : vec3( 0.0, 0.0, 1.0 );
+float vertFace = 1.0 - smoothstep( 0.45, 0.78, abs( glassWorldN.y ) );
+float glassFresnel = pow( clamp( 1.0 - abs( dot( glassNormal, glassViewDir ) ), 1e-4, 1.0 ), 3.6 ) * vertFace;
+outgoingLight *= mix( 0.25, 1.0, vertFace );
+diffuseColor.a = clamp( uGlassBaseOpacity + glassFresnel * uGlassFresnelBoost, 0.03, 0.34 ) * mix( 0.32, 1.0, vertFace );
 #include <opaque_fragment>
 `,
     );
@@ -1716,7 +1743,7 @@ function createExteriorWindowGlassMaterial(
     side: THREE.DoubleSide,
   });
 
-  mat.customProgramCacheKey = () => 'nordic-glass-exterior-weather-v2';
+  mat.customProgramCacheKey = () => 'nordic-glass-exterior-weather-v2b';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uDayFactor = uniforms.uDayFactor;
@@ -1792,6 +1819,8 @@ float paneW = max( vPaneMetrics.z, 0.25 );
 float paneH = max( vPaneMetrics.w, 0.25 );
 vec2 paneXY = vec2( paneU * paneW, paneV * paneH );
 float cutawayGlassAtten = mix( 1.0, 0.65, uCutawayFactor );
+vec3 glassWorldN = length( vSeasonWorldNormal ) > 1e-5 ? normalize( vSeasonWorldNormal ) : vec3( 0.0, 0.0, 1.0 );
+float vertFace = 1.0 - smoothstep( 0.45, 0.78, abs( glassWorldN.y ) );
 
 // --- A. Winter Frost Rim (bottom sill localV < 0.22 & outer corners/edges; central 70%+ crystal clear!) ---
 float glassFrostMask = 0.0;
@@ -1817,8 +1846,9 @@ if ( uWinterWeight > 0.005 ) {
   float headerMask = ( 1.0 - smoothstep( 0.0, 0.055, edgeVTop + ( 0.52 - frostCrystal ) * 0.024 ) ) * 0.48;
 
   float rawFrost = max( max( sillMask * 0.94, botCornerMask * 0.92 ), max( max( topCornerMask * 0.68, jambMask ), headerMask ) );
-  float laceMask = smoothstep( 0.26, 0.80, frostCrystal + rawFrost * 0.44 );
+  float laceMask = smoothstep( 0.32, 0.78, frostCrystal + rawFrost * 0.42 );
   glassFrostMask = clamp( rawFrost * laceMask, 0.0, 1.0 ) * smoothstep( 0.08, 0.92, uWinterWeight ) * cutawayGlassAtten;
+  glassFrostMask *= vertFace;
 }
 
 // --- B. Animated Gravity-Drifting Rain Streaks & Condensation Micro-Beads ---
@@ -1827,8 +1857,8 @@ float glassRainCoolRim = 0.0;
 float glassRainWarmGlint = 0.0;
 if ( uRainIntensity > 0.005 ) {
   float rainDrive = uRainIntensity * mix( 1.0, 0.38, smoothstep( 0.45, 0.92, uWinterWeight ) ) * cutawayGlassAtten;
-  vec4 rainA = seasonGlassRainLayer( paneXY, uTime, 12.0, 0.42, 1.0 );
-  vec4 rainB = seasonGlassRainLayer( paneXY + vec2( 0.037, 0.11 ), uTime * 1.14, 21.0, 0.28, 4.3 );
+  vec4 rainA = seasonGlassRainLayer( paneXY, uTime, 6.5, 0.62, 1.0 );
+  vec4 rainB = seasonGlassRainLayer( paneXY + vec2( 0.037, 0.11 ), uTime * 1.14, 11.5, 0.40, 4.3 );
   float microBeads = seasonGlassRainMicroBeads( paneXY, uTime );
 
   float edgeCondense = 0.58 + 0.42 * ( 1.0 - smoothstep( 0.0, 0.28, min( paneV, min( paneU, 1.0 - paneU ) ) ) );
@@ -1837,6 +1867,9 @@ if ( uRainIntensity > 0.005 ) {
   glassRainMask = clamp( heads * 0.95 + trails * 0.48 + microBeads * 0.36 * edgeCondense, 0.0, 1.0 ) * rainDrive;
   glassRainCoolRim = clamp( rainA.z + rainB.z * 0.75 + microBeads * 0.32 * edgeCondense, 0.0, 1.0 ) * rainDrive;
   glassRainWarmGlint = clamp( rainA.w + rainB.w * 0.75 + microBeads * 0.28 * edgeCondense, 0.0, 1.0 ) * rainDrive;
+  glassRainMask *= vertFace;
+  glassRainCoolRim *= vertFace;
+  glassRainWarmGlint *= vertFace;
 }
 `,
     );
@@ -1859,7 +1892,7 @@ roughnessFactor = mix( roughnessFactor, 0.018, clamp( glassRainMask, 0.0, 1.0 ) 
       /* glsl */ `
 vec3 glassNormal = length( geometryNormal ) > 1e-5 ? normalize( geometryNormal ) : vec3( 0.0, 0.0, 1.0 );
 vec3 glassViewDir = length( geometryViewDir ) > 1e-5 ? normalize( geometryViewDir ) : vec3( 0.0, 0.0, 1.0 );
-float glassFresnel = pow( clamp( 1.0 - abs( dot( glassNormal, glassViewDir ) ), 1e-4, 1.0 ), 3.6 );
+float glassFresnel = pow( clamp( 1.0 - abs( dot( glassNormal, glassViewDir ) ), 1e-4, 1.0 ), 3.6 ) * vertFace;
 float baseGlassAlpha = clamp( uGlassBaseOpacity + glassFresnel * uGlassFresnelBoost, 0.03, 0.34 ) * cutawayGlassAtten;
 
 float warmInteriorDrive = clamp( uInteriorWarmth * 0.72 + uFireplaceGlow * 0.28, 0.0, 1.0 ) * ( 1.0 - 0.62 * uDayFactor );
@@ -1875,7 +1908,7 @@ if ( glassFrostMask > 0.004 ) {
   vec3 frostWarmGlow = vec3( 1.0, 0.72, 0.42 ) * warmInteriorDrive * 0.38;
   vec3 frostRadiance = frostBaseTint * mix( 0.46, 0.92, uDayFactor ) + frostWarmGlow + vec3( 0.88, 0.96, 1.0 ) * frostGlint * 0.52;
   outgoingLight = mix( outgoingLight, frostRadiance, clamp( glassFrostMask * 0.78, 0.0, 0.85 ) );
-  frostAlphaAdd = glassFrostMask * 0.52;
+  frostAlphaAdd = glassFrostMask * 0.44;
 }
 
 // Rain streaks & condensation beads catching warm interior amber & cool moonlit rim
@@ -1883,11 +1916,12 @@ float rainAlphaAdd = 0.0;
 if ( glassRainMask > 0.004 ) {
   vec3 coolMoonRim = vec3( 0.68, 0.85, 1.0 ) * mix( 0.42, 0.78, uDayFactor ) * glassRainCoolRim;
   vec3 warmAmberBead = vec3( 1.0, 0.64, 0.28 ) * ( 0.22 + 0.78 * warmInteriorDrive ) * glassRainWarmGlint * 0.72;
-  outgoingLight += coolMoonRim * 0.65 + warmAmberBead;
-  rainAlphaAdd = glassRainMask * 0.24;
+  outgoingLight += coolMoonRim * 0.95 + warmAmberBead * 1.15;
+  rainAlphaAdd = clamp( glassRainMask * 0.34, 0.0, 0.34 );
 }
 
-diffuseColor.a = clamp( baseGlassAlpha + frostAlphaAdd + rainAlphaAdd, 0.03, 0.72 );
+outgoingLight *= mix( 0.25, 1.0, vertFace );
+diffuseColor.a = clamp( baseGlassAlpha + frostAlphaAdd + rainAlphaAdd, 0.03, 0.72 ) * mix( 0.32, 1.0, vertFace );
 #include <opaque_fragment>
 `,
     );
@@ -1942,6 +1976,90 @@ function resolveFoliageSpecies(matName: string, meshName: string): FoliageSpecie
     return 3;
   }
   return 0; // pine default
+}
+
+function isInsideFireplace(obj: THREE.Object3D, root: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur && cur !== root) {
+    if (cur.name === 'Prop_Fireplace' || cur.name.startsWith('Prop_Fireplace')) {
+      return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+/**
+ * Eliminates ground-floor oak / basalt-foundation Z-fighting in `Cabin_Static`:
+ * `Cabin_Static_Static_Merged` (`Mat_Basalt_Stone`) holds two buried top-cap triangles
+ * of `Cabin_Foundation` quantized to the exact same `Y = 0.2790` as `Floor_Ground_Oak`.
+ * Collapsing those coplanar interior cap triangles (`i0 = i1 = i2 = 0`) removes both
+ * render-depth and shadow-map Z-fighting with zero GLB re-bake.
+ */
+function collapseBuriedFoundationCapTriangles(
+  mesh: THREE.Mesh,
+  geometry: THREE.BufferGeometry,
+): number {
+  const index = geometry.getIndex();
+  const posAttr = geometry.getAttribute('position');
+  if (!index || !posAttr) return 0;
+
+  const ranges: Array<[number, number]> = [];
+  if (Array.isArray(mesh.material)) {
+    if (geometry.groups.length > 0) {
+      for (const grp of geometry.groups) {
+        const mat = mesh.material[grp.materialIndex ?? 0];
+        if (mat?.name === 'Mat_Basalt_Stone') {
+          ranges.push([grp.start, Math.min(index.count, grp.start + grp.count)]);
+        }
+      }
+    } else if (mesh.material.some((m) => m?.name === 'Mat_Basalt_Stone')) {
+      ranges.push([0, index.count]);
+    }
+  } else if (mesh.material?.name === 'Mat_Basalt_Stone') {
+    ranges.push([0, index.count]);
+  }
+
+  if (ranges.length === 0) return 0;
+
+  const arr = index.array as Uint16Array | Uint32Array;
+  const mw = mesh.matrixWorld;
+  let collapsed = 0;
+
+  for (const [start, end] of ranges) {
+    for (let i = start; i + 2 < end; i += 3) {
+      const a = arr[i]!;
+      const b = arr[i + 1]!;
+      const c = arr[i + 2]!;
+      if (a === b || b === c || a === c) continue;
+
+      SCRATCH_TRI_V0.fromBufferAttribute(posAttr, a).applyMatrix4(mw);
+      if (SCRATCH_TRI_V0.y < 0.268 || SCRATCH_TRI_V0.y > 0.286) continue;
+      SCRATCH_TRI_V1.fromBufferAttribute(posAttr, b).applyMatrix4(mw);
+      if (SCRATCH_TRI_V1.y < 0.268 || SCRATCH_TRI_V1.y > 0.286) continue;
+      SCRATCH_TRI_V2.fromBufferAttribute(posAttr, c).applyMatrix4(mw);
+      if (SCRATCH_TRI_V2.y < 0.268 || SCRATCH_TRI_V2.y > 0.286) continue;
+
+      const spanX =
+        Math.max(SCRATCH_TRI_V0.x, SCRATCH_TRI_V1.x, SCRATCH_TRI_V2.x) -
+        Math.min(SCRATCH_TRI_V0.x, SCRATCH_TRI_V1.x, SCRATCH_TRI_V2.x);
+      const spanZ =
+        Math.max(SCRATCH_TRI_V0.z, SCRATCH_TRI_V1.z, SCRATCH_TRI_V2.z) -
+        Math.min(SCRATCH_TRI_V0.z, SCRATCH_TRI_V1.z, SCRATCH_TRI_V2.z);
+
+      if (spanX > 2.0 || spanZ > 2.0) {
+        arr[i] = 0;
+        arr[i + 1] = 0;
+        arr[i + 2] = 0;
+        collapsed++;
+      }
+    }
+  }
+
+  if (collapsed > 0) {
+    index.needsUpdate = true;
+  }
+  return collapsed;
 }
 
 function isExteriorWindowPanesMesh(obj: THREE.Mesh): boolean {
@@ -2011,6 +2129,7 @@ export function applySeasonMaterials(
 
   // Ensure exact world matrices (including KHR_mesh_quantization node scales) before geometry analysis
   root.updateWorldMatrix(true, true);
+  root.updateMatrixWorld(true);
 
   // Enforce exact glTF TEXCOORD_1 (`uv1`) linear non-flipped lightmap configuration for Three.js 0.187.0
   lightmapTex.channel = 1;
@@ -2060,6 +2179,7 @@ export function applySeasonMaterials(
   let patchedSnow = 0;
   let patchedGlass = 0;
   let patchedExteriorGlass = 0;
+  let collapsedFoundationTris = 0;
 
   const getOrCreateFoliageDepthMat = (
     species: FoliageSpeciesCode,
@@ -2182,6 +2302,11 @@ export function applySeasonMaterials(
       snowOverlayMeshes.push(obj);
       if (patchedAny) patchedSnow++;
       return;
+    }
+
+    // 0. Collapse buried interior foundation top-cap triangles coplanar with Floor_Ground_Oak (Y = 0.2790)
+    if (topGroup === 'Cabin_Static' && !isInsideFireplace(obj, root)) {
+      collapsedFoundationTris += collapseBuriedFoundationCapTriangles(obj, geometry);
     }
 
     // 1. Static Architectural Meshes with glTF TEXCOORD_1 (`uv1`)
@@ -2309,6 +2434,7 @@ export function applySeasonMaterials(
     patchedSnow,
     patchedGlass,
     patchedExteriorGlass,
+    collapsedFoundationTris,
   });
 
   const dispose = (): void => {

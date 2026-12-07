@@ -1990,9 +1990,9 @@ function createTerraceTubWaterMaterial(sharedUniforms: {
                          + smoothstep(0.54, 0.85, dist) * (1.0 - smoothstep(0.87, 0.99, dist)) * 0.48;
         float breathe = 0.94 + 0.06 * sin(t * 1.45) * calm;
 
-        vec3 warmDeepBody = vec3(0.052, 0.092, 0.102);
-        vec3 amber2400K   = vec3(1.10,  0.45,  0.072);
-        vec3 causticGold  = vec3(1.20,  0.62,  0.135);
+        vec3 warmDeepBody = vec3(0.036, 0.074, 0.088);
+        vec3 amber2400K   = vec3(1.18,  0.46,  0.068);
+        vec3 causticGold  = vec3(1.24,  0.66,  0.14);
 
         vec3 activeCol = warmDeepBody * (1.0 - 0.36 * meniscus)
                        + amber2400K * centerRing * (0.72 + 0.24 * crestShimmer) * breathe
@@ -2023,7 +2023,7 @@ function createTerraceTubWaterMaterial(sharedUniforms: {
         finalCol = min(finalCol, vec3(1.24, 0.96, 0.88));
 
         // Translucent looking down into wet Hinoki bench & LED ring; richer opacity at grazing angle & meniscus
-        float alpha = clamp(mix(0.64, 0.88, schlick) + meniscus * 0.14 + uTubActive * 0.05, 0.56, 0.93);
+        float alpha = clamp(mix(0.56, 0.86, schlick) + meniscus * 0.14 + uTubActive * 0.05, 0.54, 0.93);
         gl_FragColor = vec4(finalCol, alpha);
       }
     `,
@@ -2135,7 +2135,7 @@ function createTubSteamSystem(sharedUniforms: {
         // Soft billowing expansion scaled slightly fuller during crisp Autumn & Winter
         float lifeBell = sin(t * 3.14159265);
         float coldFullness = mix(0.92, 1.18, clamp((uTubSteamBoost - 1.0) / 0.55, 0.0, 1.0));
-        float puffScale = aSteam.z * (0.48 + 1.08 * pow(max(t, 0.0001), 0.68)) * (0.44 + 0.56 * lifeBell) * (0.72 + 0.28 * tubActive) * coldFullness;
+        float puffScale = aSteam.z * (0.42 + 0.78 * pow(max(t, 0.0001), 0.72)) * (0.44 + 0.56 * lifeBell) * (0.72 + 0.28 * tubActive) * coldFullness;
 
         float billow = 1.0 + 0.16 * sin(position.x * 13.0 + w) * cos(position.y * 11.5 - w * 0.85)
                            + 0.11 * sin(position.z * 14.0 + aRing.w + t * 4.5);
@@ -2186,12 +2186,12 @@ function createTubSteamSystem(sharedUniforms: {
 
         // Radial Fresnel edge feathering eliminates any geometric silhouettes
         float ndotv = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
-        float radialFeather = pow(clamp(ndotv, 0.0001, 1.0), 2.1);
+        float radialFeather = pow(clamp(ndotv, 0.0001, 1.0), 3.0);
 
         // Procedural scrolling FBM vapor texture
         vec2 noiseCoord = vLocalDir.xz * 2.6 + vec2(vSeed * 1.3, vLocalDir.y * 2.2 - vLife * 3.1);
         float vapor = fbm3(noiseCoord);
-        float wispAlpha = smoothstep(0.22, 0.84, vapor * 0.76 + radialFeather * 0.48);
+        float wispAlpha = smoothstep(0.32, 0.86, vapor * 0.85 + radialFeather * 0.32);
 
         // Boosted 1.55x in crisp Autumn & Winter via uTubSteamBoost (1.0 -> 1.55)
         float alpha = clamp(lifeEnv * radialFeather * wispAlpha * 0.24 * uTubSteamBoost * tubActive, 0.0, 0.62);
@@ -2248,7 +2248,7 @@ function createEspressoSteamSystem(sharedUniforms: {
     const stratifiedLife = (i + rng() * 0.78) / ESPRESSO_STEAM_COUNT;
     wispParams[i * 4] = stratifiedLife;
     wispParams[i * 4 + 1] = 0.28 + rng() * 0.14; // delicate 2.4-3.5s rise
-    wispParams[i * 4 + 2] = 0.036 + rng() * 0.024; // slender ribbon width (3.6-6.0cm)
+    wispParams[i * 4 + 2] = 0.048 + rng() * 0.030; // curling ribbon width (4.8-7.8cm)
     wispParams[i * 4 + 3] = 0.11 + rng() * 0.065; // wisp segment height (11-17.5cm)
 
     const ang = (i / ESPRESSO_STEAM_COUNT) * Math.PI * 2 + rng() * 0.6;
@@ -2300,11 +2300,11 @@ function createEspressoSteamSystem(sharedUniforms: {
         float t = mod(uMotionTime * aWisp.y + aWisp.x, 1.0);
         vLife = t;
 
-        // Rise cleanly 0.0 -> 0.34m above the ceramic espresso cup
+        // Rise cleanly 0.0 -> 0.44m above the ceramic espresso cup
         float wispH = aWisp.w * (0.72 + 0.38 * sin(t * 3.14159265));
-        float riseBase = t * max(0.06, 0.34 - wispH * 0.62);
-        float vertY = clamp(riseBase + position.y * wispH, 0.0, 0.34);
-        float normH = clamp(vertY / 0.34, 0.0, 1.0);
+        float riseBase = t * max(0.08, 0.44 - wispH * 0.62);
+        float vertY = clamp(riseBase + position.y * wispH, 0.0, 0.44);
+        float normH = clamp(vertY / 0.44, 0.0, 1.0);
         vNormH = normH;
 
         // Delicate 3D helical S-curl expanding softly as warm vapor rises
@@ -2357,12 +2357,12 @@ function createEspressoSteamSystem(sharedUniforms: {
         float n = fbm3(noiseUv);
         float wisp = smoothstep(0.20, 0.82, n);
 
-        float alpha = lateral * vertSoft * lifeEnv * heightEnv * (0.48 + 0.52 * wisp) * steam * 0.34;
+        float alpha = lateral * vertSoft * lifeEnv * heightEnv * (0.48 + 0.52 * wisp) * steam * 0.58;
         if (alpha <= 0.002) discard;
 
-        // Ultra-delicate warm-cream coffee vapor catching interior ambient light
-        vec3 warmCream = vec3(0.96, 0.88, 0.76);
-        vec3 softTip = mix(vec3(0.84, 0.84, 0.87), vec3(0.95, 0.94, 0.92), uDayFactor);
+        // Warm-ivory coffee vapor catching interior ambient light cleanly at Living Room view
+        vec3 warmCream = vec3(1.0, 0.95, 0.88);
+        vec3 softTip = mix(vec3(0.92, 0.91, 0.90), vec3(0.98, 0.97, 0.95), uDayFactor);
         vec3 col = mix(warmCream, softTip, smoothstep(0.10, 0.86, vNormH));
 
         gl_FragColor = vec4(col, alpha);
@@ -2380,7 +2380,7 @@ function createEspressoSteamSystem(sharedUniforms: {
   mesh.position.copy(cupOrigin);
   mesh.renderOrder = 14;
   initIdentityInstanceMatrices(mesh, ESPRESSO_STEAM_COUNT);
-  assignOversizedBounds(geometry, new THREE.Vector3(0.0, 0.18, 0.0), 0.65, mesh);
+  assignOversizedBounds(geometry, new THREE.Vector3(0.0, 0.22, 0.0), 0.75, mesh);
 
   return { mesh, geometry, material };
 }

@@ -1212,7 +1212,7 @@ button,
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
-  padding: 15px 16px 16px;
+  padding: 13px 15px 14px;
   border-radius: 20px;
   background: rgba(10, 11, 15, 0.84);
   backdrop-filter: blur(12px) saturate(160%);
@@ -1261,7 +1261,7 @@ button,
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-3);
+  margin-bottom: 8px;
 }
 
 .telemetry-card__zone {
@@ -1316,14 +1316,14 @@ button,
 
 .telemetry-row {
   position: relative;
-  padding: 10px 6px;
+  padding: 8px 6px;
   border-radius: var(--radius-md);
   background: transparent;
   border: 0;
 }
 
 .telemetry-row--temp {
-  padding-bottom: 13px;
+  padding-bottom: 10px;
 }
 
 /* Reference-matched luminous warm amber hairline separator */
@@ -1346,8 +1346,8 @@ button,
 
 /* Reference-matched soft cyan bottom inner glow */
 .telemetry-row--humidity {
-  padding-top: 13px;
-  padding-bottom: 14px;
+  padding-top: 10px;
+  padding-bottom: 11px;
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   background: radial-gradient(
     ellipse 72% 45% at 50% 100%,
@@ -1373,8 +1373,8 @@ button,
 }
 
 .telemetry-row--slider {
-  margin-top: var(--space-2);
-  padding: 9px 11px;
+  margin-top: 6px;
+  padding: 7px 10px;
   border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.06);
@@ -1507,8 +1507,8 @@ button,
 .telemetry-card__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .telemetry-btn,
@@ -1518,7 +1518,7 @@ button,
   justify-content: center;
   gap: 6px;
   flex: 1 1 auto;
-  min-height: 36px;
+  min-height: 34px;
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1638,14 +1638,14 @@ button,
 
 .telemetry-action-split .telemetry-inspect-btn {
   width: 34px;
-  min-height: 36px;
+  min-height: 34px;
   border-radius: var(--radius-sm);
 }
 
 .telemetry-segment-block,
 .telemetry-clock-block {
   flex: 1 0 100%;
-  padding: 8px 10px;
+  padding: 7px 9px;
   border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.065);
@@ -1716,6 +1716,12 @@ button,
   gap: 6px;
   flex: 1 0 100%;
   min-width: 0;
+}
+
+.telemetry-vinyl-block > .telemetry-action-split,
+.telemetry-espresso-block > .telemetry-action-split {
+  flex: 0 0 auto;
+  width: 100%;
 }
 
 .telemetry-mood-chips {
@@ -1815,7 +1821,7 @@ button,
 
 .telemetry-portal-row .telemetry-inspect-btn {
   width: 34px;
-  min-height: 36px;
+  min-height: 34px;
   border-radius: var(--radius-sm);
 }
 
@@ -2694,12 +2700,16 @@ button,
     padding: 4px 11px;
   }
 
+  .telemetry-btn,
+  .telemetry-portal-link,
   .telemetry-seg-btn,
   .telemetry-chip-btn {
     min-height: 36px;
   }
 
-  .telemetry-inspect-btn {
+  .telemetry-inspect-btn,
+  .telemetry-action-split .telemetry-inspect-btn,
+  .telemetry-portal-row .telemetry-inspect-btn {
     min-width: 36px;
     min-height: 36px;
   }
@@ -2744,6 +2754,8 @@ button,
   .telemetry-portal-link,
   .telemetry-seg-btn,
   .telemetry-chip-btn,
+  .telemetry-action-split .telemetry-inspect-btn,
+  .telemetry-portal-row .telemetry-inspect-btn,
   .hud-delight-btn,
   .prop-inspector__close {
     min-height: 36px;

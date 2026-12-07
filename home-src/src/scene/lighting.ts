@@ -346,18 +346,20 @@ varying vec2 vConeMeta;
 void main() {
   // vUv.y: 1.0 at apex (fixture bezel), 0.0 at open bottom rim
   float y = clamp(vUv.y, 0.0, 1.0);
-  float apexSoft = smoothstep(1.0, 0.86, y);
-  float bottomFade = pow(smoothstep(0.0, 0.92, y), 1.65);
+  float apexSoft = smoothstep(1.0, 0.72, y);
+  float bottomCurve = smoothstep(0.0, 0.96, y);
+  float bottomFade = bottomCurve > 0.0 ? pow(bottomCurve, 2.35) : 0.0;
   float verticalAtten = apexSoft * bottomFade;
 
   // Soft Fresnel edge fade -> 0 at grazing silhouette angles (eliminates hard cone seams)
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
   vec3 norm = normalize(vWorldNormal);
   float ndotv = abs(dot(norm, viewDir));
-  float fresnelEdge = pow(smoothstep(0.08, 0.78, ndotv), 1.85);
+  float fresnelCurve = smoothstep(0.18, 0.88, ndotv);
+  float fresnelEdge = fresnelCurve > 0.0 ? pow(fresnelCurve, 2.8) : 0.0;
 
   float groupAlpha = mix(uSoffitAlpha, uSconceAlpha, vConeMeta.x);
-  float alpha = min(0.11, groupAlpha * vConeMeta.y * verticalAtten * fresnelEdge);
+  float alpha = min(0.06, groupAlpha * vConeMeta.y * verticalAtten * fresnelEdge);
   if (alpha <= 0.0005) discard;
 
   vec3 mistColor = mix(uBaseColor, uApexColor, smoothstep(0.15, 0.95, y));
@@ -432,8 +434,8 @@ function createVolumetricLightCones(
   const uniforms = {
     uApexColor: { value: new THREE.Color('#ffd498') },
     uBaseColor: { value: new THREE.Color('#ffb15a') },
-    uSoffitAlpha: { value: 0.085 },
-    uSconceAlpha: { value: 0.082 },
+    uSoffitAlpha: { value: 0.044 },
+    uSconceAlpha: { value: 0.052 },
   };
 
   const coneMat = new THREE.ShaderMaterial({
@@ -446,7 +448,7 @@ function createVolumetricLightCones(
     depthTest: true,
     blending: THREE.AdditiveBlending,
     side: THREE.FrontSide,
-    toneMapped: false,
+    toneMapped: true,
   });
 
   const mesh = new THREE.InstancedMesh(coneGeo, coneMat, totalInstances);
@@ -462,8 +464,8 @@ function createVolumetricLightCones(
   for (const pos of soffitPositions) {
     const isHighEave = pos.y > 5.0;
     const isLoftEave = isHighEave && pos.z < 1.5;
-    const height = isLoftEave ? 1.85 : isHighEave ? 2.25 : 1.65;
-    const radius = isLoftEave ? 0.54 : isHighEave ? 0.62 : 0.50;
+    const height = isLoftEave ? 1.35 : isHighEave ? 1.45 : 1.18;
+    const radius = isLoftEave ? 0.42 : isHighEave ? 0.46 : 0.38;
     const weight = isLoftEave ? 0.90 : isHighEave ? 1.0 : 0.94;
 
     dummy.position.set(pos.x, pos.y - 0.015, pos.z);
@@ -2239,13 +2241,13 @@ export function createLightingRig(
       2.3 * vinylDrive * vinylPulse * indicatorDayAtten,
     );
 
-    // --- H. Soft Volumetric Soffit & Wall Sconce Mist Cones (1 InstancedMesh, alpha <= 0.11) ---
+    // --- H. Whisper-Soft Volumetric Soffit & Wall Sconce Mist Cones (1 InstancedMesh, alpha <= 0.06) ---
     const coneNightCutaway = (1.0 - day) * (1.0 - cutaway);
     const dimmerConeCurve = (0.25 + 0.75 * dimmer) * clamp01(dimmer / 0.05);
-    const soffitConeAlpha = Math.min(0.11, 0.095 * coneNightCutaway * dimmerConeCurve);
+    const soffitConeAlpha = Math.min(0.050, 0.044 * coneNightCutaway * dimmerConeCurve);
     const sconceConeAlpha = Math.min(
-      0.11,
-      0.092 * coneNightCutaway * (0.25 + 0.75 * dimmer) * bollardFactor,
+      0.060,
+      0.052 * coneNightCutaway * (0.25 + 0.75 * dimmer) * bollardFactor,
     );
     volumetricCones.uniforms.uSoffitAlpha.value = soffitConeAlpha;
     volumetricCones.uniforms.uSconceAlpha.value = sconceConeAlpha;
