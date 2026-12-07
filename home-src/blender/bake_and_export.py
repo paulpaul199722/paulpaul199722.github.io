@@ -1,0 +1,2162 @@
+#!/usr/bin/env python3
+"""Master Cycles RGB Lightmap Baker, GLB Exporter & 4-Angle Beauty Renderer.
+
+Orchestrates the 3 parallel Blender 5.3 architectural builders (`build_shell`,
+`build_interior`, `build_landscape`), packs a clean non-overlapping unified UV2
+atlas (`UVMap_Light` -> `TEXCOORD_1`), bakes a 3-channel linear RGB lightmap
+(R=AO, G=Exterior Sky Bounce, B=Warm Interior Light Spill) on Cycles CPU + OIDN,
+saves the editable `.blend` with luxury obsidian-dusk lighting, exports
+`nordic_cabin_raw.glb`, and renders 4 Cycles AgX beauty verification PNGs.
+
+Usage:
+    /opt/homebrew/bin/blender --background --factory-startup --python-exit-code 1 \\
+        --python home-src/blender/bake_and_export.py -- \\
+        [--skip-bake] [--skip-renders] [--samples 48] [--bake-res 2048]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import struct
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable
+
+# Ensure sibling builder modules in `home-src/blender/` are importable.
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+HOME_SRC_DIR = SCRIPT_DIR.parent
+DEFAULT_LAYOUT_PATH = SCRIPT_DIR / "cabin_layout.json"
+DEFAULT_ASSETS_DIR = SCRIPT_DIR / "assets_cc0"
+DEFAULT_LIGHTMAP_PATH = HOME_SRC_DIR / "public" / "textures" / "cabin_lightmap.png"
+DEFAULT_BLEND_PATH = SCRIPT_DIR / "nordic_cabin.blend"
+DEFAULT_GLB_PATH = SCRIPT_DIR / "nordic_cabin_raw.glb"
+DEFAULT_RENDERS_DIR = SCRIPT_DIR / "renders_tmp"
+
+CANONICAL_GROUP_NAMES: tuple[str, ...] = (
+    "Cabin_Static",
+    "Roof_Detachable",
+    "Lights_Emissive",
+    "Window_Glass",
+    "Foliage_Crowns",
+    "Tree_Trunks",
+    "Snow_Overlay",
+    "Col_Walkable",
+)
+
+BAKE_INCLUDE_GROUPS: tuple[str, ...] = (
+    "Cabin_Static",
+    "Roof_Detachable",
+    "Tree_Trunks",
+)
+
+BAKE_EXCLUDE_GROUPS: tuple[str, ...] = (
+    "Window_Glass",
+    "Lights_Emissive",
+    "Col_Walkable",
+    "Snow_Overlay",
+    "Foliage_Crowns",
+)
+
+UV_PRIMARY_NAME = "UVMap"
+UV_LIGHTMAP_NAME = "UVMap_Light"
+
+
+# ---------------------------------------------------------------------------
+# CLI Parsing (works both via `blender --python ... -- <args>` and `python3`)
+# ---------------------------------------------------------------------------
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments after `--` when invoked from Blender, or directly."""
+    if argv is None:
+        raw = sys.argv[1:]
+        if "--" in raw:
+            raw = raw[raw.index("--") + 1 :]
+        elif any(Path(sys.argv[0]).name.lower().startswith(p) for p in ("blender",)):
+            raw = []
+    else:
+        raw = list(argv)
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Build the Nordic cabin scene, pack UV2, bake 3-channel Cycles CPU "
+            "RGB lightmap, save .blend, export .glb, and render 4 beauty PNGs."
+        )
+    )
+    parser.add_argument(
+        "--skip-bake",
+        action="store_true",
+        help="Skip Cycles 3-pass lightmap baking (UV2 packing still runs).",
+    )
+    parser.add_argument(
+        "--skip-renders",
+        action="store_true",
+        help="Skip rendering the 4 Cycles beauty verification PNGs.",
+    )
+    parser.add_argument(
+        "--samples",
+        type=int,
+        default=48,
+        help="Cycles render samples for beauty PNGs (default: 48).",
+    )
+    parser.add_argument(
+        "--bake-samples",
+        type=int,
+        default=None,
+        help=(
+            "Explicit Cycles samples per lightmap bake pass. Defaults to "
+            "min(--samples, 40) so default --samples 48 bakes at 40 samples."
+        ),
+    )
+    parser.add_argument(
+        "--bake-res",
+        type=int,
+        default=2048,
+        help="Square lightmap resolution in pixels (default: 2048).",
+    )
+    parser.add_argument(
+        "--render-width",
+        type=int,
+        default=1280,
+        help="Beauty render width in pixels (default: 1280).",
+    )
+    parser.add_argument(
+        "--render-height",
+        type=int,
+        default=800,
+        help="Beauty render height in pixels (default: 800).",
+    )
+    parser.add_argument(
+        "--layout",
+        type=Path,
+        default=DEFAULT_LAYOUT_PATH,
+        help="Path to cabin_layout.json.",
+    )
+    parser.add_argument(
+        "--assets-dir",
+        type=Path,
+        default=DEFAULT_ASSETS_DIR,
+        help="Path to CC0 assets directory.",
+    )
+    parser.add_argument(
+        "--lightmap-out",
+        type=Path,
+        default=DEFAULT_LIGHTMAP_PATH,
+        help="Output path for 2048x2048 linear RGB lightmap PNG.",
+    )
+    parser.add_argument(
+        "--blend-out",
+        type=Path,
+        default=DEFAULT_BLEND_PATH,
+        help="Output path for editable .blend file.",
+    )
+    parser.add_argument(
+        "--glb-out",
+        type=Path,
+        default=DEFAULT_GLB_PATH,
+        help="Output path for raw .glb export.",
+    )
+    parser.add_argument(
+        "--renders-dir",
+        type=Path,
+        default=DEFAULT_RENDERS_DIR,
+        help="Output directory for the 4 Cycles beauty verification PNGs.",
+    )
+
+    args = parser.parse_args(raw)
+    args.samples = max(1, int(args.samples))
+    if args.bake_samples is None:
+        args.bake_samples = min(args.samples, 40) if args.samples >= 40 else args.samples
+    else:
+        args.bake_samples = max(1, int(args.bake_samples))
+    args.bake_res = max(64, int(args.bake_res))
+    args.render_width = max(64, int(args.render_width))
+    args.render_height = max(64, int(args.render_height))
+    return args
+
+
+# ---------------------------------------------------------------------------
+# Coordinate & Color Helpers
+# ---------------------------------------------------------------------------
+
+
+def three_to_blender(pos: Iterable[float]) -> tuple[float, float, float]:
+    """Map canonical Three.js (+X right, +Y up, +Z front) -> Blender (x, -z, y)."""
+    x, y, z = (float(v) for v in pos)
+    return (x, -z, y)
+
+
+def blender_to_three(pos: Iterable[float]) -> tuple[float, float, float]:
+    """Map Blender (+X right, +Z up, -Y front) -> Three.js (x, z, -y)."""
+    x, y, z = (float(v) for v in pos)
+    return (x, z, -y)
+
+
+def srgb_to_linear_channel(c: float) -> float:
+    """Convert a single sRGB channel [0, 1] to linear Rec.709."""
+    c = max(0.0, min(1.0, float(c)))
+    if c <= 0.04045:
+        return c / 12.92
+    return ((c + 0.055) / 1.055) ** 2.4
+
+
+def hex_to_linear_rgb(hex_color: str) -> tuple[float, float, float]:
+    """Convert `#rrggbb` hex string to linear RGB tuple."""
+    h = hex_color.strip().lstrip("#")
+    if len(h) != 6:
+        raise ValueError(f"Invalid hex color: {hex_color!r}")
+    r = srgb_to_linear_channel(int(h[0:2], 16) / 255.0)
+    g = srgb_to_linear_channel(int(h[2:4], 16) / 255.0)
+    b = srgb_to_linear_channel(int(h[4:6], 16) / 255.0)
+    return (r, g, b)
+
+
+# ---------------------------------------------------------------------------
+# Blender 5.3 Safe Helpers
+# ---------------------------------------------------------------------------
+
+
+def ensure_material_nodes(mat: Any) -> Any:
+    """Safely obtain a Material's node_tree without triggering Blender 5.3 warnings."""
+    if mat.node_tree is None:
+        mat.use_nodes = True
+    return mat.node_tree
+
+
+def ensure_world_nodes(world: Any) -> Any:
+    """Safely obtain a World's node_tree without triggering Blender 5.3 warnings."""
+    if world.node_tree is None:
+        world.use_nodes = True
+    return world.node_tree
+
+
+def configure_cycles_cpu(scene: Any, samples: int, exposure: float = -0.15) -> None:
+    """Force Cycles CPU + OpenImageDenoise + AgX (NEVER Metal headlessly on M4 Pro)."""
+    import bpy
+
+    scene.render.engine = "CYCLES"
+
+    cycles_addon = bpy.context.preferences.addons.get("cycles")
+    if cycles_addon is not None:
+        prefs = cycles_addon.preferences
+        prefs.compute_device_type = "NONE"
+        try:
+            prefs.get_devices()
+        except Exception:
+            pass
+        for dev in getattr(prefs, "devices", []):
+            dev.use = getattr(dev, "type", "") == "CPU"
+
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = int(samples)
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.adaptive_threshold = 0.02
+    scene.cycles.use_denoising = True
+    try:
+        scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    except Exception:
+        pass
+    try:
+        scene.cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+    except Exception:
+        pass
+    try:
+        scene.cycles.denoising_prefilter = "ACCURATE"
+    except Exception:
+        pass
+
+    scene.cycles.max_bounces = 8
+    scene.cycles.diffuse_bounces = 4
+    scene.cycles.glossy_bounces = 4
+    scene.cycles.transmission_bounces = 6
+    scene.cycles.transparent_max_bounces = 8
+    scene.cycles.volume_bounces = 0
+    scene.cycles.caustics_reflective = False
+    scene.cycles.caustics_refractive = False
+    scene.cycles.sample_clamp_direct = 16.0
+    scene.cycles.sample_clamp_indirect = 8.0
+
+    scene.view_settings.view_transform = "AgX"
+    try:
+        scene.view_settings.look = "None"
+    except Exception:
+        pass
+    scene.view_settings.exposure = float(exposure)
+    scene.view_settings.gamma = 1.0
+
+
+# ---------------------------------------------------------------------------
+# Hierarchy, Prop Validation & Object Classification
+# ---------------------------------------------------------------------------
+
+
+def create_canonical_groups(scene: Any) -> dict[str, Any]:
+    """Create the 8 canonical root Empty group nodes at (0, 0, 0)."""
+    import bpy
+
+    groups: dict[str, Any] = {}
+    for name in CANONICAL_GROUP_NAMES:
+        empty = bpy.data.objects.new(name, None)
+        empty.location = (0.0, 0.0, 0.0)
+        empty.rotation_euler = (0.0, 0.0, 0.0)
+        empty.scale = (1.0, 1.0, 1.0)
+        empty.empty_display_type = "PLAIN_AXES"
+        empty.empty_display_size = 0.4
+        scene.collection.objects.link(empty)
+        groups[name] = empty
+    return groups
+
+
+def iter_descendants(root_obj: Any) -> list[Any]:
+    """Return all descendants of a Blender object in deterministic BFS order."""
+    out: list[Any] = []
+    queue = list(root_obj.children)
+    seen: set[int] = set()
+    while queue:
+        obj = queue.pop(0)
+        key = obj.as_pointer()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(obj)
+        queue.extend(obj.children)
+    return out
+
+
+def get_top_group_name(obj: Any) -> str | None:
+    """Return the canonical top-level Empty group name for an object, if any."""
+    cur = obj
+    while cur is not None:
+        if cur.name in CANONICAL_GROUP_NAMES:
+            return cur.name
+        cur = cur.parent
+    return None
+
+
+_EMISSIVE_NAME_RE = re.compile(r"(?:^|[_\-\s])(?:emissive|embers?|leds?)(?:$|[_\-\s\d])")
+_GLASS_NAME_RE = re.compile(r"(?:^|[_\-\s])(?:glass|glazing|window[_\-\s]?pane)(?:$|[_\-\s\d])")
+
+
+def material_is_emissive(mat: Any) -> bool:
+    """Detect whether a material is primarily an emissive fixture/screen/ember."""
+    if mat is None:
+        return False
+    lname = mat.name.lower()
+    if _EMISSIVE_NAME_RE.search(lname):
+        return True
+    nt = mat.node_tree
+    if nt is None:
+        return False
+    for node in nt.nodes:
+        if node.type == "EMISSION":
+            strength = node.inputs.get("Strength")
+            if strength is not None and (strength.is_linked or float(strength.default_value) > 0.4):
+                return True
+        elif node.type == "BSDF_PRINCIPLED":
+            em_str = node.inputs.get("Emission Strength")
+            if em_str is not None and (em_str.is_linked or float(em_str.default_value) > 0.5):
+                return True
+    return False
+
+
+def material_is_glass(mat: Any) -> bool:
+    """Detect architectural glass / transmissive / transparent window materials."""
+    if mat is None:
+        return False
+    lname = mat.name.lower()
+    if _GLASS_NAME_RE.search(lname):
+        return True
+    nt = mat.node_tree
+    if nt is None:
+        return False
+    for node in nt.nodes:
+        if node.type == "BSDF_GLASS":
+            return True
+        if node.type == "BSDF_PRINCIPLED":
+            trans = node.inputs.get("Transmission Weight") or node.inputs.get("Transmission")
+            alpha = node.inputs.get("Alpha")
+            if trans is not None and not trans.is_linked and float(trans.default_value) > 0.35:
+                return True
+            if alpha is not None and not alpha.is_linked and float(alpha.default_value) < 0.65:
+                return True
+    return False
+
+
+def is_emissive_object(obj: Any) -> bool:
+    """Return True if an object is an emissive fixture rather than a baked static surface."""
+    if get_top_group_name(obj) == "Lights_Emissive":
+        return True
+    if obj.name.startswith("Emissive_"):
+        return True
+    if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
+        mats = [m for m in obj.data.materials if m is not None]
+        if mats and all(material_is_emissive(m) for m in mats):
+            return True
+    return False
+
+
+def is_glass_object(obj: Any) -> bool:
+    """Return True if an object is window/door/balustrade glass."""
+    if get_top_group_name(obj) == "Window_Glass":
+        return True
+    lname = obj.name.lower()
+    if "glass" in lname and "frame" not in lname and "mullion" not in lname:
+        return True
+    if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
+        mats = [m for m in obj.data.materials if m is not None]
+        if mats and all(material_is_glass(m) for m in mats):
+            return True
+    return False
+
+
+def set_hierarchy_render_visibility(root_obj: Any, hide_render: bool) -> None:
+    """Set `hide_render` on an object and all its descendants."""
+    root_obj.hide_render = hide_render
+    for child in iter_descendants(root_obj):
+        child.hide_render = hide_render
+
+
+def ensure_all_groups_export_visible(groups: dict[str, Any]) -> None:
+    """Ensure all 8 canonical groups and descendants are viewport-visible for GLB export."""
+    for grp in groups.values():
+        grp.hide_viewport = False
+        try:
+            grp.hide_set(False)
+        except Exception:
+            pass
+        for child in iter_descendants(grp):
+            child.hide_viewport = False
+            try:
+                child.hide_set(False)
+            except Exception:
+                pass
+
+
+def validate_scene_contract(layout: dict[str, Any], groups: dict[str, Any]) -> None:
+    """Verify all 8 structural groups and all 13 required Prop_* nodes exist in scene."""
+    import bpy
+
+    bpy.context.view_layer.update()
+
+    print("\n[Validate] Structural Groups:")
+    for name in CANONICAL_GROUP_NAMES:
+        grp = groups.get(name) or bpy.data.objects.get(name)
+        if grp is None:
+            raise RuntimeError(f"Missing required structural group Empty: {name}")
+        desc = iter_descendants(grp)
+        mesh_count = sum(1 for o in desc if o.type == "MESH")
+        tri_count = sum(
+            sum(max(0, len(p.vertices) - 2) for p in o.data.polygons)
+            for o in desc
+            if o.type == "MESH" and o.data is not None
+        )
+        print(f"  - {name:18s}: {len(desc):3d} children ({mesh_count:3d} meshes, ~{tri_count:6d} tris)")
+
+    required_props = layout.get("props", [])
+    missing: list[str] = []
+    print(f"\n[Validate] Interactive Props ({len(required_props)} required):")
+    for prop in required_props:
+        node_name = prop["nodeName"]
+        obj = bpy.data.objects.get(node_name)
+        if obj is None:
+            missing.append(node_name)
+            print(f"  - MISSING: {node_name}")
+            continue
+        world_bl = obj.matrix_world.translation
+        world_three = blender_to_three(world_bl)
+        pivot_spec = prop.get("animation", {}).get("pivot", prop.get("position", [0, 0, 0]))
+        pos_spec = prop.get("position", [0, 0, 0])
+        dist_pivot = math.dist(world_three, pivot_spec)
+        dist_pos = math.dist(world_three, pos_spec)
+        grp_name = get_top_group_name(obj) or "<unparented>"
+        status = "OK" if min(dist_pivot, dist_pos) < 0.75 else "WARN_OFFSET"
+        print(
+            f"  - {node_name:22s} [{status:11s}] group={grp_name:15s} "
+            f"three=({world_three[0]:+.2f}, {world_three[1]:+.2f}, {world_three[2]:+.2f}) "
+            f"spec_pivot=({pivot_spec[0]:+.2f}, {pivot_spec[1]:+.2f}, {pivot_spec[2]:+.2f})"
+        )
+
+    if missing:
+        raise RuntimeError(
+            f"Scene validation failed: missing {len(missing)} required Prop_* nodes: {missing}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Step 1: Clean Non-Overlapping UV2 (`UVMap_Light`) Packing
+# ---------------------------------------------------------------------------
+
+
+def collect_bake_targets(groups: dict[str, Any]) -> list[Any]:
+    """Collect all opaque static meshes under Cabin_Static, Roof_Detachable, Tree_Trunks."""
+    targets: list[Any] = []
+    seen_ptrs: set[int] = set()
+
+    for grp_name in BAKE_INCLUDE_GROUPS:
+        root = groups.get(grp_name)
+        if root is None:
+            continue
+        for obj in iter_descendants(root):
+            if obj.type != "MESH" or obj.data is None:
+                continue
+            if len(obj.data.polygons) == 0:
+                continue
+            if is_emissive_object(obj) or is_glass_object(obj):
+                continue
+            # Guard zero-scale degenerate objects
+            sx, sy, sz = (abs(v) for v in obj.matrix_world.to_scale())
+            if sx < 1e-6 or sy < 1e-6 or sz < 1e-6:
+                continue
+            ptr = obj.as_pointer()
+            if ptr not in seen_ptrs:
+                seen_ptrs.add(ptr)
+                targets.append(obj)
+
+    return targets
+
+
+def pack_unified_uv2(bake_targets: list[Any]) -> dict[str, Any]:
+    """Ensure UVMap (idx 0) + jointly packed non-overlapping UVMap_Light (idx 1)."""
+    import bpy
+    import numpy as np
+
+    if not bake_targets:
+        raise RuntimeError("No bake-target static meshes found under Cabin_Static/Roof_Detachable/Tree_Trunks.")
+
+    t0 = time.perf_counter()
+    print(f"\n[UV2] Preparing {len(bake_targets)} static meshes for unified `{UV_LIGHTMAP_NAME}` atlas...")
+
+    # Ensure single-user mesh datablocks so instanced objects never overlap in UV2.
+    duplicated_meshes = 0
+    for obj in bake_targets:
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+            duplicated_meshes += 1
+
+    # Save visibility state and temporarily unhide all bake targets for Edit Mode ops.
+    saved_vis: list[tuple[Any, bool, bool]] = []
+    for obj in bake_targets:
+        saved_vis.append((obj, bool(obj.hide_viewport), bool(obj.hide_get())))
+        obj.hide_viewport = False
+        obj.hide_set(False)
+
+    missing_uv0_objs: list[Any] = []
+    for obj in bake_targets:
+        uvs = obj.data.uv_layers
+        if len(uvs) == 0:
+            uv0 = uvs.new(name=UV_PRIMARY_NAME)
+            missing_uv0_objs.append(obj)
+        else:
+            uv0 = uvs[0]
+            if uv0.name != UV_PRIMARY_NAME:
+                uv0.name = UV_PRIMARY_NAME
+        # Remove any stray extra UV layers beyond index 0 so UVMap_Light is strictly index 1.
+        while len(uvs) > 1:
+            uvs.remove(uvs[-1])
+
+    # Generate primary UVMap via Smart UV Project only for meshes that lacked UV0.
+    if missing_uv0_objs:
+        print(f"  - Generating missing primary `{UV_PRIMARY_NAME}` for {len(missing_uv0_objs)} meshes...")
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in missing_uv0_objs:
+            obj.select_set(True)
+            obj.data.uv_layers.active = obj.data.uv_layers[0]
+        bpy.context.view_layer.objects.active = missing_uv0_objs[0]
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(
+            angle_limit=math.radians(66.0),
+            island_margin=0.01,
+            area_weight=0.0,
+            correct_aspect=True,
+            scale_to_bounds=True,
+        )
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Create UVMap_Light at index 1 on every bake target and activate it for packing.
+    for obj in bake_targets:
+        uvs = obj.data.uv_layers
+        uv2 = uvs.new(name=UV_LIGHTMAP_NAME)
+        uvs.active = uv2
+        uvs[0].active_render = True
+
+    # Multi-object Edit Mode joint projection & non-overlapping AABB/CARDINAL atlas pack.
+    # NOTE (Blender 5.3): `shape_method='CONCAVE'/'CONVEX'` triggers a slow O(N^2) stall
+    # on headless builds; `shape_method='AABB'` + `rotate_method='CARDINAL'` packs cleanly
+    # in milliseconds with guaranteed non-overlapping fractional margins!
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in bake_targets:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = bake_targets[0]
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(
+        angle_limit=math.radians(66.0),
+        island_margin=0.006,
+        area_weight=0.0,
+        correct_aspect=True,
+        scale_to_bounds=False,
+    )
+    bpy.ops.uv.select_all(action="SELECT")
+    try:
+        bpy.ops.uv.average_islands_scale()
+    except Exception as exc:
+        print(f"  - [warn] average_islands_scale skipped: {exc}")
+    bpy.ops.uv.pack_islands(
+        rotate=True,
+        rotate_method="CARDINAL",
+        scale=True,
+        margin_method="FRACTION",
+        margin=0.004,
+        shape_method="AABB",
+    )
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Validate UV2 coordinates across all bake targets: zero NaNs/Infs & valid [0, 1] bounds.
+    global_min = np.array([math.inf, math.inf], dtype=np.float64)
+    global_max = np.array([-math.inf, -math.inf], dtype=np.float64)
+    nan_loops = 0
+    clamped_loops = 0
+    total_polys = 0
+    total_loops = 0
+
+    for obj in bake_targets:
+        uvs = obj.data.uv_layers
+        if len(uvs) < 2 or uvs[1].name != UV_LIGHTMAP_NAME:
+            raise RuntimeError(f"Object {obj.name} does not have `{UV_LIGHTMAP_NAME}` at UV index 1.")
+        uv2 = uvs[1]
+        n_loops = len(uv2.data)
+        total_polys += len(obj.data.polygons)
+        total_loops += n_loops
+        if n_loops == 0:
+            continue
+
+        coords = np.empty(n_loops * 2, dtype=np.float32)
+        uv2.data.foreach_get("uv", coords)
+        coords2 = coords.reshape(-1, 2)
+
+        bad_mask = ~np.isfinite(coords2)
+        if bad_mask.any():
+            nan_loops += int(bad_mask.any(axis=1).sum())
+            coords2[bad_mask] = 0.5
+
+        out_mask = (coords2 < 0.0) | (coords2 > 1.0)
+        if out_mask.any():
+            clamped_loops += int(out_mask.any(axis=1).sum())
+            np.clip(coords2, 0.0, 1.0, out=coords2)
+
+        if bad_mask.any() or out_mask.any():
+            uv2.data.foreach_set("uv", coords2.ravel())
+
+        global_min = np.minimum(global_min, coords2.min(axis=0))
+        global_max = np.maximum(global_max, coords2.max(axis=0))
+
+        # Restore primary UVMap as active for render while keeping UVMap_Light at index 1.
+        uvs.active = uvs[0]
+        uvs[0].active_render = True
+
+    # Restore original viewport visibility flags.
+    for obj, hv, hget in saved_vis:
+        obj.hide_viewport = hv
+        obj.hide_set(hget)
+
+    elapsed = time.perf_counter() - t0
+    stats = {
+        "objects": len(bake_targets),
+        "single_user_copies": duplicated_meshes,
+        "generated_uv0": len(missing_uv0_objs),
+        "polygons": total_polys,
+        "loops": total_loops,
+        "uv2_min": [float(global_min[0]), float(global_min[1])],
+        "uv2_max": [float(global_max[0]), float(global_max[1])],
+        "nan_loops_fixed": nan_loops,
+        "clamped_loops": clamped_loops,
+        "elapsed_sec": elapsed,
+    }
+    print(
+        f"  - Packed {stats['objects']} meshes ({stats['polygons']} polys, "
+        f"{stats['single_user_copies']} single-user copies) in {elapsed:.2f}s"
+    )
+    print(
+        f"  - UV2 bounds: min=({stats['uv2_min'][0]:.5f}, {stats['uv2_min'][1]:.5f}) "
+        f"max=({stats['uv2_max'][0]:.5f}, {stats['uv2_max'][1]:.5f}) "
+        f"NaNs={nan_loops} clamped={clamped_loops}"
+    )
+    if nan_loops > 0:
+        raise RuntimeError(f"Detected {nan_loops} NaN/Inf UV2 coordinates after packing.")
+    return stats
+
+
+# ---------------------------------------------------------------------------
+# Lighting Rig Construction (Exterior Sky + Luxury Warm Architectural Interior)
+# ---------------------------------------------------------------------------
+
+
+def _get_or_create_collection(name: str, parent_col: Any) -> Any:
+    import bpy
+
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+        parent_col.children.link(col)
+    return col
+
+
+def _orient_object_toward(obj: Any, target_bl: tuple[float, float, float]) -> None:
+    """Orient a camera or directional/area/spot light's -Z axis toward target_bl."""
+    from mathutils import Vector
+
+    direction = Vector(target_bl) - obj.location
+    if direction.length < 1e-6:
+        return
+    obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+
+
+def _create_area_light(
+    name: str,
+    collection: Any,
+    pos_three: tuple[float, float, float],
+    target_three: tuple[float, float, float],
+    size_x: float,
+    size_y: float,
+    energy: float,
+    color_rgb: tuple[float, float, float],
+    spread_deg: float = 155.0,
+) -> Any:
+    import bpy
+
+    ldata = bpy.data.lights.new(name=name, type="AREA")
+    ldata.shape = "RECTANGLE"
+    ldata.size = float(size_x)
+    ldata.size_y = float(size_y)
+    ldata.energy = float(energy)
+    ldata.color = color_rgb
+    if hasattr(ldata, "spread"):
+        ldata.spread = math.radians(spread_deg)
+
+    lobj = bpy.data.objects.new(name=name, object_data=ldata)
+    lobj.location = three_to_blender(pos_three)
+    _orient_object_toward(lobj, three_to_blender(target_three))
+    collection.objects.link(lobj)
+    return lobj
+
+
+def _create_point_light(
+    name: str,
+    collection: Any,
+    pos_three: tuple[float, float, float],
+    energy: float,
+    color_rgb: tuple[float, float, float],
+    radius: float = 0.14,
+) -> Any:
+    import bpy
+
+    ldata = bpy.data.lights.new(name=name, type="POINT")
+    ldata.energy = float(energy)
+    ldata.color = color_rgb
+    ldata.shadow_soft_size = float(radius)
+
+    lobj = bpy.data.objects.new(name=name, object_data=ldata)
+    lobj.location = three_to_blender(pos_three)
+    collection.objects.link(lobj)
+    return lobj
+
+
+def _create_spot_light(
+    name: str,
+    collection: Any,
+    pos_three: tuple[float, float, float],
+    target_three: tuple[float, float, float],
+    energy: float,
+    color_rgb: tuple[float, float, float],
+    spot_deg: float = 84.0,
+    blend: float = 0.58,
+    radius: float = 0.06,
+) -> Any:
+    import bpy
+
+    ldata = bpy.data.lights.new(name=name, type="SPOT")
+    ldata.energy = float(energy)
+    ldata.color = color_rgb
+    ldata.spot_size = math.radians(spot_deg)
+    ldata.spot_blend = float(blend)
+    ldata.shadow_soft_size = float(radius)
+
+    lobj = bpy.data.objects.new(name=name, object_data=ldata)
+    lobj.location = three_to_blender(pos_three)
+    _orient_object_toward(lobj, three_to_blender(target_three))
+    collection.objects.link(lobj)
+    return lobj
+
+
+def _create_sun_light(
+    name: str,
+    collection: Any,
+    from_three: tuple[float, float, float],
+    target_three: tuple[float, float, float],
+    energy: float,
+    color_rgb: tuple[float, float, float],
+    angle_deg: float = 16.0,
+) -> Any:
+    import bpy
+
+    ldata = bpy.data.lights.new(name=name, type="SUN")
+    ldata.energy = float(energy)
+    ldata.color = color_rgb
+    ldata.angle = math.radians(angle_deg)
+
+    lobj = bpy.data.objects.new(name=name, object_data=ldata)
+    lobj.location = three_to_blender(from_three)
+    _orient_object_toward(lobj, three_to_blender(target_three))
+    collection.objects.link(lobj)
+    return lobj
+
+
+@dataclass
+class LightingRig:
+    sky_sun: Any
+    dusk_rim_sun: Any
+    dusk_fill_sun: Any
+    interior_lights: list[Any]
+    exterior_lights: list[Any]
+
+
+def build_lighting_rig(scene: Any, layout: dict[str, Any]) -> LightingRig:
+    """Create structured Cycles lights for Pass 2 (Sky), Pass 3 (Warm Spill), & Beauty Renders."""
+    ext_col = _get_or_create_collection("Rig_Lights_Exterior", scene.collection)
+    int_col = _get_or_create_collection("Rig_Lights_Interior", scene.collection)
+
+    # Exterior sky-bake key sun (cool-neutral Nordic daylight from elevated front-right)
+    sky_sun = _create_sun_light(
+        "Light_SkyBake_Sun",
+        ext_col,
+        from_three=(12.0, 18.0, 10.0),
+        target_three=(0.0, 1.5, 0.0),
+        energy=1.6,
+        color_rgb=(0.93, 0.96, 1.0),
+        angle_deg=20.0,
+    )
+
+    # Final luxury dark-dusk cool moonlight rim sun grazing roof ribs, chimney, bevels & plinth
+    dusk_rim_sun = _create_sun_light(
+        "Light_Dusk_RimSun",
+        ext_col,
+        from_three=(-12.0, 12.5, -5.5),
+        target_three=(0.0, 1.5, 0.0),
+        energy=1.25,
+        color_rgb=(0.28, 0.46, 0.84),
+        angle_deg=13.0,
+    )
+
+    # Subtle cool twilight sky grazing fill separating front charred planks & plinth chamfers
+    dusk_fill_sun = _create_sun_light(
+        "Light_Dusk_FillSun",
+        ext_col,
+        from_three=(14.0, 16.0, 10.0),
+        target_three=(0.0, 1.5, 0.0),
+        energy=0.32,
+        color_rgb=(0.24, 0.40, 0.76),
+        angle_deg=26.0,
+    )
+
+    # Warm color temperatures (linear RGB approximations)
+    warm_2500k = (1.0, 0.48, 0.17)    # cozy luxury Nordic interior amber
+    warm_2650k = (1.0, 0.56, 0.24)    # architectural task / wellness warm white
+    warm_2700k = (1.0, 0.58, 0.25)    # architectural soffit downlight warm glow
+    bollard_2950k = (1.0, 0.68, 0.38) # crisp warm-white architectural garden bollard pools
+    hearth_2000k = (1.0, 0.26, 0.05)  # blazing fireplace ember glow
+    cove_2400k = (1.0, 0.43, 0.13)    # step LED warm amber cove glow
+
+    interior_lights: list[Any] = []
+
+    # 1. Living & Hearth double-height warm area washes
+    interior_lights.append(
+        _create_area_light(
+            "Light_Living_Atrium_Wash",
+            int_col,
+            pos_three=(-1.85, 5.45, 0.55),
+            target_three=(-1.95, 0.28, 0.85),
+            size_x=3.1,
+            size_y=2.2,
+            energy=340.0,
+            color_rgb=warm_2500k,
+            spread_deg=150.0,
+        )
+    )
+    interior_lights.append(
+        _create_area_light(
+            "Light_Living_Lower_Cove",
+            int_col,
+            pos_three=(-2.55, 2.94, -1.65),
+            target_three=(-2.55, 0.28, -1.35),
+            size_x=2.3,
+            size_y=1.9,
+            energy=175.0,
+            color_rgb=warm_2500k,
+            spread_deg=150.0,
+        )
+    )
+    # Sculptural floor lamp glow near living sofa corner
+    interior_lights.append(
+        _create_point_light(
+            "Light_Living_FloorLamp",
+            int_col,
+            pos_three=(-3.45, 1.65, -1.38),
+            energy=55.0,
+            color_rgb=warm_2500k,
+            radius=0.14,
+        )
+    )
+
+    # 2. Basalt Fireplace Hearth (2000K firelight)
+    firebox = layout.get("architecture", {}).get("chimney", {}).get("fireboxBox", {})
+    fb_min = firebox.get("min", [-4.16, 0.56, 0.05])
+    fb_max = firebox.get("max", [-3.54, 1.38, 0.95])
+    hearth_pos = (
+        fb_max[0] + 0.16,  # just outside firebox opening toward +X living room
+        0.5 * (fb_min[1] + fb_max[1]) - 0.05,
+        0.5 * (fb_min[2] + fb_max[2]),
+    )
+    interior_lights.append(
+        _create_point_light(
+            "Light_Fireplace_Hearth",
+            int_col,
+            pos_three=hearth_pos,
+            energy=280.0,
+            color_rgb=hearth_2000k,
+            radius=0.20,
+        )
+    )
+
+    # 3. Study & Workbench ceiling wash + architect desk task lamp
+    interior_lights.append(
+        _create_area_light(
+            "Light_Study_Ceiling",
+            int_col,
+            pos_three=(2.55, 2.95, -1.45),
+            target_three=(2.75, 0.28, -1.40),
+            size_x=2.6,
+            size_y=2.3,
+            energy=210.0,
+            color_rgb=warm_2650k,
+            spread_deg=145.0,
+        )
+    )
+    interior_lights.append(
+        _create_point_light(
+            "Light_Study_DeskLamp",
+            int_col,
+            pos_three=(3.70, 1.42, -2.12),
+            energy=48.0,
+            color_rgb=warm_2650k,
+            radius=0.10,
+        )
+    )
+
+    # 4. Wellness & Gear Corner warm ceiling wash (spills out sliding patio door onto deck)
+    interior_lights.append(
+        _create_area_light(
+            "Light_Wellness_Ceiling",
+            int_col,
+            pos_three=(2.55, 2.95, 1.30),
+            target_three=(2.55, 0.28, 1.55),
+            size_x=2.7,
+            size_y=1.25,
+            energy=175.0,
+            color_rgb=warm_2650k,
+            spread_deg=155.0,
+        )
+    )
+
+    # 5. Upper Loft Bedroom ceiling wash + Bedside Globe Lamp + Mezzanine bridge accent
+    interior_lights.append(
+        _create_area_light(
+            "Light_Loft_Bedroom_Ceiling",
+            int_col,
+            pos_three=(2.45, 5.42, -1.45),
+            target_three=(2.45, 3.28, -1.35),
+            size_x=2.9,
+            size_y=2.3,
+            energy=255.0,
+            color_rgb=warm_2500k,
+            spread_deg=150.0,
+        )
+    )
+    interior_lights.append(
+        _create_point_light(
+            "Light_Loft_BedsideGlobe",
+            int_col,
+            pos_three=(3.68, 4.06, -2.66),
+            energy=48.0,
+            color_rgb=warm_2500k,
+            radius=0.12,
+        )
+    )
+    interior_lights.append(
+        _create_point_light(
+            "Light_Loft_MezzanineBridge",
+            int_col,
+            pos_three=(-0.35, 5.25, -2.15),
+            energy=85.0,
+            color_rgb=warm_2500k,
+            radius=0.18,
+        )
+    )
+
+    # 6. 10 Recessed Architectural Soffit Downlights (driven directly from cabin_layout.json)
+    # Placed 7.5cm below soffit bezel with focused 66° cones so warm light scallops visibly
+    # wash down the charred mullions, front entry door, and slatted timber deck.
+    for spec in layout.get("architecture", {}).get("soffitDownlights", []):
+        px, py, pz = spec["position"]
+        intensity = float(spec.get("intensity", 1.25))
+        pos_down = (px, py - 0.075, pz)
+        target_down = (px, 0.0, pz)
+        interior_lights.append(
+            _create_spot_light(
+                f"Light_{spec['id']}",
+                int_col,
+                pos_three=pos_down,
+                target_three=target_down,
+                energy=58.0 * intensity,
+                color_rgb=warm_2700k,
+                spot_deg=66.0,
+                blend=0.52,
+                radius=0.04,
+            )
+        )
+
+    # 7. Front Stone Step LED Cove Strips (driven directly from cabin_layout.json)
+    steps = layout.get("architecture", {}).get("floors", {}).get("frontStoneSteps", [])
+    for step in steps:
+        led_y = step.get("ledStripY")
+        if led_y is None:
+            continue
+        box = step["box"]
+        cx = 0.5 * (box["min"][0] + box["max"][0])
+        width = max(0.5, (box["max"][0] - box["min"][0]) - 0.25)
+        front_z = box["max"][2] + 0.02
+        interior_lights.append(
+            _create_area_light(
+                f"Light_StepLED_{step['id']}",
+                int_col,
+                pos_three=(cx, float(led_y), front_z),
+                target_three=(cx, max(0.0, float(led_y) - 0.25), front_z + 0.45),
+                size_x=width,
+                size_y=0.04,
+                energy=42.0,
+                color_rgb=cove_2400k,
+                spread_deg=140.0,
+            )
+        )
+
+    # 8. 8 Garden Bollard Pools (50W warm-white 2950K, crisp 0.05m shadow radius for foliage)
+    for bol in layout.get("architecture", {}).get("gardenBollards", []):
+        bx, _, bz = bol["position"]
+        lamp_y = float(bol.get("lampY", 0.54)) - 0.01
+        interior_lights.append(
+            _create_point_light(
+                f"Light_{bol['id']}",
+                int_col,
+                pos_three=(bx, lamp_y, bz),
+                energy=50.0,
+                color_rgb=bollard_2950k,
+                radius=0.05,
+            )
+        )
+
+    # 9. Upper Walk-Out Roof Terrace Architectural Sconce & Planter Grazing Accent
+    interior_lights.append(
+        _create_spot_light(
+            "Light_Terrace_WallSconce",
+            int_col,
+            pos_three=(-1.46, 4.65, -1.75),
+            target_three=(-3.20, 3.30, -1.95),
+            energy=95.0,
+            color_rgb=warm_2650k,
+            spot_deg=96.0,
+            blend=0.65,
+            radius=0.07,
+        )
+    )
+    interior_lights.append(
+        _create_point_light(
+            "Light_Terrace_PlanterGlow",
+            int_col,
+            pos_three=(-3.55, 3.68, -1.12),
+            energy=38.0,
+            color_rgb=warm_2500k,
+            radius=0.10,
+        )
+    )
+
+    # 10. Subtle Warm Grazing Landscape Uplights for Maple, Birch & Rear Pine Silhouettes
+    for tree in layout.get("architecture", {}).get("trees", []):
+        species = str(tree.get("species", "")).lower()
+        tx, _, tz = tree["position"]
+        height = float(tree.get("height", 4.5))
+        dx, dz = -tx, (1.5 - tz)
+        dist = math.hypot(dx, dz) or 1.0
+        ux = tx + (dx / dist) * 0.52
+        uz = tz + (dz / dist) * 0.52
+        if species in ("maple", "birch"):
+            interior_lights.append(
+                _create_spot_light(
+                    f"Light_Uplight_{tree['id']}",
+                    int_col,
+                    pos_three=(ux, 0.16, uz),
+                    target_three=(tx, height * 0.56, tz),
+                    energy=36.0,
+                    color_rgb=warm_2700k,
+                    spot_deg=56.0,
+                    blend=0.68,
+                    radius=0.06,
+                )
+            )
+        elif species == "pine":
+            interior_lights.append(
+                _create_spot_light(
+                    f"Light_Uplight_{tree['id']}",
+                    int_col,
+                    pos_three=(ux, 0.18, uz),
+                    target_three=(tx, height * 0.52, tz),
+                    energy=28.0,
+                    color_rgb=(0.90, 0.72, 0.52),
+                    spot_deg=60.0,
+                    blend=0.72,
+                    radius=0.08,
+                )
+            )
+
+    return LightingRig(
+        sky_sun=sky_sun,
+        dusk_rim_sun=dusk_rim_sun,
+        dusk_fill_sun=dusk_fill_sun,
+        interior_lights=interior_lights,
+        exterior_lights=[sky_sun, dusk_rim_sun, dusk_fill_sun],
+    )
+
+
+def set_world_solid(scene: Any, color_rgb: tuple[float, float, float], strength: float, ao_distance: float = 1.2) -> None:
+    """Configure a clean solid-color Cycles world shader (used for AO, Sky, and Spill bake passes)."""
+    import bpy
+
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("Cabin_World")
+    world = scene.world
+    world.light_settings.distance = float(ao_distance)
+
+    nt = ensure_world_nodes(world)
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    out.location = (300, 0)
+    bg = nt.nodes.new("ShaderNodeBackground")
+    bg.location = (0, 0)
+    bg.inputs["Color"].default_value = (color_rgb[0], color_rgb[1], color_rgb[2], 1.0)
+    bg.inputs["Strength"].default_value = float(strength)
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+
+def set_world_luxury_obsidian_dusk(scene: Any) -> None:
+    """Configure luxury dark architectural world:
+
+    - Camera rays: subtle warm dark-bronze upper-left vignette glow rising softly out of
+      `#040507` obsidian (separating the dark chimney, roof fascia & rear pines cleanly).
+    - Non-camera rays (diffuse/glossy/transmission): soft cool Nordic twilight sky dome
+      (`#7aa2dc`, strength `0.28`) creating warm-interior vs. cool-twilight contrast.
+    """
+    import bpy
+
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("Cabin_World")
+    world = scene.world
+    world.light_settings.distance = 1.2
+
+    nt = ensure_world_nodes(world)
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    out.location = (820, 0)
+
+    mix_shader = nt.nodes.new("ShaderNodeMixShader")
+    mix_shader.location = (580, 0)
+
+    light_path = nt.nodes.new("ShaderNodeLightPath")
+    light_path.location = (280, 300)
+
+    tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+    tex_coord.location = (-720, 40)
+
+    # --- Camera Ray Branch: Warm Dark-Bronze Upper-Left Vignette over Obsidian #040507 ---
+    win_sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    win_sep.location = (-500, 180)
+    nt.links.new(tex_coord.outputs["Window"], win_sep.inputs["Vector"])
+
+    dx_sub = nt.nodes.new("ShaderNodeMath")
+    dx_sub.operation = "SUBTRACT"
+    dx_sub.location = (-320, 260)
+    dx_sub.inputs[1].default_value = 0.14
+    nt.links.new(win_sep.outputs["X"], dx_sub.inputs[0])
+
+    dx_scale = nt.nodes.new("ShaderNodeMath")
+    dx_scale.operation = "MULTIPLY"
+    dx_scale.location = (-160, 260)
+    dx_scale.inputs[1].default_value = 0.88
+    nt.links.new(dx_sub.outputs["Value"], dx_scale.inputs[0])
+
+    dy_sub = nt.nodes.new("ShaderNodeMath")
+    dy_sub.operation = "SUBTRACT"
+    dy_sub.location = (-320, 100)
+    dy_sub.inputs[1].default_value = 0.88
+    nt.links.new(win_sep.outputs["Y"], dy_sub.inputs[0])
+
+    dy_scale = nt.nodes.new("ShaderNodeMath")
+    dy_scale.operation = "MULTIPLY"
+    dy_scale.location = (-160, 100)
+    dy_scale.inputs[1].default_value = 1.08
+    nt.links.new(dy_sub.outputs["Value"], dy_scale.inputs[0])
+
+    vec_comb = nt.nodes.new("ShaderNodeCombineXYZ")
+    vec_comb.location = (0, 180)
+    nt.links.new(dx_scale.outputs["Value"], vec_comb.inputs["X"])
+    nt.links.new(dy_scale.outputs["Value"], vec_comb.inputs["Y"])
+
+    vec_len = nt.nodes.new("ShaderNodeVectorMath")
+    vec_len.operation = "LENGTH"
+    vec_len.location = (150, 180)
+    nt.links.new(vec_comb.outputs["Vector"], vec_len.inputs[0])
+
+    cam_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    cam_ramp.location = (290, 140)
+    cam_ramp.color_ramp.interpolation = "B_SPLINE"
+    c0 = cam_ramp.color_ramp.elements[0]
+    c0.position = 0.0
+    c0.color = (*hex_to_linear_rgb("#482312"), 1.0)
+    c1 = cam_ramp.color_ramp.elements[1]
+    c1.position = 0.36
+    c1.color = (*hex_to_linear_rgb("#26130a"), 1.0)
+    c2 = cam_ramp.color_ramp.elements.new(0.68)
+    c2.color = (*hex_to_linear_rgb("#0b0a0c"), 1.0)
+    c3 = cam_ramp.color_ramp.elements.new(0.95)
+    c3.color = (*hex_to_linear_rgb("#040507"), 1.0)
+
+    bg_cam = nt.nodes.new("ShaderNodeBackground")
+    bg_cam.location = (430, 120)
+    bg_cam.inputs["Strength"].default_value = 1.0
+    nt.links.new(cam_ramp.outputs["Color"], bg_cam.inputs["Color"])
+    nt.links.new(vec_len.outputs["Value"], cam_ramp.inputs["Fac"])
+
+    # --- Non-Camera Ray Branch: Cool Nordic Twilight Sky Dome (#7aa2dc, strength 0.28) ---
+    env_sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    env_sep.location = (-500, -180)
+    nt.links.new(tex_coord.outputs["Generated"], env_sep.inputs["Vector"])
+
+    env_map = nt.nodes.new("ShaderNodeMapRange")
+    env_map.location = (-300, -180)
+    env_map.inputs["From Min"].default_value = -0.15
+    env_map.inputs["From Max"].default_value = 0.65
+    env_map.clamp = True
+    nt.links.new(env_sep.outputs["Z"], env_map.inputs["Value"])
+
+    env_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    env_ramp.location = (-60, -180)
+    r0 = env_ramp.color_ramp.elements[0]
+    r0.position = 0.0
+    r0.color = (*hex_to_linear_rgb("#111722"), 1.0)
+    r1 = env_ramp.color_ramp.elements[1]
+    r1.position = 0.30
+    r1.color = (*hex_to_linear_rgb("#5472a4"), 1.0)
+    r2 = env_ramp.color_ramp.elements.new(0.75)
+    r2.color = (*hex_to_linear_rgb("#7aa2dc"), 1.0)
+
+    bg_env = nt.nodes.new("ShaderNodeBackground")
+    bg_env.location = (320, -160)
+    bg_env.inputs["Strength"].default_value = 0.28
+    nt.links.new(env_map.outputs["Result"], env_ramp.inputs["Fac"])
+    nt.links.new(env_ramp.outputs["Color"], bg_env.inputs["Color"])
+
+    nt.links.new(light_path.outputs["Is Camera Ray"], mix_shader.inputs["Fac"])
+    nt.links.new(bg_env.outputs["Background"], mix_shader.inputs[1])
+    nt.links.new(bg_cam.outputs["Background"], mix_shader.inputs[2])
+    nt.links.new(mix_shader.outputs["Shader"], out.inputs["Surface"])
+
+
+# ---------------------------------------------------------------------------
+# Step 2: 3-Pass Cycles CPU RGB Lightmap Baking & Linear PNG Compositing
+# ---------------------------------------------------------------------------
+
+
+def _mute_all_emissive_materials() -> list[tuple[Any, float, list[tuple[Any, Any]]]]:
+    """Temporarily zero out all Emission Strength sockets; returns undo records."""
+    import bpy
+
+    records: list[tuple[Any, float, list[tuple[Any, Any]]]] = []
+    for mat in bpy.data.materials:
+        nt = mat.node_tree
+        if nt is None:
+            continue
+        for node in nt.nodes:
+            sock = None
+            if node.type == "EMISSION":
+                sock = node.inputs.get("Strength")
+            elif node.type == "BSDF_PRINCIPLED":
+                sock = node.inputs.get("Emission Strength")
+            if sock is None:
+                continue
+            saved_links: list[tuple[Any, Any]] = []
+            if sock.is_linked:
+                for link in list(sock.links):
+                    saved_links.append((link.from_socket, link.to_socket))
+                    nt.links.remove(link)
+            orig_val = float(sock.default_value)
+            if orig_val != 0.0 or saved_links:
+                records.append((sock, orig_val, saved_links))
+                sock.default_value = 0.0
+    return records
+
+
+def _restore_emissive_materials(records: list[tuple[Any, float, list[tuple[Any, Any]]]]) -> None:
+    """Restore previously muted Emission Strength sockets and links."""
+    for sock, orig_val, saved_links in records:
+        sock.default_value = orig_val
+        nt = sock.node.id_data
+        for from_s, to_s in saved_links:
+            nt.links.new(from_s, to_s)
+
+
+def _enable_glass_shadow_bypass() -> list[tuple[Any, Any, Any, list[Any]]]:
+    """Temporarily wire `Light Path -> Is Shadow Ray -> Transparent BSDF` on glass materials.
+
+    Guarantees warm interior light pours cleanly through multi-material glass doors/windows
+    in Cycles without modifying materials permanently before glTF export.
+    """
+    import bpy
+
+    records: list[tuple[Any, Any, Any, list[Any]]] = []
+    for mat in bpy.data.materials:
+        if not material_is_glass(mat):
+            continue
+        nt = mat.node_tree
+        if nt is None:
+            continue
+        out_node = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
+        if out_node is None:
+            out_node = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
+        if out_node is None:
+            continue
+        surf_in = out_node.inputs.get("Surface")
+        if surf_in is None or not surf_in.is_linked:
+            continue
+
+        orig_from = surf_in.links[0].from_socket
+        for link in list(surf_in.links):
+            nt.links.remove(link)
+
+        lp = nt.nodes.new("ShaderNodeLightPath")
+        lp.name = "_Tmp_Glass_LP"
+        transp = nt.nodes.new("ShaderNodeBsdfTransparent")
+        transp.name = "_Tmp_Glass_Transparent"
+        mix = nt.nodes.new("ShaderNodeMixShader")
+        mix.name = "_Tmp_Glass_ShadowMix"
+
+        nt.links.new(lp.outputs["Is Shadow Ray"], mix.inputs["Fac"])
+        nt.links.new(orig_from, mix.inputs[1])
+        nt.links.new(transp.outputs["BSDF"], mix.inputs[2])
+        nt.links.new(mix.outputs["Shader"], surf_in)
+        records.append((nt, surf_in, orig_from, [lp, transp, mix]))
+
+    return records
+
+
+def _restore_glass_shadow_bypass(records: list[tuple[Any, Any, Any, list[Any]]]) -> None:
+    """Restore original glass material links cleanly so glTF export sees pristine BSDF trees."""
+    for nt, surf_in, orig_from, created_nodes in records:
+        for link in list(surf_in.links):
+            nt.links.remove(link)
+        nt.links.new(orig_from, surf_in)
+        for node in created_nodes:
+            try:
+                nt.nodes.remove(node)
+            except Exception:
+                pass
+
+
+def _compress_lightmap_channel(
+    raw_lum: Any,
+    covered_mask: Any,
+    target_p95: float = 0.80,
+    min_gain: float = 0.45,
+    max_gain: float = 3.2,
+) -> tuple[Any, float]:
+    """Apply smooth Reinhard highlight compression `g*x / (1 + g*x)` with zero clipping."""
+    import numpy as np
+
+    clean = np.nan_to_num(raw_lum, nan=0.0, posinf=0.0, neginf=0.0)
+    clean = np.maximum(clean, 0.0)
+
+    if covered_mask.any():
+        valid = clean[covered_mask]
+        p95 = float(np.percentile(valid, 95.0))
+    else:
+        p95 = float(np.percentile(clean, 95.0))
+
+    # Choose gain so p95 maps smoothly to target_p95 under y = (g*x)/(1 + g*x):
+    # g * p95 / (1 + g * p95) = target_p95  =>  g = target_p95 / ((1 - target_p95) * p95)
+    if p95 > 1e-5:
+        gain = target_p95 / ((1.0 - target_p95) * p95)
+        gain = max(min_gain, min(max_gain, gain))
+    else:
+        gain = 1.0
+
+    scaled = clean * gain
+    compressed = scaled / (1.0 + scaled)
+    compressed = np.clip(compressed, 0.0, 1.0).astype(np.float32)
+    return compressed, float(gain)
+
+
+def bake_rgb_lightmap(
+    scene: Any,
+    groups: dict[str, Any],
+    bake_targets: list[Any],
+    rig: LightingRig,
+    lightmap_out: Path,
+    bake_res: int,
+    bake_samples: int,
+) -> dict[str, Any]:
+    """Bake R=AO, G=Exterior Sky Bounce, B=Warm Interior Spill into a linear RGB PNG."""
+    import bpy
+    import numpy as np
+
+    t0 = time.perf_counter()
+    print(f"\n[Bake] Starting 3-pass Cycles CPU RGB Lightmap ({bake_res}x{bake_res}, {bake_samples} samples + OIDN)...")
+
+    configure_cycles_cpu(scene, samples=bake_samples, exposure=0.0)
+    scene.cycles.max_bounces = 4
+    scene.cycles.diffuse_bounces = 3
+    scene.cycles.glossy_bounces = 2
+    scene.cycles.transmission_bounces = 2
+
+    scene.render.bake.margin = 6
+    try:
+        scene.render.bake.margin_type = "EXTEND"
+    except Exception:
+        pass
+    scene.render.bake.use_selected_to_active = False
+    scene.render.bake.use_clear = True
+
+    # Create single float RGBA buffer image shared across passes (alpha tracks covered+margin mask).
+    bake_img = bpy.data.images.new(
+        name="_Tmp_Cycles_BakeBuffer",
+        width=bake_res,
+        height=bake_res,
+        alpha=True,
+        float_buffer=True,
+    )
+    bake_img.colorspace_settings.name = "Linear Rec.709"
+    bake_img.generated_color = (0.0, 0.0, 0.0, 0.0)
+
+    # Neutral fallback material for any bake target missing a material slot.
+    fallback_mat = bpy.data.materials.new("_Tmp_Bake_Fallback")
+    fb_nt = ensure_material_nodes(fallback_mat)
+    fb_bsdf = fb_nt.nodes.get("Principled BSDF")
+    if fb_bsdf is not None:
+        fb_bsdf.inputs["Base Color"].default_value = (0.45, 0.45, 0.45, 1.0)
+        fb_bsdf.inputs["Roughness"].default_value = 0.72
+
+    # Attach temporary disconnected Image Texture node to every material used by bake targets.
+    temp_nodes: list[tuple[Any, Any, Any]] = []
+    added_fallback_slots: list[tuple[Any, list[int]]] = []
+    processed_mats: set[int] = set()
+
+    for obj in bake_targets:
+        if len(obj.data.materials) == 0:
+            obj.data.materials.append(fallback_mat)
+            added_fallback_slots.append((obj, [-1]))  # sentinel: remove appended slot later
+        else:
+            replaced_indices: list[int] = []
+            for idx, m in enumerate(obj.data.materials):
+                if m is None:
+                    obj.data.materials[idx] = fallback_mat
+                    replaced_indices.append(idx)
+            if replaced_indices:
+                added_fallback_slots.append((obj, replaced_indices))
+
+        for mat in obj.data.materials:
+            if mat is None:
+                continue
+            mptr = mat.as_pointer()
+            if mptr in processed_mats:
+                continue
+            processed_mats.add(mptr)
+            nt = ensure_material_nodes(mat)
+            prev_active = nt.nodes.active
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.name = "_Tmp_Bake_Target"
+            tex.image = bake_img
+            tex.location = (-600, -450)
+            nt.nodes.active = tex
+            temp_nodes.append((nt, tex, prev_active))
+
+    # Identify all glass & emissive objects in the scene for pass visibility control.
+    all_glass_objs = [o for o in bpy.data.objects if o.type == "MESH" and is_glass_object(o)]
+    all_emissive_objs = [o for o in bpy.data.objects if o.type == "MESH" and is_emissive_object(o)]
+
+    # Save object visibility & selection states.
+    saved_hide_render = {o.as_pointer(): bool(o.hide_render) for o in bpy.data.objects}
+    saved_hide_vp = {o.as_pointer(): bool(o.hide_viewport) for o in bpy.data.objects}
+    saved_hide_get = {o.as_pointer(): bool(o.hide_get()) for o in bpy.data.objects}
+
+    def _clear_bake_img() -> None:
+        zeros = np.zeros(bake_res * bake_res * 4, dtype=np.float32)
+        bake_img.pixels.foreach_set(zeros)
+
+    def _read_bake_img() -> Any:
+        buf = np.empty(bake_res * bake_res * 4, dtype=np.float32)
+        bake_img.pixels.foreach_get(buf)
+        return buf.reshape((bake_res, bake_res, 4))
+
+    glass_bypass_records: list[tuple[Any, Any, Any, list[Any]]] = []
+
+    try:
+        glass_bypass_records = _enable_glass_shadow_bypass()
+        # Prepare selection & active UV2 layer on all bake targets.
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in bake_targets:
+            obj.hide_viewport = False
+            obj.hide_set(False)
+            obj.hide_render = False
+            obj.select_set(True)
+            obj.data.uv_layers.active = obj.data.uv_layers[UV_LIGHTMAP_NAME]
+        bpy.context.view_layer.objects.active = bake_targets[0]
+
+        # Always exclude winter snow caps, invisible collision geometry, and glass panes from bakes.
+        for grp_name in ("Snow_Overlay", "Col_Walkable", "Window_Glass"):
+            if grp_name in groups:
+                set_hierarchy_render_visibility(groups[grp_name], True)
+        for g_obj in all_glass_objs:
+            g_obj.hide_render = True
+
+        # Ensure roof, static shell, tree trunks, and foliage crowns participate in bakes.
+        for grp_name in ("Cabin_Static", "Roof_Detachable", "Tree_Trunks", "Foliage_Crowns"):
+            if grp_name in groups:
+                for child in iter_descendants(groups[grp_name]):
+                    if not is_glass_object(child):
+                        child.hide_render = False
+
+        # ------------------------------------------------------------------
+        # Pass 1: Channel R — Ambient Occlusion (AO distance = 1.2m)
+        # ------------------------------------------------------------------
+        t_pass = time.perf_counter()
+        print("  [Pass 1/3] Baking Channel R (AO, distance=1.2m)...")
+        for lobj in rig.exterior_lights + rig.interior_lights:
+            lobj.hide_render = True
+        for e_obj in all_emissive_objs:
+            e_obj.hide_render = True
+        set_world_solid(scene, (1.0, 1.0, 1.0), strength=1.0, ao_distance=1.2)
+        _clear_bake_img()
+        bpy.ops.object.bake(type="AO", uv_layer=UV_LIGHTMAP_NAME)
+        ao_rgba = _read_bake_img()
+        covered_mask = ao_rgba[:, :, 3] > 0.5
+        r_ao = np.clip(np.nan_to_num(ao_rgba[:, :, 0], nan=1.0), 0.0, 1.0).astype(np.float32)
+        # Fill uncovered atlas gutters with neutral 1.0 AO to prevent dark mipmap seam bleeding.
+        r_ao = np.where(covered_mask, r_ao, np.float32(1.0))
+        print(
+            f"    -> Pass 1 done in {time.perf_counter() - t_pass:.1f}s "
+            f"(covered={100.0 * float(covered_mask.mean()):.1f}%)"
+        )
+
+        # ------------------------------------------------------------------
+        # Pass 2: Channel G — Exterior Sky Bounce (cool sky dome + soft sun, interior OFF)
+        # ------------------------------------------------------------------
+        t_pass = time.perf_counter()
+        print("  [Pass 2/3] Baking Channel G (Exterior Sky Bounce, interior OFF)...")
+        for lobj in rig.interior_lights:
+            lobj.hide_render = True
+        rig.dusk_rim_sun.hide_render = True
+        rig.dusk_fill_sun.hide_render = True
+        rig.sky_sun.hide_render = False
+        for e_obj in all_emissive_objs:
+            e_obj.hide_render = True
+        muted_emissives = _mute_all_emissive_materials()
+        try:
+            set_world_solid(scene, (0.74, 0.85, 1.0), strength=1.0, ao_distance=1.2)
+            _clear_bake_img()
+            bpy.ops.object.bake(
+                type="DIFFUSE",
+                pass_filter={"DIRECT", "INDIRECT"},
+                uv_layer=UV_LIGHTMAP_NAME,
+            )
+            sky_rgba = _read_bake_img()
+        finally:
+            _restore_emissive_materials(muted_emissives)
+
+        sky_lum = (
+            0.2126 * sky_rgba[:, :, 0]
+            + 0.7152 * sky_rgba[:, :, 1]
+            + 0.0722 * sky_rgba[:, :, 2]
+        )
+        g_sky, gain_g = _compress_lightmap_channel(
+            sky_lum, covered_mask, target_p95=0.82, min_gain=0.55, max_gain=2.8
+        )
+        g_sky = np.where(covered_mask, g_sky, np.float32(0.0))
+        print(f"    -> Pass 2 done in {time.perf_counter() - t_pass:.1f}s (gain={gain_g:.3f})")
+
+        # ------------------------------------------------------------------
+        # Pass 3: Channel B — Warm Interior Light Spill (sky OFF, warm lights ON, glass hidden)
+        # ------------------------------------------------------------------
+        t_pass = time.perf_counter()
+        print("  [Pass 3/3] Baking Channel B (Warm Interior Light Spill, exterior OFF)...")
+        for lobj in rig.exterior_lights:
+            lobj.hide_render = True
+        for lobj in rig.interior_lights:
+            lobj.hide_render = False
+        for e_obj in all_emissive_objs:
+            e_obj.hide_render = False
+            if hasattr(e_obj, "visible_shadow"):
+                e_obj.visible_shadow = False
+        # Re-verify glass stays hidden so warm light pours unimpeded onto deck, steps & yard.
+        for g_obj in all_glass_objs:
+            g_obj.hide_render = True
+
+        set_world_solid(scene, (0.0, 0.0, 0.0), strength=0.0, ao_distance=1.2)
+        _clear_bake_img()
+        bpy.ops.object.bake(
+            type="DIFFUSE",
+            pass_filter={"DIRECT", "INDIRECT"},
+            uv_layer=UV_LIGHTMAP_NAME,
+        )
+        spill_rgba = _read_bake_img()
+        # Warm 2000K-2700K light carries high red energy; blend luminance & red-weighted energy
+        # so glowing hearth firelight registers richly alongside warm white interior area lights.
+        spill_lum = (
+            0.35 * spill_rgba[:, :, 0]
+            + 0.55 * spill_rgba[:, :, 1]
+            + 0.10 * spill_rgba[:, :, 2]
+        )
+        b_spill, gain_b = _compress_lightmap_channel(
+            spill_lum, covered_mask, target_p95=0.84, min_gain=0.45, max_gain=3.6
+        )
+        b_spill = np.where(covered_mask, b_spill, np.float32(0.0))
+        print(f"    -> Pass 3 done in {time.perf_counter() - t_pass:.1f}s (gain={gain_b:.3f})")
+
+        # ------------------------------------------------------------------
+        # Composite & Export Linear RGB PNG
+        # ------------------------------------------------------------------
+        out_rgba = np.empty((bake_res, bake_res, 4), dtype=np.float32)
+        out_rgba[:, :, 0] = r_ao
+        out_rgba[:, :, 1] = g_sky
+        out_rgba[:, :, 2] = b_spill
+        out_rgba[:, :, 3] = 1.0
+
+        lightmap_out.parent.mkdir(parents=True, exist_ok=True)
+        out_img = bpy.data.images.new(
+            name="cabin_lightmap",
+            width=bake_res,
+            height=bake_res,
+            alpha=False,
+            float_buffer=False,
+        )
+        # Non-Color ensures raw linear 0..255 pixel write with zero AgX/sRGB curve distortion!
+        out_img.colorspace_settings.name = "Non-Color"
+        out_img.pixels.foreach_set(out_rgba.ravel())
+        out_img.filepath_raw = str(lightmap_out)
+        out_img.file_format = "PNG"
+        out_img.save()
+        bpy.data.images.remove(out_img)
+
+        def _channel_stats(ch: Any) -> dict[str, float]:
+            valid = ch[covered_mask] if covered_mask.any() else ch.ravel()
+            return {
+                "min": float(valid.min()),
+                "mean": float(valid.mean()),
+                "p95": float(np.percentile(valid, 95.0)),
+                "max": float(valid.max()),
+                "full_min": float(ch.min()),
+                "full_mean": float(ch.mean()),
+                "full_max": float(ch.max()),
+            }
+
+        stats = {
+            "path": str(lightmap_out),
+            "resolution": [bake_res, bake_res],
+            "samples": bake_samples,
+            "covered_pct": round(100.0 * float(covered_mask.mean()), 2),
+            "R_ao": _channel_stats(r_ao),
+            "G_sky": _channel_stats(g_sky),
+            "B_interior": _channel_stats(b_spill),
+            "gain_g": gain_g,
+            "gain_b": gain_b,
+            "elapsed_sec": time.perf_counter() - t0,
+        }
+        print(f"\n[Bake] Linear RGB lightmap written -> {lightmap_out} ({stats['elapsed_sec']:.1f}s)")
+        for label, key in (
+            ("R (AO)       ", "R_ao"),
+            ("G (SkyBounce)", "G_sky"),
+            ("B (IntSpill) ", "B_interior"),
+        ):
+            s = stats[key]
+            print(
+                f"  - {label}: covered min={s['min']:.4f} mean={s['mean']:.4f} "
+                f"p95={s['p95']:.4f} max={s['max']:.4f} "
+                f"(full min={s['full_min']:.4f} mean={s['full_mean']:.4f} max={s['full_max']:.4f})"
+            )
+        return stats
+
+    finally:
+        _restore_glass_shadow_bypass(glass_bypass_records)
+        # Pristine cleanup: remove temporary bake nodes, fallback slots, and bake buffer image.
+        for nt, tex, prev_active in temp_nodes:
+            try:
+                nt.nodes.remove(tex)
+            except Exception:
+                pass
+            if prev_active is not None:
+                try:
+                    nt.nodes.active = prev_active
+                except Exception:
+                    pass
+
+        for obj, idxs in added_fallback_slots:
+            if idxs == [-1]:
+                obj.data.materials.clear()
+            else:
+                for idx in idxs:
+                    if idx < len(obj.data.materials):
+                        obj.data.materials[idx] = None
+
+        if fallback_mat.users == 0:
+            bpy.data.materials.remove(fallback_mat)
+        if bake_img.name in bpy.data.images:
+            bpy.data.images.remove(bake_img)
+
+        # Keep primary UVMap active for render while keeping UVMap_Light intact at index 1.
+        for obj in bake_targets:
+            uvs = obj.data.uv_layers
+            if len(uvs) >= 2:
+                uvs.active = uvs[0]
+                uvs[0].active_render = True
+
+        # Restore visibility states.
+        for obj in bpy.data.objects:
+            ptr = obj.as_pointer()
+            if ptr in saved_hide_render:
+                obj.hide_render = saved_hide_render[ptr]
+            if ptr in saved_hide_vp:
+                obj.hide_viewport = saved_hide_vp[ptr]
+            if ptr in saved_hide_get:
+                try:
+                    obj.hide_set(saved_hide_get[ptr])
+                except Exception:
+                    pass
+
+
+# ---------------------------------------------------------------------------
+# Step 3 & 4: Final Luxury Dusk Setup, Cameras, .blend Save, .glb Export, 4 Renders
+# ---------------------------------------------------------------------------
+
+
+def configure_final_luxury_dusk_state(
+    scene: Any,
+    groups: dict[str, Any],
+    rig: LightingRig,
+    render_width: int,
+    render_height: int,
+    samples: int,
+) -> None:
+    """Configure final obsidian-dusk Cycles lighting, AgX settings, and hero visibility."""
+    import bpy
+
+    configure_cycles_cpu(scene, samples=samples, exposure=-0.15)
+    scene.render.resolution_x = int(render_width)
+    scene.render.resolution_y = int(render_height)
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.image_settings.color_depth = "8"
+
+    set_world_luxury_obsidian_dusk(scene)
+
+    # Enable luxury dusk cool moonlight rim + subtle fill + all warm interior/bollard/soffit/terrace lights.
+    rig.sky_sun.hide_render = True
+    rig.dusk_rim_sun.hide_render = False
+    rig.dusk_fill_sun.hide_render = False
+    for lobj in rig.interior_lights:
+        lobj.hide_render = False
+
+    # Ensure all 8 groups are viewport-visible so GLB export captures Snow_Overlay & Col_Walkable!
+    ensure_all_groups_export_visible(groups)
+
+    # Hero autumn-dusk render visibility: hide Snow_Overlay & Col_Walkable from Cycles renders.
+    for grp_name in ("Cabin_Static", "Roof_Detachable", "Lights_Emissive", "Window_Glass", "Foliage_Crowns", "Tree_Trunks"):
+        if grp_name in groups:
+            set_hierarchy_render_visibility(groups[grp_name], False)
+    for grp_name in ("Snow_Overlay", "Col_Walkable"):
+        if grp_name in groups:
+            set_hierarchy_render_visibility(groups[grp_name], True)
+
+    # Disable Cycles shadow casting on architectural glass panes AND emissive lamp fixtures
+    # (so bollard point lights, soffit spots, and interior warm washes pour out unobstructed!).
+    for obj in bpy.data.objects:
+        if obj.type == "MESH" and (is_glass_object(obj) or is_emissive_object(obj)):
+            if hasattr(obj, "visible_shadow"):
+                obj.visible_shadow = False
+
+
+def create_beauty_cameras(scene: Any, layout: dict[str, Any]) -> dict[str, Any]:
+    """Create the 4 Cycles verification cameras with exact vertical FOV matching Three.js."""
+    import bpy
+
+    cam_col = _get_or_create_collection("Rig_Cameras", scene.collection)
+    presets = layout.get("cameraPresets", {})
+    iso_preset = presets.get("isometric", {})
+    cut_preset = presets.get("cutaway", {})
+
+    iso_pos_base = tuple(iso_preset.get("position", (14.5, 11.2, 15.0)))
+    iso_tgt_base = tuple(iso_preset.get("target", (0.0, 1.8, 0.2)))
+    # Pull hero camera ~20% further back along the exact hero isometric vector so the
+    # front-bottom obsidian plinth corner floats cleanly with generous breathing room.
+    iso_pull = 1.20
+    iso_tgt = (iso_tgt_base[0], iso_tgt_base[1] - 0.30, iso_tgt_base[2])
+    iso_pos = (
+        iso_tgt[0] + (iso_pos_base[0] - iso_tgt_base[0]) * iso_pull,
+        iso_tgt[1] + (iso_pos_base[1] - iso_tgt_base[1]) * iso_pull,
+        iso_tgt[2] + (iso_pos_base[2] - iso_tgt_base[2]) * iso_pull,
+    )
+
+    cut_pos_base = tuple(cut_preset.get("position", (11.8, 13.8, 12.6)))
+    cut_tgt_base = tuple(cut_preset.get("target", (0.0, 2.1, -0.4)))
+    cut_pull = 1.24
+    cut_tgt = (cut_tgt_base[0], cut_tgt_base[1] - 0.35, cut_tgt_base[2])
+    cut_pos = (
+        cut_tgt[0] + (cut_pos_base[0] - cut_tgt_base[0]) * cut_pull,
+        cut_tgt[1] + (cut_pos_base[1] - cut_tgt_base[1]) * cut_pull,
+        cut_tgt[2] + (cut_pos_base[2] - cut_tgt_base[2]) * cut_pull,
+    )
+
+    camera_specs = [
+        {
+            "filename": "01_isometric_hero.png",
+            "cam_name": "Cam_01_Isometric_Hero",
+            "pos_three": iso_pos,
+            "target_three": iso_tgt,
+            "fov_deg": float(iso_preset.get("fov", 32.0)),
+            "clip_start": 0.1,
+            "hide_groups": ("Snow_Overlay", "Col_Walkable"),
+        },
+        {
+            "filename": "02_cutaway_overview.png",
+            "cam_name": "Cam_02_Cutaway_Overview",
+            "pos_three": cut_pos,
+            "target_three": cut_tgt,
+            "fov_deg": float(cut_preset.get("fov", 34.0)),
+            "clip_start": 0.1,
+            "hide_groups": ("Roof_Detachable", "Snow_Overlay", "Col_Walkable"),
+        },
+        {
+            "filename": "03_living_hearth_closeup.png",
+            "cam_name": "Cam_03_Living_Hearth_Closeup",
+            # Positioned west & eye-level (completely clear of Leg 1 stair handrail) framing
+            # full basalt fireplace + glowing embers, unobstructed coffee table & L-sofa,
+            # vinyl console, and floating stair edge cleanly on the right.
+            "pos_three": (-1.98, 1.56, 1.72),
+            "target_three": (-2.52, 1.02, -0.58),
+            "fov_deg": 68.0,
+            "clip_start": 0.05,
+            "hide_groups": ("Snow_Overlay", "Col_Walkable"),
+        },
+        {
+            "filename": "04_study_loft_closeup.png",
+            "cam_name": "Cam_04_Study_Loft_Closeup",
+            # Positioned at Loft-floor eye level inside the open Wellness cutaway corner,
+            # framing BOTH glowing front dual PC monitors through Portal_Study_Wellness,
+            # full Wellness dumbbell rack below, and Loft Bedroom blinds/bed/globe/pill box above!
+            "pos_three": (0.80, 3.42, 1.88),
+            "target_three": (2.78, 2.44, -1.05),
+            "fov_deg": 74.0,
+            "clip_start": 0.05,
+            "hide_groups": ("Roof_Detachable", "Snow_Overlay", "Col_Walkable"),
+        },
+    ]
+
+    cameras: dict[str, Any] = {}
+    for spec in camera_specs:
+        cdata = bpy.data.cameras.new(spec["cam_name"])
+        cdata.type = "PERSP"
+        # Match Three.js PerspectiveCamera vertical FOV 1:1.
+        cdata.sensor_fit = "VERTICAL"
+        cdata.lens_unit = "FOV"
+        cdata.angle = math.radians(spec["fov_deg"])
+        cdata.clip_start = spec["clip_start"]
+        cdata.clip_end = 150.0
+
+        cobj = bpy.data.objects.new(spec["cam_name"], cdata)
+        cobj.location = three_to_blender(spec["pos_three"])
+        _orient_object_toward(cobj, three_to_blender(spec["target_three"]))
+        cam_col.objects.link(cobj)
+        cameras[spec["filename"]] = (cobj, spec)
+
+    scene.camera = cameras["01_isometric_hero.png"][0]
+    return cameras
+
+
+def inspect_exported_glb(glb_path: Path, layout: dict[str, Any]) -> dict[str, Any]:
+    """Read raw GLB JSON header to verify groups, props, and TEXCOORD_1 presence."""
+    data = glb_path.read_bytes()
+    if len(data) < 20:
+        raise RuntimeError(f"Exported GLB is truncated: {glb_path}")
+    magic, version, total_len = struct.unpack_from("<III", data, 0)
+    if magic != 0x46546C67:
+        raise RuntimeError(f"Invalid GLB magic header in {glb_path}")
+    chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+    if chunk_type != 0x4E4F534A:
+        raise RuntimeError(f"First GLB chunk is not JSON in {glb_path}")
+    gltf = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+
+    node_names = {n.get("name", "") for n in gltf.get("nodes", [])}
+    missing_groups = [g for g in CANONICAL_GROUP_NAMES if g not in node_names]
+    required_props = [p["nodeName"] for p in layout.get("props", [])]
+    missing_props = [p for p in required_props if p not in node_names]
+
+    meshes = gltf.get("meshes", [])
+    uv2_meshes = 0
+    for mesh in meshes:
+        if any("TEXCOORD_1" in prim.get("attributes", {}) for prim in mesh.get("primitives", [])):
+            uv2_meshes += 1
+
+    info = {
+        "bytes": len(data),
+        "version": version,
+        "nodes": len(gltf.get("nodes", [])),
+        "meshes": len(meshes),
+        "uv2_meshes": uv2_meshes,
+        "materials": len(gltf.get("materials", [])),
+        "missing_groups": missing_groups,
+        "missing_props": missing_props,
+    }
+    print(
+        f"  - GLB check: {info['bytes'] / 1024:.1f} KB, {info['nodes']} nodes, "
+        f"{info['meshes']} meshes ({info['uv2_meshes']} with TEXCOORD_1), "
+        f"{info['materials']} materials"
+    )
+    if missing_groups:
+        raise RuntimeError(f"GLB export missing canonical groups: {missing_groups}")
+    if missing_props:
+        raise RuntimeError(f"GLB export missing required Prop_* nodes: {missing_props}")
+    if uv2_meshes == 0:
+        raise RuntimeError("GLB export contains 0 meshes with TEXCOORD_1!")
+    return info
+
+
+def save_blend_and_export_glb(
+    blend_out: Path,
+    glb_out: Path,
+    groups: dict[str, Any],
+    layout: dict[str, Any],
+) -> dict[str, Any]:
+    """Save editable .blend and export raw .glb with Snow_Overlay & Col_Walkable intact."""
+    import bpy
+
+    blend_out.parent.mkdir(parents=True, exist_ok=True)
+    glb_out.parent.mkdir(parents=True, exist_ok=True)
+
+    # Ensure all 8 canonical groups are viewport-visible before saving & exporting.
+    ensure_all_groups_export_visible(groups)
+
+    print(f"\n[Save] Saving editable .blend -> {blend_out}")
+    bpy.ops.wm.save_as_mainfile(filepath=str(blend_out))
+
+    print(f"[Export] Exporting master GLB -> {glb_out}")
+    bpy.ops.export_scene.gltf(
+        filepath=str(glb_out),
+        export_format="GLB",
+        export_yup=True,
+        export_texcoords=True,
+        export_normals=True,
+        export_materials="EXPORT",
+        export_lights=False,
+        export_cameras=False,
+        export_apply=False,
+    )
+    return inspect_exported_glb(glb_out, layout)
+
+
+def render_beauty_views(
+    scene: Any,
+    groups: dict[str, Any],
+    cameras: dict[str, Any],
+    renders_dir: Path,
+) -> list[Path]:
+    """Render the 4 Cycles AgX beauty verification PNGs into renders_dir."""
+    import bpy
+
+    renders_dir.mkdir(parents=True, exist_ok=True)
+    rendered_paths: list[Path] = []
+    print(
+        f"\n[Render] Rendering {len(cameras)} Cycles CPU AgX beauty PNGs "
+        f"({scene.render.resolution_x}x{scene.render.resolution_y}, "
+        f"{scene.cycles.samples} samples + OIDN, exposure={scene.view_settings.exposure:.2f})..."
+    )
+
+    glass_bypass_records: list[tuple[Any, Any, Any, list[Any]]] = []
+    try:
+        glass_bypass_records = _enable_glass_shadow_bypass()
+        for filename, (cam_obj, spec) in cameras.items():
+            t_r = time.perf_counter()
+            hide_set = set(spec["hide_groups"])
+            for grp_name, grp_obj in groups.items():
+                set_hierarchy_render_visibility(grp_obj, grp_name in hide_set)
+
+            scene.camera = cam_obj
+            out_path = renders_dir / filename
+            scene.render.filepath = str(out_path)
+            print(f"  - Rendering {filename} (cam={spec['pos_three']} -> {spec['target_three']}, fov={spec['fov_deg']}°)...")
+            bpy.ops.render.render(write_still=True)
+            if not out_path.exists() or out_path.stat().st_size == 0:
+                raise RuntimeError(f"Expected beauty render not written: {out_path}")
+            rendered_paths.append(out_path)
+            print(
+                f"    -> Saved {out_path.name} ({out_path.stat().st_size / 1024:.1f} KB) "
+                f"in {time.perf_counter() - t_r:.1f}s"
+            )
+    finally:
+        _restore_glass_shadow_bypass(glass_bypass_records)
+        # Restore hero autumn-dusk visibility (Roof visible; Snow & Col_Walkable hidden from render).
+        for grp_name, grp_obj in groups.items():
+            set_hierarchy_render_visibility(grp_obj, grp_name in ("Snow_Overlay", "Col_Walkable"))
+        if "01_isometric_hero.png" in cameras:
+            scene.camera = cameras["01_isometric_hero.png"][0]
+
+    return rendered_paths
+
+
+# ---------------------------------------------------------------------------
+# Main Pipeline Entrypoint
+# ---------------------------------------------------------------------------
+
+
+def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
+    """Run the complete build -> UV2 -> Cycles bake -> .blend/.glb -> 4-angle render pipeline."""
+    import bpy
+
+    t_total = time.perf_counter()
+    print("=" * 76)
+    print("Nordic Cabin Cycles Lightmap Baker, Master Exporter & Beauty Renderer")
+    print(
+        f"  Blender {bpy.app.version_string} | bake_res={args.bake_res} | "
+        f"bake_samples={args.bake_samples} | render_samples={args.samples} | "
+        f"skip_bake={args.skip_bake} | skip_renders={args.skip_renders}"
+    )
+    print("=" * 76)
+
+    if not args.layout.exists():
+        raise FileNotFoundError(f"Layout file not found: {args.layout}")
+    layout = json.loads(args.layout.read_text(encoding="utf-8"))
+
+    # Lazy-import the 3 parallel builder modules so syntax/CLI checks work standalone.
+    from build_interior import build_interior
+    from build_landscape import build_landscape
+    from build_shell import build_shell
+
+    # Clean empty factory scene + Cycles CPU forced immediately.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    configure_cycles_cpu(scene, samples=args.samples, exposure=-0.15)
+
+    # Create the 8 canonical root Empty groups at (0, 0, 0).
+    groups = create_canonical_groups(scene)
+
+    # Execute the 3 modular architectural/interior/landscape builders.
+    print("\n[Build] Running build_shell...")
+    shell_res = build_shell(layout, groups)
+    print("[Build] Running build_interior...")
+    interior_res = build_interior(layout, groups, str(args.assets_dir))
+    print("[Build] Running build_landscape...")
+    landscape_res = build_landscape(layout, groups, str(args.assets_dir))
+
+    # Validate all 8 groups and all 13 required Prop_* nodes exist.
+    validate_scene_contract(layout, groups)
+
+    # Step 1: Unified non-overlapping UV2 (`UVMap_Light` -> TEXCOORD_1) packing.
+    bake_targets = collect_bake_targets(groups)
+    uv2_stats = pack_unified_uv2(bake_targets)
+
+    # Build Cycles lighting rig (used by lightmap bake passes + final .blend + beauty renders).
+    rig = build_lighting_rig(scene, layout)
+
+    # Step 2: 3-pass Cycles CPU linear RGB lightmap bake (unless --skip-bake).
+    bake_stats: dict[str, Any] | None = None
+    if args.skip_bake:
+        print("\n[Bake] Skipped (--skip-bake set).")
+    else:
+        bake_stats = bake_rgb_lightmap(
+            scene=scene,
+            groups=groups,
+            bake_targets=bake_targets,
+            rig=rig,
+            lightmap_out=args.lightmap_out,
+            bake_res=args.bake_res,
+            bake_samples=args.bake_samples,
+        )
+
+    # Step 3: Luxury obsidian-dusk lighting, cameras, .blend save & master .glb export.
+    configure_final_luxury_dusk_state(
+        scene=scene,
+        groups=groups,
+        rig=rig,
+        render_width=args.render_width,
+        render_height=args.render_height,
+        samples=args.samples,
+    )
+    cameras = create_beauty_cameras(scene, layout)
+    glb_stats = save_blend_and_export_glb(
+        blend_out=args.blend_out,
+        glb_out=args.glb_out,
+        groups=groups,
+        layout=layout,
+    )
+
+    # Step 4: 4 Cycles beauty verification PNGs (unless --skip-renders).
+    rendered_files: list[Path] = []
+    if args.skip_renders:
+        print("\n[Render] Skipped (--skip-renders set).")
+    else:
+        rendered_files = render_beauty_views(
+            scene=scene,
+            groups=groups,
+            cameras=cameras,
+            renders_dir=args.renders_dir,
+        )
+
+    elapsed_total = time.perf_counter() - t_total
+    print("\n" + "=" * 76)
+    print(f"[DONE] Pipeline completed cleanly in {elapsed_total:.1f}s")
+    print("=" * 76)
+    return {
+        "shell": shell_res,
+        "interior": interior_res,
+        "landscape": landscape_res,
+        "uv2": uv2_stats,
+        "bake": bake_stats,
+        "glb": glb_stats,
+        "renders": [str(p) for p in rendered_files],
+        "elapsed_sec": elapsed_total,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    run_pipeline(args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

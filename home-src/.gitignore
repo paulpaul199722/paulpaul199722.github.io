@@ -2,3 +2,5 @@ node_modules/
 blender/renders_tmp/
 .DS_Store
 *.local
+
+blender/nordic_cabin_raw.glb
