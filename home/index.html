@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Paul 日常網頁工具</title>
+  <meta name="description" content="自己平時用得着，順手寫出嚟嘅四個瀏覽器工具：IELTS 8.0 每日 10 分鐘詞彙、1TakePass 香港 1A 自動波筆試、60 分鐘訓練計時器同四日食藥表。">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#FBFAF8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F1411" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Paul Home">
+  <link rel="manifest" href="/home/manifest.json">
+  <link rel="icon" href="/home/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/home/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/home/apple-touch-icon.png" sizes="180x180">
+  <script>
+    (() => {
+      try {
+        const saved = localStorage.getItem('paul_home_theme');
+        const hasSaved = saved === 'light' || saved === 'dark';
+        const theme = hasSaved
+          ? saved
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        root.style.colorScheme = theme;
+        if (hasSaved) {
+          const color = theme === 'dark' ? '#0F1411' : '#FBFAF8';
+          document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+            meta.removeAttribute('media');
+            meta.setAttribute('content', color);
+          });
+        }
+      } catch {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Noto+Sans+TC:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/home/styles.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script src="/home/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳至主要內容</a>
+
+  <div class="content-grid page-shell">
+    <div class="studio-layout">
+      <div class="studio-rail">
+        <header class="masthead">
+          <div class="masthead-bar">
+            <h1 class="site-title"><span class="latin-display" translate="no">Paul</span> 日常網頁工具</h1>
+            <button
+              type="button"
+              class="theme-toggle"
+              id="theme-toggle"
+              aria-label="深色模式"
+              aria-pressed="false"
+              title="切換深淺色紙面"
+            >
+              <span class="theme-toggle__icons" aria-hidden="true">
+                <svg class="theme-toggle__icon theme-toggle__icon--moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/>
+                </svg>
+                <svg class="theme-toggle__icon theme-toggle__icon--sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4"/>
+                  <path d="M12 2.5v2M12 19.5v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2.5 12h2M19.5 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+                </svg>
+              </span>
+            </button>
+          </div>
+          <div class="double-rule" aria-hidden="true"></div>
+          <p class="site-lead">自己平時用得着，順手寫出嚟嘅四個瀏覽器工具。朝早搭車背生字、操車牌筆試、收工跟錶做啞鈴，病咗嗰幾日同屋企人夾食藥時間，開頁就用得。</p>
+        </header>
+
+        <aside class="dossier" aria-label="工具規格與桌面模型">
+          <div class="specimen-stage" id="specimen-stage" data-scene-state="fallback" data-active-app="ielts8">
+            <div class="specimen-fallback" aria-hidden="true">
+              <svg class="specimen-svg" data-specimen-svg="ielts8" width="280" height="128" viewBox="0 0 280 128" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M72 28H134L140 31L146 28H208V104H146L140 107L134 104H72Z M140 31V107 M78 24H136L140 28L144 24H202V98H146M78 24V98H134 M160 24L164 16H200L198 24" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M88 42H124M88 53H128M88 64H128M88 75H116M154 42H192M154 53H192M154 64H192M154 75H180M74 101H134M146 101H206" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.38"/>
+                <path d="M145 27H154V116L149.5 110.5L145 116Z" fill="var(--pine)" stroke="var(--pine)" stroke-width="1.2"/>
+              </svg>
+              <svg class="specimen-svg" data-specimen-svg="1takepass" width="280" height="128" viewBox="0 0 280 128" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden>
+                <path d="M64 104H220 M95 68V104 M82 104H108 M132 95H141M159 95H187M205 95H214 M132 95V83L144 79L156 66H190L202 79L214 82V95 M150 86A9 9 0 1 0 150 104A9 9 0 1 0 150 86Z M196 86A9 9 0 1 0 196 104A9 9 0 1 0 196 86Z" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M149 79L159 69H187L196 79Z M173 69V95 M150 91A4 4 0 1 0 150 99A4 4 0 1 0 150 91Z M196 91A4 4 0 1 0 196 99A4 4 0 1 0 196 91Z" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.38"/>
+                <path d="M85 20H105L119 34V54L105 68H85L71 54V34Z M87.5 25H102.5L114 36.5V51.5L102.5 63H87.5L76 51.5V36.5Z M84 44H106 M175 91V82H179.5A2.5 2.5 0 0 1 179.5 87H175" stroke="var(--pine)" stroke-width="1.6"/>
+              </svg>
+              <svg class="specimen-svg" data-specimen-svg="workout" width="280" height="128" viewBox="0 0 280 128" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden>
+                <path d="M60 104H220 M182 22A32 32 0 1 0 182 86A32 32 0 1 0 182 22Z M177 22V16H187V22 M70 69H82L87 86L82 103H70L65 86Z M136 69H148L153 86L148 103H136L131 86Z M86 82H132M86 90H132" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M182 26V31M210 54H205M182 82V77M154 54H159M196 30L193 34M206 40L202 43M206 68L202 65M196 78L193 74M168 78L171 74M70 75H83M70 97H83M135 75H148M135 97H148M94 82V90M124 82V90" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.38"/>
+                <path d="M182 29A25 25 0 0 1 204 66 M182 36V54L196 62 M182 51.5A2.5 2.5 0 1 0 182 56.5A2.5 2.5 0 1 0 182 51.5Z M101 86H117" stroke="var(--pine)" stroke-width="1.7"/>
+              </svg>
+              <svg class="specimen-svg" data-specimen-svg="pillsreminder" width="280" height="128" viewBox="0 0 280 128" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden>
+                <path d="M52 104H232 M64 62H180A6 6 0 0 1 186 68V98A6 6 0 0 1 180 104H64A6 6 0 0 1 58 98V68A6 6 0 0 1 64 62Z M90 62V104M122 62V104M154 62V104 M200 104V68L205 60V56H217V60L222 68V104Z M207 56L209 42H213L215 56" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M68 62H80M132 62H144M164 62H176 M138 79A4 4 0 1 0 138 87A4 4 0 1 0 138 79Z M170 79A4 4 0 1 0 170 87A4 4 0 1 0 170 79Z M62 98H182 M200 72H222M200 90H222" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.38"/>
+                <path d="M90 62L99 39H131L122 62Z M106 74A4.5 4.5 0 0 1 110.5 78.5V87.5A4.5 4.5 0 0 1 101.5 87.5V78.5A4.5 4.5 0 0 1 106 74Z M70 82L73.5 85.5L80 78 M205 81H217" stroke="var(--pine)" stroke-width="1.6"/>
+              </svg>
+            </div>
+            <canvas class="specimen-canvas" id="specimen-canvas" aria-hidden="true" tabindex="-1"></canvas>
+          </div>
+
+          <div class="specimen-caption-bar">
+            <span class="specimen-caption" data-specimen-caption="ielts8">精裝詞彙書匣 · 絲帶書籤</span>
+            <span class="specimen-caption" data-specimen-caption="1takepass" hidden>香港路牌 · <span translate="no">1A</span> 車道模型</span>
+            <span class="specimen-caption" data-specimen-caption="workout" hidden>六角啞鈴 · 60 分鐘錶圈</span>
+            <span class="specimen-caption" data-specimen-caption="pillsreminder" hidden>四格藥盒 · 眼藥水瓶</span>
+            <span class="specimen-hint" aria-hidden="true">拖曳檢視</span>
+          </div>
+
+          <div class="specimen-tabs" role="toolbar" aria-label="預覽工具模型">
+            <button type="button" class="specimen-tab" data-specimen-tab="ielts8" aria-pressed="true" tabindex="0"><span translate="no">IELTS</span></button>
+            <button type="button" class="specimen-tab" data-specimen-tab="1takepass" aria-pressed="false" tabindex="-1"><span translate="no">1A</span> 筆試</button>
+            <button type="button" class="specimen-tab" data-specimen-tab="workout" aria-pressed="false" tabindex="-1">訓練</button>
+            <button type="button" class="specimen-tab" data-specimen-tab="pillsreminder" aria-pressed="false" tabindex="-1">食藥表</button>
+          </div>
+          <section class="dossier-panel" id="dossier-ielts8" data-dossier="ielts8">
+            <div class="dossier-head">
+              <span class="dossier-path mono" translate="no">/ielts8/</span>
+              <span class="now-cue" data-now-cue="ielts8" hidden>此刻時段</span>
+            </div>
+            <dl class="dossier-dl">
+              <div class="dossier-item">
+                <dt>適用時段</dt>
+                <dd>平日朝早搭車（10 分鐘）／週日寫作</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>內容規格</dt>
+                <dd>300 個 B2–C1 核心詞 · 8 大常考題材</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>練習機制</dt>
+                <dd><span translate="no">Leitner</span> 間隔複習 · 2 分鐘保底 · 80 字短文</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>同步方式</dt>
+                <dd><span translate="no">PWA</span> 離線可用 · 365 日紀錄 · 代號同步</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="dossier-panel" id="dossier-1takepass" data-dossier="1takepass" hidden>
+            <div class="dossier-head">
+              <span class="dossier-path mono" translate="no">/1takepass/</span>
+              <span class="now-cue" data-now-cue="1takepass" hidden>此刻時段</span>
+            </div>
+            <dl class="dossier-dl">
+              <div class="dossier-item">
+                <dt>適用時段</dt>
+                <dd>搭車、等位或考前 10–15 分鐘空檔</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>內容規格</dt>
+                <dd>300 題筆試（87 張官方路牌 · 2025–2026 新例）</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>練習機制</dt>
+                <dd>20 題模擬卷（16 題及格）· 錯題與路牌對比</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>同步方式</dt>
+                <dd>瀏覽器即開即操 · 代號跨裝置同步</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="dossier-panel" id="dossier-workout" data-dossier="workout" hidden>
+            <div class="dossier-head">
+              <span class="dossier-path mono" translate="no">/workout/</span>
+              <span class="now-cue" data-now-cue="workout" hidden>此刻時段</span>
+            </div>
+            <dl class="dossier-dl">
+              <div class="dossier-item">
+                <dt>適用時段</dt>
+                <dd>收工屋企或健身室 60 分鐘訓練</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>內容規格</dt>
+                <dd>5 週 × 7 日啞鈴與自重課表 · 動作圖解</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>訓練節奏</dt>
+                <dd>10 分鐘熱身 · 60–90 秒休息 · 換器材與收操</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>同步方式</dt>
+                <dd>單頁免登入計時 · 進度自動儲喺本機</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="dossier-panel" id="dossier-pillsreminder" data-dossier="pillsreminder" hidden>
+            <div class="dossier-head">
+              <span class="dossier-path mono" translate="no">/pillsreminder/</span>
+              <span class="now-cue" data-now-cue="pillsreminder" hidden>此刻時段</span>
+            </div>
+            <dl class="dossier-dl">
+              <div class="dossier-item">
+                <dt>適用時段</dt>
+                <dd>病假四日（9am–1am 按鐘數打卡）</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>內容規格</dt>
+                <dd>4 隻處方藥 · 相隔時數、忌奶與止痛藥規則</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>提醒規則</dt>
+                <dd>下次食藥倒數 · 1am–8am 訓覺免食時段</dd>
+              </div>
+              <div class="dossier-item">
+                <dt>同步方式</dt>
+                <dd><span translate="no">Supabase</span> 即時同步 · 屋企人同頁睇進度</dd>
+              </div>
+            </dl>
+          </section>
+        </aside>
+
+        <p class="kbd-legend" aria-hidden="true">按 <kbd>1</kbd>–<kbd>4</kbd> 直達 · <kbd>Enter</kbd> 開啟</p>
+      </div>
+
+      <div class="studio-stream">
+        <main id="main" class="ledger">
+          <section class="ledger-tier ledger-tier--daily" aria-label="日常練習工具">
+            <ol class="ledger-list" role="list">
+              <li>
+                <article class="tool-row tool-row--flagship" data-tool="ielts8">
+                  <kbd class="row-key" aria-hidden="true">1</kbd>
+                  <div class="row-body">
+                    <div class="row-meta">
+                      <span class="row-routine">平日朝早 · 10 分鐘／週日寫作</span>
+                      <span class="now-cue" data-now-cue="ielts8" hidden>此刻時段</span>
+                    </div>
+                    <h2 class="row-title">
+                      <a class="row-link" href="/ielts8/" data-shortcut="1"><span class="latin-display" translate="no">IELTS 8.0</span> 每日 10 分鐘</a>
+                    </h2>
+                    <p class="row-desc">收錄 300 個 B2 至 C1 學術核心詞，由認字、語境填空練到語音聽寫。平日做 10 分鐘標準課，趕時間可轉 2 分鐘保底；逢星期日用同題生字寫一段 80 字短文。</p>
+                    <ul class="row-facts" role="list">
+                      <li>300 詞 B2–C1</li>
+                      <li>8 大題材</li>
+                      <li>週日 80 字寫作</li>
+                    </ul>
+                    <span class="row-cta" aria-hidden="true">
+                      <span>開始今日練習</span>
+                      <svg class="row-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/>
+                      </svg>
+                    </span>
+                  </div>
+                </article>
+              </li>
+
+              <li>
+                <article class="tool-row tool-row--core" data-tool="1takepass">
+                  <kbd class="row-key" aria-hidden="true">2</kbd>
+                  <div class="row-body">
+                    <div class="row-meta">
+                      <span class="row-routine">搭車空檔 · 10–15 分鐘</span>
+                      <span class="now-cue" data-now-cue="1takepass" hidden>此刻時段</span>
+                    </div>
+                    <h2 class="row-title">
+                      <a class="row-link" href="/1takepass/" data-shortcut="2"><span translate="no">1TakePass</span> · 1A 自動波甲部筆試</a>
+                    </h2>
+                    <p class="row-desc">整理自運輸署現行《道路使用者守則》及 2025–2026 新例。隨時抽 20 題三選一模擬試（16 題及格），自動記低錯題同易撈亂嘅路牌放大對比。</p>
+                    <ul class="row-facts" role="list">
+                      <li>300 題題庫</li>
+                      <li>87 張官方路牌</li>
+                      <li>2025–2026 新例</li>
+                    </ul>
+                    <span class="row-cta" aria-hidden="true">
+                      <span>操返張模擬卷</span>
+                      <svg class="row-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/>
+                      </svg>
+                    </span>
+                  </div>
+                </article>
+              </li>
+
+              <li>
+                <article class="tool-row tool-row--core" data-tool="workout">
+                  <kbd class="row-key" aria-hidden="true">3</kbd>
+                  <div class="row-body">
+                    <div class="row-meta">
+                      <span class="row-routine">收工運動 · 60 分鐘</span>
+                      <span class="now-cue" data-now-cue="workout" hidden>此刻時段</span>
+                    </div>
+                    <h2 class="row-title">
+                      <a class="row-link" href="/workout/" data-shortcut="3"><span translate="no">Workout</span> · 60 分鐘訓練計時器</a>
+                    </h2>
+                    <p class="row-desc">排好 5 週 × 7 日啞鈴同自重課表。揀好第幾日，由 10 分鐘熱身、每組動作、60–90 秒組間休息、換器材到收操拉筋都跟錶倒數。</p>
+                    <ul class="row-facts" role="list">
+                      <li>5 週 × 7 日課表</li>
+                      <li>60–90 秒組間休息</li>
+                      <li>動作圖解與負重提示</li>
+                    </ul>
+                    <span class="row-cta" aria-hidden="true">
+                      <span>揀今日課表</span>
+                      <svg class="row-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/>
+                      </svg>
+                    </span>
+                  </div>
+                </article>
+              </li>
+            </ol>
+          </section>
+
+          <section class="ledger-tier ledger-tier--household" aria-labelledby="household-heading">
+            <h2 id="household-heading" class="tier-label">家用工具</h2>
+            <article class="tool-row tool-row--household" data-tool="pillsreminder">
+              <kbd class="row-key" aria-hidden="true">4</kbd>
+              <div class="row-body">
+                <div class="row-meta">
+                  <span class="row-routine">病假作息 · 9am–1am</span>
+                  <span class="now-cue" data-now-cue="pillsreminder" hidden>此刻時段</span>
+                </div>
+                <h3 class="row-title">
+                  <a class="row-link" href="/pillsreminder/" data-shortcut="4">四日食藥表</a>
+                </h3>
+                <p class="row-desc">感冒睇醫生開咗眼藥水、鼻水藥、抗生素同止痛藥，按鐘數排成四日時間表，標明相隔時數同忌奶提醒。食完撳格仔剔低，屋企人開同一版都睇到。</p>
+                <ul class="row-facts" role="list">
+                  <li>4 隻處方藥</li>
+                  <li>1am–8am 訓覺免食</li>
+                  <li>屋企人即時同步剔格仔</li>
+                </ul>
+                <span class="row-cta" aria-hidden="true">
+                  <span>睇食藥時間表</span>
+                  <svg class="row-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/>
+                  </svg>
+                </span>
+              </div>
+            </article>
+          </section>
+        </main>
+
+        <footer class="colophon">
+          <h2 class="colophon-title">同站項目：<span translate="no">ChillPark</span></h2>
+          <p class="colophon-note">網站根目錄保留給香港搵位泊車 <span translate="no">iOS App</span>「<span translate="no">ChillPark</span>」作公開介紹與 <span translate="no">AdMob</span> 驗證。</p>
+          <nav class="colophon-nav" aria-label="ChillPark 與站點連結">
+            <ul class="colophon-links" role="list">
+              <li><a href="/"><span translate="no">ChillPark</span> 主頁</a></li>
+              <li><a href="/support/">支援與回報</a></li>
+              <li><a href="/privacy-policy/">私隱權政策</a></li>
+              <li><a href="/ad-report/">廣告問題回報</a></li>
+              <li><a href="/app-ads.txt"><span class="mono" translate="no">app-ads.txt</span></a></li>
+              <li><a href="mailto:paulpaul199722@gmail.com"><bdi class="mono" translate="no">paulpaul199722@gmail.com</bdi></a></li>
+            </ul>
+          </nav>
+          <p class="colophon-signoff"><span translate="no">Paul</span>，香港</p>
+        </footer>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
