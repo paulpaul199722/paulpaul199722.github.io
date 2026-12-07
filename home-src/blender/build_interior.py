@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -680,6 +681,71 @@ def build_material_palette() -> dict[str, bpy.types.Material]:
         ),
         "mirror": _make_pbr_material(
             "Mat_Int_Mirror_Glass", "#dce3ec", roughness=0.03, metallic=0.96, coat=0.65, coat_roughness=0.06
+        ),
+        # v3 Ultra-Craft calibrated architectural materials (zero extra texture bloat)
+        "mirror_reflective": _make_pbr_material(
+            "Mat_Mirror_Reflective",
+            "#c4ced8",
+            roughness=0.05,
+            metallic=0.94,
+            coat=0.45,
+            coat_roughness=0.04,
+        ),
+        "travertine": _make_pbr_material(
+            "Mat_Int_Honed_Travertine",
+            "#d6cec1",
+            roughness=0.42,
+            specular_ior=0.44,
+        ),
+        "saddle_leather": _make_pbr_material(
+            "Mat_Int_Saddle_Leather",
+            "#6b3f24",
+            roughness=0.36,
+            coat=0.25,
+            coat_roughness=0.22,
+            sheen=0.18,
+            sheen_roughness=0.56,
+            sheen_tint_hex="#a66e46",
+            specular_ior=0.46,
+        ),
+        "terracotta_ribbed": _make_pbr_material(
+            "Mat_Int_Terracotta_Ribbed",
+            "#9e563b",
+            roughness=0.78,
+            specular_ior=0.34,
+        ),
+        "teak_outdoor": _make_pbr_material(
+            "Mat_Int_Teak_Outdoor",
+            "#7c5636",
+            coat=0.14,
+            coat_roughness=0.30,
+            specular_ior=0.46,
+            normal_img=walnut_n,
+            normal_strength=0.42,
+            rough_img=walnut_r,
+        ),
+        "chrome_steel": _make_pbr_material(
+            "Mat_Int_Chrome_Steel",
+            "#d8dde2",
+            roughness=0.14,
+            metallic=0.96,
+            specular_ior=0.65,
+        ),
+        "porcelain_white": _make_pbr_material(
+            "Mat_Int_Porcelain_White",
+            "#e9e5de",
+            roughness=0.16,
+            coat=0.72,
+            coat_roughness=0.08,
+            specular_ior=0.56,
+        ),
+        "foliage_indoor": _make_pbr_material(
+            "Mat_Int_Foliage_Indoor",
+            "#29442b",
+            roughness=0.34,
+            coat=0.30,
+            coat_roughness=0.22,
+            specular_ior=0.46,
         ),
         "smoked_lid": _make_pbr_material(
             "Mat_Int_Smoked_Acrylic",
@@ -2652,19 +2718,17 @@ def _build_prop_wellness_mirror(
     chassis_y_bl = -(0.533 - pivot[2]) # +0.005m -> Z=[0.526, 0.540] (inset rear mount)
     halo_y_bl = -(0.533 - pivot[2])    # +0.005m -> Z=[0.529, 0.537] (open air gap!)
 
-    # 1. Mirror frame, glass, inset rear mounting standoff & lower-right brass touch puck bezel
+    # 1. Mirror frame, inset rear mounting standoff & lower-right brass touch puck bezel
     bm = bmesh.new()
-    mats = [pal["steel_black"], pal["mirror"], pal["brass"]]
+    mats = [pal["steel_black"], pal["brass"]]
     # Slim outer blackened-steel frame offset forward +14mm (Z=[0.540, 0.564])
     _bm_add_box(bm, (mw, md, mh), center=(0.0, frame_y_bl, 0.0), bevel=0.004, segments=1, mat_idx=0)
     # Inset rear wall-mount chassis anchored cleanly against cedar slats (Z=[0.526, 0.540])
     _bm_add_box(bm, (mw - 0.22, 0.014, mh - 0.22), center=(0.0, chassis_y_bl, 0.0), mat_idx=0)
-    # Reflective mirror glass proud on front (+Z_three / -Y_bl -> front at Z=0.566)
-    _bm_add_box(bm, (mw - 0.044, 0.005, mh - 0.044), center=(0.0, frame_y_bl - md * 0.5 - 0.0005, 0.0), mat_idx=1)
     # Top & bottom brushed-brass mounting cleats
     for dx in (-0.42, 0.42):
-        _bm_add_box(bm, (0.042, 0.014, 0.010), center=(dx, frame_y_bl, -mh * 0.5 - 0.005), mat_idx=2)
-        _bm_add_box(bm, (0.042, 0.014, 0.010), center=(dx, frame_y_bl, +mh * 0.5 + 0.005), mat_idx=2)
+        _bm_add_box(bm, (0.042, 0.014, 0.010), center=(dx, frame_y_bl, -mh * 0.5 - 0.005), mat_idx=1)
+        _bm_add_box(bm, (0.042, 0.014, 0.010), center=(dx, frame_y_bl, +mh * 0.5 + 0.005), mat_idx=1)
     # Lower-right corner touch puck brushed-brass outer bezel ring on mirror face
     tx, tz = +0.47, -0.57
     puck_y_bl = frame_y_bl - md * 0.5 - 0.0045
@@ -2672,9 +2736,14 @@ def _build_prop_wellness_mirror(
         bm, 0.016, 0.023, 0.003,
         center=(tx, puck_y_bl, tz),
         rot=(math.radians(90), 0.0, 0.0),
-        segments=20, mat_idx=2,
+        segments=20, mat_idx=1,
     )
     _bmesh_to_object(bm, "Wellness_Mirror_Frame", mats, root, smooth=False)
+
+    # 1b. Dedicated high-metallic reflective mirror pane (excluded from UV2 matte lightmap overwrite)
+    bm_m = bmesh.new()
+    _bm_add_box(bm_m, (mw - 0.044, 0.005, mh - 0.044), center=(0.0, frame_y_bl - md * 0.5 - 0.0005, 0.0), mat_idx=0)
+    _bmesh_to_object(bm_m, "Wellness_Mirror_Reflective", [pal["mirror_reflective"]], root, smooth=False)
 
     # 2. Concealed perimeter backlit halo mesh cleanly in open air gap Z=[0.529, 0.537] + corner touch puck
     bm_halo = bmesh.new()
@@ -3614,45 +3683,23 @@ def _build_deck_table_lantern(
 
 
 # ---------------------------------------------------------------------------
-# Public Entrypoint
+# v2 CC0 Fallback Builders (used ONLY if a v3 sculpt_*.py module is absent)
 # ---------------------------------------------------------------------------
 
 
-def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], assets_dir: str) -> dict[str, Any]:
-    """Assemble cohesive Dark Nordic Luxury interior furnishings, storytelling details,
-    512px micro-PBR shaders, and all 11 interactive interior/terrace/deck hero props
-    into the canonical structural groups.
-    """
-    required_groups = (
-        "Cabin_Static",
-        "Roof_Detachable",
-        "Lights_Emissive",
-        "Window_Glass",
-        "Foliage_Crowns",
-        "Tree_Trunks",
-        "Snow_Overlay",
-        "Col_Walkable",
-    )
-    for gname in required_groups:
-        if gname not in groups:
-            raise KeyError(f"Missing required structural group Empty: {gname}")
-
+def _build_living_v2_fallback(
+    layout: dict[str, Any],
+    groups: dict[str, bpy.types.Object],
+    pal: dict[str, bpy.types.Material],
+    assets_dir: str,
+    props: dict[str, bpy.types.Object],
+    furniture: list[str],
+    emissives: list[str],
+) -> None:
+    """v2 Living & Hearth fallback when `sculpt_living.py` is not present."""
     static_grp = groups["Cabin_Static"]
     emissive_grp = groups["Lights_Emissive"]
-
-    arch = layout["architecture"]
-    ground_y = float(arch["groundFloorY"])       # 0.28
-    loft_y = float(arch["loftFloorY"])           # 3.28
-    deck_y = float(arch["floors"]["deckFront"]["topY"])  # 0.24
-
-    pal = build_material_palette()
-    furniture: list[str] = []
-    emissives: list[str] = []
-    props_created: dict[str, str] = {}
-
-    # =======================================================================
-    # 1. LIVING & HEARTH (floor Y = 0.28m)
-    # =======================================================================
+    ground_y = float(layout["architecture"]["groundFloorY"])  # 0.28
 
     # Woven cream wool area rug (Furn_Living_Rug: X[-3.3..-1.2], Z[-1.3..0.55], H=0.015)
     rug_h = 0.015
@@ -3732,12 +3779,10 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
         furniture.append(obj.name)
 
     # HERO PROP #1: Prop_Vinyl_Player (spinning Prop_Vinyl_Platter + pivoted Prop_Vinyl_Tonearm)
-    p_vinyl = _build_prop_vinyl_player(layout, groups, pal, emissives)
-    props_created["Prop_Vinyl_Player"] = p_vinyl.name
+    props["Prop_Vinyl_Player"] = _build_prop_vinyl_player(layout, groups, pal, emissives)
 
     # HERO PROP #2: Prop_Espresso_Bar (North wall walnut coffee bar beside vinyl console)
-    p_espresso = _build_prop_espresso_bar(layout, groups, pal, emissives)
-    props_created["Prop_Espresso_Bar"] = p_espresso.name
+    props["Prop_Espresso_Bar"] = _build_prop_espresso_bar(layout, groups, pal, emissives)
 
     # Sculptural floor lamp (Light_Floor1.glb + split warm HDR Emissive_Floor_Lamp_Bulb)
     obj = import_cc0_asset(
@@ -3776,12 +3821,23 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # =======================================================================
-    # 2. STUDY & WORKBENCH (floor Y = 0.28m)
-    # =======================================================================
 
-    # Wide oiled-walnut developer desk (Furn_Study_Desk: X[3.26..4.10], Z[-2.40..-0.40], top 1.03)
-    # Desk front/drawer faces -X (rot_z = -pi/2), so pre-rot X=length(2.00), Y=depth(0.84)
+def _build_rooms_v2_fallback(
+    layout: dict[str, Any],
+    groups: dict[str, bpy.types.Object],
+    pal: dict[str, bpy.types.Material],
+    assets_dir: str,
+    props: dict[str, bpy.types.Object],
+    furniture: list[str],
+    emissives: list[str],
+) -> None:
+    """v2 Study, Loft Bedroom & Wellness fallback when `sculpt_rooms.py` is not present."""
+    static_grp = groups["Cabin_Static"]
+    arch = layout["architecture"]
+    ground_y = float(arch["groundFloorY"])  # 0.28
+    loft_y = float(arch["loftFloorY"])      # 3.28
+
+    # --- STUDY & WORKBENCH (floor Y = 0.28m) ---
     desk_top_y = 1.03
     obj = import_cc0_asset(
         assets_dir, "kenney/desk.glb", "Study_Walnut_Desk", static_grp, pal,
@@ -3792,8 +3848,6 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # Ergonomic swivel desk chair (Furn_Study_Chair: X[2.56..3.12], Z[-1.72..-1.08])
-    # Chair faces +X toward desk (rot_z = +pi/2) with subtle editorial twist
     obj = import_cc0_asset(
         assets_dir, "kenney/chairDesk.glb", "Study_Desk_Chair", static_grp, pal,
         target_dims_blender=(0.56, 0.58, 0.92),
@@ -3804,7 +3858,6 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # Tall walnut study bookshelf (Furn_Study_Bookshelf: X[1.70..3.10], Z[-2.94..-2.56], H=2.20)
     shelf_h = 2.20
     obj = import_cc0_asset(
         assets_dir, "quaternius/Bookshelf.glb", "Study_Bookshelf", static_grp, pal,
@@ -3815,7 +3868,6 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # CC0 book stack accent + curated bookshelf rows flush on measured shelves
     obj = import_cc0_asset(
         assets_dir, "kenney/books.glb", "Study_Bookshelf_Stack_Top", static_grp, pal,
         target_dims_blender=(0.24, 0.16, 0.17),
@@ -3833,11 +3885,9 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     obj = _build_bookshelf_curated_rows(1.70, 3.10, -2.75, ground_y, shelf_h, static_grp, pal)
     furniture.append(obj.name)
 
-    # Desk pad, mug & minimalist wall print
     obj = _build_study_desk_accents(desk_top_y, static_grp, pal)
     furniture.append(obj.name)
 
-    # Minimalist keyboard & mouse resting flush on leather desk pad (Y = desk_top_y + 0.005)
     pad_top_y = desk_top_y + 0.005
     obj = import_cc0_asset(
         assets_dir, "kenney/computerKeyboard.glb", "Study_Keyboard", static_grp, pal,
@@ -3858,7 +3908,6 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # Tall minimalist corner plant in Study SE corner (clear of desk & Wellness portal)
     obj = import_cc0_asset(
         assets_dir, "kenney/pottedPlant.glb", "Study_Corner_Plant", static_grp, pal,
         uniform_height=0.92,
@@ -3868,25 +3917,12 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # HERO PROP #3: Prop_Study_PC (dual monitors + Emissive_PC_Screen_L & Emissive_PC_Screen_R)
-    p_pc = _build_prop_study_pc(layout, groups, pal, emissives)
-    props_created["Prop_Study_PC"] = p_pc.name
+    props["Prop_Study_PC"] = _build_prop_study_pc(layout, groups, pal, emissives)
+    props["Prop_Desk_Lamp"] = _build_prop_desk_lamp(layout, groups, pal, emissives)
+    props["Prop_Wall_Clock"] = _build_prop_wall_clock(layout, groups, pal)
 
-    # HERO PROP #4: Prop_Desk_Lamp (articulated architect lamp + Emissive_Desk_Lamp)
-    p_dlamp = _build_prop_desk_lamp(layout, groups, pal, emissives)
-    props_created["Prop_Desk_Lamp"] = p_dlamp.name
-
-    # HERO PROP #5: Prop_Wall_Clock (Study Spine Wall, 3 independently pivoted hands)
-    p_clock = _build_prop_wall_clock(layout, groups, pal)
-    props_created["Prop_Wall_Clock"] = p_clock.name
-
-    # =======================================================================
-    # 3. LOFT BEDROOM & UPPER WALK-OUT ROOF TERRACE (floor Y = 3.28m)
-    # =======================================================================
-
-    # Soft round oatmeal wool carpet under the bed (nudge inner disc +2mm to prevent coplanar z-fighting)
+    # --- LOFT BEDROOM (floor Y = 3.28m) ---
     loft_rug_h = 0.018
-    loft_rug_top_y = loft_y + loft_rug_h  # 3.298
     obj = import_cc0_asset(
         assets_dir, "quaternius/Carpet_Round.glb", "Loft_Round_Carpet", static_grp, pal,
         target_dims_blender=(2.20, 2.20, loft_rug_h),
@@ -3894,7 +3930,6 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
         material_overrides={"lightorange": pal["rug_cream"], "darkred": pal["rug_border"]},
         smooth=True,
     )
-    # Elevate inner cream wool disc vertices slightly above outer border so Cycles/WebGL never z-fight
     cream_idx = {i for i, s in enumerate(obj.material_slots) if s.material == pal["rug_cream"]}
     if cream_idx:
         raised = set()
@@ -3910,7 +3945,6 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     loft_rug_top_y = loft_y + loft_rug_h + 0.0025
     furniture.append(obj.name)
 
-    # Low Nordic king platform bed (Furn_Loft_Bed: X[1.55..3.25], Z[-2.92..-0.88], Y[3.28..3.84])
     obj = import_cc0_asset(
         assets_dir, "quaternius/Bed_King.glb", "Loft_King_Bed", static_grp, pal,
         target_dims_blender=(1.70, 2.04, 0.56),
@@ -3927,7 +3961,6 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # Walnut nightstands (West: X[1.06..1.48], East: X[3.44..3.94], Z[-2.94..-2.56], top 3.78)
     ns_top_y = 3.78
     obj = import_cc0_asset(
         assets_dir, "quaternius/NightStand_1.glb", "Loft_Nightstand_West", static_grp, pal,
@@ -3947,23 +3980,15 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # Open hardcover book & ceramic tea mug on Loft_Nightstand_East (clear of Prop_Bedside_Lamp)
     obj = _build_loft_nightstand_east_decor(ns_top_y, static_grp, pal)
     furniture.append(obj.name)
 
-    # Sheer softly pleated linen curtains flanking Win_Loft_South_Panoramic (clear of Prop_Loft_Blinds)
     obj = _build_loft_sheer_curtains(static_grp, pal)
     furniture.append(obj.name)
 
-    # HERO PROP #6: Prop_Bedside_Lamp (East Nightstand, Emissive_Bedside_Globe)
-    p_blamp = _build_prop_bedside_lamp(layout, groups, pal, emissives)
-    props_created["Prop_Bedside_Lamp"] = p_blamp.name
+    props["Prop_Bedside_Lamp"] = _build_prop_bedside_lamp(layout, groups, pal, emissives)
+    props["Prop_Pill_Box"] = _build_prop_pill_box(layout, groups, pal, emissives)
 
-    # HERO PROP #7: Prop_Pill_Box (West Nightstand, Prop_Pill_Box_Lid + Emissive_Pill_LED)
-    p_pill = _build_prop_pill_box(layout, groups, pal, emissives)
-    props_created["Prop_Pill_Box"] = p_pill.name
-
-    # Loft West overlook ledge console + laptop & art books
     ledge_obj, ledge_top_y = _build_loft_ledge_console(static_grp, pal)
     furniture.append(ledge_obj.name)
 
@@ -3994,37 +4019,13 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # HERO PROP #8: Prop_Terrace_Tub (NW Open-Sky Hinoki Cedar Stave Soaking Tub + Water + Underwater LED)
-    p_tub = _build_prop_terrace_tub(layout, groups, pal, emissives)
-    props_created["Prop_Terrace_Tub"] = p_tub.name
-
-    # Upper Walk-Out Roof Terrace: relocated lounge chair ([-2.12, 3.28, -0.92]) + side table ([-2.82, 3.28, -0.68])
-    obj = import_cc0_asset(
-        assets_dir, "kenney/loungeChair.glb", "Terrace_Lounge_Chair", static_grp, pal,
-        target_dims_blender=(0.74, 0.72, 0.76),
-        location_three=(-2.12, loft_y, -0.92),
-        rot_z=math.radians(-18.0),  # Angled gracefully toward open-sky tub & west view
-        material_overrides={"wood": pal["teak_charred"], "carpet": pal["linen_oatmeal"]},
-        smooth=True,
-    )
-    furniture.append(obj.name)
-
-    obj = _build_terrace_side_table(static_grp, pal)
-    furniture.append(obj.name)
-
-    # =======================================================================
-    # 4. WELLNESS & GEAR CORNER (floor Y = 0.28m)
-    # =======================================================================
-
+    # --- WELLNESS & GEAR CORNER (floor Y = 0.28m) ---
     mat_obj, stand_obj, mat_top_y, stand_top_y = _build_wellness_mat_and_stand(static_grp, pal)
     furniture.extend([mat_obj.name, stand_obj.name])
 
-    # Wall-mounted towel rack with rolled charcoal waffle towels + matte-slate foam roller in cradle
     towel_obj, roller_obj = _build_wellness_towel_rack_and_roller(static_grp, pal)
     furniture.extend([towel_obj.name, roller_obj.name])
 
-    # Low cushioned workout bench (Furn_Wellness_Bench: X[2.85..3.78], Z[1.32..1.66], top 0.72)
-    # Sits flush atop rubber training mat (Y = mat_top_y = 0.295m)
     obj = import_cc0_asset(
         assets_dir, "kenney/benchCushionLow.glb", "Wellness_Workout_Bench", static_grp, pal,
         target_dims_blender=(0.93, 0.34, 0.72 - mat_top_y),
@@ -4038,7 +4039,6 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # Indoor potted plant sitting flush on NE steel plant stand
     obj = import_cc0_asset(
         assets_dir, "kenney/plantSmall2.glb", "Wellness_Potted_Plant", static_grp, pal,
         uniform_height=0.38,
@@ -4048,19 +4048,42 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # HERO PROP #9: Prop_Wellness_Mirror (interactive backlit halo mirror + corner touch puck)
-    p_mirror = _build_prop_wellness_mirror(layout, groups, pal, emissives)
-    props_created["Prop_Wellness_Mirror"] = p_mirror.name
+    props["Prop_Wellness_Mirror"] = _build_prop_wellness_mirror(layout, groups, pal, emissives)
+    props["Prop_Dumbbells"] = _build_prop_dumbbells(layout, groups, pal)
 
-    # HERO PROP #10: Prop_Dumbbells (blackened-steel rack + 3 pairs hex/knurled dumbbells + kettlebell)
-    p_db = _build_prop_dumbbells(layout, groups, pal)
-    props_created["Prop_Dumbbells"] = p_db.name
 
-    # =======================================================================
-    # 5. DECK & GARDEN FURNITURE (deck top Y = 0.24m)
-    # =======================================================================
+def _build_outdoor_v2_fallback(
+    layout: dict[str, Any],
+    groups: dict[str, bpy.types.Object],
+    pal: dict[str, bpy.types.Material],
+    assets_dir: str,
+    props: dict[str, bpy.types.Object],
+    furniture: list[str],
+    emissives: list[str],
+) -> None:
+    """v2 Upper Terrace & Front Deck fallback when `sculpt_outdoor.py` is not present."""
+    static_grp = groups["Cabin_Static"]
+    arch = layout["architecture"]
+    loft_y = float(arch["loftFloorY"])                   # 3.28
+    deck_y = float(arch["floors"]["deckFront"]["topY"])  # 0.24
 
-    # Low round honed dark basalt terrace table (SE deck lounge, clear of sliding door & front steps)
+    # --- UPPER WALK-OUT ROOF TERRACE (Y = 3.28m) ---
+    props["Prop_Terrace_Tub"] = _build_prop_terrace_tub(layout, groups, pal, emissives)
+
+    obj = import_cc0_asset(
+        assets_dir, "kenney/loungeChair.glb", "Terrace_Lounge_Chair", static_grp, pal,
+        target_dims_blender=(0.74, 0.72, 0.76),
+        location_three=(-2.12, loft_y, -0.92),
+        rot_z=math.radians(-18.0),
+        material_overrides={"wood": pal["teak_charred"], "carpet": pal["linen_oatmeal"]},
+        smooth=True,
+    )
+    furniture.append(obj.name)
+
+    obj = _build_terrace_side_table(static_grp, pal)
+    furniture.append(obj.name)
+
+    # --- DECK & GARDEN FURNITURE (deck top Y = 0.24m) ---
     deck_tbl_x, deck_tbl_z = 4.25, 3.55
     deck_tbl_h = 0.45
     obj = import_cc0_asset(
@@ -4072,11 +4095,9 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
     )
     furniture.append(obj.name)
 
-    # Architectural lantern with warm candle glow on Deck table
     obj = _build_deck_table_lantern(deck_tbl_x, deck_y + deck_tbl_h, deck_tbl_z, groups, pal, emissives)
     furniture.append(obj.name)
 
-    # Two angled modern outdoor lounge chairs framing the round stone table
     chair_specs = [
         ("Deck_Lounge_Chair_West", 3.36, 3.82),
         ("Deck_Lounge_Chair_East", 5.10, 3.20),
@@ -4096,27 +4117,116 @@ def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], 
         )
         furniture.append(obj.name)
 
-    # HERO PROP #11: Prop_Weather_Station (SW deck corner, Emissive_Weather_Ring + Prop_Weather_Anemometer)
-    p_wx = _build_prop_weather_station(layout, groups, pal, emissives)
-    props_created["Prop_Weather_Station"] = p_wx.name
+    props["Prop_Weather_Station"] = _build_prop_weather_station(layout, groups, pal, emissives)
+
+
+# ---------------------------------------------------------------------------
+# Public Entrypoint (Modular v3 Orchestrator + Seamless v2 Fallback)
+# ---------------------------------------------------------------------------
+
+
+def _try_import_sculptor(module_name: str) -> Any | None:
+    """Import a sibling v3 `sculpt_*.py` module if present; raise on internal errors."""
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        return __import__(module_name)
+    except ModuleNotFoundError as exc:
+        if exc.name == module_name:
+            return None
+        raise
+
+
+def build_interior(layout: dict[str, Any], groups: dict[str, bpy.types.Object], assets_dir: str) -> dict[str, Any]:
+    """Assemble cohesive Dark Nordic Luxury interior furnishings, storytelling details,
+    512px micro-PBR shaders, and all 11 interactive interior/terrace/deck hero props
+    into the canonical structural groups.
+
+    Delegates Living, Study/Loft/Wellness, and Outdoor Terrace/Deck construction to
+    `sculpt_living`, `sculpt_rooms`, and `sculpt_outdoor` whenever present, falling
+    back cleanly to v2 builders only for any missing module in isolated worktrees.
+    """
+    required_groups = (
+        "Cabin_Static",
+        "Roof_Detachable",
+        "Lights_Emissive",
+        "Window_Glass",
+        "Foliage_Crowns",
+        "Tree_Trunks",
+        "Snow_Overlay",
+        "Col_Walkable",
+    )
+    for gname in required_groups:
+        if gname not in groups:
+            raise KeyError(f"Missing required structural group Empty: {gname}")
+
+    static_grp = groups["Cabin_Static"]
+    existing_objs_before = set(bpy.context.scene.objects)
+
+    pal = build_material_palette()
+    furniture: list[str] = []
+    emissives: list[str] = []
+    props_map: dict[str, bpy.types.Object] = {}
+    sculptors_used: list[str] = []
+
+    delegates = (
+        ("sculpt_living", "build_living_sculpted_furniture", _build_living_v2_fallback),
+        ("sculpt_rooms", "build_rooms_sculpted_furniture", _build_rooms_v2_fallback),
+        ("sculpt_outdoor", "build_outdoor_sculpted_furniture", _build_outdoor_v2_fallback),
+    )
+
+    for mod_name, fn_name, fallback_fn in delegates:
+        mod = _try_import_sculptor(mod_name)
+        builder_fn = getattr(mod, fn_name, None) if mod is not None else None
+        if callable(builder_fn):
+            before_mod = set(bpy.context.scene.objects)
+            print(f"[build_interior] Delegating to v3 {mod_name}.{fn_name}()...")
+            builder_fn(layout, groups, pal, props_map, emissives)
+            sculptors_used.append(mod_name)
+            for o in bpy.context.scene.objects:
+                if o not in before_mod and o.parent == static_grp and o.name not in props_map and not o.name.startswith("Prop_"):
+                    furniture.append(o.name)
+        else:
+            print(f"[build_interior] {mod_name}.py not found; using v2 fallback.")
+            fallback_fn(layout, groups, pal, assets_dir, props_map, furniture, emissives)
 
     bpy.context.view_layer.update()
 
-    # Compute telemetry stats across all objects we added
-    all_created: list[bpy.types.Object] = []
-    for o in bpy.context.scene.objects:
-        if o.parent in (static_grp, emissive_grp) or (o.parent and o.parent.name in props_created):
-            all_created.append(o)
+    # Normalize props dict to JSON-serializable node names while supporting Object or str entries
+    props_created: dict[str, str] = {
+        k: (v.name if hasattr(v, "name") else str(v))
+        for k, v in props_map.items()
+    }
+
+    # Compute telemetry stats strictly across objects created by build_interior()
+    all_created: list[bpy.types.Object] = [
+        o for o in bpy.context.scene.objects if o not in existing_objs_before
+    ]
+
+    # Ensure any Emissive_* mesh created by a sculptor is represented once in emissives
+    emissives_dedup: list[str] = []
+    seen_em: set[str] = set()
+    for em_name in emissives:
+        if em_name not in seen_em:
+            seen_em.add(em_name)
+            emissives_dedup.append(em_name)
+    for o in all_created:
+        if o.name.startswith("Emissive_") and o.name not in seen_em:
+            seen_em.add(o.name)
+            emissives_dedup.append(o.name)
+
     tri_count = 0
     for o in all_created:
-        if o.type == "MESH":
+        if o.type == "MESH" and o.data is not None:
             tri_count += sum(max(0, len(p.vertices) - 2) for p in o.data.polygons)
 
     return {
         "props": props_created,
         "furniture": furniture,
-        "emissives": emissives,
+        "emissives": emissives_dedup,
         "materials": sorted(m.name for m in pal.values()),
+        "sculptors": sculptors_used,
         "object_count": len(all_created),
         "triangle_count": tri_count,
     }
@@ -4269,6 +4379,21 @@ def _run_self_test() -> None:
                 errors.append(f"Micro-texture {tname} colorspace {img.colorspace_settings.name} != Non-Color")
             if img.packed_file is None:
                 errors.append(f"Micro-texture {tname} is not packed")
+
+    # 2b2. Verify calibrated v3 luxury materials exist in palette
+    expected_v3_mats = [
+        "Mat_Mirror_Reflective",
+        "Mat_Int_Honed_Travertine",
+        "Mat_Int_Saddle_Leather",
+        "Mat_Int_Terracotta_Ribbed",
+        "Mat_Int_Teak_Outdoor",
+        "Mat_Int_Chrome_Steel",
+        "Mat_Int_Porcelain_White",
+        "Mat_Int_Foliage_Indoor",
+    ]
+    for mname in expected_v3_mats:
+        if bpy.data.materials.get(mname) is None:
+            errors.append(f"Missing calibrated v3 material: {mname}")
 
     # 2c. Verify Prop_Vinyl_Tonearm swing math (-22 deg around +Z_bl / +Y_three lands on LP groove)
     arm_obj = bpy.data.objects.get("Prop_Vinyl_Tonearm")
@@ -4497,7 +4622,7 @@ def _run_self_test() -> None:
                     f"exceeds XZ=[{fmin[0]:.2f}..{fmax[0]:.2f}, {fmin[2]:.2f}..{fmax[2]:.2f}]"
                 )
 
-    # 7. Verify non-overlapping pairs among floor-standing furniture (excluding rug/mat/surface decor)
+    # 7. Verify non-overlapping pairs among floor-standing furniture (excluding rug/mat/surface & wall-mounted decor)
     non_floor_objs = [
         o for o in checked_objs
         if o.name not in (
@@ -4509,15 +4634,18 @@ def _run_self_test() -> None:
             "Living_CoffeeTable_Decor",
             "Living_Mantel_Decor",
             "Emissive_Mantel_Candles",
+            "Study_Acoustic_Slat_Wall",
             "Study_Desk_And_Wall_Decor",
             "Study_Bookshelf_Decor",
             "Study_Bookshelf_Stack_Top",
             "Study_Keyboard",
             "Study_Mouse",
+            "Loft_Headboard_Slat_Wall",
             "Loft_Console_Laptop",
             "Loft_Console_Books",
             "Loft_Nightstand_East_Decor",
             "Loft_Sheer_Curtains",
+            "Wellness_Towel_Rack",
             "Deck_Table_Lantern",
             "Emissive_Deck_Lantern",
             "Emissive_Floor_Lamp_Bulb",
@@ -4541,12 +4669,18 @@ def _run_self_test() -> None:
             if {n1, n2} == {"Living_Sectional_Sofa", "Living_Coffee_Table"}:
                 sofa_obj = bpy.data.objects["Living_Sectional_Sofa"]
                 ct_min, ct_max = b2 if n2 == "Living_Coffee_Table" else b1
-                mw = sofa_obj.matrix_world
+                sofa_meshes = [sofa_obj] if sofa_obj.type == "MESH" else [
+                    c for c in sofa_obj.children_recursive if c.type == "MESH"
+                ]
                 hit = False
-                for v in sofa_obj.data.vertices:
-                    tx, ty, tz = blender_to_three(mw @ v.co)
-                    if ct_min[0] + 0.01 < tx < ct_max[0] - 0.01 and ct_min[2] + 0.01 < tz < ct_max[2] - 0.01:
-                        hit = True
+                for sm in sofa_meshes:
+                    mw = sm.matrix_world
+                    for v in sm.data.vertices:
+                        tx, ty, tz = blender_to_three(mw @ v.co)
+                        if ct_min[0] + 0.01 < tx < ct_max[0] - 0.01 and ct_min[2] + 0.01 < tz < ct_max[2] - 0.01:
+                            hit = True
+                            break
+                    if hit:
                         break
                 if hit:
                     errors.append("Geometry overlap: Living_Sectional_Sofa clips Living_Coffee_Table")
@@ -4574,6 +4708,7 @@ def _run_self_test() -> None:
             os.remove(tmp_glb)
 
     print("=== build_interior.py Self-Test Summary ===")
+    print(f"Sculptors active:  {result['sculptors'] or ['<v2-fallback>']}")
     print(f"Objects created:   {result['object_count']}")
     print(f"Triangles total:   {result['triangle_count']}")
     print(f"Materials count:   {len(result['materials'])}")

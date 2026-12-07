@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Master Cycles RGB Lightmap Baker, GLB Exporter & 5-Angle Beauty Renderer (v2).
+"""Master Cycles RGB Lightmap Baker, GLB Exporter & 6-Angle Beauty Renderer (v3).
 
 Orchestrates the 3 parallel Blender 5.3 architectural builders (`build_shell`,
 `build_interior`, `build_landscape`), packs a hero-weighted non-overlapping unified
 UV2 atlas (`UVMap_Light` -> `TEXCOORD_1`), bakes a 3-channel linear RGB lightmap
 (R=AO, G=Exterior Sky Bounce, B=Warm Interior Light Spill) on Cycles CPU with
 post-bake Compositor OpenImageDenoise (OIDN), saves the editable `.blend` with
-luxury obsidian-dusk lighting, exports `nordic_cabin_raw.glb`, and renders 5
+luxury obsidian-dusk lighting, exports `nordic_cabin_raw.glb`, and renders 6
 Cycles AgX beauty verification PNGs.
 
 Usage:
     /opt/homebrew/bin/blender --background --factory-startup --python-exit-code 1 \\
         --python home-src/blender/bake_and_export.py -- \\
-        [--skip-bake] [--skip-renders] [--samples 48] [--bake-res 2048]
+        [--skip-bake] [--skip-renders] [--samples 56] [--bake-samples 44] [--bake-res 2048]
 """
 
 from __future__ import annotations
@@ -178,7 +178,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description=(
             "Build the Nordic cabin scene, pack hero-weighted UV2, bake 3-channel "
             "Cycles CPU RGB lightmap + Compositor OIDN, save .blend, export .glb, "
-            "and render 5 beauty PNGs."
+            "and render 6 beauty PNGs."
         )
     )
     parser.add_argument(
@@ -189,21 +189,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--skip-renders",
         action="store_true",
-        help="Skip rendering the 5 Cycles beauty verification PNGs.",
+        help="Skip rendering the 6 Cycles beauty verification PNGs.",
     )
     parser.add_argument(
         "--samples",
         type=int,
         default=48,
-        help="Cycles render samples for beauty PNGs (default: 48).",
+        help="Cycles render samples for beauty PNGs (default: 48; e.g. 56 for v3 craft).",
     )
     parser.add_argument(
         "--bake-samples",
         type=int,
         default=None,
         help=(
-            "Explicit Cycles samples per lightmap bake pass. Defaults to "
-            "min(--samples, 40) so default --samples 48 bakes at 40 samples."
+            "Explicit Cycles samples per lightmap bake pass (e.g. 44 for v3 craft). "
+            "Defaults to min(--samples, 40) when omitted."
         ),
     )
     parser.add_argument(
@@ -258,7 +258,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--renders-dir",
         type=Path,
         default=DEFAULT_RENDERS_DIR,
-        help="Output directory for the 5 Cycles beauty verification PNGs.",
+        help="Output directory for the 6 Cycles beauty verification PNGs.",
     )
 
     args = parser.parse_args(raw)
@@ -434,6 +434,7 @@ def get_top_group_name(obj: Any) -> str | None:
 _EMISSIVE_NAME_RE = re.compile(r"(?:^|[_\-\s])(?:emissive|embers?|leds?)(?:$|[_\-\s\d])")
 _GLASS_NAME_RE = re.compile(r"(?:^|[_\-\s])(?:glass|glazing|window[_\-\s]?pane)(?:$|[_\-\s\d])")
 _WATER_NAME_RE = re.compile(r"(?:^|[_\-\s])(?:water|tub[_\-\s]?water)(?:$|[_\-\s\d])")
+_MIRROR_NAME_RE = re.compile(r"(?:^|[_\-\s])mirror[_\-\s]?reflective(?:$|[_\-\s\d])")
 
 
 def material_is_emissive(mat: Any) -> bool:
@@ -528,6 +529,146 @@ def is_water_object(obj: Any) -> bool:
     return False
 
 
+def material_is_mirror(mat: Any) -> bool:
+    """Detect high-metallic reflective mirror materials (e.g. Mat_Mirror_Reflective)."""
+    if mat is None:
+        return False
+    lname = mat.name.lower()
+    return lname == "mat_mirror_reflective" or bool(_MIRROR_NAME_RE.search(lname))
+
+
+def is_mirror_object(obj: Any) -> bool:
+    """Return True if an object uses exclusively reflective mirror materials excluded from UV2 bake."""
+    if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
+        mats = [m for m in obj.data.materials if m is not None]
+        if mats and all(material_is_mirror(m) for m in mats):
+            return True
+    return False
+
+
+def split_mirror_material_faces(groups: dict[str, Any]) -> int:
+    """Split `Mat_Mirror_Reflective` faces out of mixed-material static meshes into
+    dedicated `<name>_Mirror` sibling meshes so UV2 matte lightmap baking never touches
+    the reflective mirror shader while frame faces bake normally.
+    """
+    import bmesh
+    import bpy
+
+    split_count = 0
+    candidates: list[Any] = []
+    seen_ptrs: set[int] = set()
+    for grp_name in BAKE_INCLUDE_GROUPS:
+        root = groups.get(grp_name)
+        if root is None:
+            continue
+        for obj in iter_descendants(root):
+            if obj.type != "MESH" or obj.data is None or len(obj.data.polygons) == 0:
+                continue
+            ptr = obj.as_pointer()
+            if ptr in seen_ptrs:
+                continue
+            seen_ptrs.add(ptr)
+            if len(obj.data.materials) <= 1:
+                continue
+            if any(material_is_mirror(m) for m in obj.data.materials):
+                candidates.append(obj)
+
+    for obj in candidates:
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+        mats = list(obj.data.materials)
+        mirror_idxs = {i for i, m in enumerate(mats) if material_is_mirror(m)}
+        if not mirror_idxs or len(mirror_idxs) == len(mats):
+            continue
+
+        used_mirror = any(p.material_index in mirror_idxs for p in obj.data.polygons)
+        used_other = any(p.material_index not in mirror_idxs for p in obj.data.polygons)
+
+        if not used_mirror:
+            keep_map: dict[int, int] = {}
+            new_mats: list[Any] = []
+            for idx, m in enumerate(mats):
+                if idx not in mirror_idxs:
+                    keep_map[idx] = len(new_mats)
+                    new_mats.append(m)
+            for p in obj.data.polygons:
+                p.material_index = keep_map.get(p.material_index, 0)
+            obj.data.materials.clear()
+            for m in new_mats:
+                obj.data.materials.append(m)
+            obj.data.update()
+            continue
+
+        if not used_other:
+            mirror_mat = next(mats[i] for i in sorted(mirror_idxs))
+            for p in obj.data.polygons:
+                p.material_index = 0
+            obj.data.materials.clear()
+            obj.data.materials.append(mirror_mat)
+            obj.data.update()
+            continue
+
+        mirror_mat = next(mats[i] for i in sorted(mirror_idxs))
+        mirror_mesh = obj.data.copy()
+        mirror_mesh.name = f"{obj.data.name}_Mirror"
+
+        bm_m = bmesh.new()
+        bm_m.from_mesh(mirror_mesh)
+        del_non_mirror = [f for f in bm_m.faces if f.material_index not in mirror_idxs]
+        if del_non_mirror:
+            bmesh.ops.delete(bm_m, geom=del_non_mirror, context="FACES")
+        loose_m = [v for v in bm_m.verts if not v.link_faces]
+        if loose_m:
+            bmesh.ops.delete(bm_m, geom=loose_m, context="VERTS")
+        for f in bm_m.faces:
+            f.material_index = 0
+        bm_m.to_mesh(mirror_mesh)
+        bm_m.free()
+        mirror_mesh.materials.clear()
+        mirror_mesh.materials.append(mirror_mat)
+        mirror_mesh.update()
+
+        mirror_obj = bpy.data.objects.new(f"{obj.name}_Mirror", mirror_mesh)
+        mirror_obj.rotation_mode = obj.rotation_mode
+        mirror_obj.matrix_basis = obj.matrix_basis.copy()
+        mirror_obj.parent = obj.parent
+        mirror_obj.matrix_parent_inverse = obj.matrix_parent_inverse.copy()
+        for col in obj.users_collection:
+            col.objects.link(mirror_obj)
+        if not obj.users_collection:
+            bpy.context.scene.collection.objects.link(mirror_obj)
+
+        keep_map = {}
+        new_mats = []
+        for idx, m in enumerate(mats):
+            if idx not in mirror_idxs:
+                keep_map[idx] = len(new_mats)
+                new_mats.append(m)
+
+        bm_o = bmesh.new()
+        bm_o.from_mesh(obj.data)
+        del_mirror = [f for f in bm_o.faces if f.material_index in mirror_idxs]
+        if del_mirror:
+            bmesh.ops.delete(bm_o, geom=del_mirror, context="FACES")
+        loose_o = [v for v in bm_o.verts if not v.link_faces]
+        if loose_o:
+            bmesh.ops.delete(bm_o, geom=loose_o, context="VERTS")
+        for f in bm_o.faces:
+            f.material_index = keep_map.get(f.material_index, 0)
+        bm_o.to_mesh(obj.data)
+        bm_o.free()
+        obj.data.materials.clear()
+        for m in new_mats:
+            obj.data.materials.append(m)
+        obj.data.update()
+        split_count += 1
+
+    if split_count:
+        bpy.context.view_layer.update()
+        print(f"  - Split {split_count} mixed-material `Mat_Mirror_Reflective` pane(s) into dedicated mirror mesh(es).")
+    return split_count
+
+
 def set_hierarchy_render_visibility(root_obj: Any, hide_render: bool) -> None:
     """Set `hide_render` on an object and all its descendants."""
     root_obj.hide_render = hide_render
@@ -619,14 +760,18 @@ def validate_scene_contract(layout: dict[str, Any], groups: dict[str, Any]) -> N
 def collect_bake_targets(groups: dict[str, Any]) -> list[Any]:
     """Collect opaque static meshes under Cabin_Static, Roof_Detachable, Tree_Trunks.
 
-    Explicitly excludes emissive fixtures (`Emissive_*`), glass panes, and water
-    shader surfaces (`Terrace_Tub_Water`) so they never pollute the static lightmap.
+    Explicitly excludes emissive fixtures (`Emissive_*`), glass panes, water shader
+    surfaces (`Terrace_Tub_Water`), and high-metallic reflective mirrors
+    (`Mat_Mirror_Reflective`) so they never receive UV2 lightmap matte overwrites.
     """
+    split_mirror_material_faces(groups)
+
     targets: list[Any] = []
     seen_ptrs: set[int] = set()
     excluded_emissive = 0
     excluded_glass = 0
     excluded_water = 0
+    excluded_mirror = 0
 
     for grp_name in BAKE_INCLUDE_GROUPS:
         root = groups.get(grp_name)
@@ -646,6 +791,9 @@ def collect_bake_targets(groups: dict[str, Any]) -> list[Any]:
             if is_water_object(obj):
                 excluded_water += 1
                 continue
+            if is_mirror_object(obj):
+                excluded_mirror += 1
+                continue
             # Guard zero-scale degenerate objects
             sx, sy, sz = (abs(v) for v in obj.matrix_world.to_scale())
             if sx < 1e-6 or sy < 1e-6 or sz < 1e-6:
@@ -657,7 +805,8 @@ def collect_bake_targets(groups: dict[str, Any]) -> list[Any]:
 
     print(
         f"\n[UV2] Collected {len(targets)} static bake targets "
-        f"(excluded: {excluded_emissive} emissive, {excluded_glass} glass, {excluded_water} water)."
+        f"(excluded: {excluded_emissive} emissive, {excluded_glass} glass, "
+        f"{excluded_water} water, {excluded_mirror} mirror)."
     )
     return targets
 
@@ -2106,7 +2255,7 @@ def bake_rgb_lightmap(
                 added_fallback_slots.append((obj, replaced_indices))
 
         for mat in obj.data.materials:
-            if mat is None:
+            if mat is None or material_is_mirror(mat):
                 continue
             mptr = mat.as_pointer()
             if mptr in processed_mats:
@@ -2444,7 +2593,7 @@ def bake_rgb_lightmap(
 
 
 # ---------------------------------------------------------------------------
-# Step 3 & 4: Final Luxury Dusk Setup, Cameras, .blend Save, .glb Export, 5 Renders
+# Step 3 & 4: Final Luxury Dusk Setup, Cameras, .blend Save, .glb Export, 6 Renders
 # ---------------------------------------------------------------------------
 
 
@@ -2499,7 +2648,7 @@ def configure_final_luxury_dusk_state(
 
 
 def create_beauty_cameras(scene: Any, layout: dict[str, Any]) -> dict[str, Any]:
-    """Create the 5 Cycles verification cameras with exact vertical FOV matching Three.js."""
+    """Create the 6 Cycles verification cameras with exact vertical FOV matching Three.js."""
     import bpy
 
     cam_col = _get_or_create_collection("Rig_Cameras", scene.collection)
@@ -2584,6 +2733,18 @@ def create_beauty_cameras(scene: Any, layout: dict[str, Any]) -> dict[str, Any]:
             "clip_start": 0.1,
             "hide_groups": ("Snow_Overlay", "Col_Walkable"),
         },
+        {
+            "filename": "06_deck_lounge_closeup.png",
+            "cam_name": "Cam_06_Deck_Lounge_Closeup",
+            # SE 3/4 terrace-level view framing the sculpted Danish slatted teak outdoor chairs,
+            # fluted travertine bistro table, hurricane lantern, glowing wide entry steps,
+            # stratified volcanic boulders, lush ferns & 2200K Edison string lights!
+            "pos_three": (5.4, 2.55, 7.65),
+            "target_three": (0.8, 0.85, 2.35),
+            "fov_deg": 48.0,
+            "clip_start": 0.1,
+            "hide_groups": ("Snow_Overlay", "Col_Walkable"),
+        },
     ]
 
     cameras: dict[str, Any] = {}
@@ -2631,7 +2792,7 @@ def inspect_exported_glb(glb_path: Path, layout: dict[str, Any]) -> dict[str, An
         if any("TEXCOORD_1" in prim.get("attributes", {}) for prim in mesh.get("primitives", [])):
             uv2_meshes += 1
 
-    # Verify Terrace_Tub_Water (if present) was cleanly excluded from UV2 lightmap baking.
+    # Verify Terrace_Tub_Water and Mat_Mirror_Reflective were cleanly excluded from UV2 baking.
     water_has_uv2 = False
     for node in gltf.get("nodes", []):
         if node.get("name") == "Terrace_Tub_Water" and "mesh" in node:
@@ -2639,21 +2800,35 @@ def inspect_exported_glb(glb_path: Path, layout: dict[str, Any]) -> dict[str, An
             if any("TEXCOORD_1" in prim.get("attributes", {}) for prim in m.get("primitives", [])):
                 water_has_uv2 = True
 
+    gltf_mats = gltf.get("materials", [])
+    mirror_mat_indices = {
+        idx
+        for idx, m in enumerate(gltf_mats)
+        if "mirror_reflective" in str(m.get("name", "")).lower()
+    }
+    mirror_has_uv2 = False
+    for mesh in meshes:
+        for prim in mesh.get("primitives", []):
+            if prim.get("material") in mirror_mat_indices and "TEXCOORD_1" in prim.get("attributes", {}):
+                mirror_has_uv2 = True
+
     info = {
         "bytes": len(data),
         "version": version,
         "nodes": len(gltf.get("nodes", [])),
         "meshes": len(meshes),
         "uv2_meshes": uv2_meshes,
-        "materials": len(gltf.get("materials", [])),
+        "materials": len(gltf_mats),
         "missing_groups": missing_groups,
         "missing_props": missing_props,
         "water_uv2_excluded": not water_has_uv2,
+        "mirror_uv2_excluded": not mirror_has_uv2,
     }
     print(
         f"  - GLB check: {info['bytes'] / 1024:.1f} KB, {info['nodes']} nodes, "
         f"{info['meshes']} meshes ({info['uv2_meshes']} with TEXCOORD_1), "
-        f"{info['materials']} materials, water_uv2_excluded={info['water_uv2_excluded']}"
+        f"{info['materials']} materials, water_uv2_excluded={info['water_uv2_excluded']}, "
+        f"mirror_uv2_excluded={info['mirror_uv2_excluded']}"
     )
     if missing_groups:
         raise RuntimeError(f"GLB export missing canonical groups: {missing_groups}")
@@ -2663,6 +2838,8 @@ def inspect_exported_glb(glb_path: Path, layout: dict[str, Any]) -> dict[str, An
         raise RuntimeError("GLB export contains 0 meshes with TEXCOORD_1!")
     if water_has_uv2:
         raise RuntimeError("GLB export leaked TEXCOORD_1 onto dynamic water mesh Terrace_Tub_Water!")
+    if mirror_has_uv2:
+        raise RuntimeError("GLB export leaked TEXCOORD_1 onto reflective mirror material Mat_Mirror_Reflective!")
     return info
 
 
@@ -2705,7 +2882,7 @@ def render_beauty_views(
     cameras: dict[str, Any],
     renders_dir: Path,
 ) -> list[Path]:
-    """Render the 5 Cycles AgX beauty verification PNGs into renders_dir."""
+    """Render the 6 Cycles AgX beauty verification PNGs into renders_dir."""
     import bpy
 
     renders_dir.mkdir(parents=True, exist_ok=True)
@@ -2754,7 +2931,7 @@ def render_beauty_views(
 
 
 def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
-    """Run the complete build -> UV2 -> Cycles bake + OIDN -> .blend/.glb -> 5-angle render pipeline."""
+    """Run the complete build -> UV2 -> Cycles bake + OIDN -> .blend/.glb -> 6-angle render pipeline."""
     import bpy
 
     t_total = time.perf_counter()
@@ -2817,7 +2994,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             bake_samples=args.bake_samples,
         )
 
-    # Step 3: Luxury obsidian-dusk lighting, 5 cameras, .blend save & master .glb export.
+    # Step 3: Luxury obsidian-dusk lighting, 6 cameras, .blend save & master .glb export.
     configure_final_luxury_dusk_state(
         scene=scene,
         groups=groups,
@@ -2834,7 +3011,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         layout=layout,
     )
 
-    # Step 4: 5 Cycles beauty verification PNGs (unless --skip-renders).
+    # Step 4: 6 Cycles beauty verification PNGs (unless --skip-renders).
     rendered_files: list[Path] = []
     if args.skip_renders:
         print("\n[Render] Skipped (--skip-renders set).")

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * glTF / GLB Meshopt Optimization & Structural Integrity Pipeline (v2)
+ * glTF / GLB Meshopt Optimization & Structural Integrity Pipeline (v3)
  *
  * Compresses `home-src/blender/nordic_cabin_raw.glb` into
  * `home-src/public/models/nordic_cabin.glb` using `@gltf-transform` + `meshoptimizer`
  * while strictly preserving the 8 structural groups, dynamic `Prop_*` nodes from
- * `cabin_layout.json` (19 props in v2), animated child nodes, `1024px` WebP RGBA
- * `Foliage_Botanical_Atlas`, `512px` procedural PBR maps, `TEXCOORD_0` on UV0 shader
- * targets, and `TEXCOORD_1` (`UV2`) lightmap coordinates.
+ * `cabin_layout.json` (19 props), animated child nodes, sculpted v3 hero geometry,
+ * `Mat_Mirror_Reflective`, `1024px` WebP RGBA `Foliage_Botanical_Atlas`, `512px`
+ * procedural PBR maps, `TEXCOORD_0` on UV0 shader targets, and `TEXCOORD_1` (`UV2`)
+ * lightmap coordinates.
  */
 
 import fs from 'node:fs';
@@ -88,6 +89,47 @@ const PROTECTED_CHILD_EXACT = new Set([
 ]);
 const PROTECTED_PIVOT_PREFIXES = ['Prop_', 'Blind_Slat_', 'Clock_Hand_'];
 const SIMPLIFY_PROTECTED_PREFIXES = ['Prop_', 'Emissive_', 'Clock_Hand_', 'Blind_Slat_', 'Col_'];
+const HERO_SIMPLIFY_SKIP_PREFIXES = [
+  'Prop_',
+  'Emissive_',
+  'Clock_Hand_',
+  'Blind_Slat_',
+  'Col_',
+  'Living_Sectional_Sofa',
+  'Living_Sofa_',
+  'Living_Coffee_Table',
+  'Living_CoffeeTable_Decor',
+  'Living_Vinyl_Console',
+  'Living_Speaker_',
+  'Living_Floor_Lamp',
+  'Living_Houseplant_',
+  'Living_Mantel_Decor',
+  'Study_Desk_Chair',
+  'Study_Walnut_Desk',
+  'Study_Bookshelf',
+  'Study_Acoustic_Slat_Wall',
+  'Study_Corner_Plant',
+  'Loft_King_Bed',
+  'Loft_Nightstand_',
+  'Loft_Headboard_Slat_Wall',
+  'Loft_Ledge_Console',
+  'Loft_Sheer_Curtains',
+  'Wellness_Workout_Bench',
+  'Wellness_Towel_Rack',
+  'Wellness_Foam_Roller',
+  'Deck_Lounge_Chair_',
+  'Terrace_Lounge_Chair',
+  'Deck_Round_Stone_Table',
+  'Deck_Table_Lantern',
+  'Terrace_Side_Table',
+  'Stairs_Floating_Timber',
+  'Chimney_Flue_Stack',
+  'Chimney_',
+  'Yard_Boulders',
+  'Yard_Boulder_',
+  'Tree_',
+  'Snow_Cap_',
+];
 const PIVOT_TOLERANCE_M = 1e-4;
 
 function isProtectedChildNodeName(name) {
@@ -105,6 +147,12 @@ function isTransparentGlass(name, ancestors, material) {
   const matName = material.getName() || '';
   if (/glass/i.test(matName)) return true;
   return material.getAlphaMode() === 'BLEND' && /glass|carafe/i.test(`${name} ${matName}`);
+}
+
+function isReflectiveMirrorMaterial(material) {
+  if (!material) return false;
+  const matName = material.getName() || '';
+  return /^Mat_Mirror_Reflective\b/i.test(matName) || /mirror_reflective/i.test(matName);
 }
 
 function isUv0ProtectedPath(name, ancestors) {
@@ -134,8 +182,8 @@ Options:
       --max-tex-size <px>          Max embedded texture width/height (default: 1024)
       --max-procedural-tex <px>    Max procedural wood/stone map width/height (default: 512)
       --webp-quality <1-100>       WebP quality for sRGB color/emissive maps (default: 82)
-      --max-size-mb <mb>           Fail threshold in decimal MB (default: 3.0)
-      --warn-size-mb <mb>          Warn threshold in decimal MB (default: 2.5)
+      --max-size-mb <mb>           Fail threshold in decimal MB (default: 4.0)
+      --warn-size-mb <mb>          Warn threshold in decimal MB (default: 3.4)
       --dry-test                   Run self-test on CC0 sample GLB into /tmp and clean up
       --json                       Emit pure JSON audit report
   -h, --help                       Show this help message`);
@@ -149,8 +197,8 @@ function parseArgs(argv) {
     maxTexSize: 1024,
     maxProceduralTexSize: 512,
     webpQuality: 82,
-    maxSizeMb: 3.0,
-    warnSizeMb: 2.5,
+    maxSizeMb: 4.0,
+    warnSizeMb: 3.4,
     dryTest: false,
     json: false,
   };
@@ -415,7 +463,7 @@ function mergeStaticSiblingMeshes(doc) {
           if (mat?.getAlphaMode() === 'BLEND') return false;
           if (topGroup !== 'Foliage_Crowns') {
             const matName = mat?.getName() || '';
-            if (/emissive|glass|water/i.test(matName)) return false;
+            if (/emissive|glass|water|mirror_reflective/i.test(matName)) return false;
           }
           return true;
         });
@@ -642,9 +690,13 @@ function normalizeTiledUv0WithTransform(doc) {
 }
 
 /**
- * Runs conservative sub-millimeter simplification on dense non-protected meshes
- * (> 120 triangles) while leaving all interactive props, colliders, glass,
- * foliage cards, water, emissives, and small dry-test assets untouched.
+ * Runs ultra-conservative simplification (`ratio: 0.75, error: 0.0012`) ONLY on
+ * dense non-hero background meshes (> 120 triangles), while strictly protecting
+ * ALL sculpted hero furniture, architectural masonry, trees, boulders, snow drifts,
+ * interactive props, colliders, glass, mirrors, foliage cards, water, and emissives.
+ *
+ * Executed BEFORE `mergeStaticSiblingMeshes` so every original Blender mesh name
+ * is evaluated accurately prior to static batching.
  */
 function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
   const root = doc.getRoot();
@@ -665,10 +717,13 @@ function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
         (token) =>
           PRESERVED_STATIC_NAMES.has(token) ||
           isProtectedChildNodeName(token) ||
-          SIMPLIFY_PROTECTED_PREFIXES.some((prefix) => token.startsWith(prefix)) ||
+          HERO_SIMPLIFY_SKIP_PREFIXES.some((prefix) => token.startsWith(prefix)) ||
           token === 'Window_Glass' ||
-          token === 'Foliage_Crowns',
-      ) || isTransparentGlass(name, ancestors, null);
+          token === 'Foliage_Crowns' ||
+          token === 'Snow_Overlay',
+      ) ||
+      isTransparentGlass(name, ancestors, null) ||
+      prims.some((p) => isReflectiveMirrorMaterial(p.getMaterial()));
 
     if (isProtected) protectedMeshes.add(mesh);
   });
@@ -684,14 +739,14 @@ function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
       if (prim.getMode() !== 4) continue;
       const mat = prim.getMaterial();
       const matName = mat?.getName() || '';
-      if (/emissive|glass|water|foliage|atlas|pc_screen/i.test(matName)) continue;
+      if (/emissive|glass|water|foliage|atlas|pc_screen|mirror_reflective/i.test(matName)) continue;
       if (mat?.getAlphaMode() === 'BLEND') continue;
       if (getPrimitiveTriangleCount(prim) <= 120) continue;
 
       simplifyPrimitive(prim, {
         simplifier: MeshoptSimplifier,
-        ratio: 0.6,
-        error: 0.0025,
+        ratio: 0.75,
+        error: 0.0012,
         lockBorder: true,
       });
       simplifiedPrims++;
@@ -1249,7 +1304,8 @@ async function collectMetrics(doc) {
       const primMatName = primMat?.getName() || '';
       const isNonBakedPrimMat =
         /^Mat_Emissive_/i.test(primMatName) ||
-        isTransparentGlass(name, ancestors, primMat);
+        isTransparentGlass(name, ancestors, primMat) ||
+        isReflectiveMirrorMaterial(primMat);
       const uv2 = prim.getAttribute('TEXCOORD_1');
       if (uv2) {
         texcoord1PrimCount++;
@@ -1615,6 +1671,10 @@ async function main() {
 
     const prunedUv0Count = pruneUnusedTexcoord0(doc);
     const wrappedPivots = preserveProtectedPivots(doc, protectedNames);
+    if (!alreadyQuantized) {
+      await doc.transform(weld({ overwrite: true }));
+      simplifyDenseMeshes(doc, opts, alreadyCompressed);
+    }
     const mergeStats = alreadyQuantized
       ? { mergedNodes: 0, beforePrims: 0, afterPrims: 0 }
       : mergeStaticSiblingMeshes(doc);
@@ -1635,7 +1695,6 @@ async function main() {
 
     if (!alreadyQuantized) {
       await doc.transform(weld({ overwrite: true }));
-      simplifyDenseMeshes(doc, opts, alreadyCompressed);
       const meshExtents = captureMeshWorldExtents(doc);
 
       await doc.transform(

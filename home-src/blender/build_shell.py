@@ -459,7 +459,7 @@ def _make_stone_textures(
         return col_img, None, None
 
     rough = rough_min + (rough_max - rough_min) * (1.0 - mix * 0.68 + 0.18 * n2)
-    rough = _quantize_6bit(np.clip(rough + cleavage_veins * 0.16, 0.25, 0.94))
+    rough = _quantize_6bit(np.clip(rough + cleavage_veins * 0.08, 0.25, 0.94))
     rough_rgba = np.ones((size, size, 4), dtype=np.float32)
     rough_rgba[:, :, 0] = rough
     rough_rgba[:, :, 1] = rough
@@ -894,36 +894,36 @@ def create_shell_materials() -> Dict[str, bpy.types.Material]:
         "Mat_Walnut_Treads", c_wal, r_ced, n_ced, metallic=0.0, normal_strength=0.30, specular=0.44
     )
 
-    # 6. Honed & split-face dark basalt stone (512px Tex_BasaltStone w/ geological cleavage veins!)
+    # 6. Matte rough-hewn volcanic basalt-slate stone (512px Tex_BasaltStone, rough 0.78-0.90)
     c_bas, stone_rough, stone_norm = _make_stone_textures(
         "BasaltStone",
-        color_a_srgb=(0.118, 0.128, 0.148),
-        color_b_srgb=(0.182, 0.196, 0.222),
-        rough_min=0.55,
-        rough_max=0.71,
-        normal_strength=1.25,
+        color_a_srgb=(0.082, 0.090, 0.104),
+        color_b_srgb=(0.132, 0.144, 0.164),
+        rough_min=0.78,
+        rough_max=0.89,
+        normal_strength=1.55,
         seed=707,
         size=512,
         make_aux=True,
     )
     mats["basalt_stone"] = _create_textured_pbr_mat(
-        "Mat_Basalt_Stone", c_bas, stone_rough, stone_norm, metallic=0.0, normal_strength=0.78, specular=0.48
+        "Mat_Basalt_Stone", c_bas, stone_rough, stone_norm, metallic=0.0, normal_strength=1.05, specular=0.34
     )
 
-    # 7. Darker split-face charcoal basalt (alternating masonry courses on fireplace & chimney breast)
+    # 7. Darker split-face volcanic charcoal basalt (alternating matte slate courses on fireplace & chimney breast)
     c_bch, _, _ = _make_stone_textures(
         "BasaltCharcoal",
-        color_a_srgb=(0.066, 0.072, 0.086),
-        color_b_srgb=(0.114, 0.124, 0.144),
-        rough_min=0.58,
-        rough_max=0.76,
-        normal_strength=1.25,
+        color_a_srgb=(0.048, 0.053, 0.064),
+        color_b_srgb=(0.086, 0.094, 0.110),
+        rough_min=0.80,
+        rough_max=0.90,
+        normal_strength=1.55,
         seed=719,
         size=512,
         make_aux=False,
     )
     mats["basalt_charcoal"] = _create_textured_pbr_mat(
-        "Mat_Basalt_Charcoal", c_bch, stone_rough, stone_norm, metallic=0.0, normal_strength=0.88, specular=0.46
+        "Mat_Basalt_Charcoal", c_bch, stone_rough, stone_norm, metallic=0.0, normal_strength=1.12, specular=0.32
     )
 
     # 8. Matte obsidian-basalt diorama plinth & recessed dark mortar core (shares 512px Tex_BasaltStone)
@@ -968,9 +968,18 @@ def create_shell_materials() -> Dict[str, bpy.types.Material]:
         sheen_tint_srgb=(0.98, 0.90, 0.78),
     )
 
-    # 13. Deep charred soot firewood logs & dark planter soil
+    # 13. Deep charred soot firewood logs, pale Nordic birch bark, brushed steel, lead flashing & dark soil
     mats["charred_logs"] = _create_solid_pbr_mat(
         "Mat_Charred_Logs", (0.032, 0.024, 0.020), roughness=0.95, metallic=0.0
+    )
+    mats["birch_bark"] = _create_solid_pbr_mat(
+        "Mat_Birch_Bark", (0.765, 0.725, 0.660), roughness=0.84, metallic=0.0
+    )
+    mats["brushed_steel"] = _create_solid_pbr_mat(
+        "Mat_Brushed_Steel", (0.760, 0.785, 0.815), roughness=0.24, metallic=0.90
+    )
+    mats["lead_flashing"] = _create_solid_pbr_mat(
+        "Mat_Lead_Flashing", (0.175, 0.188, 0.208), roughness=0.54, metallic=0.72
     )
     mats["soil_dark"] = _create_solid_pbr_mat(
         "Mat_Soil_Dark", (0.075, 0.062, 0.052), roughness=0.95, metallic=0.0
@@ -984,7 +993,7 @@ def create_shell_materials() -> Dict[str, bpy.types.Material]:
         "Mat_Emissive_Soffit", (1.0, 0.706, 0.388), strength=11.0
     )
     mats["emissive_step_led"] = _create_emissive_mat(
-        "Mat_Emissive_Step_LED", (1.0, 0.665, 0.310), strength=11.5
+        "Mat_Emissive_Step_LED", (1.0, 0.625, 0.250), strength=14.0
     )
     mats["emissive_bollard"] = _create_emissive_mat(
         "Mat_Emissive_Bollard", (1.0, 0.725, 0.395), strength=10.5
@@ -2123,6 +2132,116 @@ def _add_window_mullions_and_glass(
         add_pane(inner_u0 - 0.004, inner_u1 + 0.004, inner_y0 - 0.004, inner_y1 + 0.004)
 
 
+def _add_shadow_gap_baseboard_t(
+    bm: bmesh.types.BMesh,
+    axis: str,
+    u0: float,
+    u1: float,
+    fy: float,
+    wall_face: float,
+    inward_dir: float,
+    mat_wood: int,
+    mat_steel: int,
+) -> None:
+    """Add a 7cm recessed architectural shadow-gap baseboard (5.6cm walnut plinth + 1.1cm recessed steel reveal + 3mm L-bead)."""
+    u0_i = u0 + 0.004
+    u1_i = u1 - 0.004
+    if u1_i - u0_i < 0.045:
+        return
+
+    def _band(by0: float, by1: float, proj: float, mat_idx: int, bev: float = 0.0) -> None:
+        c_a = min(wall_face, wall_face + inward_dir * proj)
+        c_b = max(wall_face, wall_face + inward_dir * proj)
+        if axis == "z":
+            _add_box_t(bm, [u0_i, by0, c_a], [u1_i, by1, c_b], mat_idx=mat_idx, bevel=bev, bevel_segs=1)
+        else:
+            _add_box_t(bm, [c_a, by0, u0_i], [c_b, by1, u1_i], mat_idx=mat_idx, bevel=bev, bevel_segs=1)
+
+    # 1. Lower dark charred walnut skirting plinth (5.6cm tall, 10mm proud)
+    _band(fy, fy + 0.056, 0.010, mat_wood, bev=0.0018)
+    # 2. Recessed 11mm blackened-steel architectural shadow-gap channel (4mm proud -> deep 6mm shadow reveal!)
+    _band(fy + 0.056, fy + 0.067, 0.004, mat_steel, bev=0.0)
+    # 3. Slim 3.5mm blackened-steel top shadow-line L-bead cap (9mm proud)
+    _band(fy + 0.067, fy + 0.0705, 0.009, mat_steel, bev=0.0)
+
+
+def _add_bolted_column_baseplate_t(
+    bm: bmesh.types.BMesh,
+    cx: float,
+    y_base: float,
+    cz: float,
+    col_wx: float,
+    col_wz: float,
+    plate_pad: float = 0.042,
+    plate_h: float = 0.014,
+    gusset_h: float = 0.082,
+    mat_steel: int = 0,
+    mat_bolt: int = 0,
+    sides: Tuple[str, ...] = ("+X", "-X", "+Z", "-Z"),
+    offset_b: Optional[Vector] = None,
+) -> None:
+    """Add a bolted blackened-steel structural column base-plate with triangular corner gussets & 4 hex anchor bolts."""
+    px0 = cx - col_wx * 0.5 - (plate_pad if "-X" in sides else 0.006)
+    px1 = cx + col_wx * 0.5 + (plate_pad if "+X" in sides else 0.006)
+    pz0 = cz - col_wz * 0.5 - (plate_pad if "-Z" in sides else 0.006)
+    pz1 = cz + col_wz * 0.5 + (plate_pad if "+Z" in sides else 0.006)
+
+    # Heavy beveled steel base flange plate flush on y_base
+    _add_box_t(
+        bm,
+        [px0, y_base, pz0],
+        [px1, y_base + plate_h, pz1],
+        mat_idx=mat_steel,
+        bevel=0.0025,
+        bevel_segs=1,
+        offset_b=offset_b,
+    )
+
+    def _add_tri_gusset(p_col_bot: Tuple[float, float, float], p_out_bot: Tuple[float, float, float], p_col_top: Tuple[float, float, float], thick_axis: str) -> None:
+        ht = 0.0045  # 9mm solid steel gusset plate
+        d_vec = Vector((ht, 0.0, 0.0)) if thick_axis == "x" else Vector((0.0, ht, 0.0))
+        a = t2b(p_col_bot) - (offset_b or Vector((0.0, 0.0, 0.0)))
+        b = t2b(p_out_bot) - (offset_b or Vector((0.0, 0.0, 0.0)))
+        c = t2b(p_col_top) - (offset_b or Vector((0.0, 0.0, 0.0)))
+        v0a, v1a, v2a = bm.verts.new(a - d_vec), bm.verts.new(b - d_vec), bm.verts.new(c - d_vec)
+        v0b, v1b, v2b = bm.verts.new(a + d_vec), bm.verts.new(b + d_vec), bm.verts.new(c + d_vec)
+        g_faces = [
+            bm.faces.new((v0a, v1a, v2a)),
+            bm.faces.new((v0b, v2b, v1b)),
+            bm.faces.new((v0a, v0b, v1b, v1a)),
+            bm.faces.new((v1a, v1b, v2b, v2a)),
+            bm.faces.new((v2a, v2b, v0b, v0a)),
+        ]
+        for f in g_faces:
+            f.material_index = mat_steel
+        bmesh.ops.recalc_face_normals(bm, faces=g_faces)
+
+    yb = y_base + plate_h
+    yt = yb + gusset_h
+    g_out = max(0.018, plate_pad - 0.008)
+    if "+X" in sides:
+        _add_tri_gusset((cx + col_wx * 0.5 - 0.002, yb, cz), (cx + col_wx * 0.5 + g_out, yb, cz), (cx + col_wx * 0.5 - 0.002, yt, cz), "y")
+    if "-X" in sides:
+        _add_tri_gusset((cx - col_wx * 0.5 + 0.002, yb, cz), (cx - col_wx * 0.5 - g_out, yb, cz), (cx - col_wx * 0.5 + 0.002, yt, cz), "y")
+    if "+Z" in sides:
+        _add_tri_gusset((cx, yb, cz + col_wz * 0.5 - 0.002), (cx, yb, cz + col_wz * 0.5 + g_out), (cx, yt, cz + col_wz * 0.5 - 0.002), "x")
+    if "-Z" in sides:
+        _add_tri_gusset((cx, yb, cz - col_wz * 0.5 + 0.002), (cx, yb, cz - col_wz * 0.5 - g_out), (cx, yt, cz - col_wz * 0.5 + 0.002), "x")
+
+    # 4 corner hex anchor bolts + circular washers
+    bx_off = 0.015
+    bz_off = 0.015
+    bolt_pts = []
+    for bx in (px0 + bx_off, px1 - bx_off):
+        for bz in (pz0 + bz_off, pz1 - bz_off):
+            # Keep bolts outside the column core footprint
+            if abs(bx - cx) > col_wx * 0.45 or abs(bz - cz) > col_wz * 0.45:
+                bolt_pts.append((bx, bz))
+    for bx, bz in bolt_pts:
+        c_b = t2b((bx, yb + 0.0045, bz)) - (offset_b or Vector((0.0, 0.0, 0.0)))
+        _add_cylinder_b(bm, c_b, radius=0.0075, height=0.009, segments=6, axis="Z", mat_idx=mat_bolt)
+
+
 def build_walls_and_openings(
     layout: dict, groups: dict, mats: Dict[str, bpy.types.Material]
 ) -> List[bpy.types.Object]:
@@ -2139,8 +2258,8 @@ def build_walls_and_openings(
     ext_mats = [mats["shou_sugi_ban"], mats["cedar_interior"], mats["anodized_dark"], mats["walnut"]]
 
     bm_int = bmesh.new()
-    # 0=cedar_interior, 1=walnut (casings & baseboards)
-    int_mats = [mats["cedar_interior"], mats["walnut"]]
+    # 0=cedar_interior, 1=walnut (casings & baseboards), 2=anodized_dark (shadow-gap reveal channels)
+    int_mats = [mats["cedar_interior"], mats["walnut"], mats["anodized_dark"]]
 
     bm_mul = bmesh.new()
     bm_gls = bmesh.new()
@@ -2246,12 +2365,14 @@ def build_walls_and_openings(
                         yt = y_top_fn(0.0)
                         _add_box_t(bm_ext, [cu0, cy0, ext_c0], [cu1, yt, ext_c1], mat_idx=0, bevel=0.0)
                         _add_box_t(bm_ext, [cu0, cy0, int_c0], [cu1, yt, int_c1], mat_idx=1, bevel=0.0)
-                        # Interior baseboard on floor-touching segments
-                        for fy in (0.28, 3.28):
-                            if abs(cy0 - fy) < 0.02 and (yt - cy0) > 0.20:
-                                bz0 = int_c0 - 0.012 if ext_dir > 0 else int_c1
-                                bz1 = int_c0 if ext_dir > 0 else int_c1 + 0.012
-                                _add_box_t(bm_ext, [cu0, fy, bz0], [cu1, fy + 0.085, bz1], mat_idx=3, bevel=0.002)
+                        # Recessed 7cm architectural shadow-gap baseboard on interior floor-touching segments
+                        if wid != "Wall_Atrium_North_Clerestory":
+                            for fy in (0.28, 3.28):
+                                if abs(cy0 - fy) < 0.02 and (yt - cy0) > 0.20:
+                                    w_face = int_c0 if ext_dir > 0 else int_c1
+                                    _add_shadow_gap_baseboard_t(
+                                        bm_ext, "z", cu0, cu1, fy, w_face, -ext_dir, mat_wood=3, mat_steel=2
+                                    )
                     else:
                         _add_sloped_prism_t(
                             bm_ext, ext_c0, ext_c1, cu0, cu1,
@@ -2261,33 +2382,34 @@ def build_walls_and_openings(
                             bm_ext, int_c0, int_c1, cu0, cu1,
                             lambda _z, b=cy0: b, y_top_fn, mat_idx=1, bevel=0.0
                         )
-                        # Interior baseboard
+                        # Recessed 7cm architectural shadow-gap baseboard on interior floor-touching segments
                         for fy in (0.28, 3.28):
                             if abs(cy0 - fy) < 0.02 and (y_top_fn(cu0) - cy0) > 0.20:
-                                bx0 = int_c0 - 0.012 if ext_dir > 0 else int_c1
-                                bx1 = int_c0 if ext_dir > 0 else int_c1 + 0.012
-                                _add_box_t(bm_ext, [bx0, fy, cu0], [bx1, fy + 0.085, cu1], mat_idx=3, bevel=0.002)
+                                w_face = int_c0 if ext_dir > 0 else int_c1
+                                _add_shadow_gap_baseboard_t(
+                                    bm_ext, "x", cu0, cu1, fy, w_face, -ext_dir, mat_wood=3, mat_steel=2
+                                )
 
                     # Modeled 3D Shou Sugi Ban horizontal timber plank boards on exterior face
                     _add_cladding_relief_on_cell(
                         bm_ext, axis, ext_face_coord, ext_dir, cu0, cu1, cy0, y_top_fn, mat_idx=0
                     )
                 else:
-                    # Interior partition wall (seamless rift-cut honey-cedar on both faces + baseboards)
+                    # Interior partition wall (seamless rift-cut honey-cedar on both faces + 7cm shadow-gap baseboards)
                     if axis == "z":
                         yt = y_top_fn(0.0)
                         _add_box_t(bm_int, [cu0, cy0, c0], [cu1, yt, c1], mat_idx=0, bevel=0.0)
-                        if abs(cy0 - 0.28) < 0.02:
-                            _add_box_t(bm_int, [cu0, 0.28, c0 - 0.012], [cu1, 0.365, c0], mat_idx=1, bevel=0.002)
-                            _add_box_t(bm_int, [cu0, 0.28, c1], [cu1, 0.365, c1 + 0.012], mat_idx=1, bevel=0.002)
+                        if abs(cy0 - 0.28) < 0.02 and (yt - cy0) > 0.20:
+                            _add_shadow_gap_baseboard_t(bm_int, "z", cu0, cu1, 0.28, c0, -1.0, mat_wood=1, mat_steel=2)
+                            _add_shadow_gap_baseboard_t(bm_int, "z", cu0, cu1, 0.28, c1, +1.0, mat_wood=1, mat_steel=2)
                     else:
                         _add_sloped_prism_t(
                             bm_int, c0, c1, cu0, cu1,
                             lambda _z, b=cy0: b, y_top_fn, mat_idx=0, bevel=0.0
                         )
-                        if abs(cy0 - 0.28) < 0.02:
-                            _add_box_t(bm_int, [c0 - 0.012, 0.28, cu0], [c0, 0.365, cu1], mat_idx=1, bevel=0.002)
-                            _add_box_t(bm_int, [c1, 0.28, cu0], [c1 + 0.012, 0.365, cu1], mat_idx=1, bevel=0.002)
+                        if abs(cy0 - 0.28) < 0.02 and (y_top_fn(cu0) - cy0) > 0.20:
+                            _add_shadow_gap_baseboard_t(bm_int, "x", cu0, cu1, 0.28, c0, -1.0, mat_wood=1, mat_steel=2)
+                            _add_shadow_gap_baseboard_t(bm_int, "x", cu0, cu1, 0.28, c1, +1.0, mat_wood=1, mat_steel=2)
 
         # Process openings: mullions, glass panes, door jambs, steel lintels, sill drips & portal casings
         op_ext_dir = ext_side_map.get(wid, 0.0) if kind == "exterior" else 0.0
@@ -2526,6 +2648,109 @@ def build_walls_and_openings(
 # ---------------------------------------------------------------------------
 
 
+def _add_chiseled_basalt_block_t(
+    bm: bmesh.types.BMesh,
+    tmin: Sequence[float],
+    tmax: Sequence[float],
+    face_dir: str,
+    mat_idx: int,
+    rng: np.random.Generator,
+    w_clamp: Optional[float] = None,
+    offset_b: Optional[Vector] = None,
+) -> List[bmesh.types.BMFace]:
+    """Add a rough-hewn chiseled volcanic basalt stone block with faceted cleavage relief."""
+    x0, y0, z0 = float(tmin[0]), float(tmin[1]), float(tmin[2])
+    x1, y1, z1 = float(tmax[0]), float(tmax[1]), float(tmax[2])
+    if x1 - x0 <= 0.008 or y1 - y0 <= 0.008 or z1 - z0 <= 0.008:
+        return []
+
+    if face_dir == "+X":
+        u0, u1, v0, v1, w_back, w_front, out_sign = z0, z1, y0, y1, x0, x1, +1.0
+    elif face_dir == "-Z":
+        u0, u1, v0, v1, w_back, w_front, out_sign = x0, x1, y0, y1, z1, z0, -1.0
+    else:  # "+Z"
+        u0, u1, v0, v1, w_back, w_front, out_sign = x0, x1, y0, y1, z0, z1, +1.0
+
+    span_u = u1 - u0
+    span_v = v1 - v0
+    cu = min(0.0065, span_u * 0.13)
+    cv = min(0.0055, span_v * 0.14)
+    u_mid = 0.5 * (u0 + u1)
+    v_mid = 0.5 * (v0 + v1)
+
+    # Subtle artisanal split-plane tilt + per-vertex volcanic fracture relief
+    tilt_u = float(rng.uniform(-0.0032, 0.0032))
+    tilt_v = float(rng.uniform(-0.0026, 0.0026))
+    center_du = float(rng.uniform(-span_u * 0.14, span_u * 0.14))
+    center_dv = float(rng.uniform(-span_v * 0.12, span_v * 0.12))
+
+    def clamp_w(val: float) -> float:
+        if out_sign > 0.0:
+            v_c = max(w_back + 0.008, val)
+            if w_clamp is not None:
+                v_c = min(v_c, w_clamp)
+            return v_c
+        v_c = min(w_back - 0.008, val)
+        if w_clamp is not None:
+            v_c = max(v_c, w_clamp)
+        return v_c
+
+    def make_vert(u: float, v: float, w: float) -> bmesh.types.BMVert:
+        if face_dir == "+X":
+            pt_b = t2b((w, v, u))
+        else:
+            pt_b = t2b((u, v, w))
+        if offset_b is not None:
+            pt_b = pt_b - offset_b
+        return bm.verts.new(pt_b)
+
+    # 8-vertex perimeter ring in CCW (u, v) order
+    back_uv = [
+        (u0, v0), (u_mid, v0), (u1, v0), (u1, v_mid),
+        (u1, v1), (u_mid, v1), (u0, v1), (u0, v_mid),
+    ]
+    front_uv = [
+        (u0 + cu, v0 + cv),
+        (u_mid + center_du * 0.35, v0 + cv),
+        (u1 - cu, v0 + cv),
+        (u1 - cu, v_mid + center_dv * 0.35),
+        (u1 - cu, v1 - cv),
+        (u_mid - center_du * 0.35, v1 - cv),
+        (u0 + cu, v1 - cv),
+        (u0 + cu, v_mid - center_dv * 0.35),
+    ]
+
+    b_ring = [make_vert(u, v, w_back) for u, v in back_uv]
+    f_ring: List[bmesh.types.BMVert] = []
+    for u, v in front_uv:
+        nu = (u - u_mid) / max(0.01, 0.5 * span_u)
+        nv = (v - v_mid) / max(0.01, 0.5 * span_v)
+        jitter = float(rng.uniform(-0.0048, 0.0020))
+        w_val = clamp_w(w_front + out_sign * (nu * tilt_u + nv * tilt_v + jitter))
+        f_ring.append(make_vert(u, v, w_val))
+
+    # Central chiseled volcanic cleavage ridge apex
+    center_relief = float(rng.uniform(-0.0022, 0.0038))
+    w_ctr = clamp_w(w_front + out_sign * center_relief)
+    f_ctr = make_vert(u_mid + center_du, v_mid + center_dv, w_ctr)
+
+    faces: List[bmesh.types.BMFace] = [
+        bm.faces.new((f_ring[0], f_ring[1], f_ctr, f_ring[7])),
+        bm.faces.new((f_ring[1], f_ring[2], f_ring[3], f_ctr)),
+        bm.faces.new((f_ctr, f_ring[3], f_ring[4], f_ring[5])),
+        bm.faces.new((f_ring[7], f_ctr, f_ring[5], f_ring[6])),
+    ]
+    for k in range(8):
+        kn = (k + 1) % 8
+        faces.append(bm.faces.new((b_ring[k], b_ring[kn], f_ring[kn], f_ring[k])))
+    faces.append(bm.faces.new(list(reversed(b_ring))))
+
+    for f in faces:
+        f.material_index = mat_idx
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+    return faces
+
+
 def _add_split_face_courses_t(
     bm: bmesh.types.BMesh,
     x_back: float,
@@ -2545,16 +2770,19 @@ def _add_split_face_courses_t(
     cavity_y_max: Optional[float] = None,
     max_y_cap: Optional[float] = None,
     bevel: float = 0.004,
+    x_max_clamp: Optional[float] = None,
+    z_min_clamp: Optional[float] = None,
+    z_max_clamp: Optional[float] = None,
     offset_b: Optional[Vector] = None,
 ) -> None:
-    """Clad visible +X and ±Z faces of a dark mortar core with staggered split-face basalt courses."""
+    """Clad visible +X and ±Z faces of a dark mortar core with chiseled split-face volcanic basalt courses."""
     embed = 0.004  # tuck 4mm into dark mortar core (< 7mm mortar_gap so odd/even quoins never overlap!)
     pitch = course_h + mortar_gap
 
     def pick_stone_mat(course_idx: int, block_idx: int) -> int:
-        # Alternating light/charcoal rhythm with subtle deterministic artisanal variation
+        # Alternating volcanic basalt/charcoal rhythm with subtle deterministic artisanal variation
         base = (course_idx + block_idx) % 2
-        if float(rng.random()) < 0.16:
+        if float(rng.random()) < 0.22:
             base = 1 - base
         return mat_light if base == 0 else mat_dark
 
@@ -2563,7 +2791,7 @@ def _add_split_face_courses_t(
         if span <= 0.05 or n_blocks <= 1:
             return [(s0, s1)]
         # Generate varied organic block proportions with per-course stagger
-        weights = rng.uniform(0.72, 1.32, size=n_blocks)
+        weights = rng.uniform(0.70, 1.34, size=n_blocks)
         if stagger > 0.0:
             weights[0] *= 0.65 + 0.55 * stagger
             weights[-1] *= 1.25 - 0.55 * stagger
@@ -2596,8 +2824,6 @@ def _add_split_face_courses_t(
         # --- Visible +X front face courses ---
         if cavity_z is not None and cavity_y_max is not None and cy0 < cavity_y_max - 0.005:
             # Firebox jamb cheeks flanking the open hearth cavity.
-            # On odd courses, stop front jambs inside z0+mortar_gap / z1-mortar_gap and sync rel_x_corner
-            # so side quoin returns interlock cleanly with zero vertical corner sliver protrusion.
             cz0, cz1 = cavity_z
             jamb_spans = [
                 (z0 - rel_nz_corner if even else z0 + mortar_gap, cz0 - 0.004),
@@ -2605,53 +2831,75 @@ def _add_split_face_courses_t(
             ]
             for ji, (ja, jb) in enumerate(jamb_spans):
                 if jb - ja > 0.03:
+                    ja_c = max(ja, z_min_clamp) if z_min_clamp is not None else ja
+                    jb_c = min(jb, z_max_clamp) if z_max_clamp is not None else jb
                     rel_x = rel_x_corner
-                    _add_box_t(
+                    _add_chiseled_basalt_block_t(
                         bm,
-                        [x_face - embed, cy0, ja],
-                        [x_face + rel_x, cy1, jb],
+                        [x_face - embed, cy0, ja_c],
+                        [x_face + rel_x, cy1, jb_c],
+                        face_dir="+X",
                         mat_idx=pick_stone_mat(ci, ji),
-                        bevel=bevel,
-                        bevel_segs=1,
+                        rng=rng,
+                        w_clamp=x_max_clamp,
                         offset_b=offset_b,
                     )
         else:
-            # Continuous staggered 3-4 stone courses across full +X breast width
+            # Continuous staggered 3-4 chiseled stone courses across full +X breast width
             fz0 = z0 - rel_nz_corner if even else z0 + mortar_gap
             fz1 = z1 + rel_pz_corner if even else z1 - mortar_gap
+            if z_min_clamp is not None:
+                fz0 = max(fz0, z_min_clamp)
+            if z_max_clamp is not None:
+                fz1 = min(fz1, z_max_clamp)
             n_front = 3 if (ci % 3 == 0) else 4
             for bi, (ba, bb) in enumerate(split_span(fz0, fz1, n_front, stagger)):
-                rel_x = rel_x_corner if (even and (bi == 0 or bi == n_front - 1)) else float(rng.uniform(relief_min, relief_max))
-                _add_box_t(
+                rel_x = (
+                    rel_x_corner
+                    if (even and (bi == 0 or bi == n_front - 1))
+                    else float(rng.uniform(relief_min, relief_max))
+                )
+                _add_chiseled_basalt_block_t(
                     bm,
                     [x_face - embed, cy0, ba],
                     [x_face + rel_x, cy1, bb],
+                    face_dir="+X",
                     mat_idx=pick_stone_mat(ci, bi),
-                    bevel=bevel,
-                    bevel_segs=1,
+                    rng=rng,
+                    w_clamp=x_max_clamp,
                     offset_b=offset_b,
                 )
 
         # --- Visible -Z and +Z side return faces ---
         sx0 = x_back + 0.004
         sx1 = (x_face - mortar_gap) if even else (x_face + rel_x_corner)
+        if x_max_clamp is not None:
+            sx1 = min(sx1, x_max_clamp)
         n_side = 2 if even else 3
         for side_sign, z_plane, corner_rel in ((-1.0, z0, rel_nz_corner), (+1.0, z1, rel_pz_corner)):
             segs = split_span(sx0, sx1, n_side, 1.0 - stagger)
             for bi, (sa, sb) in enumerate(segs):
-                # Keep corner block relief synced with quoin on odd courses
-                rel_z = corner_rel if (not even and bi == len(segs) - 1) else float(rng.uniform(relief_min, relief_max))
+                rel_z = (
+                    corner_rel
+                    if (not even and bi == len(segs) - 1)
+                    else float(rng.uniform(relief_min, relief_max))
+                )
                 if side_sign < 0:
                     bz0, bz1 = z_plane - rel_z, z_plane + embed
+                    f_dir = "-Z"
+                    w_cl = z_min_clamp
                 else:
                     bz0, bz1 = z_plane - embed, z_plane + rel_z
-                _add_box_t(
+                    f_dir = "+Z"
+                    w_cl = z_max_clamp
+                _add_chiseled_basalt_block_t(
                     bm,
                     [sa, cy0, bz0],
                     [sb, cy1, bz1],
+                    face_dir=f_dir,
                     mat_idx=pick_stone_mat(ci, bi + (2 if side_sign > 0 else 0)),
-                    bevel=bevel,
-                    bevel_segs=1,
+                    rng=rng,
+                    w_clamp=w_cl,
                     offset_b=offset_b,
                 )
 
@@ -2773,7 +3021,7 @@ def build_fireplace_and_chimney(
     _add_box_t(bm, [back_x, fy0, cav_z0], [fx1, cav_y0, cav_z1], mat_idx=1, bevel=0.005, offset_b=pivot_b)
     _add_box_t(bm, [back_x, cav_y1, cav_z0], [core_x1, fy1 - 0.005, cav_z1], mat_idx=1, bevel=0.004, offset_b=pivot_b)
 
-    # Clad visible +X / ±Z faces of Prop_Fireplace jambs & lintel (Y: 0.56 -> 1.363) with staggered split-face basalt
+    # Clad visible +X / ±Z faces of Prop_Fireplace jambs & lintel (Y: 0.56 -> 1.363) with chiseled volcanic basalt
     rng_fp = np.random.default_rng(1481)
     _add_split_face_courses_t(
         bm,
@@ -2788,12 +3036,14 @@ def build_fireplace_and_chimney(
         rng=rng_fp,
         course_h=0.108,
         mortar_gap=0.007,
-        relief_min=0.014,
-        relief_max=0.028,
+        relief_min=0.013,
+        relief_max=0.026,
         cavity_z=(cav_z0, cav_z1),
         cavity_y_max=cav_y1,
         max_y_cap=1.363,
-        bevel=0.004,
+        x_max_clamp=fx1 + 0.006,
+        z_min_clamp=fz0 - 0.006,
+        z_max_clamp=fz1 + 0.006,
         offset_b=pivot_b,
     )
 
@@ -3045,10 +3295,10 @@ def build_fireplace_and_chimney(
         )
     )
 
-    # --- Chimney_Flue_Stack: 12-course split-face basalt breast, cantilevered brass mantel & steel flue ---
+    # --- Chimney_Flue_Stack: full-height 34-course chiseled volcanic basalt breast, brass mantel & louvered rain hood ---
     bm_c = bmesh.new()
-    # 0=anodized_dark (flue & reveals), 1=basalt_stone, 2=zinc_roof (cap),
-    # 3=obsidian_plinth (dark mortar core), 4=basalt_charcoal, 5=brushed_brass (mantel)
+    # 0=anodized_dark (flue, louvers & reveals), 1=basalt_stone, 2=zinc_roof (cap),
+    # 3=obsidian_plinth (dark mortar core), 4=basalt_charcoal, 5=brushed_brass (mantel), 6=lead_flashing
     chim_mats = [
         mats["anodized_dark"],
         mats["basalt_stone"],
@@ -3056,6 +3306,7 @@ def build_fireplace_and_chimney(
         mats["obsidian_plinth"],
         mats["basalt_charcoal"],
         mats["brushed_brass"],
+        mats["lead_flashing"],
     ]
     flx0, fly0, flz0 = fl["min"]
     flx1, fly1, flz1 = fl["max"]
@@ -3078,19 +3329,20 @@ def build_fireplace_and_chimney(
         bevel_segs=2,
     )
 
-    # Inner recessed dark mortar core for lower architectural chimney breast (Y: 1.415 -> 2.82)
-    breast_x1 = flx1 - 0.025  # -3.605 -> max +28mm relief reaches -3.577 (clear of mantel art at X=-3.54)
+    # Full-height inner recessed dark mortar core spanning the entire double-height Living atrium (Y: 1.415 -> 5.965)
+    breast_x1 = flx1 - 0.025  # -3.605 -> clamped max +X <= -3.576 (clear of mantel art X=-3.548 & collar X=-3.56)
     breast_z0 = flz0 + 0.020  # 0.090
     breast_z1 = flz1 - 0.020  # 1.010
     _add_box_t(
         bm_c,
         [flx0 + 0.02, 1.415, breast_z0],
-        [breast_x1, 2.82, breast_z1],
+        [breast_x1, 5.965, breast_z1],
         mat_idx=3,
         bevel=0.004,
     )
 
-    # 12 staggered split-face basalt stone courses (h=0.11m, 7mm mortar shadow reveal, +14..28mm relief)
+    # 34 staggered rough-hewn chiseled volcanic basalt stone courses ALL THE WAY UP (Y: 1.418 -> 5.960)
+    # Strictly stops cleanly 10.6cm below roof collar (Y=6.066) and clamps max +X <= -3.576!
     rng_ch = np.random.default_rng(1482)
     _add_split_face_courses_t(
         bm_c,
@@ -3099,45 +3351,135 @@ def build_fireplace_and_chimney(
         z0=breast_z0,
         z1=breast_z1,
         y_start=1.418,
-        n_courses=12,
+        n_courses=34,
         mat_light=1,
         mat_dark=4,
         rng=rng_ch,
-        course_h=0.11,
-        mortar_gap=0.007,
-        relief_min=0.014,
-        relief_max=0.028,
-        max_y_cap=2.818,
-        bevel=0.004,
+        course_h=0.126,
+        mortar_gap=0.008,
+        relief_min=0.012,
+        relief_max=0.026,
+        max_y_cap=5.960,
+        x_max_clamp=-3.576,
+        z_min_clamp=0.056,
+        z_max_clamp=1.044,
     )
 
-    # Sleek blackened-steel shadow transition band (Y: 2.82 -> 2.86)
-    _add_box_t(bm_c, [flx0 + 0.04, 2.82, flz0 + 0.04], [flx1 - 0.04, 2.86, flz1 - 0.04], mat_idx=0, bevel=0.004)
-
-    # Upper monolithic matte-blackened steel chimney flue shaft (strictly inside flueBox for Y > 2.86 -> 4cm collar clear!)
-    _add_box_t(bm_c, [flx0, 2.86, flz0], [flx1, fly1, flz1], mat_idx=0, bevel=0.014, bevel_segs=2)
-
-    # Recessed architectural band details along the tall double-height flue (staying <= 5.75 below roof collar!)
-    for band_y in (4.30, 5.62):
-        _add_box_t(
-            bm_c,
-            [flx0 - 0.008, band_y, flz0 - 0.008],
-            [flx1 + 0.008, band_y + 0.028, flz1 + 0.008],
-            mat_idx=2,
-            bevel=0.004,
-        )
-
-    # Chimney top louvered spark-arrestor hood & overhanging rain cap (Y: 7.25 -> 7.46)
-    _add_box_t(bm_c, [flx0 + 0.08, fly1, flz0 + 0.08], [flx0 + 0.13, fly1 + 0.16, flz0 + 0.13], mat_idx=0)
-    _add_box_t(bm_c, [flx1 - 0.13, fly1, flz0 + 0.08], [flx1 - 0.08, fly1 + 0.16, flz0 + 0.13], mat_idx=0)
-    _add_box_t(bm_c, [flx0 + 0.08, fly1, flz1 - 0.13], [flx0 + 0.13, fly1 + 0.16, flz1 - 0.08], mat_idx=0)
-    _add_box_t(bm_c, [flx1 - 0.13, fly1, flz1 - 0.13], [flx1 - 0.08, fly1 + 0.16, flz1 - 0.08], mat_idx=0)
+    # Recessed blackened-steel ceiling-soffit shadow reveal collar (Y: 5.960 -> 6.040)
     _add_box_t(
         bm_c,
-        [flx0 - 0.05, fly1 + 0.15, flz0 - 0.05],
-        [flx1 + 0.05, fly1 + 0.21, flz1 + 0.05],
+        [flx0 + 0.015, 5.960, flz0 + 0.015],
+        [flx1 - 0.015, 6.040, flz1 - 0.015],
+        mat_idx=0,
+        bevel=0.003,
+    )
+
+    # Exterior monolithic blackened-steel chimney flue chase passing cleanly through roof collar (Y: 6.04 -> 7.25)
+    _add_box_t(bm_c, [flx0, 6.04, flz0], [flx1, fly1, flz1], mat_idx=0, bevel=0.010, bevel_segs=1)
+
+    # Lead counter-flashing apron collar tucked cleanly above roof cutout (Y: 6.55 -> 6.64, strictly inside cut ± 0.02!)
+    _add_box_t(
+        bm_c,
+        [flx0 - 0.012, 6.55, flz0 - 0.012],
+        [flx1 + 0.012, 6.64, flz1 + 0.012],
+        mat_idx=6,
+        bevel=0.004,
+    )
+    # Exterior architectural mid-chase shadow reveal band (Y: 6.90 -> 6.93)
+    _add_box_t(
+        bm_c,
+        [flx0 - 0.008, 6.90, flz0 - 0.008],
+        [flx1 + 0.008, 6.93, flz1 + 0.008],
         mat_idx=2,
-        bevel=0.012,
+        bevel=0.003,
+    )
+    # Stepped exterior chimney crown cornice molding (Y: 7.19 -> 7.25)
+    _add_box_t(
+        bm_c,
+        [flx0 - 0.025, fly1 - 0.06, flz0 - 0.025],
+        [flx1 + 0.025, fly1, flz1 + 0.025],
+        mat_idx=0,
+        bevel=0.005,
+    )
+
+    # Underside cylindrical insulated flue liner collar centered at smokeOrigin (-3.92, 7.30, 0.55)
+    flue_cx = 0.5 * (flx0 + flx1)
+    flue_cz = 0.5 * (flz0 + flz1)
+    _add_cylinder_b(
+        bm_c,
+        t2b((flue_cx, fly1 + 0.075, flue_cz)),
+        radius=0.145,
+        height=0.155,
+        segments=18,
+        axis="Z",
+        mat_idx=0,
+        bevel=0.004,
+    )
+    _add_cylinder_b(
+        bm_c,
+        t2b((flue_cx, fly1 + 0.165, flue_cz)),
+        radius=0.122,
+        height=0.045,
+        segments=18,
+        axis="Z",
+        mat_idx=2,
+        bevel=0.003,
+    )
+
+    # 4 corner stanchions supporting stepped architectural blackened-steel rain hood (Y: 7.25 -> 7.47)
+    st_h = 0.22
+    for sx0, sx1 in ((flx0 + 0.045, flx0 + 0.088), (flx1 - 0.088, flx1 - 0.045)):
+        for sz0, sz1 in ((flz0 + 0.045, flz0 + 0.088), (flz1 - 0.088, flz1 - 0.045)):
+            _add_box_t(bm_c, [sx0, fly1, sz0], [sx1, fly1 + st_h, sz1], mat_idx=0, bevel=0.003)
+
+    # Vertical louver spark-arrestor fins framing all 4 faces of exhaust chamber (Y: 7.255 -> 7.460)
+    def _add_vertical_fin_t(cx: float, cz: float, y0: float, y1: float, thick: float, depth: float, yaw_deg: float) -> None:
+        mid_b = t2b((cx, 0.5 * (y0 + y1), cz))
+        xf = (
+            Matrix.Translation(mid_b)
+            @ Matrix.Rotation(math.radians(yaw_deg), 4, "Z")
+            @ Matrix.Diagonal((depth, thick, y1 - y0, 1.0))
+        )
+        ret = bmesh.ops.create_cube(bm_c, size=1.0, matrix=xf)
+        vset = set(ret["verts"])
+        for f in bm_c.faces:
+            if all(v in vset for v in f.verts):
+                f.material_index = 0
+
+    # 6 vertical angled spark-arrestor fins on both -X and +X long faces
+    for fi in range(6):
+        fz = (flz0 + 0.145) + (flz1 - flz0 - 0.29) * (fi / 5.0)
+        _add_vertical_fin_t(flx0 + 0.055, fz, fly1 + 0.006, fly1 + st_h - 0.006, 0.008, 0.042, 26.0)
+        _add_vertical_fin_t(flx1 - 0.055, fz, fly1 + 0.006, fly1 + st_h - 0.006, 0.008, 0.042, -26.0)
+    # 4 vertical angled spark-arrestor fins on both -Z and +Z short faces
+    for fi in range(4):
+        fx = (flx0 + 0.15) + (flx1 - flx0 - 0.30) * (fi / 3.0)
+        _add_vertical_fin_t(fx, flz0 + 0.055, fly1 + 0.006, fly1 + st_h - 0.006, 0.042, 0.008, 26.0)
+        _add_vertical_fin_t(fx, flz1 - 0.055, fly1 + 0.006, fly1 + st_h - 0.006, 0.042, 0.008, -26.0)
+
+    # Stepped 3-tier overhanging blackened-steel & zinc architectural rain hood (Y: 7.46 -> 7.62)
+    _add_box_t(
+        bm_c,
+        [flx0 - 0.068, fly1 + 0.21, flz0 - 0.068],
+        [flx1 + 0.068, fly1 + 0.265, flz1 + 0.068],
+        mat_idx=0,
+        bevel=0.008,
+        bevel_segs=1,
+    )
+    _add_box_t(
+        bm_c,
+        [flx0 - 0.024, fly1 + 0.265, flz0 - 0.024],
+        [flx1 + 0.024, fly1 + 0.315, flz1 + 0.024],
+        mat_idx=2,
+        bevel=0.008,
+        bevel_segs=1,
+    )
+    _add_box_t(
+        bm_c,
+        [flx0 + 0.05, fly1 + 0.315, flz0 + 0.05],
+        [flx1 - 0.05, fly1 + 0.365, flz1 - 0.05],
+        mat_idx=0,
+        bevel=0.018,
         bevel_segs=2,
     )
 
@@ -3148,6 +3490,7 @@ def build_fireplace_and_chimney(
             cabin_static,
             chim_mats,
             uv_scale=0.65,
+            smooth_angle_deg=28.0,
         )
     )
     return created, prop_fp
@@ -3200,130 +3543,263 @@ def _add_angled_beam_t(
     )
 
 
+def _add_extruded_quad_prism_t(
+    bm: bmesh.types.BMesh,
+    axis_extrude: str,
+    c0: float,
+    c1: float,
+    quad_uy: Sequence[Tuple[float, float]],
+    mat_idx: int = 0,
+) -> None:
+    """Extrude a convex 4-point 2D (u, y) profile along Three.js X ('x') or Z ('z') cleanly."""
+    if len(quad_uy) != 4 or abs(c1 - c0) < 1e-5:
+        return
+    a_verts: List[bmesh.types.BMVert] = []
+    b_verts: List[bmesh.types.BMVert] = []
+    for u, y in quad_uy:
+        if axis_extrude == "z":
+            a_verts.append(bm.verts.new(t2b((u, y, c0))))
+            b_verts.append(bm.verts.new(t2b((u, y, c1))))
+        else:
+            a_verts.append(bm.verts.new(t2b((c0, y, u))))
+            b_verts.append(bm.verts.new(t2b((c1, y, u))))
+    faces = [
+        bm.faces.new((a_verts[0], a_verts[1], a_verts[2], a_verts[3])),
+        bm.faces.new((b_verts[3], b_verts[2], b_verts[1], b_verts[0])),
+    ]
+    for k in range(4):
+        kn = (k + 1) % 4
+        faces.append(bm.faces.new((a_verts[k], b_verts[k], b_verts[kn], a_verts[kn])))
+    for f in faces:
+        f.material_index = mat_idx
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+
+
 def build_floating_stairs(
     layout: dict, groups: dict, mats: Dict[str, bpy.types.Material]
 ) -> List[bpy.types.Object]:
-    """Build exact 14 floating dark-walnut treads, mid-landing, steel spine, handrail & LED coves."""
+    """Build sculpted floating walnut stairs with twin sawtooth steel stringers, welded tread plates, glass balustrade, spider standoffs & mitered oak handrail."""
     created: List[bpy.types.Object] = []
     cabin_static = groups["Cabin_Static"]
+    win_glass = groups["Window_Glass"]
     lights_emissive = groups["Lights_Emissive"]
     stairs = layout["architecture"]["stairs"]
 
     bm_s = bmesh.new()
-    # 0=walnut (treads & landing), 1=anodized_dark (steel mono-stringer, brackets & handrail)
+    # 0=walnut (treads & landing), 1=anodized_dark (sawtooth stringers, tread plates, LED channels),
+    # 2=brushed_steel (glass spider standoff pucks, handrail saddles & anchor bolts), 3=oak_floor (mitered solid-oak handrail)
+    stair_mats = [mats["walnut"], mats["anodized_dark"], mats["brushed_steel"], mats["oak_floor"]]
     bm_led = bmesh.new()
+    bm_gl = bmesh.new()
 
-    # Floating treads (exact bounds from layout['architecture']['stairs']['treads'])
+    leg1_treads = sorted([t for t in stairs["treads"] if int(t["leg"]) == 1], key=lambda t: t["min"][0])
+    leg2_treads = sorted([t for t in stairs["treads"] if int(t["leg"]) == 2], key=lambda t: -t["max"][2])
+
+    # Stringer lateral bounds (strictly clear of south glass Z=1.96, spine wall X=0.48 & loft slab fascia X=-0.715!)
+    l1_str_z = ((0.742, 0.774), (1.906, 1.938))      # twin 32mm heavy sawtooth stringers for Leg 1
+    l2_str_x = ((-0.692, -0.660), (0.444, 0.476))    # twin 32mm heavy sawtooth stringers for Leg 2
+
+    # --- 1. Heavy Twin Blackened-Steel Sawtooth / Folded Side Stringer Beams ---
+    # Leg 1 sawtooth stringers (X: -1.72 -> -0.72, floor Y=0.28 -> mid-landing carriage Y=0.935..1.1375)
+    def l1_soffit_y(x_val: float) -> float:
+        # Straight diagonal soffit from (-1.54, 0.28) up to (-0.72, 0.935), flat foot on oak floor Y=0.28
+        t = (x_val - (-1.54)) / (-0.72 - (-1.54))
+        return max(0.28, 0.28 + t * (0.935 - 0.28))
+
+    for sz0, sz1 in l1_str_z:
+        for tr in leg1_treads:
+            x0, x1 = float(tr["min"][0]), float(tr["max"][0])
+            yt = float(tr["min"][1])
+            _add_extruded_quad_prism_t(
+                bm_s, "z", sz0, sz1,
+                [(x0, l1_soffit_y(x0)), (x1, l1_soffit_y(x1)), (x1, yt), (x0, yt)],
+                mat_idx=1,
+            )
+        # Heel gusset tying Leg 1 sawtooth cleanly into mid-landing steel box carriage
+        _add_extruded_quad_prism_t(
+            bm_s, "z", sz0, sz1,
+            [(-0.76, l1_soffit_y(-0.76)), (-0.70, 0.935), (-0.70, 1.1375), (-0.76, 0.975)],
+            mat_idx=1,
+        )
+        # Bolted steel floor anchor plate at foot of each Leg 1 sawtooth stringer
+        _add_bolted_column_baseplate_t(
+            bm_s, -1.65, 0.28, 0.5 * (sz0 + sz1), 0.16, 0.036,
+            plate_pad=0.034, plate_h=0.012, gusset_h=0.055, mat_steel=1, mat_bolt=2, sides=("-X",),
+        )
+
+    # Leg 2 sawtooth stringers (Z: 0.74 -> -1.66, mid-landing carriage Y=0.935 -> loft header Y=2.86..3.22)
+    def l2_soffit_y(z_val: float) -> float:
+        t = (0.58 - z_val) / (0.58 - (-1.66))
+        return max(0.935, 0.935 + t * (2.86 - 0.935))
+
+    for sx0, sx1 in l2_str_x:
+        # Heel block tying Leg 2 sawtooth bottom into mid-landing carriage (Z: 0.78 -> 0.74)
+        _add_extruded_quad_prism_t(
+            bm_s, "x", sx0, sx1,
+            [(0.78, 0.935), (0.74, 0.935), (0.74, 1.14), (0.78, 1.14)],
+            mat_idx=1,
+        )
+        for tr in leg2_treads:
+            z_near = float(tr["max"][2])  # larger Z (closer to landing)
+            z_far = float(tr["min"][2])   # smaller Z (closer to loft)
+            yt = float(tr["min"][1])
+            _add_extruded_quad_prism_t(
+                bm_s, "x", sx0, sx1,
+                [(z_near, l2_soffit_y(z_near)), (z_far, l2_soffit_y(z_far)), (z_far, yt), (z_near, yt)],
+                mat_idx=1,
+            )
+        # Upper loft bearing tab bolted cleanly into loft stairwell header (Z: -1.66 -> -1.70, Y: 2.86 -> 3.22)
+        _add_box_t(bm_s, [sx0, 2.86, -1.695], [sx1, 3.22, -1.655], mat_idx=1, bevel=0.002)
+
+    # --- 2. Beveled Solid Walnut Treads, Welded Steel Tread Mounting Plates & Recessed LED Channels ---
     for tr in stairs["treads"]:
         tmin, tmax = tr["min"], tr["max"]
         leg = int(tr["leg"])
-        # Beveled solid dark walnut tread slab
+        # Beveled solid dark walnut tread slab (exact bounds from cabin_layout.json!)
         _add_box_t(bm_s, tmin, tmax, mat_idx=0, bevel=0.007, bevel_segs=2)
 
-        # Slim blackened-steel support saddle bracket underneath each tread
-        cx = 0.5 * (tmin[0] + tmax[0])
-        cz = 0.5 * (tmin[2] + tmax[2])
         if leg == 1:
+            # Welded 12mm blackened-steel full-span tread mounting plate spanning between twin stringers
             _add_box_t(
                 bm_s,
-                [tmin[0] + 0.03, tmin[1] - 0.035, cz - 0.14],
-                [tmax[0] - 0.03, tmin[1], cz + 0.14],
+                [tmin[0] + 0.042, tmin[1] - 0.014, l1_str_z[0][1] - 0.004],
+                [tmax[0] - 0.018, tmin[1], l1_str_z[1][0] + 0.004],
                 mat_idx=1,
-                bevel=0.003,
+                bevel=0.002,
             )
-            # Warm recessed LED strip under front nose (-X approach edge)
+            # Welded steel gusset brackets under tread shoulders hugging both sawtooth cheeks
+            for gz0, gz1 in ((l1_str_z[0][1], l1_str_z[0][1] + 0.045), (l1_str_z[1][0] - 0.045, l1_str_z[1][0])):
+                _add_box_t(bm_s, [tmin[0] + 0.055, tmin[1] - 0.036, gz0], [tmax[0] - 0.028, tmin[1] - 0.012, gz1], mat_idx=1, bevel=0.002)
+            # Recessed dark aluminum under-tread LED channel housing + glowing amber diffuser strip
+            _add_box_t(bm_s, [tmin[0] + 0.010, tmin[1] - 0.014, tmin[2] + 0.06], [tmin[0] + 0.040, tmin[1], tmax[2] - 0.06], mat_idx=1)
             _add_box_t(
                 bm_led,
-                [tmin[0] + 0.015, tmin[1] - 0.010, tmin[2] + 0.08],
-                [tmin[0] + 0.035, tmin[1], tmax[2] - 0.08],
+                [tmin[0] + 0.015, tmin[1] - 0.016, tmin[2] + 0.075],
+                [tmin[0] + 0.035, tmin[1] - 0.004, tmax[2] - 0.075],
                 mat_idx=0,
             )
         else:
+            # Welded 12mm blackened-steel full-span tread mounting plate spanning between twin stringers
             _add_box_t(
                 bm_s,
-                [cx - 0.14, tmin[1] - 0.035, tmin[2] + 0.03],
-                [cx + 0.14, tmin[1], tmax[2] - 0.03],
+                [l2_str_x[0][1] - 0.004, tmin[1] - 0.014, tmin[2] + 0.018],
+                [l2_str_x[1][0] + 0.004, tmin[1], tmax[2] - 0.042],
                 mat_idx=1,
-                bevel=0.003,
+                bevel=0.002,
             )
-            # Warm recessed LED strip under front nose (+Z approach edge)
+            for gx0, gx1 in ((l2_str_x[0][1], l2_str_x[0][1] + 0.045), (l2_str_x[1][0] - 0.045, l2_str_x[1][0])):
+                _add_box_t(bm_s, [gx0, tmin[1] - 0.036, tmin[2] + 0.028], [gx1, tmin[1] - 0.012, tmax[2] - 0.055], mat_idx=1, bevel=0.002)
+            # Recessed dark aluminum under-tread LED channel housing + glowing amber diffuser strip
+            _add_box_t(bm_s, [tmin[0] + 0.06, tmin[1] - 0.014, tmax[2] - 0.040], [tmax[0] - 0.06, tmin[1], tmax[2] - 0.010], mat_idx=1)
             _add_box_t(
                 bm_led,
-                [tmin[0] + 0.08, tmin[1] - 0.010, tmax[2] - 0.035],
-                [tmax[0] - 0.08, tmin[1], tmax[2] - 0.015],
+                [tmin[0] + 0.075, tmin[1] - 0.016, tmax[2] - 0.035],
+                [tmax[0] - 0.075, tmin[1] - 0.004, tmax[2] - 0.015],
                 mat_idx=0,
             )
 
-    # Mid-landing platform
+    # --- 3. Mid-Landing Platform, Heavy Folded-Steel Box Carriage & Bolted Floor Column ---
     ml = stairs["midLanding"]["box"]
     _add_box_t(bm_s, ml["min"], ml["max"], mat_idx=0, bevel=0.008, bevel_segs=2)
-    # Structural blackened-steel frame tray under mid-landing + slim steel corner floor column
+    # Heavy folded-steel perimeter carriage apron (Y: 0.935 -> 1.1375) uniting Leg 1 & Leg 2 stringers
     _add_box_t(
         bm_s,
-        [ml["min"][0] + 0.05, ml["min"][1] - 0.08, ml["min"][2] + 0.05],
-        [ml["max"][0] - 0.05, ml["min"][1], ml["max"][2] - 0.05],
+        [ml["min"][0] + 0.028, 0.935, ml["min"][2] + 0.028],
+        [ml["max"][0] - 0.006, ml["min"][1], ml["max"][2] - 0.006],
         mat_idx=1,
         bevel=0.005,
     )
-    # Subtle warm cove LED under mid-landing outer edge
+    # Recessed under-landing LED channel & warm cove strip
+    _add_box_t(bm_s, [ml["min"][0] + 0.012, ml["min"][1] - 0.014, ml["min"][2] + 0.06], [ml["min"][0] + 0.044, ml["min"][1], ml["max"][2] - 0.06], mat_idx=1)
     _add_box_t(
         bm_led,
-        [ml["min"][0] + 0.02, ml["min"][1] - 0.012, ml["min"][2] + 0.08],
-        [ml["min"][0] + 0.045, ml["min"][1], ml["max"][2] - 0.08],
+        [ml["min"][0] + 0.018, ml["min"][1] - 0.016, ml["min"][2] + 0.08],
+        [ml["min"][0] + 0.038, ml["min"][1] - 0.004, ml["max"][2] - 0.08],
+        mat_idx=0,
+    )
+    # Heavy 10x10cm corner structural steel support column under mid-landing + bolted gusset base-plate
+    _add_box_t(bm_s, [0.33, 0.28, 1.79], [0.43, 0.94, 1.89], mat_idx=1, bevel=0.005)
+    _add_bolted_column_baseplate_t(
+        bm_s, 0.38, 0.28, 1.84, 0.10, 0.10,
+        plate_pad=0.044, plate_h=0.014, gusset_h=0.082, mat_steel=1, mat_bolt=2, sides=("-X", "-Z"),
+    )
+
+    # --- 4. Sleek Low-Iron Glass Side Balustrade Panel (under Window_Glass) + Brushed-Steel Spider Standoff Pucks ---
+    # Leg 1 glass panel along Z = 0.722 (16mm thick -> [0.714, 0.730], 12mm proud of north sawtooth stringer Z=0.742)
+    g1_z = 0.722
+    g1_x0, g1_x1 = -1.70, -0.714
+    g1_y0_bot, g1_y0_top = 0.30, 1.32
+    g1_y1_bot, g1_y1_top = 0.85, 2.05
+    _add_extruded_quad_prism_t(
+        bm_gl, "z", g1_z - 0.008, g1_z + 0.008,
+        [(g1_x0, g1_y0_bot), (g1_x1, g1_y1_bot), (g1_x1, g1_y1_top), (g1_x0, g1_y0_top)],
         mat_idx=0,
     )
 
-    # Sculpted blackened-steel central mono-stringer spine (Leg 1 + Leg 2)
-    _add_angled_beam_t(bm_s, [-1.64, 0.37, 1.34], [-0.52, 1.12, 1.34], width=0.14, depth=0.15, mat_idx=1)
-    _add_angled_beam_t(bm_s, [-0.12, 1.10, 0.90], [-0.12, 3.16, -1.66], width=0.14, depth=0.16, mat_idx=1)
+    # Leg 2 glass panel along X = -0.706 (16mm thick -> [-0.714, -0.698], strictly inside stairwell rim X>-0.715!)
+    g2_x = -0.706
+    g2_z0, g2_z1 = 0.714, -1.64
+    g2_y0_bot, g2_y0_top = 0.96, 2.05
+    g2_y1_bot, g2_y1_top = 2.74, 4.24
+    _add_extruded_quad_prism_t(
+        bm_gl, "x", g2_x - 0.008, g2_x + 0.008,
+        [(g2_z0, g2_y0_bot), (g2_z1, g2_y1_bot), (g2_z1, g2_y1_top), (g2_z0, g2_y0_top)],
+        mat_idx=0,
+    )
 
-    # Crisp 14mm blackened-steel side stringer trim plates flanking both Leg 1 & Leg 2 + mid-landing fascia
-    _add_angled_beam_t(bm_s, [-1.70, 0.40, 0.733], [-0.70, 1.12, 0.733], width=0.014, depth=0.135, mat_idx=1)
-    _add_angled_beam_t(bm_s, [-1.70, 0.40, 1.947], [-0.70, 1.12, 1.947], width=0.014, depth=0.135, mat_idx=1)
-    _add_angled_beam_t(bm_s, [-0.727, 1.24, 0.76], [-0.727, 3.16, -1.66], width=0.014, depth=0.145, mat_idx=1)
-    _add_angled_beam_t(bm_s, [0.487, 1.24, 0.76], [0.487, 3.16, -1.66], width=0.014, depth=0.145, mat_idx=1)
-    # Matching 14mm blackened-steel perimeter edge trim framing mid-landing platform
-    _add_box_t(bm_s, [ml["min"][0] - 0.014, ml["min"][1] - 0.025, ml["min"][2]], [ml["min"][0], ml["max"][1] - 0.008, ml["max"][2] + 0.014], mat_idx=1, bevel=0.002)
-    _add_box_t(bm_s, [ml["min"][0], ml["min"][1] - 0.025, ml["max"][2]], [ml["max"][0] + 0.014, ml["max"][1] - 0.008, ml["max"][2] + 0.014], mat_idx=1, bevel=0.002)
-    _add_box_t(bm_s, [ml["max"][0], ml["min"][1] - 0.025, ml["min"][2]], [ml["max"][0] + 0.014, ml["max"][1] - 0.008, ml["max"][2]], mat_idx=1, bevel=0.002)
+    # Brushed-steel machined spider standoff pucks centered squarely on the solid sawtooth stringer webs!
+    # Leg 1 standoffs (3 stations dead-center on Leg 1 sawtooth web under Treads 1, 3, 4)
+    for px, yt_here in ((-1.56, 0.4125), (-1.12, 0.7875), (-0.84, 0.9750)):
+        py = 0.5 * (l1_soffit_y(px) + yt_here)
+        _add_cylinder_b(bm_s, t2b((px, py, 0.734)), radius=0.011, height=0.032, segments=12, axis="Y", mat_idx=2)
+        _add_cylinder_b(bm_s, t2b((px, py, g1_z - 0.013)), radius=0.021, height=0.010, segments=16, axis="Y", mat_idx=2, bevel=0.002)
 
-    # Vertical steel base anchor plate at foot of Leg 1 & corner support under mid-landing
-    _add_box_t(bm_s, [-1.80, 0.28, 1.18], [-1.62, 0.30, 1.50], mat_idx=1, bevel=0.003)
-    _add_box_t(bm_s, [0.32, 0.28, 1.78], [0.44, ml["min"][1] - 0.06, 1.90], mat_idx=1, bevel=0.006)
+    # Leg 2 standoffs (5 stations dead-center on Leg 2 sawtooth web under Treads 5, 7, 9, 11, 13)
+    for pz, yt_here in ((0.60, 1.3500), (0.14, 1.7250), (-0.34, 2.1000), (-0.82, 2.4750), (-1.30, 2.8500)):
+        py = 0.5 * (l2_soffit_y(pz) + yt_here)
+        _add_cylinder_b(bm_s, t2b((-0.697, py, pz)), radius=0.011, height=0.032, segments=12, axis="X", mat_idx=2)
+        _add_cylinder_b(bm_s, t2b((g2_x - 0.013, py, pz)), radius=0.021, height=0.010, segments=16, axis="X", mat_idx=2, bevel=0.002)
 
-    # Sleek minimalist blackened-steel inner handrail following Leg 1 & Leg 2 up to mezzanine balustrade
-    _add_angled_beam_t(bm_s, [-1.62, 1.34, 0.76], [-0.72, 2.04, 0.76], width=0.034, depth=0.034, mat_idx=1)
-    _add_angled_beam_t(bm_s, [-0.72, 2.04, 0.76], [-0.72, 4.30, -1.66], width=0.034, depth=0.034, mat_idx=1)
-    # Slim vertical handrail stanchions mounted neatly onto tread edges + anodized mounting shoe caps
-    stanchions = [
-        ([-1.60, 0.45, 0.76], 1.34),
-        ([-0.72, 1.16, 0.76], 2.04),
-        ([-0.72, 1.93, -0.10], 2.86),
-        ([-0.72, 2.68, -1.06], 3.74),
-    ]
-    for base_t, top_y in stanchions:
-        _add_box_t(
-            bm_s,
-            [base_t[0] - 0.012, base_t[1], base_t[2] - 0.012],
-            [base_t[0] + 0.012, top_y, base_t[2] + 0.012],
-            mat_idx=1,
-            bevel=0.002,
-        )
-        _add_box_t(
-            bm_s,
-            [base_t[0] - 0.018, base_t[1], base_t[2] - 0.018],
-            [base_t[0] + 0.018, base_t[1] + 0.012, base_t[2] + 0.018],
-            mat_idx=1,
-            bevel=0.002,
-        )
+    # --- 5. Clean Mitered Solid-Oak Handrail & Returns with Brushed-Steel Glass Saddles ---
+    # Leg 1 oak handrail
+    _add_angled_beam_t(bm_s, [g1_x0, g1_y0_top + 0.022, g1_z], [g2_x, g1_y1_top + 0.022, g1_z], width=0.046, depth=0.034, mat_idx=3)
+    # Clean mitered horizontal bottom return at foot of Leg 1 + brushed-steel end cap finial
+    _add_box_t(bm_s, [g1_x0 - 0.095, g1_y0_top + 0.005, g1_z - 0.023], [g1_x0 + 0.014, g1_y0_top + 0.040, g1_z + 0.023], mat_idx=3, bevel=0.004)
+    _add_box_t(bm_s, [g1_x0 - 0.102, g1_y0_top + 0.004, g1_z - 0.024], [g1_x0 - 0.092, g1_y0_top + 0.041, g1_z + 0.024], mat_idx=2, bevel=0.002)
+    # Mitered 90° corner knee collar uniting Leg 1 & Leg 2 handrails cleanly at (-0.706, 2.072, 0.722)
+    _add_box_t(bm_s, [g2_x - 0.025, g1_y1_top + 0.004, g1_z - 0.025], [g2_x + 0.025, g1_y1_top + 0.042, g1_z + 0.025], mat_idx=3, bevel=0.004)
+    # Leg 2 oak handrail rising smoothly to meet mezzanine stairwell balustrade
+    _add_angled_beam_t(bm_s, [g2_x, g2_y0_top + 0.022, g2_z0], [g2_x, g2_y1_top + 0.022, g2_z1], width=0.046, depth=0.034, mat_idx=3)
+    # Clean mitered top horizontal oak return tying into Loft stairwell corner post (-0.72, 4.26, -1.66)
+    _add_box_t(bm_s, [-0.735, g2_y1_top + 0.005, -1.685], [g2_x + 0.024, g2_y1_top + 0.042, g2_z1 + 0.022], mat_idx=3, bevel=0.004)
+    _add_box_t(bm_s, [-0.738, g2_y1_top + 0.003, -1.690], [-0.702, g2_y1_top + 0.044, -1.678], mat_idx=2, bevel=0.002)
+
+    # Brushed-steel saddle clips clamping oak handrail onto top edge of low-iron glass balustrade
+    for t_frac in (0.18, 0.52, 0.86):
+        px = g1_x0 + (g1_x1 - g1_x0) * t_frac
+        py = g1_y0_top + (g1_y1_top - g1_y0_top) * t_frac
+        _add_box_t(bm_s, [px - 0.020, py - 0.018, g1_z - 0.014], [px + 0.020, py + 0.010, g1_z + 0.014], mat_idx=2, bevel=0.002)
+    for t_frac in (0.14, 0.38, 0.62, 0.86):
+        pz = g2_z0 + (g2_z1 - g2_z0) * t_frac
+        py = g2_y0_top + (g2_y1_top - g2_y0_top) * t_frac
+        _add_box_t(bm_s, [g2_x - 0.014, py - 0.018, pz - 0.020], [g2_x + 0.014, py + 0.010, pz + 0.020], mat_idx=2, bevel=0.002)
 
     created.append(
         _finalize_object(
             "Stairs_Floating_Timber",
             bm_s,
             cabin_static,
-            [mats["walnut"], mats["anodized_dark"]],
+            stair_mats,
             uv_scale=0.65,
+        )
+    )
+    created.append(
+        _finalize_object(
+            "Glass_Stair_Balustrade",
+            bm_gl,
+            win_glass,
+            [mats["glass"]],
+            weighted_normal=False,
         )
     )
     created.append(
@@ -3377,11 +3853,11 @@ def build_deck_and_steps(
         bevel=0.008,
     )
 
-    # Dark sub-frame tray (Y: 0.145 -> 0.205) so gaps between slats stay deep matte obsidian
+    # Dark sub-frame tray (Y: 0.145 -> 0.205, recessed 6.8cm back from front lip for glowing cantilevered LED cove!)
     _add_box_t(
         bm_d,
         [df_min[0] + 0.04, 0.145, df_min[2] + 0.01],
-        [df_max[0] - 0.04, 0.205, df_max[2] - 0.04],
+        [df_max[0] - 0.04, 0.205, df_max[2] - 0.068],
         mat_idx=1,
     )
     _add_box_t(
@@ -3392,8 +3868,9 @@ def build_deck_and_steps(
     )
 
     # Crisp dark anodized perimeter fascia edge band wrapping cantilevered deck
+    # Front fascia floats cleanly at Y: 0.192 -> 0.238 so Emissive_Step_LED_Deck glows unobstructed beneath the nose!
     band_t = 0.042
-    _add_box_t(bm_d, [df_min[0], 0.14, df_max[2] - band_t], [df_max[0], 0.238, df_max[2]], mat_idx=2, bevel=0.006)
+    _add_box_t(bm_d, [df_min[0], 0.192, df_max[2] - band_t], [df_max[0], 0.238, df_max[2]], mat_idx=2, bevel=0.005)
     _add_box_t(bm_d, [df_min[0], 0.14, df_min[2]], [df_min[0] + band_t, 0.238, df_max[2] - band_t], mat_idx=2, bevel=0.006)
     _add_box_t(bm_d, [df_max[0] - band_t, 0.14, de_min[2]], [df_max[0], 0.238, df_max[2] - band_t], mat_idx=2, bevel=0.006)
     _add_box_t(bm_d, [de_min[0], 0.14, de_min[2]], [de_max[0] - band_t, 0.238, de_min[2] + band_t], mat_idx=2, bevel=0.006)
@@ -3460,41 +3937,62 @@ def build_deck_and_steps(
         )
     )
 
-    # --- Monolithic Dark-Basalt Front Stone Steps & Recessed Warm Cove LED Strips ---
+    # --- Reference-Grade Illuminated Wide Volcanic-Basalt Front Entry Steps & Exposed Under-Tread LED Ribbons ---
     bm_st = bmesh.new()
-    # 0=basalt_stone, 1=obsidian_plinth (recessed shadow riser)
+    # 0=basalt_stone (precision-cut cantilevered volcanic slabs), 1=obsidian_plinth (deep recessed shadow risers),
+    # 2=anodized_dark (slim under-tread LED channel hoods)
     for st in floors["frontStoneSteps"]:
         sid = st["id"]
         smin, smax = st["box"]["min"], st["box"]["max"]
         if sid == "step_apron":
-            _add_box_t(bm_st, smin, smax, mat_idx=0, bevel=0.006, bevel_segs=1)
+            # 3 precision-jointed dark basalt apron slabs flush at yard level
+            ap_splits = [smin[0], -0.55, 1.55, smax[0]]
+            for ai in range(len(ap_splits) - 1):
+                ax0 = ap_splits[ai] + (0.003 if ai > 0 else 0.0)
+                ax1 = ap_splits[ai + 1] - (0.003 if ai < len(ap_splits) - 2 else 0.0)
+                _add_box_t(bm_st, [ax0, smin[1], smin[2]], [ax1, smax[1], smax[2]], mat_idx=0, bevel=0.005, bevel_segs=1)
         else:
-            # Recessed dark shadow riser underneath monolithic floating stone tread
-            tread_h = 0.042
+            # Deep recessed dark shadow riser (6.5cm setback behind cantilevered stone bullnose!)
+            tread_h = 0.034
+            tread_bot_y = float(smax[1]) - tread_h
             _add_box_t(
                 bm_st,
-                [smin[0] + 0.05, 0.0, smin[2]],
-                [smax[0] - 0.05, smax[1] - tread_h, smax[2] - 0.055],
+                [smin[0] + 0.06, 0.0, smin[2]],
+                [smax[0] - 0.06, tread_bot_y, smax[2] - 0.065],
                 mat_idx=1,
             )
-            # Cantilevered beveled monolithic dark basalt tread slab
-            _add_box_t(
-                bm_st,
-                [smin[0], smax[1] - tread_h, smin[2]],
-                [smax[0], smax[1], smax[2]],
-                mat_idx=0,
-                bevel=0.011,
-                bevel_segs=2,
-            )
+            # 3 wide architectural cantilevered dark-basalt step slabs with crisp 5mm expansion joints
+            mid_a = smin[0] + (smax[0] - smin[0]) * 0.335
+            mid_b = smin[0] + (smax[0] - smin[0]) * 0.665
+            slab_splits = [smin[0], mid_a, mid_b, smax[0]]
+            for si in range(len(slab_splits) - 1):
+                sx0 = slab_splits[si] + (0.0025 if si > 0 else 0.0)
+                sx1 = slab_splits[si + 1] - (0.0025 if si < len(slab_splits) - 2 else 0.0)
+                _add_box_t(
+                    bm_st,
+                    [sx0, tread_bot_y, smin[2]],
+                    [sx1, smax[1], smax[2]],
+                    mat_idx=0,
+                    bevel=0.008,
+                    bevel_segs=2,
+                )
 
-            # Warm glowing under-tread LED cove strip tucked cleanly behind cantilevered stone nose
+            # Continuous slim anodized LED extrusion hood + cleanly EXPOSED under-tread warm amber LED ribbon!
             led_y = st.get("ledStripY")
             if led_y is not None:
+                # Slim anodized backing hood flush under cantilevered basalt slab
+                _add_box_t(
+                    bm_st,
+                    [smin[0] + 0.07, tread_bot_y - 0.004, smax[2] - 0.056],
+                    [smax[0] - 0.07, tread_bot_y, smax[2] - 0.012],
+                    mat_idx=2,
+                )
+                # Glowing amber diffuser strip strictly BELOW tread_bot_y & PROUD of shadow riser (zero burial!)
                 bm_l = bmesh.new()
                 _add_box_t(
                     bm_l,
-                    [smin[0] + 0.12, float(led_y) - 0.016, smax[2] - 0.044],
-                    [smax[0] - 0.12, float(led_y), smax[2] - 0.014],
+                    [smin[0] + 0.08, tread_bot_y - 0.015, smax[2] - 0.052],
+                    [smax[0] - 0.08, tread_bot_y - 0.002, smax[2] - 0.018],
                     mat_idx=0,
                 )
                 led_name = f"Emissive_Step_LED_{sid.replace('step_', '').capitalize()}"
@@ -3508,12 +4006,12 @@ def build_deck_and_steps(
                     )
                 )
 
-    # Bonus warm recessed deck-front cove LED strip directly above step_upper
+    # Continuous warm amber deck-edge LED ribbon cleanly EXPOSED below cantilevered front deck fascia (Y=0.192)
     bm_dl = bmesh.new()
     _add_box_t(
         bm_dl,
-        [-3.06, 0.188, df_max[2] - 0.044],
-        [3.46, 0.205, df_max[2] - 0.014],
+        [-3.12, 0.177, df_max[2] - 0.052],
+        [3.52, 0.190, df_max[2] - 0.018],
         mat_idx=0,
     )
     created.append(
@@ -3531,7 +4029,7 @@ def build_deck_and_steps(
             "Cabin_Front_Steps",
             bm_st,
             cabin_static,
-            [mats["basalt_stone"], mats["obsidian_plinth"]],
+            [mats["basalt_stone"], mats["obsidian_plinth"], mats["anodized_dark"]],
             uv_scale=0.45,
         )
     )
@@ -3660,8 +4158,15 @@ def build_roof_detachable(
 
     bm_r = bmesh.new()
     # 0=zinc_roof (top & standing seams), 1=cedar_interior (warm honey-cedar soffit),
-    # 2=shou_sugi_ban (dark architectural timber fascia), 3=anodized_dark (flashing & drip trim)
-    roof_mats = [mats["zinc_roof"], mats["cedar_interior"], mats["shou_sugi_ban"], mats["anodized_dark"]]
+    # 2=shou_sugi_ban (dark architectural timber fascia), 3=anodized_dark (flashing & drip trim),
+    # 4=lead_flashing (uphill chimney saddle cricket flashing)
+    roof_mats = [
+        mats["zinc_roof"],
+        mats["cedar_interior"],
+        mats["shou_sugi_ban"],
+        mats["anodized_dark"],
+        mats["lead_flashing"],
+    ]
 
     def y_sof(z_val: float) -> float:
         return roof_soffit_y(layout, z_val)
@@ -3851,6 +4356,31 @@ def build_roof_detachable(
             bevel=0.005,
         )
 
+    # Sloped double-pitched lead roof cricket flashing directly uphill (+Z) of the chimney collar
+    # Diverts Alpine rain & meltwater cleanly around both sides of the flue; lifts with Roof_Detachable!
+    cr_x0, cr_x1 = cx0 - cb, cx1 + cb
+    cr_xm = 0.5 * (cr_x0 + cr_x1)
+    cr_z0 = cz1 + cb - 0.004
+    cr_z1 = cz1 + 0.44
+    cr_v_l_bot = bm_r.verts.new(t2b((cr_x0, y_top(cr_z0) - 0.005, cr_z0)))
+    cr_v_r_bot = bm_r.verts.new(t2b((cr_x1, y_top(cr_z0) - 0.005, cr_z0)))
+    cr_v_t_bot = bm_r.verts.new(t2b((cr_xm, y_top(cr_z1) - 0.005, cr_z1)))
+    cr_v_l_top = bm_r.verts.new(t2b((cr_x0, y_top(cr_z0) + 0.022, cr_z0)))
+    cr_v_r_top = bm_r.verts.new(t2b((cr_x1, y_top(cr_z0) + 0.022, cr_z0)))
+    cr_v_apex = bm_r.verts.new(t2b((cr_xm, y_top(cr_z0) + 0.145, cr_z0)))
+    cr_v_tip = bm_r.verts.new(t2b((cr_xm, y_top(cr_z1) + 0.012, cr_z1)))
+    cr_faces = [
+        bm_r.faces.new((cr_v_l_top, cr_v_apex, cr_v_tip)),
+        bm_r.faces.new((cr_v_apex, cr_v_r_top, cr_v_tip)),
+        bm_r.faces.new((cr_v_l_bot, cr_v_r_bot, cr_v_r_top, cr_v_apex, cr_v_l_top)),
+        bm_r.faces.new((cr_v_l_bot, cr_v_l_top, cr_v_tip, cr_v_t_bot)),
+        bm_r.faces.new((cr_v_r_bot, cr_v_t_bot, cr_v_tip, cr_v_r_top)),
+        bm_r.faces.new((cr_v_l_bot, cr_v_t_bot, cr_v_r_bot)),
+    ]
+    for f in cr_faces:
+        f.material_index = 4
+    bmesh.ops.recalc_face_normals(bm_r, faces=cr_faces)
+
     created.append(
         _finalize_object("Roof_Upper_Main", bm_r, roof_group, roof_mats, uv_scale=0.45)
     )
@@ -4002,6 +4532,426 @@ def build_roof_detachable(
 
     created.append(
         _finalize_object("Roof_Soffit_Bezels", bm_bez, roof_group, [mats["anodized_dark"]])
+    )
+
+    # --- Alpine Standing-Seam Roof Snow-Retention Rails (under Roof_Detachable) ---
+    bm_sg = bmesh.new()
+    # Twin horizontal matte-black Ø22mm steel bars on clamped standing-seam S-5! brackets
+    # along lower rear eaves AND visible front/south roof eaves
+    def _add_snow_guard_run(
+        x_start: float,
+        x_end: float,
+        z_line: float,
+        base_y: float,
+        seam_xs: List[float],
+    ) -> None:
+        # Twin horizontal matte-black steel retention bars (lower bar +0.088m, upper bar +0.152m)
+        for dy_bar in (0.088, 0.152):
+            _add_pipe_segment_t(
+                bm_sg,
+                (x_start, base_y + dy_bar, z_line),
+                (x_end, base_y + dy_bar, z_line),
+                radius=0.0105,
+                segments=8,
+                mat_idx=0,
+            )
+            # Crisp anodized end-cap plugs
+            for ex in (x_start, x_end):
+                _add_cylinder_b(
+                    bm_sg,
+                    t2b((ex, base_y + dy_bar, z_line)),
+                    radius=0.0125,
+                    height=0.012,
+                    segments=8,
+                    axis="X",
+                    mat_idx=0,
+                )
+        # Clamped standing-seam brackets straddling each roof seam rib along this run
+        for sx in seam_xs:
+            if x_start + 0.04 <= sx <= x_end - 0.04:
+                # Lower seam clamp shoe straddling standing seam rib
+                _add_box_t(
+                    bm_sg,
+                    [sx - 0.020, base_y - 0.002, z_line - 0.028],
+                    [sx + 0.020, base_y + 0.044, z_line + 0.028],
+                    mat_idx=0,
+                    bevel=0.002,
+                )
+                # Vertical slotted dual-bar stanchion arm rising to hold both horizontal snow bars
+                _add_box_t(
+                    bm_sg,
+                    [sx - 0.009, base_y + 0.042, z_line - 0.019],
+                    [sx + 0.009, base_y + 0.172, z_line + 0.019],
+                    mat_idx=0,
+                    bevel=0.0015,
+                )
+
+    upper_seams: List[float] = []
+    sx_cur = x_min_all + 0.28
+    while sx_cur < x_max_all - 0.16:
+        upper_seams.append(sx_cur)
+        sx_cur += seam_pitch
+
+    well_seams: List[float] = []
+    wx_cur = wx0 + 0.36
+    while wx_cur < wx1 - 0.22:
+        well_seams.append(wx_cur)
+        wx_cur += 0.56
+
+    # 1. Rear LoftWing downhill low eave (Z=-3.50)
+    _add_snow_guard_run(lf_x0 + 0.18, lf_x1 - 0.18, lf_z0 + 0.35, y_top(lf_z0 + 0.35), upper_seams)
+    # 2. LivingWing terrace downhill low eave (Z=-0.50, shelters NW Hinoki soaking tub below!)
+    _add_snow_guard_run(lv_x0 + 0.18, lf_x0 + 0.12, lv_z0 + 0.35, y_top(lv_z0 + 0.35), upper_seams)
+    # 3. LoftWing south visible eave (Z=0.72, prominent above panoramic loft glass!)
+    _add_snow_guard_run(lv_x1 + 0.18, lf_x1 - 0.18, lf_z1 - 0.33, y_top(lf_z1 - 0.33), upper_seams)
+    # 4. Wellness Canopy front visible eave (Z=2.52, prominent in hero & deck closeup!)
+    _add_snow_guard_run(wx0 + 0.30, wx1 - 0.24, wz1 - 0.33, wy1, well_seams)
+
+    created.append(
+        _finalize_object("Roof_Snow_Guards", bm_sg, roof_group, [mats["anodized_dark"]])
+    )
+
+    # --- Exposed Structural Dark-Charred Glulam Ceiling Rafters (under Roof_Detachable for spotless Cutaway!) ---
+    bm_gb = bmesh.new()
+    # 0=walnut (dark charred architectural glulam timber), 1=anodized_dark (steel hanger shoes)
+    rafter_w = 0.094
+
+    def _add_sloped_glulam_rafter(rx: float, z0_r: float, z1_r: float, depth_r: float) -> None:
+        _add_sloped_prism_t(
+            bm_gb,
+            rx - rafter_w * 0.5,
+            rx + rafter_w * 0.5,
+            z0_r,
+            z1_r,
+            lambda zv: y_sof(zv) - depth_r,
+            lambda zv: y_sof(zv) + 0.006,
+            mat_idx=0,
+            bevel=0.005,
+            bevel_segs=1,
+        )
+        # Blackened-steel structural U-hanger shoes at both wall/mullion bearing ends
+        for ez0, ez1 in ((z0_r, z0_r + 0.068), (z1_r - 0.068, z1_r)):
+            _add_sloped_prism_t(
+                bm_gb,
+                rx - rafter_w * 0.5 - 0.008,
+                rx + rafter_w * 0.5 + 0.008,
+                ez0,
+                ez1,
+                lambda zv: y_sof(zv) - depth_r - 0.009,
+                lambda zv: y_sof(zv) - depth_r + 0.048,
+                mat_idx=1,
+                bevel=0.002,
+            )
+
+    # Double-height Living Atrium rafters (aligned dead-center on Win_South_Living_Transom mullions & clear of chimney/pendant!)
+    for rx_liv in (-3.38, -2.11, -0.81):
+        _add_sloped_glulam_rafter(rx_liv, 0.05, 1.95, depth_r=0.155)
+
+    # Loft Bedroom sloped rafters (aligned dead-center on Win_Loft_South_Panoramic mullions & clear of north cove & blinds!)
+    for rx_loft in (0.56, 1.813, 2.987):
+        _add_sloped_glulam_rafter(rx_loft, -2.74, 0.15, depth_r=0.140)
+
+    created.append(
+        _finalize_object(
+            "Roof_Glulam_Beams",
+            bm_gb,
+            roof_group,
+            [mats["walnut"], mats["anodized_dark"]],
+            uv_scale=0.65,
+        )
+    )
+    return created
+
+
+def build_architectural_sculpt_details(
+    layout: dict, groups: dict, mats: Dict[str, bpy.types.Material]
+) -> List[bpy.types.Object]:
+    """Build ground-floor glulam ceiling beams, vertical cedar brise-soleil louvers, column base-plates & west firewood shed."""
+    created: List[bpy.types.Object] = []
+    cabin_static = groups["Cabin_Static"]
+
+    # -----------------------------------------------------------------------
+    # 1. Ground-Floor Exposed Glulam Ceiling Beams (Y: 2.91..3.04, zero headroom/window clip)
+    # -----------------------------------------------------------------------
+    bm_cb = bmesh.new()
+    # 0=walnut (charred glulam beam), 1=anodized_dark (steel end hangers)
+    ceil_y = float(layout["architecture"]["groundCeilingY"])  # 3.04
+
+    def _add_flat_ceiling_beam(
+        x0: float, x1: float, z0: float, z1: float, depth: float, hang_axis: str = "x"
+    ) -> None:
+        yb = ceil_y - depth
+        _add_box_t(bm_cb, [x0, yb, z0], [x1, ceil_y + 0.004, z1], mat_idx=0, bevel=0.004, bevel_segs=1)
+        if hang_axis == "x":
+            for hx0, hx1 in ((x0, x0 + 0.055), (x1 - 0.055, x1)):
+                _add_box_t(
+                    bm_cb,
+                    [hx0, yb - 0.008, z0 - 0.007],
+                    [hx1, yb + 0.044, z1 + 0.007],
+                    mat_idx=1,
+                    bevel=0.002,
+                )
+        else:
+            for hz0, hz1 in ((z0, z0 + 0.055), (z1 - 0.055, z1)):
+                _add_box_t(
+                    bm_cb,
+                    [x0 - 0.007, yb - 0.008, hz0],
+                    [x1 + 0.007, yb + 0.044, hz1],
+                    mat_idx=1,
+                    bevel=0.002,
+                )
+
+    bw = 0.092
+    # Living North Alcove (under terrace & loft north bridge; Y=2.91..3.04 clears Win_West_Vinyl_Bay top=2.88!)
+    _add_flat_ceiling_beam(-4.15, 0.47, -2.25 - bw * 0.5, -2.25 + bw * 0.5, depth=0.130, hang_axis="x")
+    _add_flat_ceiling_beam(-4.15, -0.75, -1.42 - bw * 0.5, -1.42 + bw * 0.5, depth=0.130, hang_axis="x")
+    _add_flat_ceiling_beam(-4.15, -0.75, -0.58 - bw * 0.5, -0.58 + bw * 0.5, depth=0.130, hang_axis="x")
+
+    # Study Ceiling (stops at X=3.98 clear of east recessed ceiling cove X=4.02..4.06!)
+    for bz_study in (-2.20, -1.25, -0.30):
+        _add_flat_ceiling_beam(0.73, 3.98, bz_study - bw * 0.5, bz_study + bw * 0.5, depth=0.130, hang_axis="x")
+
+    # Wellness Ceiling (runs along Z clear of north cove Z=0.56..0.60 & east glass X=4.16; depth 0.10m!)
+    for bx_well in (1.45, 2.45, 3.45):
+        _add_flat_ceiling_beam(bx_well - 0.044, bx_well + 0.044, 0.64, 1.95, depth=0.098, hang_axis="z")
+
+    created.append(
+        _finalize_object(
+            "Cabin_Ceiling_Beams",
+            bm_cb,
+            cabin_static,
+            [mats["walnut"], mats["anodized_dark"]],
+            uv_scale=0.65,
+        )
+    )
+
+    # -----------------------------------------------------------------------
+    # 2. Vertical Dark-Cedar Brise-Soleil Privacy Louvers & Bolted Column Base-Plates
+    # -----------------------------------------------------------------------
+    bm_bs = bmesh.new()
+    # 0=walnut (dark-cedar privacy louvers), 1=anodized_dark (steel frames, posts & base-plates),
+    # 2=brushed_steel (hex anchor bolts & hardware)
+    def _add_angled_louver_slat_t(
+        cx: float, cz: float, y0: float, y1: float, width_u: float, thick_v: float, yaw_deg: float, mat_idx: int = 0
+    ) -> None:
+        mid_b = t2b((cx, 0.5 * (y0 + y1), cz))
+        xf = (
+            Matrix.Translation(mid_b)
+            @ Matrix.Rotation(math.radians(yaw_deg), 4, "Z")
+            @ Matrix.Diagonal((width_u, thick_v, y1 - y0, 1.0))
+        )
+        ret = bmesh.ops.create_cube(bm_bs, size=1.0, matrix=xf)
+        vset = set(ret["verts"])
+        edges = [e for e in bm_bs.edges if e.verts[0] in vset and e.verts[1] in vset]
+        for f in bm_bs.faces:
+            if all(v in vset for v in f.verts):
+                f.material_index = mat_idx
+        bmesh.ops.bevel(
+            bm_bs,
+            geom=edges,
+            offset=0.0025,
+            offset_type="OFFSET",
+            segments=1,
+            affect="EDGES",
+            clamp_overlap=True,
+        )
+
+    # 2A. Upper-West Terrace Outer Edge Brise-Soleil Privacy Screen (X:[-4.415,-4.345], Z:[-3.08,-1.28], Y:[3.325,5.05])
+    # Mounts flush atop west parapet coping strictly outside glass balustrade (X=-4.32) & clear of roof eave (Z=-0.85)
+    wt_x = -4.380
+    wt_z0, wt_z1 = -3.08, -1.28
+    wt_y0, wt_y1 = 3.325, 5.05
+    # Slim blackened-steel bottom/top channel rails + end stanchions
+    _add_box_t(bm_bs, [wt_x - 0.032, wt_y0, wt_z0], [wt_x + 0.032, wt_y0 + 0.036, wt_z1], mat_idx=1, bevel=0.003)
+    _add_box_t(bm_bs, [wt_x - 0.034, wt_y1 - 0.038, wt_z0], [wt_x + 0.034, wt_y1, wt_z1], mat_idx=1, bevel=0.003)
+    for wz in (wt_z0, wt_z1):
+        _add_box_t(bm_bs, [wt_x - 0.030, wt_y0 + 0.034, wz - 0.022], [wt_x + 0.030, wt_y1 - 0.036, wz + 0.022], mat_idx=1, bevel=0.003)
+    # 12 angled vertical dark-cedar architectural louver slats
+    n_wt = 12
+    for i in range(n_wt):
+        lz = (wt_z0 + 0.095) + (wt_z1 - wt_z0 - 0.19) * (i / float(n_wt - 1))
+        _add_angled_louver_slat_t(wt_x, lz, wt_y0 + 0.034, wt_y1 - 0.036, width_u=0.064, thick_v=0.022, yaw_deg=26.0, mat_idx=0)
+
+    # 2B. East Wellness Wing SE Corner L-Shaped Brise-Soleil Privacy Screen & Structural Corner Column
+    # Strictly tucked under Wellness Canopy (X<=5.05, Z<=2.85), clear of Deck_Lounge_Chair_East (Z>=2.85),
+    # String_Lights catenary (Z=1.34 at X=4.92), and Soffit_Wellness_East_02 (4.75, 3.04, 2.05)!
+    ew_x = 4.92
+    ew_z = 2.64
+    ew_z_start = 1.62
+    ew_x_start = 4.26
+    ew_y0, ew_y1 = 0.24, 3.035
+
+    # Primary structural blackened-steel corner column at (4.92, 0.24..3.035, 2.64) + bolted gusseted base-plate!
+    _add_box_t(bm_bs, [ew_x - 0.040, ew_y0, ew_z - 0.040], [ew_x + 0.040, ew_y1, ew_z + 0.040], mat_idx=1, bevel=0.005)
+    _add_bolted_column_baseplate_t(bm_bs, ew_x, ew_y0, ew_z, 0.080, 0.080, plate_pad=0.046, plate_h=0.015, gusset_h=0.088, mat_steel=1, mat_bolt=2)
+    # Top structural steel bearing cap under wellness soffit
+    _add_box_t(bm_bs, [ew_x - 0.056, ew_y1 - 0.024, ew_z - 0.056], [ew_x + 0.056, ew_y1, ew_z + 0.056], mat_idx=1, bevel=0.003)
+
+    # End posts at (4.92, 1.62) and (4.26, 2.64) with bolted gusset base-plates
+    _add_box_t(bm_bs, [ew_x - 0.028, ew_y0, ew_z_start - 0.028], [ew_x + 0.028, ew_y1, ew_z_start + 0.028], mat_idx=1, bevel=0.004)
+    _add_bolted_column_baseplate_t(bm_bs, ew_x, ew_y0, ew_z_start, 0.056, 0.056, plate_pad=0.036, plate_h=0.013, gusset_h=0.072, mat_steel=1, mat_bolt=2)
+    _add_box_t(bm_bs, [ew_x_start - 0.028, ew_y0, ew_z - 0.028], [ew_x_start + 0.028, ew_y1, ew_z + 0.028], mat_idx=1, bevel=0.004)
+    _add_bolted_column_baseplate_t(bm_bs, ew_x_start, ew_y0, ew_z, 0.056, 0.056, plate_pad=0.036, plate_h=0.013, gusset_h=0.072, mat_steel=1, mat_bolt=2)
+
+    # Top & bottom steel channel rails for both legs of the SE corner screen
+    _add_box_t(bm_bs, [ew_x - 0.034, ew_y0 + 0.040, ew_z_start + 0.024], [ew_x + 0.034, ew_y0 + 0.072, ew_z - 0.036], mat_idx=1, bevel=0.003)
+    _add_box_t(bm_bs, [ew_x - 0.034, ew_y1 - 0.044, ew_z_start + 0.024], [ew_x + 0.034, ew_y1 - 0.006, ew_z - 0.036], mat_idx=1, bevel=0.003)
+    _add_box_t(bm_bs, [ew_x_start + 0.024, ew_y0 + 0.040, ew_z - 0.034], [ew_x - 0.036, ew_y0 + 0.072, ew_z + 0.034], mat_idx=1, bevel=0.003)
+    _add_box_t(bm_bs, [ew_x_start + 0.024, ew_y1 - 0.044, ew_z - 0.034], [ew_x - 0.036, ew_y1 - 0.006, ew_z + 0.034], mat_idx=1, bevel=0.003)
+
+    # East leg: 7 angled vertical dark-cedar louver slats
+    for i in range(7):
+        lz = (ew_z_start + 0.095) + (ew_z - ew_z_start - 0.20) * (i / 6.0)
+        _add_angled_louver_slat_t(ew_x, lz, ew_y0 + 0.070, ew_y1 - 0.042, width_u=0.074, thick_v=0.024, yaw_deg=28.0, mat_idx=0)
+    # South leg: 5 angled vertical dark-cedar louver slats
+    for i in range(5):
+        lx = (ew_x_start + 0.088) + (ew_x - ew_x_start - 0.19) * (i / 4.0)
+        _add_angled_louver_slat_t(lx, ew_z, ew_y0 + 0.070, ew_y1 - 0.042, width_u=0.024, thick_v=0.074, yaw_deg=-28.0, mat_idx=0)
+
+    # 2C. Bolted Structural Column Base-Plates & Corner Gussets where cabin timber/steel posts meet the deck!
+    # SW double-height glass corner blackened-steel structural column (-4.32, 0.24..0.28, 2.135)
+    _add_bolted_column_baseplate_t(
+        bm_bs, -4.32, 0.24, 2.14, 0.16, 0.13, plate_pad=0.044, plate_h=0.016, gusset_h=0.095,
+        mat_steel=1, mat_bolt=2, sides=("-X", "+Z"),
+    )
+    # Living-Wellness front spine corner post (0.605, 0.24, 2.19)
+    _add_bolted_column_baseplate_t(
+        bm_bs, 0.605, 0.24, 2.19, 0.062, 0.056, plate_pad=0.038, plate_h=0.014, gusset_h=0.076,
+        mat_steel=1, mat_bolt=2, sides=("+Z",),
+    )
+    # SE cabin corner post meeting front & east deck (4.39, 0.24, 2.19)
+    _add_bolted_column_baseplate_t(
+        bm_bs, 4.39, 0.24, 2.19, 0.056, 0.056, plate_pad=0.040, plate_h=0.014, gusset_h=0.078,
+        mat_steel=1, mat_bolt=2, sides=("+X", "+Z"),
+    )
+
+    created.append(
+        _finalize_object(
+            "Cabin_Brise_Soleil",
+            bm_bs,
+            cabin_static,
+            [mats["walnut"], mats["anodized_dark"], mats["brushed_steel"]],
+            uv_scale=0.75,
+        )
+    )
+
+    # -----------------------------------------------------------------------
+    # 3. West Eave Exterior Firewood Storage Shed Niche (X:[-4.76,-4.415], Z:[0.04,1.04])
+    #    Strictly clear of West downspout splash basin (Z<=-0.04), Win_West_Living_Corner (Z>=1.12),
+    #    Shrub_W_Hearth (X<=-4.82), and Bollard_07/08!
+    # -----------------------------------------------------------------------
+    bm_fw = bmesh.new()
+    # 0=anodized_dark (blackened-steel portal frame), 1=zinc_roof (pitched weather hood),
+    # 2=walnut (seasoned oak bark), 3=birch_bark (Nordic pale birch bark), 4=cedar_interior (split heartwood)
+    fw_mats = [
+        mats["anodized_dark"],
+        mats["zinc_roof"],
+        mats["walnut"],
+        mats["birch_bark"],
+        mats["cedar_interior"],
+    ]
+    fx0, fx1 = -4.752, -4.422
+    fz0, fz1 = 0.045, 1.035
+    fy_shelf0 = 0.072
+    fy_shelf1 = 0.625
+    fy_top = 1.195
+    t_bar = 0.026
+
+    # 6 grounded leveling legs extending -1cm into yard gravel/flagstone up to top frame (zero float!)
+    z_posts = (fz0, 0.5 * (fz0 + fz1) - t_bar * 0.5, fz1 - t_bar)
+    for px in (fx0, fx1 - t_bar):
+        for pz in z_posts:
+            _add_box_t(bm_fw, [px, -0.010, pz], [px + t_bar, fy_top, pz + t_bar], mat_idx=0, bevel=0.0025)
+            # Small bolted steel foot pad on gravel (clamped clear of wall cladding at X=-4.413)
+            pad_x1 = min(fx1 + 0.004, px + t_bar + 0.006)
+            _add_box_t(bm_fw, [px - 0.006, -0.008, pz - 0.006], [pad_x1, 0.018, pz + t_bar + 0.006], mat_idx=0, bevel=0.002)
+
+    # Bottom elevated log rails, mid shelf divider rails & top header rails
+    for ry in (fy_shelf0, fy_shelf1, fy_top - t_bar):
+        for px in (fx0, fx1 - t_bar):
+            _add_box_t(bm_fw, [px, ry, fz0], [px + t_bar, ry + t_bar, fz1], mat_idx=0, bevel=0.0025)
+        for pz in (fz0, 0.5 * (fz0 + fz1) - t_bar * 0.5, fz1 - t_bar):
+            _add_box_t(bm_fw, [fx0, ry, pz], [fx1, ry + t_bar, pz + t_bar], mat_idx=0, bevel=0.002)
+
+    # Sloped overhanging blackened-zinc weather hood protecting seasoned logs from rain/snow drip
+    # Pitches gently downward from wall (-4.420, Y=1.242) to front eave (-4.776, Y=1.202)
+    v_h0 = bm_fw.verts.new(t2b((fx1, fy_top + 0.032, fz0 - 0.018)))
+    v_h1 = bm_fw.verts.new(t2b((fx1, fy_top + 0.032, fz1 + 0.018)))
+    v_h2 = bm_fw.verts.new(t2b((fx0 - 0.024, fy_top - 0.004, fz1 + 0.018)))
+    v_h3 = bm_fw.verts.new(t2b((fx0 - 0.024, fy_top - 0.004, fz0 - 0.018)))
+    v_h4 = bm_fw.verts.new(t2b((fx1, fy_top + 0.056, fz0 - 0.018)))
+    v_h5 = bm_fw.verts.new(t2b((fx1, fy_top + 0.056, fz1 + 0.018)))
+    v_h6 = bm_fw.verts.new(t2b((fx0 - 0.024, fy_top + 0.020, fz1 + 0.018)))
+    v_h7 = bm_fw.verts.new(t2b((fx0 - 0.024, fy_top + 0.020, fz0 - 0.018)))
+    hood_faces = [
+        bm_fw.faces.new((v_h0, v_h3, v_h2, v_h1)),
+        bm_fw.faces.new((v_h4, v_h5, v_h6, v_h7)),
+        bm_fw.faces.new((v_h0, v_h1, v_h5, v_h4)),
+        bm_fw.faces.new((v_h2, v_h3, v_h7, v_h6)),
+        bm_fw.faces.new((v_h3, v_h0, v_h4, v_h7)),
+        bm_fw.faces.new((v_h1, v_h2, v_h6, v_h5)),
+    ]
+    for f in hood_faces:
+        f.material_index = 1
+    bmesh.ops.recalc_face_normals(bm_fw, faces=hood_faces)
+
+    # 52 individual sculpted half-round split birch & oak logs tightly nested across 4 bays (zero floating gaps!)
+    # Lower tier (rich oak bark + honey heartwood) & upper tier (pale Nordic birch bark + honey heartwood)
+    rng_fw = np.random.default_rng(3088)
+    log_cx_base = 0.5 * (fx0 + fx1)
+    bays = [
+        # (z_min_bay, z_max_bay, y_floor, mat_bark, rows_spec)
+        (fz0 + 0.032, 0.5 * (fz0 + fz1) - 0.018, fy_shelf0 + t_bar, 2, (3, 3, 3, 2, 2)),  # Lower North: 13 oak logs
+        (0.5 * (fz0 + fz1) + 0.018, fz1 - 0.032, fy_shelf0 + t_bar, 2, (3, 3, 3, 2, 2)),  # Lower South: 13 oak logs
+        (fz0 + 0.032, 0.5 * (fz0 + fz1) - 0.018, fy_shelf1 + t_bar, 3, (3, 3, 3, 2, 2)),  # Upper North: 13 birch logs
+        (0.5 * (fz0 + fz1) + 0.018, fz1 - 0.032, fy_shelf1 + t_bar, 3, (3, 3, 3, 2, 2)),  # Upper South: 13 birch logs
+    ]
+    for bz0, bz1, by0, mbark, row_counts in bays:
+        bay_w = bz1 - bz0
+        y_seat = by0
+        for row_idx, n_in_row in enumerate(row_counts):
+            row_r = 0.062 if row_idx == 0 else (0.058 if row_idx < 3 else 0.054)
+            # Slight honeycomb offset on alternating rows so upper logs cradle between lower billets
+            stagger_z = 0.012 if (row_idx % 2 == 1 and n_in_row == 3) else 0.0
+            for li in range(n_in_row):
+                frac = (li + 0.5) / float(n_in_row)
+                lz = bz0 + bay_w * frac + stagger_z + float(rng_fw.uniform(-0.006, 0.006))
+                lz = max(bz0 + row_r * 0.92, min(bz1 - row_r * 0.92, lz))
+                rad = row_r * float(rng_fw.uniform(0.95, 1.05))
+                inverted = (row_idx >= 1) and ((row_idx + li) % 3 == 1)
+                # Upright half-round spans [-0.25r, +0.63r]; inverted spans [-0.63r, +0.25r] -> exact physical seating!
+                if inverted:
+                    ly = y_seat + rad * 0.58
+                    l_roll = math.pi + float(rng_fw.uniform(-0.24, 0.24))
+                else:
+                    ly = y_seat + rad * 0.25
+                    l_roll = float(rng_fw.uniform(-0.18, 0.18))
+                lx = log_cx_base + float(rng_fw.uniform(-0.010, 0.008))
+                l_len = 0.292 + float(rng_fw.uniform(-0.012, 0.016))
+                l_yaw = float(rng_fw.uniform(-0.032, 0.032))
+                m_b = mbark if float(rng_fw.random()) > 0.16 else (5 - mbark)
+                _add_split_firewood_log_t(
+                    bm_fw,
+                    center_t=(lx, ly, lz),
+                    radius=rad,
+                    length=l_len,
+                    roll_rad=l_roll,
+                    yaw_rad=l_yaw,
+                    mat_bark=m_b,
+                    mat_heartwood=4,
+                )
+            # Advance seating plane by 0.78 * row_r so next row nests tightly on top of the billets below!
+            y_seat += row_r * 0.78
+
+    created.append(
+        _finalize_object(
+            "Cabin_Firewood_Shed",
+            bm_fw,
+            cabin_static,
+            fw_mats,
+            uv_scale=0.95,
+            smooth_angle_deg=45.0,
+        )
     )
     return created
 
@@ -4822,21 +5772,36 @@ def build_interactive_props(
     _add_cylinder_b(bm_slh, (0.0, -0.016, 0.0), radius=0.013, height=0.010, segments=10, axis="Y", mat_idx=1, bevel=0.0)
     _add_box_b(bm_slh, (-0.004, -0.029, -0.005), (0.004, -0.014, 0.014), mat_idx=1, bevel=0.0)
 
-    # 2. Four slim matte-black steel fascia-lip posts (r=0.018m, Y: 0.14..2.65m)
+    # 2. Four slim matte-black steel fascia-lip posts (r=0.018m, Y: 0.19..2.65m) with bolted gusseted base-plates
     post_coords_xz = [
-        (-4.77, 4.77),  # Post 1: SW deck fascia lip
-        (3.76, 4.77),   # Post 2: South deck right of steps
-        (5.57, 4.77),   # Post 3: SE deck fascia lip
-        (5.57, 0.42),   # Post 4: East deck north fascia lip
+        (-4.77, 4.77, ("+X", "-Z")),  # Post 1: SW deck fascia lip
+        (3.76, 4.77, ("+X", "-X", "-Z")),   # Post 2: South deck right of steps
+        (5.57, 4.77, ("-X", "-Z")),   # Post 3: SE deck fascia lip
+        (5.57, 0.42, ("-X", "+Z", "-Z")),   # Post 4: East deck north fascia lip
     ]
-    for px, pz in post_coords_xz:
-        # Heavy fascia mounting shoe clamping deck perimeter edge (Y: 0.14 -> 0.255)
+    for px, pz, g_sides in post_coords_xz:
+        # Heavy bolted fascia mounting shoe + gusseted deck base-plate clamping deck perimeter edge
         _add_box_t(
             bm_slh,
-            [px - 0.026, 0.14, pz - 0.026],
-            [px + 0.026, 0.255, pz + 0.026],
+            [px - 0.026, 0.19, pz - 0.026],
+            [px + 0.026, 0.242, pz + 0.026],
             mat_idx=0,
-            bevel=0.0,
+            bevel=0.002,
+            offset_b=sl_pivot,
+        )
+        _add_bolted_column_baseplate_t(
+            bm_slh,
+            px,
+            0.24,
+            pz,
+            0.042,
+            0.042,
+            plate_pad=0.032,
+            plate_h=0.011,
+            gusset_h=0.062,
+            mat_steel=0,
+            mat_bolt=1,
+            sides=g_sides,
             offset_b=sl_pivot,
         )
         # Vertical slim matte-black steel post (r=0.018m, Y: 0.24 -> 2.65m)
@@ -5045,6 +6010,7 @@ def build_shell(layout: dict, groups: dict) -> dict:
     all_objects.extend(build_floating_stairs(layout, groups, mats))
     all_objects.extend(build_deck_and_steps(layout, groups, mats))
     all_objects.extend(build_roof_detachable(layout, groups, mats))
+    all_objects.extend(build_architectural_sculpt_details(layout, groups, mats))
     all_objects.extend(build_exterior_sconces_and_downspouts(layout, groups, mats))
 
     prop_objs, more_props = build_interactive_props(layout, groups, mats)
@@ -5128,22 +6094,31 @@ def _run_self_test() -> None:
         if err > 1e-4:
             errors.append(f"Pivot mismatch for {pname}: got {got_t}, expected {exp_t} (err={err:.6f}m)")
 
-    # 2. Verify required v2 architectural nodes & hierarchy
+    # 2. Verify required v2 & v3 architectural nodes & hierarchy
     required_parent_checks = [
         ("Roof_Rain_Gutters", "Roof_Detachable"),
+        ("Roof_Snow_Guards", "Roof_Detachable"),
+        ("Roof_Glulam_Beams", "Roof_Detachable"),
         ("Atrium_Pendant_Canopy_Stem", "Roof_Detachable"),
+        ("Cabin_Ceiling_Beams", "Cabin_Static"),
+        ("Cabin_Brise_Soleil", "Cabin_Static"),
+        ("Cabin_Firewood_Shed", "Cabin_Static"),
         ("Cabin_Rain_Downspouts", "Cabin_Static"),
         ("Cabin_Wall_Sconces", "Cabin_Static"),
+        ("Glass_Stair_Balustrade", "Window_Glass"),
         ("Emissive_Sconce_Front_L", "Lights_Emissive"),
         ("Emissive_Sconce_Front_R", "Lights_Emissive"),
         ("Emissive_Sconce_Patio", "Lights_Emissive"),
+        ("Emissive_Step_LED_Deck", "Lights_Emissive"),
+        ("Emissive_Step_LED_Upper", "Lights_Emissive"),
+        ("Emissive_Step_LED_Lower", "Lights_Emissive"),
         ("Emissive_Atrium_Pendant", "Prop_Atrium_Pendant"),
         ("String_Lights_Hardware", "Prop_String_Lights"),
     ] + [(f"Emissive_String_Bulb_{i:02d}", "Prop_String_Lights") for i in range(14)]
     for oname, expected_parent in required_parent_checks:
         obj = bpy.data.objects.get(oname)
         if obj is None:
-            errors.append(f"Missing required v2 object: {oname}")
+            errors.append(f"Missing required v2/v3 object: {oname}")
         elif obj.parent is None or obj.parent.name != expected_parent:
             got_p = obj.parent.name if obj.parent else None
             errors.append(f"Wrong parent for {oname}: got {got_p}, expected {expected_parent}")
@@ -5175,13 +6150,30 @@ def _run_self_test() -> None:
                     )
                     break
 
-    # 4. Verify Chimney_Flue_Stack stays clear of 4cm roof-collar cutout for Y > 2.86
+    # 4. Verify Chimney_Flue_Stack stays clear of 4cm roof-collar cutout & mantel artwork zone
     chim_obj = bpy.data.objects.get("Chimney_Flue_Stack")
     cut = layout["architecture"]["roof"]["plates"][1]["chimneyCollarCutoutXZ"]
     if chim_obj is not None:
         mw = chim_obj.matrix_world
+        mantel_max_x = -99.0
+        basalt_max_y = 0.0
+        basalt_slots = {
+            i for i, m in enumerate(chim_obj.data.materials)
+            if m is not None and m.name in ("Mat_Basalt_Stone", "Mat_Basalt_Charcoal")
+        }
+        for poly in chim_obj.data.polygons:
+            if poly.material_index in basalt_slots:
+                for vi in poly.vertices:
+                    _, py, _ = _b2t(mw @ chim_obj.data.vertices[vi].co)
+                    if py > basalt_max_y:
+                        basalt_max_y = py
+        if basalt_max_y < 5.90 or basalt_max_y > 6.02:
+            errors.append(f"Full-height basalt masonry height out of [5.90, 6.02]: {basalt_max_y:.3f}m")
         for v in chim_obj.data.vertices:
             tx, ty, tz = _b2t(mw @ v.co)
+            if 1.50 <= ty <= 2.22 and 0.18 <= tz <= 0.88:
+                if tx > mantel_max_x:
+                    mantel_max_x = tx
             if 2.86 < ty < 6.80:
                 if not (
                     cut["minX"] + 0.02 <= tx <= cut["maxX"] - 0.02
@@ -5191,6 +6183,44 @@ def _run_self_test() -> None:
                         f"Chimney shaft violates roof collar clearance at Y={ty:.3f}: ({tx:.3f}, {tz:.3f})"
                     )
                     break
+        if mantel_max_x > -3.575:
+            errors.append(f"Chimney masonry intrudes mantel artwork zone: max +X={mantel_max_x:.4f} > -3.575")
+
+    # 4b. Verify West Eave Firewood Shed bounds (strictly inside Col_Firewood_Rack X:[-4.78,-4.414], Z:[0.02,1.06])
+    fw_obj = bpy.data.objects.get("Cabin_Firewood_Shed")
+    if fw_obj is not None:
+        mw = fw_obj.matrix_world
+        fw_xs = [_b2t(mw @ v.co)[0] for v in fw_obj.data.vertices]
+        fw_zs = [_b2t(mw @ v.co)[2] for v in fw_obj.data.vertices]
+        if min(fw_xs) < -4.782 or max(fw_xs) > -4.413 or min(fw_zs) < 0.020 or max(fw_zs) > 1.060:
+            errors.append(
+                f"Cabin_Firewood_Shed out of safe west eave niche: X=[{min(fw_xs):.3f},{max(fw_xs):.3f}], Z=[{min(fw_zs):.3f},{max(fw_zs):.3f}]"
+            )
+
+    # 4b2. Verify all 3 Emissive_Step_LED_* strips are cleanly exposed beneath cantilevered noses (zero stone/fascia burial!)
+    expected_led_y = {
+        "Emissive_Step_LED_Deck": (0.174, 0.192),
+        "Emissive_Step_LED_Upper": (0.108, 0.126),
+        "Emissive_Step_LED_Lower": (0.028, 0.046),
+    }
+    for lname, (ymin_exp, ymax_exp) in expected_led_y.items():
+        lobj = bpy.data.objects.get(lname)
+        if lobj is not None:
+            mw = lobj.matrix_world
+            lys = [_b2t(mw @ v.co)[1] for v in lobj.data.vertices]
+            if min(lys) < ymin_exp or max(lys) > ymax_exp:
+                errors.append(f"{lname} Y=[{min(lys):.3f},{max(lys):.3f}] outside exposed cove [{ymin_exp},{ymax_exp}]")
+
+    # 4c. Verify zero NaNs, clean UVMap on all meshes, and disciplined v3 tri budget (<= 90,000)
+    for obj in mesh_objs:
+        if len(obj.data.uv_layers) < 1:
+            errors.append(f"Mesh missing UVMap: {obj.name}")
+        for v in obj.data.vertices:
+            if any(math.isnan(c) or math.isinf(c) for c in v.co):
+                errors.append(f"NaN/Inf vertex in {obj.name}")
+                break
+    if res["counts"]["triangles"] > 90000:
+        errors.append(f"Triangle budget exceeded: {res['counts']['triangles']} > 90000")
 
     # 5. Verify all 14 Edison bulbs stay >= 2.28m headroom
     min_bulb_y = 99.0
@@ -5240,7 +6270,7 @@ def _run_self_test() -> None:
         if os.path.exists(tmp_glb):
             os.remove(tmp_glb)
 
-    print("=== build_shell.py v2 Self-Test Summary ===")
+    print("=== build_shell.py v3 Self-Test Summary ===")
     print(f"Objects created:   {res['counts']['objects']}")
     print(f"Triangles total:   {res['counts']['triangles']}")
     print(f"Vertices total:    {res['counts']['vertices']}")
