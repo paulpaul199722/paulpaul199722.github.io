@@ -1349,12 +1349,18 @@ function collectEmissiveMaterials(
                     ? new THREE.Color('#202328')
                     : cat === 'tubLed'
                       ? new THREE.Color('#182126')
-                      : cat === 'hearth'
-                        ? baseColor.clone()
-                        : new THREE.Color('#1c1b1d');
+                      : cat === 'stepLed'
+                        ? new THREE.Color('#231d19')
+                        : cat === 'hearth'
+                          ? baseColor.clone()
+                          : new THREE.Color('#1c1b1d');
           const baseEmissive = mat.emissive.clone();
           if (cat === 'atriumPendant') {
             baseEmissive.set('#ffd49b');
+            mat.emissive.copy(baseEmissive);
+          } else if (cat === 'stepLed') {
+            // Crisp 2350K warm architectural amber for wide cantilevered entry step LED strips.
+            baseEmissive.set('#ff9638');
             mat.emissive.copy(baseEmissive);
           } else if (cat === 'espressoLed') {
             baseEmissive.set('#ffae52');
@@ -1614,9 +1620,21 @@ export function createLightingRig(
   contactShadowMesh.renderOrder = -10;
   group.add(contactShadowMesh);
 
-  // --- 7. Live Staggered 3Hz Study PC Dual Dashboards + Categorized HDR Emissives ---
-  const studyPcDashboards = createStudyPcDashboards(loadedCabin);
-  const emissiveMaterials = collectEmissiveMaterials(loadedCabin);
+    // --- 7. Live Staggered 3Hz Study PC Dual Dashboards, Mirror IBL Default & Categorized HDR Emissives ---
+    for (const mirrorMesh of loadedCabin.mirrorMeshes) {
+      const mats = Array.isArray(mirrorMesh.material)
+        ? mirrorMesh.material
+        : [mirrorMesh.material];
+      for (const mat of mats) {
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.metalness = 0.94;
+          mat.roughness = 0.05;
+          mat.envMapIntensity = 1.58;
+        }
+      }
+    }
+    const studyPcDashboards = createStudyPcDashboards(loadedCabin);
+    const emissiveMaterials = collectEmissiveMaterials(loadedCabin);
 
   // --- 8. Single-InstancedMesh Soft Volumetric Soffit & Sconce Mist Cones ---
   const volumetricCones = createVolumetricLightCones(loadedCabin);
@@ -2086,9 +2104,11 @@ export function createLightingRig(
       dimmer * 3.45 * archDayAtten * roofCutawayDim,
       dimmer,
     );
+    // Illuminated wide cantilevered entry steps (Emissive_Step_LED_Deck/Upper/Lower):
+    // 2350K warm amber HDR calibration (~1.235 rec709 lum @ 2.85 night -> subtle selective bloom, zero whiteout).
     setCategoryIntensity(
       emissiveMaterials.stepLed,
-      dimmer * 3.25 * archDayAtten,
+      dimmer * 2.85 * archDayAtten,
       dimmer,
     );
     setCategoryIntensity(

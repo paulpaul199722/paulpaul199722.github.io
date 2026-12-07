@@ -34,6 +34,8 @@ export interface SeasonDebugStats {
   patchedSnow: number;
   patchedGlass: number;
   patchedExteriorGlass: number;
+  patchedStairGlass: number;
+  patchedMirror: number;
   collapsedFoundationTris: number;
 }
 
@@ -201,12 +203,14 @@ float seasonSnowFbm( vec3 p ) {
 vec3 seasonComputeSnowGlints( vec3 worldPos, vec3 worldNormal, vec3 viewDirW, float mask, float dayFactor ) {
   vec3 keyDir = normalize( vec3( 0.44, 0.79, 0.42 ) );
   vec3 reflDir = reflect( -keyDir, worldNormal );
-  vec3 crystalCell = floor( worldPos * 34.0 + viewDirW * 1.45 );
+  vec3 grid = worldPos * 240.0 + viewDirW * 1.45;
+  vec3 crystalCell = floor( grid );
+  float radialFalloff = smoothstep( 0.42, 0.05, length( fract( grid ) - 0.5 ) );
   float cellRand = fract( sin( dot( crystalCell, vec3( 127.1, 311.7, 74.7 ) ) ) * 43758.5453 );
-  float microFacet = smoothstep( 0.87, 0.995, cellRand );
+  float microFacet = smoothstep( 0.93, 0.996, cellRand ) * radialFalloff;
   float viewSparkle = pow( max( dot( reflDir, viewDirW ), 0.0 ), 18.0 );
   vec3 glintTint = mix( vec3( 0.78, 0.90, 1.0 ), vec3( 1.0, 0.98, 0.95 ), dayFactor );
-  float energy = ( viewSparkle * 1.25 + 0.22 ) * microFacet * mask * mix( 0.58, 0.95, dayFactor ) * 1.4;
+  float energy = ( viewSparkle * 1.25 + 0.16 ) * microFacet * mask * mix( 0.58, 0.95, dayFactor ) * 0.55;
   return glintTint * energy;
 }
 `;
@@ -822,6 +826,105 @@ function attachExteriorGlassPaneMetrics(
   geometry.setAttribute('aPaneMetrics', new THREE.BufferAttribute(metrics, 4));
 }
 
+/**
+ * Computes per-vertex architectural edge metrics `aStairGlassEdge`
+ * (`vec4(isThinEdge, localU, localV, panelSpanMeters)`) on `Glass_Stair_Balustrade`
+ * so the sloped low-iron laminated glass panels read crisply with an authentic starphire
+ * 16mm polished perimeter edge & subtle Fresnel sheen without ever using frost/rain effects.
+ */
+function attachStairBalustradeEdgeMetrics(
+  mesh: THREE.Mesh,
+  geometry: THREE.BufferGeometry,
+): void {
+  if (geometry.hasAttribute('aStairGlassEdge')) return;
+  const posAttr = geometry.getAttribute('position');
+  const normAttr = geometry.getAttribute('normal');
+  if (!posAttr) return;
+
+  const vCount = posAttr.count;
+  const { componentOf, componentCount, worldPositions } = computeConnectedComponents(
+    geometry,
+    mesh.matrixWorld,
+  );
+
+  const minX = new Float32Array(componentCount).fill(Infinity);
+  const maxX = new Float32Array(componentCount).fill(-Infinity);
+  const minZ = new Float32Array(componentCount).fill(Infinity);
+  const maxZ = new Float32Array(componentCount).fill(-Infinity);
+
+  for (let i = 0; i < vCount; i++) {
+    const wx = worldPositions[i * 3]!;
+    const wz = worldPositions[i * 3 + 2]!;
+    const cid = componentOf[i]!;
+    if (wx < minX[cid]!) minX[cid] = wx;
+    if (wx > maxX[cid]!) maxX[cid] = wx;
+    if (wz < minZ[cid]!) minZ[cid] = wz;
+    if (wz > maxZ[cid]!) maxZ[cid] = wz;
+  }
+
+  // Track left/right column Y bounds per sloped parallelogram panel so localV follows the stair pitch 1:1.
+  const leftMinY = new Float32Array(componentCount).fill(Infinity);
+  const leftMaxY = new Float32Array(componentCount).fill(-Infinity);
+  const rightMinY = new Float32Array(componentCount).fill(Infinity);
+  const rightMaxY = new Float32Array(componentCount).fill(-Infinity);
+
+  for (let i = 0; i < vCount; i++) {
+    const wx = worldPositions[i * 3]!;
+    const wy = worldPositions[i * 3 + 1]!;
+    const wz = worldPositions[i * 3 + 2]!;
+    const cid = componentOf[i]!;
+    const spanX = maxX[cid]! - minX[cid]!;
+    const spanZ = maxZ[cid]! - minZ[cid]!;
+    const useX = spanX >= spanZ;
+    const h = useX ? wx : wz;
+    const hMid = 0.5 * (useX ? minX[cid]! + maxX[cid]! : minZ[cid]! + maxZ[cid]!);
+
+    if (h < hMid) {
+      if (wy < leftMinY[cid]!) leftMinY[cid] = wy;
+      if (wy > leftMaxY[cid]!) leftMaxY[cid] = wy;
+    } else {
+      if (wy < rightMinY[cid]!) rightMinY[cid] = wy;
+      if (wy > rightMaxY[cid]!) rightMaxY[cid] = wy;
+    }
+  }
+
+  const edgeData = new Float32Array(vCount * 4);
+  for (let i = 0; i < vCount; i++) {
+    const wx = worldPositions[i * 3]!;
+    const wy = worldPositions[i * 3 + 1]!;
+    const wz = worldPositions[i * 3 + 2]!;
+    const cid = componentOf[i]!;
+    const spanX = maxX[cid]! - minX[cid]!;
+    const spanZ = maxZ[cid]! - minZ[cid]!;
+    const useX = spanX >= spanZ;
+    const panelSpan = Math.max(useX ? spanX : spanZ, 0.25);
+    const localU = clamp01(
+      ((useX ? wx : wz) - (useX ? minX[cid]! : minZ[cid]!)) / panelSpan,
+    );
+
+    const yBot = leftMinY[cid]! + (rightMinY[cid]! - leftMinY[cid]!) * localU;
+    const yTop = leftMaxY[cid]! + (rightMaxY[cid]! - leftMaxY[cid]!) * localU;
+    const localV = clamp01((wy - yBot) / Math.max(yTop - yBot, 0.08));
+
+    let isThinEdge = 0.0;
+    if (normAttr) {
+      SCRATCH_VEC3.fromBufferAttribute(normAttr, i).transformDirection(mesh.matrixWorld);
+      const thinNormalComp = useX ? Math.abs(SCRATCH_VEC3.z) : Math.abs(SCRATCH_VEC3.x);
+      if (thinNormalComp < 0.72) {
+        isThinEdge = 1.0;
+      }
+    }
+
+    const base = i * 4;
+    edgeData[base] = isThinEdge;
+    edgeData[base + 1] = localU;
+    edgeData[base + 2] = localV;
+    edgeData[base + 3] = panelSpan;
+  }
+
+  geometry.setAttribute('aStairGlassEdge', new THREE.BufferAttribute(edgeData, 4));
+}
+
 // ---------------------------------------------------------------------------
 // Shader Patchers (Verified Against Three.js 0.187.0 ShaderLib)
 // ---------------------------------------------------------------------------
@@ -857,6 +960,15 @@ function patchStaticMaterial(
   // Bind Cycles RGB lightmap on channel 1 (`uv1` / glTF `TEXCOORD_1`)
   mat.lightMap = lightmapTex;
   mat.lightMapIntensity = 0.0;
+
+  // Preserve authentic matte volcanic rough-hewn basalt masonry without plastic specular glare.
+  if (mat.name === 'Mat_Basalt_Stone' || mat.name === 'Mat_Basalt_Charcoal') {
+    mat.envMapIntensity = Math.min(mat.envMapIntensity, 0.78);
+    if (mat instanceof THREE.MeshPhysicalMaterial) {
+      mat.specularIntensity = Math.min(mat.specularIntensity, 0.54);
+      mat.clearcoat = 0.0;
+    }
+  }
 
   const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
   mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-season-static-v2`;
@@ -1640,7 +1752,7 @@ reflectedLight.indirectDiffuse += vec3( 1.0, 0.62, 0.30 ) * warmBounce * 0.24 * 
 /**
  * 4A. Clean Ultra-Transparent Low-Iron Architectural Dark Glass
  *    (`Glass_Mezzanine_Balustrade`, `Glass_Terrace_Balustrade`, `Espresso_Glass_Carafe`,
- *    and door `Mat_Glass_Arch` panes — STRICTLY NO frost or rain!).
+ *    `Deck_Lantern_Glass`, and door `Mat_Glass_Arch` panes — STRICTLY NO frost or rain!).
  */
 function createRefinedGlassMaterial(
   uniforms: SharedSeasonUniforms,
@@ -1713,6 +1825,261 @@ diffuseColor.a = clamp( uGlassBaseOpacity + glassFresnel * uGlassFresnelBoost, 0
   };
   mat.needsUpdate = true;
   return mat;
+}
+
+/**
+ * 4A-2. Clean Low-Iron Architectural Stair Balustrade Glass (`Glass_Stair_Balustrade`):
+ *    - Classified cleanly as `Mat_Glass_Arch_Refined` with STRICTLY NO frost or rain streaks.
+ *    - Elevates subtle architectural Fresnel sheen and authentic 16mm starphire polished-edge
+ *      refraction so the clear glass panel visibly anchors the sawtooth staircase & oak handrail
+ *      in Living Room first-person and cutaway views without turning opaque or cloudy.
+ */
+function createStairBalustradeGlassMaterial(
+  uniforms: SharedSeasonUniforms,
+): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
+    name: 'Mat_Glass_Arch_Refined',
+    color: new THREE.Color('#203142'),
+    transparent: true,
+    opacity: 0.075,
+    roughness: 0.03,
+    metalness: 0.08,
+    reflectivity: 0.92,
+    ior: 1.52,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.02,
+    envMapIntensity: 0.58,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  mat.customProgramCacheKey = () => 'nordic-glass-stair-balustrade-v3';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDayFactor = uniforms.uDayFactor;
+    shader.uniforms.uInteriorWarmth = uniforms.uInteriorWarmth;
+    shader.uniforms.uFireplaceGlow = uniforms.uFireplaceGlow;
+    shader.uniforms.uGlassBaseOpacity = uniforms.uGlassBaseOpacity;
+    shader.uniforms.uGlassFresnelBoost = uniforms.uGlassFresnelBoost;
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+attribute vec4 aStairGlassEdge;
+varying vec4 vStairGlassEdge;
+`,
+    );
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <worldpos_vertex>',
+      /* glsl */ `
+#include <worldpos_vertex>
+vStairGlassEdge = aStairGlassEdge;
+`,
+    );
+
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uDayFactor;
+uniform float uInteriorWarmth;
+uniform float uFireplaceGlow;
+uniform float uGlassBaseOpacity;
+uniform float uGlassFresnelBoost;
+varying vec4 vStairGlassEdge;
+`,
+    );
+
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <opaque_fragment>',
+      /* glsl */ `
+vec3 glassNormal = length( geometryNormal ) > 1e-5 ? normalize( geometryNormal ) : vec3( 0.0, 0.0, 1.0 );
+vec3 glassViewDir = length( geometryViewDir ) > 1e-5 ? normalize( geometryViewDir ) : vec3( 0.0, 0.0, 1.0 );
+float isThinEdge = step( 0.5, vStairGlassEdge.x );
+float panelU = clamp( vStairGlassEdge.y, 0.0, 1.0 );
+float panelV = clamp( vStairGlassEdge.z, 0.0, 1.0 );
+float panelSpan = max( vStairGlassEdge.w, 0.25 );
+
+float edgeDistU = min( panelU, 1.0 - panelU ) * panelSpan;
+float edgeDistV = min( panelV, 1.0 - panelV ) * 1.15;
+float bevelHairline = ( 1.0 - smoothstep( 0.008, 0.042, min( edgeDistU, edgeDistV ) ) ) * ( 1.0 - isThinEdge );
+
+float glassFresnel = pow( clamp( 1.0 - abs( dot( glassNormal, glassViewDir ) ), 1e-4, 1.0 ), 2.45 );
+float warmDrive = clamp( uInteriorWarmth * 0.72 + uFireplaceGlow * 0.28, 0.0, 1.0 ) * ( 1.0 - 0.58 * uDayFactor );
+
+vec3 archGlassTint = mix( vec3( 0.24, 0.36, 0.44 ), vec3( 0.44, 0.34, 0.24 ), warmDrive * 0.52 );
+vec3 faceLight = outgoingLight + archGlassTint * ( 0.09 + glassFresnel * 0.48 + bevelHairline * 0.38 );
+float faceAlpha = clamp(
+  ( uGlassBaseOpacity + 0.032 ) + glassFresnel * ( uGlassFresnelBoost + 0.14 ) + bevelHairline * 0.16,
+  0.065,
+  0.42
+);
+
+// Authentic 16mm laminated starphire polished glass edge catchlight
+vec3 starphireEdgeColor = mix( vec3( 0.38, 0.58, 0.64 ), vec3( 0.56, 0.52, 0.44 ), warmDrive * 0.36 )
+  * mix( 0.74, 1.05, uDayFactor );
+vec3 edgeLight = mix( outgoingLight, starphireEdgeColor, 0.62 );
+float edgeAlpha = mix( 0.36, 0.46, uDayFactor );
+
+outgoingLight = min( mix( faceLight, edgeLight, isThinEdge ), vec3( 0.88 ) );
+diffuseColor.a = mix( faceAlpha, edgeAlpha, isThinEdge );
+#include <opaque_fragment>
+`,
+    );
+  };
+  mat.needsUpdate = true;
+  return mat;
+}
+
+/**
+ * 5. True Reflective Backlit Wellness Mirror (`Mat_Mirror_Reflective` on `Wellness_Mirror_Frame_Mirror`):
+ *    - Preserves `metalness = 0.94`, `roughness = 0.05`, and crisp clearcoat without UV1 lightmap.
+ *    - Boosts `envMapIntensity` (`1.58` night / `1.20` day) and compensates dimmed night PMREM IBL
+ *      with a subtle warm architectural interior reflection gradient & 45° beveled-glass catchlight
+ *      so the mirror gleams like genuine Cycles silvered glass (never flat matte, never blooming).
+ */
+function patchReflectiveMirrorMaterial(
+  mat: THREE.MeshStandardMaterial,
+  uniforms: SharedSeasonUniforms,
+): void {
+  if (mat.userData.__seasonMirrorPatched) return;
+  mat.userData.__seasonMirrorPatched = true;
+
+  mat.lightMap = null;
+  mat.lightMapIntensity = 0.0;
+  mat.metalness = 0.94;
+  mat.roughness = 0.05;
+  mat.envMapIntensity = 1.58;
+  if (mat instanceof THREE.MeshPhysicalMaterial) {
+    mat.clearcoat = Math.max(mat.clearcoat, 0.45);
+    mat.clearcoatRoughness = Math.min(mat.clearcoatRoughness || 0.04, 0.04);
+    mat.reflectivity = 1.0;
+  }
+
+  const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
+  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-mirror-reflective-v3b`;
+
+  const prevOnBeforeCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile(shader, renderer);
+    }
+
+    shader.uniforms.uDayFactor = uniforms.uDayFactor;
+    shader.uniforms.uInteriorWarmth = uniforms.uInteriorWarmth;
+    shader.uniforms.uFireplaceGlow = uniforms.uFireplaceGlow;
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+varying vec3 vSeasonWorldPos;
+varying vec3 vSeasonWorldNormal;
+`,
+    );
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <worldpos_vertex>',
+      /* glsl */ `
+#include <worldpos_vertex>
+vec4 mirrorWp = modelMatrix * vec4( transformed, 1.0 );
+vSeasonWorldPos = mirrorWp.xyz;
+vec3 mirrorNormRaw = mat3( modelMatrix ) * objectNormal;
+vSeasonWorldNormal = length( mirrorNormRaw ) > 1e-5 ? normalize( mirrorNormRaw ) : vec3( 0.0, 0.0, 1.0 );
+`,
+    );
+
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uDayFactor;
+uniform float uInteriorWarmth;
+uniform float uFireplaceGlow;
+varying vec3 vSeasonWorldPos;
+varying vec3 vSeasonWorldNormal;
+`,
+    );
+
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <aomap_fragment>',
+      /* glsl */ `
+#include <aomap_fragment>
+vec3 mirrorNormalW = length( vSeasonWorldNormal ) > 1e-5 ? normalize( vSeasonWorldNormal ) : vec3( 0.0, 0.0, 1.0 );
+if ( !gl_FrontFacing ) {
+  mirrorNormalW = -mirrorNormalW;
+}
+vec3 mirrorViewRaw = cameraPosition - vSeasonWorldPos;
+vec3 mirrorViewDirW = length( mirrorViewRaw ) > 1e-5 ? normalize( mirrorViewRaw ) : vec3( 0.0, 0.0, 1.0 );
+vec3 mirrorReflW = reflect( -mirrorViewDirW, mirrorNormalW );
+
+// Tame uniform exterior RoomEnvironment PMREM wash so mirror reads as deep architectural silvered glass
+reflectedLight.indirectSpecular *= mix( 0.42, 0.68, uDayFactor );
+
+float mirrorFresnel = pow( clamp( 1.0 - max( dot( mirrorNormalW, mirrorViewDirW ), 0.0 ), 0.0, 1.0 ), 2.6 );
+float warmRoomDrive = clamp( uInteriorWarmth * 0.75 + uFireplaceGlow * 0.25, 0.0, 1.0 );
+
+// Local mirror plane coordinates [-1..1] centered on Wellness_Mirror_Frame_Mirror (X=3.10, Y=1.90)
+float mU = clamp( ( vSeasonWorldPos.x - 3.10 ) / 0.56, -1.0, 1.0 );
+float mV = clamp( ( vSeasonWorldPos.y - 1.90 ) / 0.66, -1.0, 1.0 );
+float planeVignette = mix( 0.72, 1.0, 1.0 - 0.35 * dot( vec2( mU, mV ), vec2( mU, mV ) ) );
+
+// 1) Deep smoked-silver glass base -> warm cedar interior room reflection w/ vertical slat & window parallax
+float roomAzimuth = mirrorReflW.x / max( abs( mirrorReflW.z ), 0.32 ) + mU * 0.34;
+float slatRipple = 0.88 + 0.12 * sin( roomAzimuth * 26.0 );
+float windowOpening = ( 1.0 - smoothstep( 0.22, 0.40, abs( roomAzimuth - 0.12 ) ) )
+  * smoothstep( -0.22, 0.04, mirrorReflW.y ) * ( 1.0 - smoothstep( 0.26, 0.46, mirrorReflW.y ) );
+
+vec3 floorShadowRefl = mix( vec3( 0.035, 0.022, 0.015 ), vec3( 0.12, 0.095, 0.075 ), uDayFactor );
+vec3 warmCedarWallRefl = vec3( 0.30, 0.155, 0.074 ) * ( 0.32 + 0.68 * warmRoomDrive ) * slatRipple;
+vec3 ceilingTimberRefl = vec3( 0.18, 0.105, 0.058 ) * ( 0.30 + 0.70 * warmRoomDrive );
+vec3 southWindowSkyRefl = mix( vec3( 0.038, 0.068, 0.128 ), vec3( 0.30, 0.42, 0.56 ), uDayFactor );
+
+float wallBand = smoothstep( -0.34, 0.06, mirrorReflW.y );
+float ceilBand = smoothstep( 0.20, 0.54, mirrorReflW.y );
+vec3 interiorRoomRefl = mix( floorShadowRefl, warmCedarWallRefl, wallBand );
+interiorRoomRefl = mix( interiorRoomRefl, ceilingTimberRefl, ceilBand );
+interiorRoomRefl = mix( interiorRoomRefl, southWindowSkyRefl, windowOpening * 0.72 );
+
+// 2) Crisp reflected warm overhead ceiling cove-light band
+float coveBand = exp( -pow( ( mirrorReflW.y + mV * 0.12 - 0.32 ) * 9.5, 2.0 ) );
+vec3 coveReflGlow = vec3( 0.90, 0.56, 0.24 ) * coveBand * ( 0.35 + 0.65 * warmRoomDrive ) * mix( 0.62, 0.26, uDayFactor );
+
+// 3) Two sharp diagonal silvered-glass reflection sweeps (vivid in both oblique 08/14 and front/cutaway 06/10/16)
+float diagCoord = ( mU * 0.72 + mV * 0.69 ) + dot( mirrorReflW.xy, vec2( 0.42, 0.36 ) );
+float primarySweep = exp( -pow( ( diagCoord - 0.20 ) * 6.4, 2.0 ) ) * 0.36;
+float secondarySweep = exp( -pow( ( diagCoord + 0.36 ) * 11.8, 2.0 ) ) * 0.26;
+vec3 sweepTint = mix( vec3( 0.92, 0.80, 0.66 ), vec3( 0.92, 0.96, 1.0 ), uDayFactor );
+vec3 glassSweeps = sweepTint * ( primarySweep + secondarySweep ) * mix( 0.78, 0.92, uDayFactor );
+
+// 4) Subtle cool-silver Fresnel edge sheen & crisp 45-degree beveled perimeter catchlight
+vec3 fresnelSheen = mix( vec3( 0.48, 0.58, 0.70 ), vec3( 0.76, 0.84, 0.94 ), uDayFactor )
+  * mirrorFresnel * mix( 0.26, 0.38, uDayFactor );
+float bevelFacet = smoothstep( 0.94, 0.72, abs( mirrorNormalW.z ) );
+float borderGlow = smoothstep( 0.82, 1.0, max( abs( mU ), abs( mV ) ) ) * 0.12 * warmRoomDrive;
+vec3 mirrorBevelGleam = mix( vec3( 0.96, 0.82, 0.64 ), vec3( 0.88, 0.94, 1.0 ), uDayFactor )
+  * ( bevelFacet * ( 0.26 + 0.24 * warmRoomDrive + 0.22 * mirrorFresnel ) + borderGlow );
+
+vec3 mirrorSpecAdd = interiorRoomRefl * planeVignette * mix( 0.76, 0.58, uDayFactor )
+  + coveReflGlow
+  + glassSweeps
+  + fresnelSheen
+  + mirrorBevelGleam;
+reflectedLight.indirectSpecular = min( reflectedLight.indirectSpecular + mirrorSpecAdd, vec3( 0.95 ) );
+`,
+    );
+  };
+
+  mat.needsUpdate = true;
 }
 
 /**
@@ -2069,14 +2436,42 @@ function isExteriorWindowPanesMesh(obj: THREE.Mesh): boolean {
   );
 }
 
-function isCleanCarafeGlassMesh(obj: THREE.Mesh, mat?: THREE.Material): boolean {
+function isStairBalustradeGlassMesh(obj: THREE.Mesh): boolean {
+  return (
+    obj.name === 'Glass_Stair_Balustrade' ||
+    obj.parent?.name === 'Glass_Stair_Balustrade'
+  );
+}
+
+function isCleanPropGlassMesh(obj: THREE.Mesh, mat?: THREE.Material): boolean {
+  const name = obj.name || '';
+  const parentName = obj.parent?.name || '';
   if (
-    obj.name === 'Espresso_Glass_Carafe' ||
-    obj.parent?.name === 'Espresso_Glass_Carafe'
+    name === 'Espresso_Glass_Carafe' ||
+    parentName === 'Espresso_Glass_Carafe' ||
+    name === 'Deck_Lantern_Glass' ||
+    parentName === 'Deck_Lantern_Glass'
   ) {
     return true;
   }
   return mat !== undefined && mat.name === 'Mat_Int_Glass_Carafe';
+}
+
+function isReflectiveMirrorMesh(obj: THREE.Mesh, mat?: THREE.Material): boolean {
+  const name = obj.name || '';
+  const parentName = obj.parent?.name || '';
+  if (
+    name === 'Wellness_Mirror_Frame_Mirror' ||
+    parentName === 'Wellness_Mirror_Frame_Mirror' ||
+    obj.userData.isReflectiveMirror === true
+  ) {
+    return true;
+  }
+  if (!mat) return false;
+  return (
+    mat.name === 'Mat_Mirror_Reflective' ||
+    mat.name.startsWith('Mat_Mirror_Reflective__')
+  );
 }
 
 function isGlassMaterial(mat: THREE.Material): boolean {
@@ -2092,7 +2487,9 @@ function isEmissiveOrSkippedMaterial(mat: THREE.Material): boolean {
   if (
     mat.name.startsWith('Mat_Emissive_') ||
     mat.name === 'Mat_Collider' ||
-    mat.name === 'Mat_Terrace_Tub_Water'
+    mat.name === 'Mat_Terrace_Tub_Water' ||
+    mat.name === 'Mat_Mirror_Reflective' ||
+    mat.name.startsWith('Mat_Mirror_Reflective__')
   ) {
     return true;
   }
@@ -2164,12 +2561,14 @@ export function applySeasonMaterials(
   };
 
   const glassMat = createRefinedGlassMaterial(sharedUniforms);
+  const stairGlassMat = createStairBalustradeGlassMaterial(sharedUniforms);
   const exteriorGlassMat = createExteriorWindowGlassMaterial(sharedUniforms);
-  const createdMaterials: THREE.Material[] = [glassMat, exteriorGlassMat];
+  const createdMaterials: THREE.Material[] = [glassMat, stairGlassMat, exteriorGlassMat];
   const foliageDepthCache = new Map<string, THREE.MeshDepthMaterial>();
   const foliageDepthMeshes: THREE.Mesh[] = [];
   const snowOverlayMaterials = new Set<THREE.MeshStandardMaterial>();
   const snowOverlayMeshes: THREE.Mesh[] = [];
+  const mirrorMeshes: THREE.Mesh[] = [];
   let snowOverlayGroup: THREE.Object3D | null = null;
 
   let patchedStatic = 0;
@@ -2179,6 +2578,8 @@ export function applySeasonMaterials(
   let patchedSnow = 0;
   let patchedGlass = 0;
   let patchedExteriorGlass = 0;
+  let patchedStairGlass = 0;
+  let patchedMirror = 0;
   let collapsedFoundationTris = 0;
 
   const getOrCreateFoliageDepthMat = (
@@ -2208,13 +2609,18 @@ export function applySeasonMaterials(
 
     // 4. Architectural Glass:
     //    - `Glass_Exterior_Panes` ONLY gets frost-rim & rain-streak weather shader + per-pane metrics.
-    //    - `Glass_Mezzanine_Balustrade`, `Glass_Terrace_Balustrade`, `Espresso_Glass_Carafe`, and
-    //      door glass panes stay crisp, clean dark low-iron architectural glass (NO frost/rain!).
+    //    - `Glass_Stair_Balustrade` gets crisp low-iron `Mat_Glass_Arch_Refined` + starphire edge read (NO frost/rain!).
+    //    - `Glass_Mezzanine_Balustrade`, `Glass_Terrace_Balustrade`, `Espresso_Glass_Carafe`,
+    //      `Deck_Lantern_Glass`, and door glass panes stay clean low-iron architectural glass (NO frost/rain!).
     if (topGroup === 'Window_Glass') {
       if (isExteriorWindowPanesMesh(obj)) {
         attachExteriorGlassPaneMetrics(obj, geometry);
         obj.material = exteriorGlassMat;
         patchedExteriorGlass++;
+      } else if (isStairBalustradeGlassMesh(obj)) {
+        attachStairBalustradeEdgeMetrics(obj, geometry);
+        obj.material = stairGlassMat;
+        patchedStairGlass++;
       } else {
         obj.material = glassMat;
       }
@@ -2225,12 +2631,39 @@ export function applySeasonMaterials(
       return;
     }
 
-    // Replace clean glass inside props (Front Door / Sliding Patio Door / Espresso Glass Carafe)
-    // before static material checks so glass never receives opaque snow/lightmap shaders.
+    // 5. True Reflective Backlit Wellness Mirror (`Mat_Mirror_Reflective` on `Wellness_Mirror_Frame_Mirror`)
+    {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const hasMirror = mats.some((m) => m && isReflectiveMirrorMesh(obj, m));
+      if (hasMirror) {
+        let patchedAnyMirror = false;
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial && isReflectiveMirrorMesh(obj, m)) {
+            patchReflectiveMirrorMaterial(m, sharedUniforms);
+            patchedAnyMirror = true;
+          }
+        }
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+        obj.userData.skipLightmap = true;
+        obj.userData.isReflectiveMirror = true;
+        if (geometry.hasAttribute('uv1')) {
+          geometry.deleteAttribute('uv1');
+        }
+        if (patchedAnyMirror) {
+          mirrorMeshes.push(obj);
+          patchedMirror++;
+        }
+        return;
+      }
+    }
+
+    // Replace clean glass inside props (Front Door / Sliding Patio Door / Espresso Glass Carafe /
+    // Deck Hurricane Lantern Glass) before static material checks so glass never receives snow/lightmap shaders.
     if (Array.isArray(obj.material)) {
       let replacedPropGlass = false;
       const nextMats = obj.material.map((m) => {
-        if (isGlassMaterial(m) || isCleanCarafeGlassMesh(obj, m)) {
+        if (isGlassMaterial(m) || isCleanPropGlassMesh(obj, m)) {
           replacedPropGlass = true;
           return glassMat;
         }
@@ -2242,7 +2675,7 @@ export function applySeasonMaterials(
       }
     } else if (
       obj.material &&
-      (isGlassMaterial(obj.material) || isCleanCarafeGlassMesh(obj, obj.material))
+      (isGlassMaterial(obj.material) || isCleanPropGlassMesh(obj, obj.material))
     ) {
       obj.material = glassMat;
       obj.castShadow = false;
@@ -2407,8 +2840,26 @@ export function applySeasonMaterials(
     sharedUniforms.uGlassFresnelBoost.value = glassFresnelBoost;
     glassMat.opacity = glassBaseOpacity;
     glassMat.envMapIntensity = glassEnvIntensity;
+    stairGlassMat.opacity = glassBaseOpacity + 0.03;
+    stairGlassMat.envMapIntensity = 0.58 + 0.38 * dayFactor; // 0.58 night -> 0.96 day
     exteriorGlassMat.opacity = glassBaseOpacity;
     exteriorGlassMat.envMapIntensity = glassEnvIntensity;
+
+    // True reflective Wellness Mirror (`Mat_Mirror_Reflective`): 1.58 night -> 1.20 day, preserving
+    // metalness=0.94 & roughness=0.05 even after interactions.ts clones prop materials.
+    const mirrorEnvIntensity = 1.58 + (1.20 - 1.58) * dayFactor;
+    for (const mirrorMesh of mirrorMeshes) {
+      const mats = Array.isArray(mirrorMesh.material)
+        ? mirrorMesh.material
+        : [mirrorMesh.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          m.metalness = 0.94;
+          m.roughness = 0.05;
+          m.envMapIntensity = mirrorEnvIntensity;
+        }
+      }
+    }
   };
 
   // Initialize cleanly at default Autumn dusk state until caller pushes first frame
@@ -2434,6 +2885,8 @@ export function applySeasonMaterials(
     patchedSnow,
     patchedGlass,
     patchedExteriorGlass,
+    patchedStairGlass,
+    patchedMirror,
     collapsedFoundationTris,
   });
 
@@ -2451,6 +2904,7 @@ export function applySeasonMaterials(
     createdMaterials.length = 0;
     snowOverlayMaterials.clear();
     snowOverlayMeshes.length = 0;
+    mirrorMeshes.length = 0;
     snowOverlayGroup = null;
   };
 

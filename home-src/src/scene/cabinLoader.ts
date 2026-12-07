@@ -54,6 +54,7 @@ export interface LoadedCabin {
   readonly propAnimNodes: PropAnimNodes;
   readonly emissives: Record<EmissiveCategory, THREE.Mesh[]>;
   readonly emissiveMeshes: readonly THREE.Mesh[];
+  readonly mirrorMeshes: readonly THREE.Mesh[];
   readonly uv1MeshCount: number;
   dispose(): void;
 }
@@ -118,22 +119,51 @@ function hasMaterialName(
   return getMaterials(mesh.material).some((mat) => predicate(mat.name || ''));
 }
 
-function isCarafeGlassMesh(mesh: THREE.Mesh): boolean {
+function isCleanPropGlassMesh(mesh: THREE.Mesh): boolean {
+  const meshName = mesh.name || '';
+  const parentName = mesh.parent?.name || '';
   if (
-    mesh.name === 'Espresso_Glass_Carafe' ||
-    mesh.parent?.name === 'Espresso_Glass_Carafe'
+    meshName === 'Espresso_Glass_Carafe' ||
+    parentName === 'Espresso_Glass_Carafe' ||
+    meshName === 'Deck_Lantern_Glass' ||
+    parentName === 'Deck_Lantern_Glass'
   ) {
     return true;
   }
   return hasMaterialName(mesh, (name) => name === 'Mat_Int_Glass_Carafe');
 }
 
+function isStairBalustradeGlassMesh(mesh: THREE.Mesh): boolean {
+  return (
+    mesh.name === 'Glass_Stair_Balustrade' ||
+    mesh.parent?.name === 'Glass_Stair_Balustrade'
+  );
+}
+
 function isGlassMesh(mesh: THREE.Mesh, inGlassGroup: boolean): boolean {
   if (inGlassGroup) return true;
-  if (isCarafeGlassMesh(mesh)) return true;
+  if (isCleanPropGlassMesh(mesh)) return true;
+  if (isStairBalustradeGlassMesh(mesh)) return true;
   return hasMaterialName(
     mesh,
     (name) => name === 'Mat_Glass_Arch' || name.startsWith('Mat_Glass_'),
+  );
+}
+
+function isReflectiveMirrorMesh(mesh: THREE.Mesh): boolean {
+  const meshName = mesh.name || '';
+  const parentName = mesh.parent?.name || '';
+  if (
+    meshName === 'Wellness_Mirror_Frame_Mirror' ||
+    parentName === 'Wellness_Mirror_Frame_Mirror'
+  ) {
+    return true;
+  }
+  return hasMaterialName(
+    mesh,
+    (name) =>
+      name === 'Mat_Mirror_Reflective' ||
+      name.startsWith('Mat_Mirror_Reflective__'),
   );
 }
 
@@ -489,6 +519,8 @@ export async function loadCabinAssets(
   }
   const emissiveMeshes: THREE.Mesh[] = [];
   const emissiveMeshSet = new Set<THREE.Mesh>();
+  const mirrorMeshes: THREE.Mesh[] = [];
+  const mirrorMeshSet = new Set<THREE.Mesh>();
   const categoryMaterialCache = new Map<string, THREE.Material>();
 
   // Apply structural visibility & shadow flags per CABIN_LAYOUT.structuralGroups.
@@ -505,7 +537,9 @@ export async function loadCabinAssets(
 
       const emissiveCat = classifyEmissiveMesh(child);
       const isTubWater = isTubWaterMesh(child);
-      const isCarafeGlass = isCarafeGlassMesh(child);
+      const isReflectiveMirror = isReflectiveMirrorMesh(child);
+      const isCleanPropGlass = isCleanPropGlassMesh(child);
+      const isStairBalustrade = isStairBalustradeGlassMesh(child);
       const isGlass = isGlassMesh(child, inGlassGroup);
 
       if (isTubWater) {
@@ -515,6 +549,20 @@ export async function loadCabinAssets(
         child.userData.skipLightmap = true;
         if (child.geometry.hasAttribute('uv1')) {
           child.geometry.deleteAttribute('uv1');
+        }
+      } else if (isReflectiveMirror) {
+        // True reflective Wellness Mirror glass (Gate A3 excluded from UV2 bake):
+        // skip UV1 lightmap binding and never cast or receive shadows.
+        child.castShadow = false;
+        child.receiveShadow = false;
+        child.userData.skipLightmap = true;
+        child.userData.isReflectiveMirror = true;
+        if (child.geometry.hasAttribute('uv1')) {
+          child.geometry.deleteAttribute('uv1');
+        }
+        if (!mirrorMeshSet.has(child)) {
+          mirrorMeshSet.add(child);
+          mirrorMeshes.push(child);
         }
       } else if (emissiveCat !== null || inEmissiveGroup) {
         const resolvedCat = emissiveCat ?? 'cove';
@@ -528,10 +576,11 @@ export async function loadCabinAssets(
         child.castShadow = false;
         child.receiveShadow = false;
       } else if (isGlass) {
-        // Window glass panes, door glass primitives & Espresso_Glass_Carafe NEVER cast shadows.
+        // Window glass panes, stair/mezzanine/terrace balustrades, Espresso_Glass_Carafe,
+        // Deck_Lantern_Glass & door glass primitives NEVER cast or receive shadows.
         child.castShadow = false;
         child.receiveShadow = false;
-        if (isCarafeGlass) {
+        if (inGlassGroup || isCleanPropGlass || isStairBalustrade) {
           child.renderOrder = 2;
           child.userData.skipLightmap = true;
           for (const mat of getMaterials(child.material)) {
@@ -555,6 +604,7 @@ export async function loadCabinAssets(
       child instanceof THREE.Mesh &&
       !child.userData.skipLightmap &&
       !isTubWaterMesh(child) &&
+      !isReflectiveMirrorMesh(child) &&
       child.geometry.hasAttribute('uv1')
     ) {
       uv1MeshCount += 1;
@@ -602,6 +652,7 @@ export async function loadCabinAssets(
     },
     emissives,
     emissiveMeshes,
+    mirrorMeshes,
     uv1MeshCount,
     dispose,
   };
