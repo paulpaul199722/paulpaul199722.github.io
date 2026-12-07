@@ -1,0 +1,1228 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  Eye,
+  HelpCircle,
+  Lightbulb,
+  RotateCcw,
+  Star,
+  Volume2,
+  XCircle,
+} from 'lucide-react';
+import type {
+  BoxLevel,
+  GradeRating,
+  VocabEntry,
+  WordProgress,
+} from '../../types/ielts';
+import type { UseSpeechReturn } from '../../hooks/useSpeech';
+import { TOPIC_META } from '../../data/vocab';
+import { gradeWord, type CardStage } from '../../lib/srs';
+import {
+  buildGuidedMask,
+  buildSpellingDiff,
+  evaluateClozeAnswer,
+  type ClozeEvaluation,
+} from '../../lib/textMatch';
+import {
+  Badge,
+  Button,
+  Card,
+  POS_LABELS,
+  type BadgeTone,
+} from '../../components/ui';
+import { ClozeSentenceText, type ClozeBlankState } from './ClozeSentenceText';
+
+export interface StudySessionCard {
+  entry: VocabEntry;
+  progress?: WordProgress;
+  stage: CardStage;
+  isNew: boolean;
+  isDue: boolean;
+  overdueDays: number;
+  attemptKey: number;
+  requeuedThisSession: boolean;
+}
+
+export interface StudyCardPromptProps {
+  item: StudySessionCard;
+  isStarred: boolean;
+  onToggleStar: (wordId: string) => void;
+  speech: UseSpeechReturn;
+  onGrade: (rating: GradeRating, objectiveCorrect: boolean) => void;
+  onDraftChange?: (hasDraft: boolean) => void;
+}
+
+type SpeakTarget = 'word' | 'example' | 'cloze' | null;
+
+const STAGE_LABELS: Record<CardStage, string> = {
+  learn_mcq: '新詞學習與即時測試',
+  cloze_guided: '語境引導填空',
+  cloze_audio_type: '語音聽寫與主動回憶',
+};
+
+function deterministicShuffle(values: readonly string[], seedStr: string): string[] {
+  const arr = [...values];
+  let seed = 2166136261;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    seed ^= seedStr.charCodeAt(i);
+    seed = Math.imul(seed, 16777619);
+  }
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    const j = (seed >>> 0) % (i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function previewIntervalLabel(
+  progress: WordProgress | undefined,
+  rating: GradeRating,
+  requeuedThisSession: boolean
+): string {
+  const currentBox: BoxLevel = progress?.box ?? 0;
+
+  if (rating === 'again') {
+    if (!requeuedThisSession) {
+      return '今輪再溫';
+    }
+    if (currentBox <= 1) {
+      return '留喺 Box 1';
+    }
+  }
+
+  if (rating === 'hard') {
+    if (currentBox === 0) {
+      return '明日優先';
+    }
+    if (requeuedThisSession && currentBox === 1) {
+      return '維持 1 日後';
+    }
+  }
+
+  const now = new Date();
+  const simulated = gradeWord(progress, rating, now);
+  const diffDays = Math.max(
+    0,
+    Math.round((Date.parse(simulated.nextReviewAt) - now.getTime()) / 86_400_000)
+  );
+  if (rating === 'good' && currentBox === 0) {
+    return '1 日後 (B1)';
+  }
+  if (diffDays === 0) return '今日再溫';
+  if (simulated.box >= 5 && diffDays >= 21) return `${diffDays} 日 (熟字)`;
+  return `${diffDays} 日後`;
+}
+
+function formatWordFamily(entry: VocabEntry): Array<{ label: string; value: string }> {
+  const parts: Array<{ label: string; value: string }> = [];
+  if (entry.wordFamily.noun) parts.push({ label: '名詞', value: entry.wordFamily.noun });
+  if (entry.wordFamily.verb) parts.push({ label: '動詞', value: entry.wordFamily.verb });
+  if (entry.wordFamily.adj) parts.push({ label: '形容詞', value: entry.wordFamily.adj });
+  if (entry.wordFamily.adv) parts.push({ label: '副詞', value: entry.wordFamily.adv });
+  return parts;
+}
+
+function isFinePointer(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(pointer: fine)').matches)
+  );
+}
+
+export function StudyCardPrompt({
+  item,
+  isStarred,
+  onToggleStar,
+  speech,
+  onGrade,
+  onDraftChange,
+}: StudyCardPromptProps) {
+  const { entry, progress, stage, isNew, requeuedThisSession, attemptKey } = item;
+  const currentBox: BoxLevel = progress?.box ?? 0;
+
+  const [learnPhase, setLearnPhase] = useState<'learn' | 'mcq'>('learn');
+  const [selectedMcq, setSelectedMcq] = useState<string | null>(null);
+  const [typedAnswer, setTypedAnswer] = useState('');
+  const [revealedLetters, setRevealedLetters] = useState(1);
+  const [showAudioZhHint, setShowAudioZhHint] = useState(false);
+  const [clozeEval, setClozeEval] = useState<ClozeEvaluation | null>(null);
+  const [revealedByGiveUp, setRevealedByGiveUp] = useState(false);
+  const [speakingTarget, setSpeakingTarget] = useState<SpeakTarget>(null);
+  const [showMobileLearnParaphrases, setShowMobileLearnParaphrases] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const statusRef = useRef<HTMLDivElement | null>(null);
+  const didMountPhaseRef = useRef(false);
+
+  const showAnswerPanel =
+    stage === 'learn_mcq'
+      ? learnPhase === 'mcq' && selectedMcq !== null
+      : clozeEval !== null || revealedByGiveUp;
+
+  const resolvedClozeSentence = useMemo(
+    () => entry.clozeSentence.replace('______', entry.clozeAnswer),
+    [entry.clozeSentence, entry.clozeAnswer]
+  );
+
+  const mcqOptions = useMemo(
+    () =>
+      deterministicShuffle(
+        [entry.clozeAnswer, ...entry.distractors],
+        `${entry.id}:${attemptKey}`
+      ),
+    [entry.clozeAnswer, entry.distractors, entry.id, attemptKey]
+  );
+
+  const cleanAnswerLetterCount = entry.clozeAnswer.replace(/[^a-z0-9]/gi, '').length;
+  const usedHeavyHints =
+    stage === 'cloze_guided' &&
+    cleanAnswerLetterCount > 2 &&
+    revealedLetters > 1 &&
+    revealedLetters / cleanAnswerLetterCount >= 0.5;
+
+  // Clear per-button speaking indicator once speech ends
+  useEffect(() => {
+    if (!speech.isSpeaking) {
+      setSpeakingTarget(null);
+    }
+  }, [speech.isSpeaking]);
+
+  // Report unsaved typing draft to StudySession for guarded exit
+  useEffect(() => {
+    onDraftChange?.(!showAnswerPanel && typedAnswer.trim().length > 0);
+  }, [onDraftChange, showAnswerPanel, typedAnswer]);
+
+  // Reset scroll to top on Learn <-> MCQ phase switch
+  useEffect(() => {
+    if (!didMountPhaseRef.current) {
+      didMountPhaseRef.current = true;
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, [learnPhase]);
+
+  // Desktop-only autofocus on typing prompts (never force keyboard open on coarse mobile screens)
+  useEffect(() => {
+    if (
+      (stage === 'cloze_guided' || stage === 'cloze_audio_type') &&
+      !showAnswerPanel &&
+      isFinePointer()
+    ) {
+      inputRef.current?.focus();
+    }
+  }, [stage, showAnswerPanel]);
+
+  // Move focus cleanly onto answer status banner on Cloze submission / reveal
+  useEffect(() => {
+    if (showAnswerPanel && stage !== 'learn_mcq') {
+      statusRef.current?.focus({ preventScroll: true });
+    }
+  }, [showAnswerPanel, stage]);
+
+  const speakForTarget = useCallback(
+    (target: Exclude<SpeakTarget, null>, text: string, override?: { rate?: 1 | 0.85 }) => {
+      setSpeakingTarget(target);
+      speech.speak(text, override);
+    },
+    [speech]
+  );
+
+  const refocusInputOnDesktop = useCallback(() => {
+    if (!isFinePointer()) return;
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+  }, []);
+
+  const wasObjectiveCorrect: boolean = useMemo(() => {
+    if (stage === 'learn_mcq') {
+      return selectedMcq === entry.clozeAnswer;
+    }
+    if (revealedByGiveUp || !clozeEval) return false;
+    return clozeEval.isUnderstood;
+  }, [stage, selectedMcq, entry.clozeAnswer, revealedByGiveUp, clozeEval]);
+
+  const recommendedRating: GradeRating = useMemo(() => {
+    if (clozeEval?.status === 'close_typo') return 'hard';
+    if (wasObjectiveCorrect) {
+      return usedHeavyHints ? 'hard' : 'good';
+    }
+    return 'again';
+  }, [clozeEval?.status, usedHeavyHints, wasObjectiveCorrect]);
+
+  const handleSelectMcq = (option: string) => {
+    if (selectedMcq !== null) return;
+    setSelectedMcq(option);
+  };
+
+  const handleSubmitCloze = (event: FormEvent) => {
+    event.preventDefault();
+    if (showAnswerPanel) return;
+    const evaluation = evaluateClozeAnswer(typedAnswer, entry);
+    setClozeEval(evaluation);
+  };
+
+  const handleRevealGiveUp = () => {
+    if (showAnswerPanel) return;
+    setRevealedByGiveUp(true);
+  };
+
+  const handleRevealMoreLetter = useCallback(() => {
+    setRevealedLetters((prev) => Math.min(cleanAnswerLetterCount, prev + 1));
+    refocusInputOnDesktop();
+  }, [cleanAnswerLetterCount, refocusInputOnDesktop]);
+
+  // Keyboard shortcuts (including Alt+R, Alt+H, and Escape while focused in Cloze inputs)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = activeEl?.tagName;
+      const inTextInput =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(activeEl?.isContentEditable);
+
+      const key = event.key;
+      const code = event.code;
+
+      // Alt+R replays dictation audio even while focused inside Cloze input (supports macOS Option+R via event.code)
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (key === 'r' || key === 'R' || code === 'KeyR')
+      ) {
+        event.preventDefault();
+        if (stage === 'cloze_audio_type' && !showAnswerPanel) {
+          speakForTarget('cloze', resolvedClozeSentence);
+        } else if (stage === 'learn_mcq' && learnPhase === 'learn' && !showAnswerPanel) {
+          speakForTarget('word', entry.word);
+        } else {
+          speakForTarget('example', entry.exampleSentence);
+        }
+        return;
+      }
+
+      // Alt+H reveals one more letter in guided Cloze while focused inside input
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        stage === 'cloze_guided' &&
+        !showAnswerPanel &&
+        (key === 'h' || key === 'H' || code === 'KeyH')
+      ) {
+        event.preventDefault();
+        handleRevealMoreLetter();
+        return;
+      }
+
+      if (inTextInput) {
+        if (key === 'Escape') {
+          event.preventDefault();
+          inputRef.current?.blur();
+        }
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      if (key === 'r' || key === 'R') {
+        event.preventDefault();
+        if (stage === 'learn_mcq' && learnPhase === 'learn' && !showAnswerPanel) {
+          speakForTarget('word', entry.word);
+        } else if (stage === 'cloze_audio_type' && !showAnswerPanel) {
+          speakForTarget('cloze', resolvedClozeSentence);
+        } else {
+          speakForTarget('example', entry.exampleSentence);
+        }
+        return;
+      }
+
+      if (stage === 'learn_mcq' && learnPhase === 'mcq' && !showAnswerPanel) {
+        if (key >= '1' && key <= '4') {
+          const idx = Number(key) - 1;
+          if (mcqOptions[idx]) {
+            event.preventDefault();
+            handleSelectMcq(mcqOptions[idx]);
+          }
+          return;
+        }
+      }
+
+      if (showAnswerPanel) {
+        if (key === '1') {
+          event.preventDefault();
+          onGrade('again', wasObjectiveCorrect);
+          return;
+        }
+        if (key === '2') {
+          event.preventDefault();
+          onGrade('hard', wasObjectiveCorrect);
+          return;
+        }
+        if (key === '3') {
+          event.preventDefault();
+          onGrade('good', wasObjectiveCorrect);
+          return;
+        }
+      }
+
+      if (key === 'Enter') {
+        const isNativeInteractive =
+          tag === 'BUTTON' || tag === 'A' || activeEl?.getAttribute('role') === 'button';
+        if (isNativeInteractive) return;
+
+        if (stage === 'learn_mcq' && learnPhase === 'learn') {
+          event.preventDefault();
+          setLearnPhase('mcq');
+        } else if (showAnswerPanel) {
+          event.preventDefault();
+          onGrade(recommendedRating, wasObjectiveCorrect);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    entry.exampleSentence,
+    entry.word,
+    handleRevealMoreLetter,
+    learnPhase,
+    mcqOptions,
+    onGrade,
+    recommendedRating,
+    resolvedClozeSentence,
+    showAnswerPanel,
+    speakForTarget,
+    stage,
+    wasObjectiveCorrect,
+  ]);
+
+  const wordFamilyItems = useMemo(() => formatWordFamily(entry), [entry]);
+  const guidedMask = useMemo(
+    () => buildGuidedMask(entry.clozeAnswer, revealedLetters),
+    [entry.clozeAnswer, revealedLetters]
+  );
+  const guidedMaskWords = useMemo(
+    () => guidedMask.split('   ').filter(Boolean),
+    [guidedMask]
+  );
+
+  const spellingDiff = useMemo(() => {
+    if (
+      !showAnswerPanel ||
+      !clozeEval ||
+      (clozeEval.status !== 'close_typo' && clozeEval.status !== 'wrong') ||
+      !typedAnswer.trim()
+    ) {
+      return null;
+    }
+    return buildSpellingDiff(typedAnswer, entry.clozeAnswer);
+  }, [clozeEval, entry.clozeAnswer, showAnswerPanel, typedAnswer]);
+
+  let blankWord = '';
+  let blankState: ClozeBlankState = 'empty';
+  if (stage === 'learn_mcq') {
+    if (selectedMcq) {
+      blankWord = selectedMcq;
+      blankState = selectedMcq === entry.clozeAnswer ? 'correct' : 'wrong';
+    }
+  } else if (showAnswerPanel) {
+    blankWord = entry.clozeAnswer;
+    if (clozeEval?.status === 'close_typo') {
+      blankState = 'warn';
+    } else {
+      blankState = wasObjectiveCorrect ? 'correct' : 'wrong';
+    }
+  } else if (typedAnswer.trim()) {
+    blankWord = typedAnswer.trim();
+    blankState = 'filled';
+  }
+
+  // Calm status summary for Unified Answer Block
+  let feedbackTone: BadgeTone = 'ok';
+  let feedbackText = '';
+  if (showAnswerPanel) {
+    if (stage === 'learn_mcq') {
+      if (selectedMcq === entry.clozeAnswer) {
+        feedbackTone = 'ok';
+        feedbackText = `答啱！此空應填「${entry.clozeAnswer}」。`;
+      } else {
+        feedbackTone = 'err';
+        feedbackText = `你揀咗「${selectedMcq}」，此語境最適合用「${entry.clozeAnswer}」。`;
+      }
+    } else if (revealedByGiveUp) {
+      feedbackTone = 'warn';
+      feedbackText = `已顯示標準答案：此空應填「${entry.clozeAnswer}」。`;
+    } else if (clozeEval) {
+      feedbackText = clozeEval.feedbackZh;
+      if (clozeEval.status === 'exact') feedbackTone = 'ok';
+      else if (clozeEval.status === 'accepted_form') feedbackTone = 'info';
+      else if (clozeEval.status === 'close_typo') feedbackTone = 'warn';
+      else feedbackTone = 'err';
+    }
+  }
+
+  const statusBoxClass: Record<BadgeTone, string> = {
+    neutral: 'bg-paper-recessed border-hairline-default text-ink-primary',
+    pine: 'bg-pine-tint border-pine-tint-border text-pine-ink',
+    ok: 'bg-status-ok-bg border-status-ok-border text-status-ok-text',
+    warn: 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
+    err: 'bg-status-err-bg border-status-err-border text-status-err-text',
+    info: 'bg-status-info-bg border-status-info-border text-status-info-text',
+  };
+
+  const enterActionLabel =
+    recommendedRating === 'good'
+      ? '識晒'
+      : recommendedRating === 'hard'
+        ? '有啲難'
+        : '重溫';
+
+  return (
+    <Card elevation="raised" padding="none" className="px-4 py-4 sm:px-6 sm:py-5">
+      {/* Top Meta & Star Row: 1 primary status pill + quiet middot metadata */}
+      <div className="flex items-center justify-between gap-2 pb-3 border-b border-hairline-subtle">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+          <Badge tone={isNew ? 'pine' : 'neutral'} size="sm">
+            {isNew ? '新詞' : `Box ${currentBox}`}
+          </Badge>
+          {requeuedThisSession && (
+            <Badge tone="warn" size="sm">
+              本輪重溫
+            </Badge>
+          )}
+          <span className="text-xs text-ink-tertiary">
+            {POS_LABELS[entry.pos]} · Band {entry.band} · {TOPIC_META[entry.topic].label}
+          </span>
+          {stage !== 'learn_mcq' && (
+            <span className="text-xs text-ink-muted">
+              {STAGE_LABELS[stage]}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {stage === 'learn_mcq' && learnPhase === 'mcq' && !showAnswerPanel && (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<RotateCcw className="size-3.5" />}
+              onClick={() => setLearnPhase('learn')}
+            >
+              重睇詞卡
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-pressed={isStarred}
+            aria-label={isStarred ? `取消收藏 ${entry.word}` : `收藏 ${entry.word}`}
+            onClick={() => onToggleStar(entry.id)}
+            className={isStarred ? 'text-status-warn-text' : 'text-ink-tertiary'}
+          >
+            <Star
+              className="size-4"
+              fill={isStarred ? 'currentColor' : 'none'}
+              aria-hidden="true"
+            />
+          </Button>
+        </div>
+      </div>
+
+      {/* STAGE 1A: Box 0 Learn Card (compact mobile rhythm so primary CTA sits above 375x812 fold) */}
+      {stage === 'learn_mcq' && learnPhase === 'learn' && (
+        <div className="pt-4 space-y-3.5 sm:space-y-4">
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2.5">
+              <div className="min-w-0">
+                <h2 lang="en" className="type-headword break-words">
+                  {entry.word}
+                </h2>
+                <p className="mt-0.5 font-ipa text-sm text-ink-tertiary">
+                  {entry.ipa}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Volume2 className="size-4" />}
+                onClick={() => speakForTarget('word', entry.word)}
+                disabled={!speech.isSupported}
+                aria-label={`朗讀單字 ${entry.word}`}
+              >
+                {speech.isSpeaking && speakingTarget === 'word'
+                  ? '播放中…'
+                  : '朗讀單字'}
+              </Button>
+            </div>
+
+            <p className="mt-2.5 text-base sm:text-lg text-ink-primary leading-relaxed">
+              {entry.zhMeaning}
+            </p>
+          </div>
+
+          {/* Ordinary -> Band 8 Upgrade Anchor */}
+          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-2.5">
+            <p className="text-xs font-medium text-ink-tertiary">
+              普通字 → Band 8 升級
+            </p>
+            <p lang="en" className="mt-0.5 text-base font-medium text-pine-ink">
+              {entry.upgradeFrom}
+            </p>
+          </div>
+
+          {/* Collocations (2 concise items) & Paraphrases (collapsible on mobile to keep CTA above fold) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+            <div>
+              <h3 className="text-xs font-medium text-ink-tertiary">常用搭配</h3>
+              <ul className="mt-1 space-y-1">
+                {entry.collocations.slice(0, 2).map((collocation) => (
+                  <li
+                    key={collocation}
+                    lang="en"
+                    className="text-base text-ink-primary leading-snug"
+                  >
+                    {collocation}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="hidden sm:block">
+              <h3 className="text-xs font-medium text-ink-tertiary">
+                Reading / Listening 同義替換
+              </h3>
+              <ul className="mt-1 space-y-1">
+                {entry.paraphrases.slice(0, 2).map((para) => (
+                  <li
+                    key={para}
+                    lang="en"
+                    className="text-base text-ink-secondary leading-snug"
+                  >
+                    {para}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="sm:hidden">
+              <button
+                type="button"
+                aria-expanded={showMobileLearnParaphrases}
+                onClick={() => setShowMobileLearnParaphrases((v) => !v)}
+                className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-ink-secondary cursor-pointer"
+              >
+                <span>同義替換（{entry.paraphrases.length}）</span>
+                <ChevronDown
+                  className={[
+                    'size-4 transition-transform duration-150 motion-reduce:transition-none',
+                    showMobileLearnParaphrases ? 'rotate-180' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  aria-hidden="true"
+                />
+              </button>
+              {showMobileLearnParaphrases && (
+                <ul className="mt-1 space-y-1">
+                  {entry.paraphrases.map((para) => (
+                    <li
+                      key={para}
+                      lang="en"
+                      className="text-base text-ink-secondary leading-snug"
+                    >
+                      {para}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          {/* IELTS Example Sentence */}
+          <div className="border-t border-hairline-subtle pt-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-medium text-ink-tertiary">IELTS 實戰例句</h3>
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<Volume2 className="size-4" />}
+                onClick={() => speakForTarget('example', entry.exampleSentence)}
+                disabled={!speech.isSupported}
+              >
+                {speech.isSpeaking && speakingTarget === 'example'
+                  ? '播放中…'
+                  : '朗讀例句'}
+              </Button>
+            </div>
+            <p lang="en" className="type-body text-ink-primary">
+              {entry.exampleSentence}
+            </p>
+          </div>
+
+          {!speech.isSupported && (
+            <p className="text-xs text-ink-tertiary">
+              目前瀏覽器不支援語音朗讀，仍可正常閱讀音標與例句。
+            </p>
+          )}
+
+          <div className="pt-1">
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
+              onClick={() => setLearnPhase('mcq')}
+              className="py-3 text-base"
+            >
+              記低咗，測試一下
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* STAGE 1B: Box 0 Immediate 4-Choice MCQ */}
+      {stage === 'learn_mcq' && learnPhase === 'mcq' && (
+        <div className="pt-4 space-y-4">
+          {!showAnswerPanel && (
+            <p className="text-sm text-ink-secondary">
+              意思：<span className="font-medium text-ink-primary">{entry.zhMeaning}</span>
+            </p>
+          )}
+
+          <ClozeSentenceText
+            sentence={entry.clozeSentence}
+            filledWord={blankWord}
+            state={blankState}
+          />
+
+          {!showAnswerPanel && (
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+              role="group"
+              aria-label="選擇填入空格嘅詞彙"
+            >
+              {mcqOptions.map((option, idx) => (
+                <button
+                  key={option}
+                  type="button"
+                  lang="en"
+                  onClick={() => handleSelectMcq(option)}
+                  className={[
+                    'flex min-h-12 items-center gap-3 rounded-[var(--radius-control)] border border-hairline-default',
+                    'bg-paper-surface px-4 py-2.5 text-left text-base font-medium text-ink-primary',
+                    'cursor-pointer ui-pressable hover:bg-paper-hover hover:border-hairline-strong',
+                  ].join(' ')}
+                >
+                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-paper-recessed text-xs font-medium text-ink-secondary tabular-nums-data">
+                    {idx + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words">{option}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* STAGE 2: Box 1-2 Guided Cloze */}
+      {stage === 'cloze_guided' && (
+        <div className="pt-4 space-y-4">
+          <ClozeSentenceText
+            sentence={entry.clozeSentence}
+            filledWord={blankWord}
+            state={blankState}
+          />
+
+          {!showAnswerPanel && (
+            <>
+              <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:p-4 space-y-2">
+                <p className="text-base text-ink-primary">
+                  <span className="text-sm text-ink-tertiary mr-2">中文提示</span>
+                  <span className="font-medium">{entry.zhMeaning}</span>
+                </p>
+                <p className="text-sm text-ink-secondary">
+                  <span className="text-ink-tertiary mr-2">同義替換</span>
+                  <span lang="en">{entry.paraphrases.slice(0, 2).join(' / ')}</span>
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-ink-secondary">
+                    <span className="text-ink-tertiary">
+                      字母提示{' '}
+                      <span className="text-xs text-ink-tertiary tabular-nums-data">
+                        ({revealedLetters}/{cleanAnswerLetterCount})
+                      </span>
+                    </span>
+                    <span
+                      lang="en"
+                      data-testid="guided-mask"
+                      className="inline-flex flex-wrap items-baseline gap-x-3.5 gap-y-1 font-ipa text-base font-medium tracking-wide text-pine-ink whitespace-pre-wrap"
+                    >
+                      {guidedMaskWords.map((wordMask, idx) => (
+                        <span key={idx} className="whitespace-pre">
+                          {wordMask}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<HelpCircle className="size-4" />}
+                    onClick={handleRevealMoreLetter}
+                    disabled={revealedLetters >= cleanAnswerLetterCount}
+                  >
+                    提示多一個字母
+                  </Button>
+                </div>
+              </div>
+
+              <form onSubmit={handleSubmitCloze} className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="guided-cloze-input"
+                    className="block text-sm font-medium text-ink-secondary mb-1.5"
+                  >
+                    輸入空格詞彙（注意時態與詞形）
+                  </label>
+                  <input
+                    ref={inputRef}
+                    id="guided-cloze-input"
+                    name="clozeAnswer"
+                    type="text"
+                    lang="en"
+                    value={typedAnswer}
+                    onChange={(e) => setTypedAnswer(e.target.value)}
+                    spellCheck={false}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    enterKeyHint="done"
+                    placeholder="輸入英文詞彙…"
+                    className="w-full min-h-12 rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default px-3.5 py-2.5 text-base text-ink-primary focus:border-pine-solid"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    disabled={!typedAnswer.trim()}
+                  >
+                    檢查答案
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    leftIcon={<Eye className="size-4" />}
+                    onClick={handleRevealGiveUp}
+                  >
+                    直接睇答案
+                  </Button>
+                </div>
+
+                <p className="hidden sm:block text-center text-xs text-ink-muted">
+                  快捷鍵：Enter 檢查答案 · Alt+H 提示字母 · Esc 離開輸入框
+                </p>
+              </form>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* STAGE 3: Box 3-5 Audio + Active Typing Cloze */}
+      {stage === 'cloze_audio_type' && (
+        <div className="pt-4 space-y-4">
+          {!showAnswerPanel && (
+            <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium text-ink-secondary">
+                  先聽填空例句發音，再串出空格中嘅詞彙
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setShowAudioZhHint((v) => !v);
+                    refocusInputOnDesktop();
+                  }}
+                >
+                  {showAudioZhHint ? '隱藏中文提示' : '顯示中文提示'}
+                </Button>
+              </div>
+
+              {speech.isSupported ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    leftIcon={<Volume2 className="size-4" />}
+                    onClick={() => {
+                      speakForTarget('cloze', resolvedClozeSentence);
+                      refocusInputOnDesktop();
+                    }}
+                  >
+                    {speech.isSpeaking && speakingTarget === 'cloze'
+                      ? '播放中…'
+                      : '播放例句語音'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      speakForTarget('cloze', resolvedClozeSentence, { rate: 0.85 });
+                      refocusInputOnDesktop();
+                    }}
+                  >
+                    0.85x 慢速重播
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <p className="text-sm text-status-warn-text">
+                    此瀏覽器未能使用語音合成，已自動為你顯示語義提示作輔助。
+                  </p>
+                  <p className="text-base text-ink-primary font-medium">
+                    {entry.zhMeaning}
+                  </p>
+                </div>
+              )}
+
+              {showAudioZhHint && speech.isSupported && (
+                <p className="text-base text-ink-primary pt-1.5 border-t border-hairline-subtle">
+                  中文提示：<span className="font-medium">{entry.zhMeaning}</span>
+                </p>
+              )}
+            </div>
+          )}
+
+          <ClozeSentenceText
+            sentence={entry.clozeSentence}
+            filledWord={blankWord}
+            state={blankState}
+          />
+
+          {!showAnswerPanel && (
+            <form onSubmit={handleSubmitCloze} className="space-y-3">
+              <div>
+                <label
+                  htmlFor="audio-cloze-input"
+                  className="block text-sm font-medium text-ink-secondary mb-1.5"
+                >
+                  主動串字輸入（IELTS Listening / Writing 拼寫訓練）
+                </label>
+                <input
+                  ref={inputRef}
+                  id="audio-cloze-input"
+                  name="audioClozeAnswer"
+                  type="text"
+                  lang="en"
+                  value={typedAnswer}
+                  onChange={(e) => setTypedAnswer(e.target.value)}
+                  spellCheck={false}
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  enterKeyHint="done"
+                  placeholder="聽完後輸入正確串法…"
+                  className="w-full min-h-12 rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default px-3.5 py-2.5 text-base text-ink-primary focus:border-pine-solid"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  disabled={!typedAnswer.trim()}
+                >
+                  檢查答案
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  leftIcon={<Eye className="size-4" />}
+                  onClick={handleRevealGiveUp}
+                >
+                  直接睇答案
+                </Button>
+              </div>
+
+              <p className="hidden sm:block text-center text-xs text-ink-muted">
+                快捷鍵：Enter 檢查答案 · Alt+R 重播語音 · Esc 離開輸入框
+              </p>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* UNIFIED CALM ANSWER & EXPLANATION BLOCK + STICKY 3-BUTTON GRADING RAIL */}
+      {showAnswerPanel && (
+        <div className="mt-4 pt-4 border-t border-hairline-subtle space-y-3.5 ui-answer-reveal">
+          <div
+            ref={statusRef}
+            tabIndex={-1}
+            role="status"
+            className={[
+              'rounded-[var(--radius-inner)] border px-3.5 py-2.5 text-sm font-medium focus:outline-none space-y-2',
+              statusBoxClass[feedbackTone],
+            ].join(' ')}
+          >
+            <div className="flex items-start gap-2.5">
+              {feedbackTone === 'ok' || feedbackTone === 'info' ? (
+                <CheckCircle2 className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+              ) : feedbackTone === 'warn' ? (
+                <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+              ) : (
+                <XCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              <div className="min-w-0 space-y-0.5">
+                <p className="leading-relaxed">{feedbackText}</p>
+                {usedHeavyHints && wasObjectiveCorrect && (
+                  <p className="text-xs opacity-90">
+                    本題已提示 {revealedLetters}/{cleanAnswerLetterCount} 個字母，建議選「有啲難」再鞏固一次。
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Monospace character-level spelling diff for close_typo & wrong */}
+            {spellingDiff && (
+              <div
+                data-testid="spelling-diff"
+                className="rounded-[var(--radius-control)] bg-paper-surface/85 border border-hairline-default px-3 py-2 text-xs text-ink-primary space-y-1"
+              >
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="w-14 shrink-0 text-ink-tertiary font-sans font-medium">
+                    你輸入
+                  </span>
+                  <span lang="en" className="font-ipa text-sm tracking-wide break-all">
+                    {spellingDiff.typedSegments.map((seg, idx) => (
+                      <span
+                        key={idx}
+                        className={
+                          seg.kind === 'same'
+                            ? 'text-ink-primary'
+                            : 'bg-status-err-bg text-status-err-text rounded px-0.5 line-through decoration-1'
+                        }
+                      >
+                        {seg.text}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="w-14 shrink-0 text-ink-tertiary font-sans font-medium">
+                    正確拼法
+                  </span>
+                  <span lang="en" className="font-ipa text-sm tracking-wide break-all">
+                    {spellingDiff.expectedSegments.map((seg, idx) => (
+                      <span
+                        key={idx}
+                        className={
+                          seg.kind === 'same'
+                            ? 'text-ink-primary'
+                            : 'bg-status-ok-bg text-status-ok-text font-semibold rounded px-0.5 underline decoration-2'
+                        }
+                      >
+                        {seg.text}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Bilingual Lexical Lockup */}
+          <div className="flex flex-wrap items-baseline justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                <h2 lang="en" className="font-editorial text-2xl font-semibold text-ink-primary">
+                  {entry.word}
+                </h2>
+                <span className="font-ipa text-sm text-ink-tertiary">{entry.ipa}</span>
+              </div>
+              <p className="mt-0.5 text-base text-ink-primary">{entry.zhMeaning}</p>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Volume2 className="size-4" />}
+                onClick={() => speakForTarget('word', entry.word)}
+                disabled={!speech.isSupported}
+              >
+                {speech.isSpeaking && speakingTarget === 'word' ? '播放中…' : '單字'}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<Volume2 className="size-4" />}
+                onClick={() => speakForTarget('example', entry.exampleSentence)}
+                disabled={!speech.isSupported}
+              >
+                {speech.isSpeaking && speakingTarget === 'example' ? '播放中…' : '例句'}
+              </Button>
+            </div>
+          </div>
+
+          {/* Upgrade Anchor + Complete Example */}
+          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-2.5 space-y-1.5">
+            <p className="text-sm text-ink-secondary">
+              <span className="text-xs font-medium text-ink-tertiary mr-2">
+                升級替換
+              </span>
+              <span lang="en" className="font-medium text-pine-ink">
+                {entry.upgradeFrom}
+              </span>
+            </p>
+            <p lang="en" className="text-base leading-relaxed text-ink-primary">
+              {entry.exampleSentence}
+            </p>
+          </div>
+
+          {/* Compact Lexical Notes: Collocations + Paraphrases in 2-col grid on sm:+ */}
+          <div className="divide-y divide-hairline-subtle text-sm border-y border-hairline-subtle">
+            <div className="py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-ink-tertiary">常用搭配</p>
+                <p lang="en" className="mt-0.5 text-sm sm:text-base text-ink-primary leading-snug">
+                  {entry.collocations.join(' · ')}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-ink-tertiary">同義替換</p>
+                <p lang="en" className="mt-0.5 text-sm sm:text-base text-ink-secondary leading-snug">
+                  {entry.paraphrases.join(' · ')}
+                </p>
+              </div>
+            </div>
+
+            {wordFamilyItems.length > 0 && (
+              <div className="py-2 flex flex-col sm:flex-row sm:gap-4">
+                <span className="w-24 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary">
+                  詞族變化
+                </span>
+                <p className="text-sm sm:text-base text-ink-secondary">
+                  {wordFamilyItems.map((wf, idx) => (
+                    <span key={wf.label}>
+                      {idx > 0 ? ' · ' : ''}
+                      <span>{wf.label} </span>
+                      <span lang="en">{wf.value}</span>
+                    </span>
+                  ))}
+                </p>
+              </div>
+            )}
+
+            <div className="py-2.5 flex flex-col sm:flex-row sm:gap-4">
+              <span className="w-24 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary inline-flex items-center gap-1">
+                <Lightbulb className="size-3.5 shrink-0 text-pine-ink" aria-hidden="true" />
+                <span>IELTS 貼士</span>
+              </span>
+              <p className="text-sm sm:text-base text-ink-primary leading-relaxed">
+                {entry.ieltsTip}
+              </p>
+            </div>
+          </div>
+
+          {/* Sticky Bottom 3-Button Grading Rail (2-line stacked via Button multiline) */}
+          <div className="sticky bottom-0 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-3 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] bg-paper-surface border-t border-hairline-subtle rounded-b-[var(--radius-card)] space-y-1.5">
+            <div className="grid grid-cols-3 gap-2">
+              <Button
+                multiline
+                variant={recommendedRating === 'again' ? 'danger' : 'secondary'}
+                size="md"
+                onClick={() => onGrade('again', wasObjectiveCorrect)}
+                className="flex-col gap-0.5 py-2 px-1.5 sm:px-2.5 h-auto min-h-14"
+              >
+                <span className="text-sm font-medium leading-tight">
+                  重溫{' '}
+                  <kbd className="hidden sm:inline font-ipa text-[11px] opacity-75">
+                    [1]
+                  </kbd>
+                </span>
+                <span className="whitespace-nowrap text-[11px] sm:text-xs opacity-80 tabular-nums-data leading-tight text-center">
+                  {previewIntervalLabel(progress, 'again', requeuedThisSession)}
+                </span>
+              </Button>
+
+              <Button
+                multiline
+                variant="secondary"
+                size="md"
+                onClick={() => onGrade('hard', wasObjectiveCorrect)}
+                className={[
+                  'flex-col gap-0.5 py-2 px-1.5 sm:px-2.5 h-auto min-h-14',
+                  'border-status-warn-border text-status-warn-text',
+                  recommendedRating === 'hard'
+                    ? 'bg-status-warn-bg ring-1 ring-status-warn-border hover:brightness-95'
+                    : 'bg-status-warn-bg/55 hover:bg-status-warn-bg',
+                ].join(' ')}
+              >
+                <span className="text-sm font-medium leading-tight">
+                  有啲難{' '}
+                  <kbd className="hidden sm:inline font-ipa text-[11px] opacity-75">
+                    [2]
+                  </kbd>
+                </span>
+                <span className="whitespace-nowrap text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
+                  {previewIntervalLabel(progress, 'hard', requeuedThisSession)}
+                </span>
+              </Button>
+
+              <Button
+                multiline
+                variant={recommendedRating === 'good' ? 'primary' : 'secondary'}
+                size="md"
+                onClick={() => onGrade('good', wasObjectiveCorrect)}
+                className="flex-col gap-0.5 py-2 px-1.5 sm:px-2.5 h-auto min-h-14"
+              >
+                <span className="text-sm font-medium leading-tight">
+                  識晒{' '}
+                  <kbd className="hidden sm:inline font-ipa text-[11px] opacity-75">
+                    [3]
+                  </kbd>
+                </span>
+                <span className="whitespace-nowrap text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
+                  {previewIntervalLabel(progress, 'good', requeuedThisSession)}
+                </span>
+              </Button>
+            </div>
+
+            <p className="hidden sm:block text-center text-xs text-ink-muted">
+              快捷鍵：1–3 評分 · R 朗讀語音 · Enter {enterActionLabel}
+            </p>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}

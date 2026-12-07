@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="IELTS 8.0">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14634D" />
+      <stop offset="100%" stop-color="#083428" />
+    </linearGradient>
+    <linearGradient id="brass" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C5A362" />
+      <stop offset="50%" stop-color="#E7CF9B" />
+      <stop offset="100%" stop-color="#C5A362" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="30" y="30" width="452" height="452" rx="86" fill="none" stroke="#EAE1CD" stroke-opacity="0.22" stroke-width="3" />
+  <text x="256" y="156" text-anchor="middle" fill="#DCCBA7" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif" font-size="40" font-weight="600" letter-spacing="11">IELTS</text>
+  <text x="256" y="338" text-anchor="middle" fill="#FAF7F0" font-family="'Newsreader', Georgia, 'Times New Roman', serif" font-size="214" font-weight="700" letter-spacing="-4">8.0</text>
+  <rect x="148" y="388" width="216" height="10" rx="5" fill="url(#brass)" />
+</svg>

@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# OS files
+.DS_Store
+
+# Local configs & environment variables
+*.local
+.env*
+
+# Build, test & cache outputs
+dist/
+coverage/
+.vite/
+*.tsbuildinfo

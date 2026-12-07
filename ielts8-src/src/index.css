@@ -1,0 +1,413 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-paper-canvas: var(--paper-canvas);
+  --color-paper-surface: var(--paper-surface);
+  --color-paper-recessed: var(--paper-recessed);
+  --color-paper-hover: var(--paper-hover);
+
+  --color-ink-primary: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-tertiary: var(--ink-tertiary);
+  --color-ink-muted: var(--ink-muted);
+
+  --color-pine-solid: var(--pine-solid);
+  --color-pine-hover: var(--pine-hover);
+  --color-pine-active: var(--pine-active);
+  --color-pine-ink: var(--pine-ink);
+  --color-pine-tint: var(--pine-tint);
+  --color-pine-tint-border: var(--pine-tint-border);
+  --color-on-accent: var(--on-accent);
+
+  --color-status-ok-bg: var(--status-ok-bg);
+  --color-status-ok-border: var(--status-ok-border);
+  --color-status-ok-text: var(--status-ok-text);
+
+  --color-status-warn-bg: var(--status-warn-bg);
+  --color-status-warn-border: var(--status-warn-border);
+  --color-status-warn-text: var(--status-warn-text);
+
+  --color-status-err-bg: var(--status-err-bg);
+  --color-status-err-border: var(--status-err-border);
+  --color-status-err-text: var(--status-err-text);
+  --color-status-err-solid: var(--status-err-solid);
+
+  --color-status-info-bg: var(--status-info-bg);
+  --color-status-info-border: var(--status-info-border);
+  --color-status-info-text: var(--status-info-text);
+
+  --color-heatmap-empty: var(--heatmap-empty);
+  --color-heatmap-floor2: var(--heatmap-floor2);
+  --color-heatmap-daily10: var(--heatmap-daily10);
+
+  --color-box-bar-5: var(--box-bar-5);
+  --color-box-bar-4: var(--box-bar-4);
+  --color-box-bar-3: var(--box-bar-3);
+  --color-box-bar-2: var(--box-bar-2);
+  --color-box-bar-1: var(--box-bar-1);
+  --color-box-bar-0: var(--box-bar-0);
+
+  --color-hairline-subtle: var(--hairline-subtle);
+  --color-hairline-default: var(--hairline-default);
+  --color-hairline-strong: var(--hairline-strong);
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--paper-canvas);
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Prevent desktop rubber-banding without breaking coarse-pointer native pull behavior */
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+
+  body {
+    min-height: 100dvh;
+    margin: 0;
+    background-color: var(--paper-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+
+  ::selection {
+    background-color: var(--pine-tint);
+    color: var(--ink-primary);
+  }
+
+  /* Minimum 16px prevents iOS Safari auto-zoom on input focus */
+  input,
+  textarea,
+  select {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    caret-color: var(--pine-ink);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--ink-tertiary);
+    opacity: 1;
+  }
+
+  /* Hide native browser search cancel X so custom clear button stays unique */
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
+
+  /* Hide Safari/WebKit default disclosure triangle on styled summaries */
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  button,
+  a,
+  [role="button"],
+  summary {
+    touch-action: manipulation;
+  }
+
+  /* Prevent accidental long-press text selection on controls only (never on study text) */
+  button,
+  [role="button"],
+  [role="tab"],
+  .ui-control {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* Universal accessible keyboard focus indicator */
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Single crisp focus ring on text/select controls (avoids double border+outline) */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -1px;
+  }
+
+  /* Heading & prose wrap discipline */
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* Dark-mode optical rendering adjustment */
+  :root[data-theme="dark"] body {
+    line-height: 1.65;
+  }
+
+  /* Suppress multi-element transition flash while switching theme */
+  [data-theme-switching] *,
+  [data-theme-switching] *::before,
+  [data-theme-switching] *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Typography Roles & Utility Helpers */
+@layer components {
+  .type-headword {
+    font-family: var(--font-serif);
+    font-size: 2rem;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
+  }
+
+  .type-title {
+    font-family: var(--font-sans);
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
+    text-wrap: balance;
+  }
+
+  .type-section {
+    font-family: var(--font-sans);
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    color: var(--ink-primary);
+    text-wrap: balance;
+  }
+
+  .type-kpi {
+    font-family: var(--font-sans);
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-primary);
+  }
+
+  .type-body {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.6;
+    color: var(--ink-primary);
+    text-wrap: pretty;
+  }
+
+  .type-label {
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--ink-secondary);
+  }
+
+  .type-caption {
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--ink-tertiary);
+  }
+
+  .font-editorial {
+    font-family: var(--font-serif);
+  }
+
+  .font-ipa {
+    font-family: var(--font-mono);
+  }
+
+  .tabular-nums-data {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Signature Ruled Cloze Blank */
+  .cloze-blank {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: center;
+    min-width: 6.5rem;
+    padding: 0 0.5rem 0.0625rem;
+    margin: 0 0.25rem;
+    border-bottom: 2px solid var(--hairline-strong);
+    font-family: var(--font-serif);
+    font-weight: 600;
+    color: var(--pine-ink);
+    transition: border-color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .cloze-blank[data-state="filled"] {
+    border-bottom-color: var(--pine-solid);
+    background-color: var(--pine-tint);
+    border-radius: 6px 6px 2px 2px;
+  }
+
+  .cloze-blank[data-state="correct"] {
+    border-bottom-color: var(--status-ok-border);
+    background-color: var(--status-ok-bg);
+    color: var(--status-ok-text);
+    border-radius: 6px 6px 2px 2px;
+  }
+
+  .cloze-blank[data-state="warn"] {
+    border-bottom-color: var(--status-warn-border);
+    background-color: var(--status-warn-bg);
+    color: var(--status-warn-text);
+    border-radius: 6px 6px 2px 2px;
+  }
+
+  .cloze-blank[data-state="wrong"] {
+    border-bottom-color: var(--status-err-border);
+    background-color: var(--status-err-bg);
+    color: var(--status-err-text);
+    border-radius: 6px 6px 2px 2px;
+  }
+
+  /* Safe-Area Helpers */
+  .safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .scroll-contain {
+    overscroll-behavior: contain;
+  }
+
+  /* Interactive Motion Primitives */
+  .ui-pressable {
+    transition:
+      transform var(--dur-press) var(--ease-press),
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out);
+  }
+
+  .ui-pressable:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .ui-modal-backdrop {
+    animation: ui-backdrop-enter var(--dur-base) var(--ease-out) both;
+  }
+
+  .ui-modal-panel {
+    animation: ui-modal-enter var(--dur-base) var(--ease-out) both;
+  }
+
+  .ui-toast-item {
+    animation: ui-toast-enter var(--dur-base) var(--ease-out) both;
+  }
+
+  .ui-answer-reveal {
+    animation: ui-answer-enter 180ms var(--ease-out) both;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ui-hover-surface:hover:not(:disabled) {
+    background-color: var(--paper-hover);
+  }
+}
+
+@keyframes ui-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ui-modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ui-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ui-answer-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-pressable {
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease,
+      opacity 120ms ease;
+  }
+
+  .ui-pressable:active:not(:disabled) {
+    transform: none;
+  }
+
+  .ui-modal-backdrop {
+    animation: none;
+  }
+
+  .ui-modal-panel,
+  .ui-toast-item,
+  .ui-answer-reveal {
+    animation-name: ui-backdrop-enter;
+    animation-duration: 120ms;
+  }
+}

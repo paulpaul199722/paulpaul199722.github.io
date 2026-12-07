@@ -1,0 +1,106 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { AppShell } from '../AppShell';
+
+describe('AppShell', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('renders slim 32px neutral sync pill, touch-safe top nav (>=44px), and motion-reduce spinner', () => {
+    render(
+      <AppShell
+        activeTab="today"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'syncing', label: '同步中…', pendingCount: 0 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+      >
+        <div>Body</div>
+      </AppShell>
+    );
+
+    const syncBtn = screen.getByRole('button', { name: /雲端同步與設定/ });
+    expect(syncBtn.className).toContain('h-8');
+    expect(syncBtn.className).toContain('bg-paper-canvas');
+    expect(syncBtn.className).not.toContain('bg-pine-tint');
+
+    const spinnerSvg = syncBtn.querySelector('svg');
+    expect(spinnerSvg?.getAttribute('class') ?? '').toContain('motion-reduce:animate-none');
+
+    const desktopNav = screen.getByRole('navigation', { name: '主要導覽' });
+    const navButtons = desktopNav.querySelectorAll('button');
+    expect(navButtons.length).toBe(4);
+    navButtons.forEach((btn) => {
+      expect(btn.className).toContain('min-h-11');
+      expect(btn.className).toContain('pointer-fine:min-h-10');
+    });
+  });
+
+  it('removes top padding on main when hideNavigation is true so study header never jumps', () => {
+    render(
+      <AppShell
+        activeTab="today"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+        hideNavigation
+      >
+        <div>Study</div>
+      </AppShell>
+    );
+
+    const main = screen.getByRole('main');
+    expect(main.className).toContain('pt-0');
+    expect(main.className).not.toContain('pt-3');
+    expect(screen.queryByRole('navigation', { name: '行動版底部導覽' })).toBeNull();
+  });
+
+  it('hides fixed mobile bottom nav while a textarea is focused on short keyboard viewports (<520px)', async () => {
+    const origInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      writable: true,
+      value: 460,
+    });
+
+    try {
+      render(
+        <AppShell
+          activeTab="sunday"
+          onTabChange={vi.fn()}
+          syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+          onOpenSyncModal={vi.fn()}
+          theme="light"
+          onThemeChange={vi.fn()}
+        >
+          <textarea aria-label="寫作草稿" />
+        </AppShell>
+      );
+
+      expect(screen.getByRole('navigation', { name: '行動版底部導覽' })).toBeTruthy();
+
+      const textarea = screen.getByLabelText('寫作草稿');
+      fireEvent.focusIn(textarea);
+
+      expect(screen.queryByRole('navigation', { name: '行動版底部導覽' })).toBeNull();
+
+      await act(async () => {
+        fireEvent.focusOut(textarea);
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      expect(screen.getByRole('navigation', { name: '行動版底部導覽' })).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true,
+        writable: true,
+        value: origInnerHeight,
+      });
+    }
+  });
+});

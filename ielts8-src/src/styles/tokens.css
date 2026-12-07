@@ -1,0 +1,227 @@
+/**
+ * IELTS 8.0 Design Tokens — "Linen Folio & Oxford Pine" (Light) / "Nocturnal Ink-Slate" (Dark)
+ * Perceptually uniform OKLCH palette verified in sRGB gamut with WCAG AA contrast (>=4.5:1 text, >=3:1 UI/focus).
+ */
+
+:root {
+  /* Typography Families */
+  --font-sans: "Plus Jakarta Sans", "Noto Sans TC", -apple-system, BlinkMacSystemFont, "PingFang HK", "Microsoft JhengHei", sans-serif;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Surfaces (Light: Linen Rag Paper & Pressed Vellum) */
+  --paper-canvas: oklch(0.978 0.007 85);
+  --paper-surface: oklch(0.996 0.003 85);
+  --paper-recessed: oklch(0.952 0.009 85);
+  --paper-hover: oklch(0.932 0.011 85);
+  --paper-backdrop: oklch(0.180 0.014 165 / 0.42);
+
+  /* Ink Hierarchy (4 deliberate tiers, zero pure #000) */
+  --ink-primary: oklch(0.225 0.016 165);
+  --ink-secondary: oklch(0.405 0.018 165);
+  --ink-tertiary: oklch(0.495 0.014 165);
+  --ink-muted: oklch(0.495 0.013 165);
+
+  /* Single Committed Accent (Oxford Examination Pine) */
+  --pine-solid: oklch(0.375 0.078 163);
+  --pine-hover: oklch(0.325 0.068 163);
+  --pine-active: oklch(0.285 0.064 163);
+  --pine-ink: oklch(0.365 0.074 163);
+  --pine-tint: oklch(0.945 0.024 163);
+  --pine-tint-border: oklch(0.810 0.052 163);
+  --on-accent: oklch(0.985 0.004 85);
+
+  /* Semantic Status Colors */
+  --status-ok-bg: oklch(0.948 0.028 155);
+  --status-ok-border: oklch(0.770 0.068 155);
+  --status-ok-text: oklch(0.355 0.078 155);
+
+  --status-warn-bg: oklch(0.956 0.032 80);
+  --status-warn-border: oklch(0.805 0.088 80);
+  --status-warn-text: oklch(0.420 0.082 72);
+
+  --status-err-bg: oklch(0.955 0.020 22);
+  --status-err-border: oklch(0.805 0.072 22);
+  --status-err-text: oklch(0.440 0.140 22);
+  --status-err-solid: oklch(0.480 0.155 22);
+  --status-err-hover: oklch(0.425 0.148 22);
+
+  --status-info-bg: oklch(0.950 0.022 235);
+  --status-info-border: oklch(0.805 0.060 235);
+  --status-info-text: oklch(0.405 0.075 235);
+
+  /* 365-Day Habit Heatmap Tokens */
+  --heatmap-empty: oklch(0.942 0.009 85);
+  --heatmap-floor2: oklch(0.790 0.072 162);
+  --heatmap-daily10: oklch(0.410 0.084 163);
+  --heatmap-today-ring: oklch(0.375 0.078 163);
+
+  /* Leitner Box 0-5 Stepped Distribution Tokens */
+  --box-bar-5: oklch(0.375 0.078 163);
+  --box-bar-4: oklch(0.475 0.078 163);
+  --box-bar-3: oklch(0.585 0.072 163);
+  --box-bar-2: oklch(0.700 0.060 163);
+  --box-bar-1: oklch(0.810 0.044 163);
+  --box-bar-0: oklch(0.740 0.115 78);
+
+  /* Opacity-Based Hairlines & Focus Ring */
+  --hairline-subtle: oklch(0.225 0.016 165 / 0.08);
+  --hairline-default: oklch(0.225 0.016 165 / 0.14);
+  --hairline-strong: oklch(0.225 0.016 165 / 0.25);
+  --focus-ring: oklch(0.375 0.078 163);
+
+  /* Elevation (Light mode uses whisper-soft layered shadow + 1px ring) */
+  --shadow-card:
+    0 0 0 1px oklch(0.225 0.016 165 / 0.07),
+    0 1px 2px -1px oklch(0.225 0.016 165 / 0.05),
+    0 3px 8px -2px oklch(0.225 0.016 165 / 0.04);
+  --shadow-popover:
+    0 0 0 1px oklch(0.225 0.016 165 / 0.09),
+    0 6px 20px -4px oklch(0.225 0.016 165 / 0.10);
+  --shadow-modal:
+    0 0 0 1px oklch(0.225 0.016 165 / 0.10),
+    0 16px 40px -8px oklch(0.225 0.016 165 / 0.18);
+
+  /* Concentric Radius Scale */
+  --radius-control: 0.625rem; /* 10px */
+  --radius-inner: 0.75rem;    /* 12px */
+  --radius-card: 1rem;        /* 16px */
+  --radius-sheet: 1.25rem;    /* 20px */
+
+  /* Motion Curves & Durations */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-press: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --dur-press: 120ms;
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+
+  /* Browser Hex Sync Mirrors */
+  --chrome-bg-hex: #FAF7F3;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper-canvas: oklch(0.195 0.011 168);
+    --paper-surface: oklch(0.235 0.012 168);
+    --paper-recessed: oklch(0.198 0.011 168);
+    --paper-hover: oklch(0.270 0.013 168);
+    --paper-backdrop: oklch(0.080 0.008 168 / 0.68);
+
+    --ink-primary: oklch(0.935 0.008 85);
+    --ink-secondary: oklch(0.785 0.011 160);
+    --ink-tertiary: oklch(0.680 0.012 160);
+    --ink-muted: oklch(0.635 0.010 160);
+
+    --pine-solid: oklch(0.455 0.092 162);
+    --pine-hover: oklch(0.505 0.095 162);
+    --pine-active: oklch(0.415 0.088 162);
+    --pine-ink: oklch(0.760 0.100 162);
+    --pine-tint: oklch(0.265 0.034 163);
+    --pine-tint-border: oklch(0.430 0.064 163);
+    --on-accent: oklch(0.985 0.004 85);
+
+    --status-ok-bg: oklch(0.255 0.038 155);
+    --status-ok-border: oklch(0.420 0.065 155);
+    --status-ok-text: oklch(0.780 0.100 155);
+
+    --status-warn-bg: oklch(0.265 0.038 78);
+    --status-warn-border: oklch(0.540 0.095 78);
+    --status-warn-text: oklch(0.815 0.100 80);
+
+    --status-err-bg: oklch(0.255 0.042 22);
+    --status-err-border: oklch(0.435 0.082 22);
+    --status-err-text: oklch(0.770 0.120 22);
+    --status-err-solid: oklch(0.510 0.150 22);
+    --status-err-hover: oklch(0.555 0.152 22);
+
+    --status-info-bg: oklch(0.255 0.030 235);
+    --status-info-border: oklch(0.430 0.062 235);
+    --status-info-text: oklch(0.780 0.082 235);
+
+    --heatmap-empty: oklch(0.278 0.011 168);
+    --heatmap-floor2: oklch(0.455 0.072 162);
+    --heatmap-daily10: oklch(0.675 0.108 162);
+    --heatmap-today-ring: oklch(0.760 0.100 162);
+
+    --box-bar-5: oklch(0.690 0.110 162);
+    --box-bar-4: oklch(0.590 0.096 162);
+    --box-bar-3: oklch(0.500 0.082 162);
+    --box-bar-2: oklch(0.415 0.066 162);
+    --box-bar-1: oklch(0.340 0.048 162);
+    --box-bar-0: oklch(0.680 0.115 78);
+
+    --hairline-subtle: oklch(0.950 0.005 85 / 0.07);
+    --hairline-default: oklch(0.950 0.005 85 / 0.13);
+    --hairline-strong: oklch(0.950 0.005 85 / 0.24);
+    --focus-ring: oklch(0.760 0.100 162);
+
+    --shadow-card: 0 0 0 1px oklch(0.950 0.005 85 / 0.14);
+    --shadow-popover: 0 0 0 1px oklch(0.950 0.005 85 / 0.14);
+    --shadow-modal: 0 0 0 1px oklch(0.950 0.005 85 / 0.16);
+
+    --chrome-bg-hex: #101714;
+  }
+}
+
+:root[data-theme="dark"],
+:root.dark {
+  --paper-canvas: oklch(0.195 0.011 168);
+  --paper-surface: oklch(0.235 0.012 168);
+  --paper-recessed: oklch(0.198 0.011 168);
+  --paper-hover: oklch(0.270 0.013 168);
+  --paper-backdrop: oklch(0.080 0.008 168 / 0.68);
+
+  --ink-primary: oklch(0.935 0.008 85);
+  --ink-secondary: oklch(0.785 0.011 160);
+  --ink-tertiary: oklch(0.680 0.012 160);
+  --ink-muted: oklch(0.635 0.010 160);
+
+  --pine-solid: oklch(0.455 0.092 162);
+  --pine-hover: oklch(0.505 0.095 162);
+  --pine-active: oklch(0.415 0.088 162);
+  --pine-ink: oklch(0.760 0.100 162);
+  --pine-tint: oklch(0.265 0.034 163);
+  --pine-tint-border: oklch(0.430 0.064 163);
+  --on-accent: oklch(0.985 0.004 85);
+
+  --status-ok-bg: oklch(0.255 0.038 155);
+  --status-ok-border: oklch(0.420 0.065 155);
+  --status-ok-text: oklch(0.780 0.100 155);
+
+  --status-warn-bg: oklch(0.265 0.038 78);
+  --status-warn-border: oklch(0.540 0.095 78);
+  --status-warn-text: oklch(0.815 0.100 80);
+
+  --status-err-bg: oklch(0.255 0.042 22);
+  --status-err-border: oklch(0.435 0.082 22);
+  --status-err-text: oklch(0.770 0.120 22);
+  --status-err-solid: oklch(0.510 0.150 22);
+  --status-err-hover: oklch(0.555 0.152 22);
+
+  --status-info-bg: oklch(0.255 0.030 235);
+  --status-info-border: oklch(0.430 0.062 235);
+  --status-info-text: oklch(0.780 0.082 235);
+
+  --heatmap-empty: oklch(0.278 0.011 168);
+  --heatmap-floor2: oklch(0.455 0.072 162);
+  --heatmap-daily10: oklch(0.675 0.108 162);
+  --heatmap-today-ring: oklch(0.760 0.100 162);
+
+  --box-bar-5: oklch(0.690 0.110 162);
+  --box-bar-4: oklch(0.590 0.096 162);
+  --box-bar-3: oklch(0.500 0.082 162);
+  --box-bar-2: oklch(0.415 0.066 162);
+  --box-bar-1: oklch(0.340 0.048 162);
+  --box-bar-0: oklch(0.680 0.115 78);
+
+  --hairline-subtle: oklch(0.950 0.005 85 / 0.07);
+  --hairline-default: oklch(0.950 0.005 85 / 0.13);
+  --hairline-strong: oklch(0.950 0.005 85 / 0.24);
+  --focus-ring: oklch(0.760 0.100 162);
+
+  --shadow-card: 0 0 0 1px oklch(0.950 0.005 85 / 0.14);
+  --shadow-popover: 0 0 0 1px oklch(0.950 0.005 85 / 0.14);
+  --shadow-modal: 0 0 0 1px oklch(0.950 0.005 85 / 0.16);
+
+  --chrome-bg-hex: #101714;
+}
