@@ -165,12 +165,12 @@ export function StudySession({
           durationSec: Math.max(1, elapsedSec),
         });
         if (!existingTodayLog && cardsReviewed >= FLOOR2_CARD_COUNT) {
-          onToast?.(`已儲存 ${cardsReviewed} 張進度並保留今日 2 分鐘保底打卡`, 'ok');
+          onToast?.(`已儲存 ${cardsReviewed} 張 · 今日已打卡`, 'ok');
         } else {
-          onToast?.(`已儲存本輪 ${cardsReviewed} 張進度`, 'ok');
+          onToast?.(`已儲存 ${cardsReviewed} 張`, 'ok');
         }
       } else {
-        onToast?.(`已儲存 ${cardsReviewed} 張詞彙進度`, 'info');
+        onToast?.(`已儲存 ${cardsReviewed} 張`, 'info');
       }
     }
     setConfirmExitOpen(false);
@@ -220,10 +220,7 @@ export function StudySession({
       const justMatured = prevBox < MATURE_BOX_LEVEL && nextProgress.box >= MATURE_BOX_LEVEL;
 
       if (justMatured) {
-        onToast?.(
-          `「${currentCard.entry.word}」已升級 Box 5 熟字（21 日後複習）`,
-          'ok'
-        );
+        onToast?.(`${currentCard.entry.word} · Box 5 熟字`, 'ok');
       }
 
       let nextNewLearned = newWordsLearned;
@@ -283,7 +280,7 @@ export function StudySession({
         };
         nextQueue = [...queue, retryCard];
         setQueue(nextQueue);
-        onToast?.(`「${currentCard.entry.word}」已放入本輪隊尾再重溫`, 'info');
+        onToast?.(`${currentCard.entry.word} · 今輪再溫`, 'info');
       }
 
       const nextIndex = currentIndex + 1;
@@ -347,13 +344,10 @@ export function StudySession({
       <div className="mx-auto max-w-xl py-8">
         <section className="arch-sheet bg-paper-surface border border-hairline-default rounded-none p-6 sm:p-8">
           <div className="space-y-4">
-            <h1 className="type-title">目前未有到期詞彙</h1>
-            <p className="type-body text-ink-secondary">
-              你已經完成晒所有現有到期詞卡，或者今日新字配額已完成。
-            </p>
-            <div className="flex flex-wrap gap-2.5 pt-2">
+            <h1 className="type-title">未有到期詞彙</h1>
+            <div className="flex flex-wrap gap-2.5 pt-1">
               <Button variant="primary" size="md" onClick={onExit} className="rounded-[2px]">
-                返回今日主頁
+                返回
               </Button>
               <Button
                 variant="secondary"
@@ -361,7 +355,7 @@ export function StudySession({
                 onClick={onNavigateDashboard}
                 className="rounded-[2px]"
               >
-                查看學習統計
+                儀表板
               </Button>
             </div>
           </div>
@@ -486,9 +480,7 @@ export function StudySession({
         </div>
 
         {remainingSec === 0 && (
-          <p className="mt-1.5 text-xs text-pine-ink text-center">
-            {mode === 'daily10' ? '10 分鐘' : '2 分鐘'}目標時間已到，可繼續完成餘下詞卡。
-          </p>
+          <p className="mt-1.5 text-xs text-pine-ink text-center">時間到</p>
         )}
 
         {/* Inline 2-Step Early Exit Confirmation Bar (protects MTR commute progress & streak) */}
@@ -500,15 +492,13 @@ export function StudySession({
           >
             <div className="min-w-0 space-y-0.5">
               <p className="font-medium leading-snug">
-                {cardsReviewed > 0
-                  ? `已完成 ${cardsReviewed} 張卡，確定結束今輪？`
-                  : '尚有未提交輸入，確定離開今輪？'}
+                {cardsReviewed > 0 ? `已完成 ${cardsReviewed} 張，確定離開？` : '確定離開？'}
               </p>
               {cardsReviewed > 0 && !existingTodayLog && (
                 <p className="text-xs opacity-90">
                   {cardsReviewed >= FLOOR2_CARD_COUNT
-                    ? '儲存離開將保留今日 2 分鐘保底打卡紀錄。'
-                    : `詞彙進度已即時保存；再完成 ${FLOOR2_CARD_COUNT - cardsReviewed} 張即可保留今日保底打卡。`}
+                    ? '將保留今日打卡'
+                    : `再完成 ${FLOOR2_CARD_COUNT - cardsReviewed} 張即可打卡`}
                 </p>
               )}
             </div>
@@ -527,7 +517,7 @@ export function StudySession({
                 onClick={handleConfirmSaveAndExit}
                 className="rounded-[2px]"
               >
-                {cardsReviewed > 0 ? '儲存並離開' : '確定離開'}
+                {cardsReviewed > 0 ? '儲存離開' : '離開'}
               </Button>
             </div>
           </div>

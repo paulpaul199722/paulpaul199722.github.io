@@ -26,20 +26,15 @@ export function SundayHistoryList({
   return (
     <section className="arch-section">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="type-section">過往週日產出紀錄</h2>
-          <p className="mt-0.5 text-sm text-ink-secondary">
-            檢視已寫短文、目標詞活用情況及保存嘅 AI 評語。
-          </p>
-        </div>
+        <h2 className="type-section">產出紀錄</h2>
         <Badge tone="neutral" size="md">
-          共 {writings.length} 篇
+          {writings.length} 篇
         </Badge>
       </div>
 
       {writings.length === 0 ? (
         <p className="mt-4 border border-hairline-default bg-paper-surface px-4 py-4 text-sm text-ink-secondary rounded-none">
-          尚未保存任何週日產出。完成上面約 80 字寫作練習或 1 分鐘口說練習並記錄，內容就會儲存同同步到呢度。
+          尚無紀錄
         </p>
       ) : (
         <div className="mt-4 divide-y divide-hairline-default border-y border-hairline-default">
@@ -75,15 +70,15 @@ export function SundayHistoryList({
                   <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full font-sans text-xs text-ink-secondary tabular-nums-data pt-0.5 sm:pt-0">
                     <span>
                       {isSpeakingEntry && entry.wordCount === 0
-                        ? '口說練習'
+                        ? '口說'
                         : `${entry.wordCount} 字`}
                     </span>
                     <span>
-                      目標詞 {entry.usedWordIds.length}/{entry.targetWordIds.length}
+                      {entry.usedWordIds.length}/{entry.targetWordIds.length} 詞
                     </span>
                     {entry.aiFeedback && (
                       <Badge tone="ok" size="sm">
-                        含 AI 評語
+                        AI 評語
                       </Badge>
                     )}
                     <ChevronDown
@@ -119,7 +114,7 @@ export function SundayHistoryList({
 
                   {entry.aiFeedback && (
                     <div className="border-t border-hairline-default pt-3">
-                      <p className="type-label mb-2 text-pine-ink">AI 批改評語</p>
+                      <p className="type-label mb-2 text-pine-ink">AI 評語</p>
                       <MarkdownView content={entry.aiFeedback} />
                     </div>
                   )}
@@ -130,13 +125,13 @@ export function SundayHistoryList({
                       size="sm"
                       onClick={() => onLoadEntry(entry)}
                     >
-                      {isSpeakingEntry ? '載入同詞組再練寫作' : '載入至編輯器修改'}
+                      {isSpeakingEntry ? '用同詞寫作' : '載入修改'}
                     </Button>
 
                     {isConfirmingDelete ? (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-status-err-text">
-                          確定刪除此篇紀錄？
+                          確定刪除？
                         </span>
                         <Button
                           variant="ghost"

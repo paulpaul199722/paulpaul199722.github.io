@@ -92,22 +92,30 @@ describe('SundayStudioView', () => {
 
     // Empty prompt copy warns instead of copying "(學生尚未輸入內容)"
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '一鍵複製 IELTS 批改 Prompt' }));
+      fireEvent.click(screen.getByRole('button', { name: '複製 Prompt' }));
     });
     expect(writeText).not.toHaveBeenCalled();
-    expect(screen.getByText(/請先輸入短文內容，再複製 IELTS 批改 Prompt/)).toBeTruthy();
+    expect(screen.getByText(/請先輸入短文/)).toBeTruthy();
 
     // Select Universal Argument topic where v001 'mitigate' is first word
-    fireEvent.change(screen.getByLabelText('主題範疇（同主題 5 詞配對）'), {
+    fireEvent.change(screen.getByLabelText('主題'), {
       target: { value: 'argument' },
     });
 
-    const textarea = screen.getByLabelText('短文輸入（目標約 80 字）');
+    // Collapsible 思路 hint toggles cleanly on demand
+    const hintBtn = screen.getByRole('button', { name: '思路' });
+    expect(hintBtn.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(hintBtn);
+    expect(hintBtn.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(hintBtn);
+    expect(hintBtn.getAttribute('aria-expanded')).toBe('false');
+
+    const textarea = screen.getByLabelText('短文');
     fireEvent.change(textarea, {
       target: { value: 'Public subsidies have mitigated long-term economic risks.' },
     });
 
-    expect(screen.getByText('已用 1 / 5 詞')).toBeTruthy();
+    expect(screen.getByText('已用 1 / 5')).toBeTruthy();
     expect(screen.getByText('7 / 80 字')).toBeTruthy();
 
     // Tap chip to verify localized POS_LABELS + detail panel renders cleanly + Escape closes
@@ -119,34 +127,34 @@ describe('SundayStudioView', () => {
 
     // Track 1: Copy Examiner prompt
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '一鍵複製 IELTS 批改 Prompt' }));
+      fireEvent.click(screen.getByRole('button', { name: '複製 Prompt' }));
     });
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText.mock.calls[0][0]).toContain('Public subsidies have mitigated');
     expect(writeText.mock.calls[0][0]).toContain('切勿因單段練習未達 250 字');
 
     // Track 2: Missing local key opens calm inline prompt & routes to settings
-    fireEvent.click(screen.getByRole('button', { name: 'AI 即場批改（BYOK）' }));
-    expect(screen.getByText(/未設定本機 AI API Key/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
+    expect(screen.getByText(/未設定本機 AI Key/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '前往 AI 設定' }));
     expect(onOpenSyncModal).toHaveBeenCalledWith('ai');
 
     // Save draft into history
-    fireEvent.click(screen.getByRole('button', { name: '保存短文' }));
-    expect(screen.getByText('共 1 篇')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(screen.getByText('1 篇')).toBeTruthy();
 
     // Switch to Speaking 1-min mode: essay textarea MUST be hidden, control bar + upgradeFrom visible
-    fireEvent.click(screen.getByRole('tab', { name: '屋企開口練（1 分鐘）' }));
-    expect(screen.queryByLabelText('短文輸入（目標約 80 字）')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
+    expect(screen.queryByLabelText('短文')).toBeNull();
     expect(screen.getByText('01:00')).toBeTruthy();
     expect(screen.getByText(/reduce \/ lessen → mitigate/)).toBeTruthy();
 
     // Mark a cue word as spoken and log speaking completion into history
-    const markBtns = screen.getAllByRole('button', { name: '標記已用' });
+    const markBtns = screen.getAllByRole('button', { name: '標記' });
     fireEvent.click(markBtns[0]);
-    expect(screen.getByText('已開口用 1 / 5 詞')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '記錄今輪口說完成' }));
-    expect(screen.getByText('共 2 篇')).toBeTruthy();
+    expect(screen.getByText('1 / 5 詞')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(screen.getByText('2 篇')).toBeTruthy();
   });
 
   it('persists unsaved draft across unmount/remount, guards dirty reset/topic switch, and restores saved targetWordIds on history load', async () => {
@@ -161,18 +169,18 @@ describe('SundayStudioView', () => {
       await Promise.resolve();
     });
 
-    fireEvent.change(screen.getByLabelText('主題範疇（同主題 5 詞配對）'), {
+    fireEvent.change(screen.getByLabelText('主題'), {
       target: { value: 'argument' },
     });
 
     // Reroll to batch 2 (curb, foster, bolster, aggravate, deter)
-    fireEvent.click(screen.getByRole('button', { name: '換一組 5 個詞' }));
-    expect(screen.getByText('第 2 / 36 組')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '換一組' }));
+    expect(screen.getByText('2 / 36 組')).toBeTruthy();
 
-    const textarea = screen.getByLabelText('短文輸入（目標約 80 字）') as HTMLTextAreaElement;
+    const textarea = screen.getByLabelText('短文') as HTMLTextAreaElement;
     const draftText = 'Strict laws can curb emissions, foster trust, bolster stability, avoid aggravating risks, and deter waste.';
     fireEvent.change(textarea, { target: { value: draftText } });
-    expect(screen.getByText('已用 5 / 5 詞')).toBeTruthy();
+    expect(screen.getByText('已用 5 / 5')).toBeTruthy();
 
     // Unmount (simulating switching to Vocab tab) & remount: draft & reroll batch must be preserved!
     unmount();
@@ -186,36 +194,36 @@ describe('SundayStudioView', () => {
       await Promise.resolve();
     });
 
-    const restoredTextarea = screen.getByLabelText('短文輸入（目標約 80 字）') as HTMLTextAreaElement;
+    const restoredTextarea = screen.getByLabelText('短文') as HTMLTextAreaElement;
     expect(restoredTextarea.value).toBe(draftText);
-    expect(screen.getByText('已用 5 / 5 詞')).toBeTruthy();
+    expect(screen.getByText('已用 5 / 5')).toBeTruthy();
 
     // Dirty guard blocks accidental 新草稿 wipe until confirmed
-    fireEvent.click(screen.getByRole('button', { name: '開新草稿' }));
+    fireEvent.click(screen.getByRole('button', { name: '新草稿' }));
     expect(screen.getByRole('alertdialog')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '繼續編輯' }));
     expect(restoredTextarea.value).toBe(draftText);
 
     // Save the rerolled essay into history
-    fireEvent.click(screen.getByRole('button', { name: '保存短文' }));
-    expect(screen.getByText('共 1 篇')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(screen.getByText('1 篇')).toBeTruthy();
 
     // Reset back to batch 1 (mitigate..alleviate)
-    fireEvent.click(screen.getByRole('button', { name: '重設本週推薦' }));
+    fireEvent.click(screen.getByRole('button', { name: '重設' }));
     expect(screen.getByRole('button', { name: /mitigate/i })).toBeTruthy();
 
     // Load saved rerolled entry from history: MUST restore curb..deter (5/5), NOT batch 1 (0/5)
-    fireEvent.click(screen.getByRole('button', { name: '載入至編輯器修改' }));
-    expect(screen.getByText('已載入紀錄原詞組')).toBeTruthy();
-    expect(screen.getByText('已用 5 / 5 詞')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '載入修改' }));
+    expect(screen.getByText('原詞組')).toBeTruthy();
+    expect(screen.getByText('已用 5 / 5')).toBeTruthy();
     expect(screen.getByRole('button', { name: /curb/i })).toBeTruthy();
 
     // Switching topic after saved entry clears activeEntryId & content cleanly (no overwrite)
-    fireEvent.change(screen.getByLabelText('主題範疇（同主題 5 詞配對）'), {
+    fireEvent.change(screen.getByLabelText('主題'), {
       target: { value: 'environment' },
     });
-    expect((screen.getByLabelText('短文輸入（目標約 80 字）') as HTMLTextAreaElement).value).toBe('');
-    expect(screen.getByText('共 1 篇')).toBeTruthy();
+    expect((screen.getByLabelText('短文') as HTMLTextAreaElement).value).toBe('');
+    expect(screen.getByText('1 篇')).toBeTruthy();
   });
 
   it('renders BYOK AI Markdown feedback cleanly and stops live microphone recording when switching back to writing mode', async () => {
@@ -290,11 +298,11 @@ describe('SundayStudioView', () => {
     // Shows compact AI Settings button when local key exists
     expect(screen.getByRole('button', { name: /AI 設定（Gemini/ })).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('短文輸入（目標約 80 字）'), {
+    fireEvent.change(screen.getByLabelText('短文'), {
       target: { value: 'Targeted policies can mitigate long-term inequalities effectively.' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'AI 即場批改（BYOK）' }));
+    fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
 
     await waitFor(() => {
       // Structured Markdown renders <h4> for ### without literal "###" or "**"
@@ -303,7 +311,7 @@ describe('SundayStudioView', () => {
     expect(screen.queryByText(/###/)).toBeNull();
     expect(screen.queryByText(/\*\*8\.0\*\*/)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('含 AI 評語')).toBeTruthy();
+    expect(screen.getAllByText('AI 評語').length).toBeGreaterThanOrEqual(2);
 
     // Verify 429 rate-limit alert surfaces inline copy-prompt button
     fetchMock.mockResolvedValueOnce(
@@ -312,22 +320,22 @@ describe('SundayStudioView', () => {
         headers: { 'Content-Type': 'application/json' },
       }),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'AI 即場批改（BYOK）' }));
+    fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain('429');
     });
     const alertBox = screen.getByRole('alert');
-    expect(alertBox.querySelector('button')?.textContent).toContain('一鍵複製 IELTS 批改 Prompt');
+    expect(alertBox.querySelector('button')?.textContent).toContain('複製 Prompt');
 
     // Switch to Speaking mode, start mic recording, then switch back to Writing: mic track MUST stop!
-    fireEvent.click(screen.getByRole('tab', { name: '屋企開口練（1 分鐘）' }));
+    fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '開始 1 分鐘錄音' }));
+      fireEvent.click(screen.getByRole('button', { name: '開始錄音' }));
       await Promise.resolve();
     });
-    expect(screen.getByRole('button', { name: '停止錄音' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '停止' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('tab', { name: '寫作練習（80 字）' }));
+    fireEvent.click(screen.getByRole('tab', { name: '寫作 (80 字)' }));
     expect(trackStop).toHaveBeenCalled();
   });
 
@@ -361,24 +369,24 @@ describe('SundayStudioView', () => {
         await Promise.resolve();
       });
 
-      fireEvent.click(screen.getByRole('tab', { name: '屋企開口練（1 分鐘）' }));
+      fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: '開始 1 分鐘錄音' }));
+        fireEvent.click(screen.getByRole('button', { name: '開始錄音' }));
         await Promise.resolve();
       });
 
       expect(screen.getByText(/未獲咪高峰權限/)).toBeTruthy();
 
-      fireEvent.click(screen.getByRole('button', { name: '純計時 1 分鐘練習（不錄音）' }));
+      fireEvent.click(screen.getByRole('button', { name: '純計時' }));
       expect(screen.queryByText(/未獲咪高峰權限/)).toBeNull();
-      expect(screen.getByText('純計時練習中')).toBeTruthy();
+      expect(screen.getByText('計時中')).toBeTruthy();
 
       act(() => {
         vi.advanceTimersByTime(60_000);
       });
 
-      expect(screen.getByText('1 分鐘計時練習完成！')).toBeTruthy();
+      expect(screen.getByText('計時完成')).toBeTruthy();
       expect(screen.getByText('00:00')).toBeTruthy();
     } finally {
       vi.useRealTimers();

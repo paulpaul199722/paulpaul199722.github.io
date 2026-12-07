@@ -46,7 +46,12 @@ function createOfflineSupabaseMock(): SupabaseClient {
           return chain;
         },
         upsert: async () => ({ error: null }),
-        delete: () => ({ eq: () => ({ then: (r: (v: { error: null }) => void) => Promise.resolve({ error: null }).then(r) }) }),
+        delete: () => ({
+          eq: () => ({
+            then: (r: (v: { error: null }) => void) =>
+              Promise.resolve({ error: null }).then(r),
+          }),
+        }),
       };
     },
     channel() {
@@ -72,41 +77,32 @@ describe('HomeView', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders Day 1 compact welcome strip without duplicate headings and triggers both study modes', async () => {
+  it('renders focused Day 1 top bar without KPI grid clutter and triggers both study modes', async () => {
     const onStartStudy = vi.fn();
     const onNavigateTab = vi.fn();
 
     render(
       <AppStoreProvider>
         <HomeView onStartStudy={onStartStudy} onNavigateTab={onNavigateTab} />
-      </AppStoreProvider>
+      </AppStoreProvider>,
     );
     await act(async () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByRole('heading', { level: 1, name: '今日詞彙訓練' })).toBeTruthy();
-    expect(screen.queryByText('開始今日詞彙訓練')).toBeNull();
-    expect(screen.getByRole('heading', { level: 2, name: /今日任務 · 4 個新詞/ })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Day 1' })).toBeTruthy();
+    expect(screen.getByText(/4 新詞/)).toBeTruthy();
+    expect(screen.queryByText('連續')).toBeNull();
+    expect(screen.queryByText('正確率')).toBeNull();
 
-    // Compact Day-1 hairline welcome strip replaces tall all-zero 2x2 grid
-    expect(screen.getByText('Day 1')).toBeTruthy();
-    expect(screen.getByText(/目標 4 個 B2→C1 核心詞/)).toBeTruthy();
-    expect(screen.queryByText('連續打卡')).toBeNull();
-    expect(screen.queryByText('7 日答對率')).toBeNull();
-
-    // Simplified Day-1 floor2 copy without unexplained heatmap jargon
-    expect(screen.getByText(/忙到冇時間都可完成今日保底打卡/)).toBeTruthy();
-    expect(screen.queryByText(/淺色熱力圖/)).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: /開始今日 10 分鐘/ }));
+    fireEvent.click(screen.getByRole('button', { name: '開始 10 分鐘' }));
     expect(onStartStudy).toHaveBeenCalledWith('daily10');
 
-    fireEvent.click(screen.getByRole('button', { name: /今日好忙 · 2 分鐘保底/ }));
+    fireEvent.click(screen.getByRole('button', { name: '2 分鐘保底' }));
     expect(onStartStudy).toHaveBeenCalledWith('floor2');
   });
 
-  it('displays compact 4-metric strip and backlog protection notice when more than 12 words are due', async () => {
+  it('displays 4-numeral returning KPI strip and concise backlog protection notice when more than 12 words are due', async () => {
     const state = createDefaultAppState('default');
     const pastIso = new Date(Date.now() - 86_400_000).toISOString();
     for (let i = 0; i < 14; i += 1) {
@@ -128,24 +124,21 @@ describe('HomeView', () => {
     render(
       <AppStoreProvider>
         <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
-      </AppStoreProvider>
+      </AppStoreProvider>,
     );
     await act(async () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText('連續打卡')).toBeTruthy();
-    expect(screen.getByText('今日到期')).toBeTruthy();
-    expect(screen.getByText('已掌握熟字')).toBeTruthy();
-    expect(screen.getByText('7 日答對率')).toBeTruthy();
-    expect(screen.getByRole('heading', { level: 2, name: '今日訓練隊列' })).toBeTruthy();
-    expect(
-      screen.getByText(/今日到期複習較多，已自動暫停派發新字，先輕鬆清完舊帳！/)
-    ).toBeTruthy();
-    expect(screen.getByText(/新字上限 0（已暫緩）/)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: '今日訓練' })).toBeTruthy();
+    expect(screen.getByText('連續')).toBeTruthy();
+    expect(screen.getByText('熟字')).toBeTruthy();
+    expect(screen.getByText('活躍')).toBeTruthy();
+    expect(screen.getByText('正確率')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('待複習 14 詞 · 暫緩新詞');
   });
 
-  it('hides floor2 CTA after completing floor2 and shows concise upgrade heading', async () => {
+  it('hides floor2 CTA after completing floor2 and shows concise upgrade CTA', async () => {
     const state = createDefaultAppState('default');
     const now = new Date();
     const todayStr = formatLocalDate(now);
@@ -181,7 +174,7 @@ describe('HomeView', () => {
     render(
       <AppStoreProvider>
         <HomeView onStartStudy={onStartStudy} onNavigateTab={vi.fn()} />
-      </AppStoreProvider>
+      </AppStoreProvider>,
     );
     await act(async () => {
       await Promise.resolve();
@@ -190,17 +183,16 @@ describe('HomeView', () => {
     expect(
       screen.getByRole('heading', {
         level: 2,
-        name: '今日保底打卡已完成，隨時可升級 10 分鐘',
-      })
+        name: '保底已完成',
+      }),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /今日好忙 · 2 分鐘保底/ })).toBeNull();
-    expect(screen.getByText(/剩餘新字額度 1 詞/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '2 分鐘保底' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /升級完成今日 10 分鐘/ }));
+    fireEvent.click(screen.getByRole('button', { name: '升級 10 分鐘' }));
     expect(onStartStudy).toHaveBeenCalledWith('daily10');
   });
 
-  it('celebrates completed daily10 goal and offers explicit bonus new-word study with allowExtraNew', async () => {
+  it('marks completed daily10 goal and offers explicit bonus new-word study with allowExtraNew', async () => {
     const state = createDefaultAppState('default');
     const now = new Date();
     const todayStr = formatLocalDate(now);
@@ -236,30 +228,28 @@ describe('HomeView', () => {
     render(
       <AppStoreProvider>
         <HomeView onStartStudy={onStartStudy} onNavigateTab={vi.fn()} />
-      </AppStoreProvider>
+      </AppStoreProvider>,
     );
     await act(async () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByRole('heading', { level: 2, name: '今日目標已完成' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /今日好忙 · 2 分鐘保底/ })).toBeNull();
-    expect(screen.getByText(/今日已學 4 新詞/)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: '今日已完成' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '2 分鐘保底' })).toBeNull();
 
-    fireEvent.click(
-      screen.getByRole('button', { name: /加碼學多 4 個新詞（自由進度）/ })
-    );
+    fireEvent.click(screen.getByRole('button', { name: '加學 4 新詞' }));
     expect(onStartStudy).toHaveBeenCalledWith('daily10', { allowExtraNew: true });
 
-    fireEvent.click(screen.getByRole('button', { name: /再做 3 詞鞏固重溫/ }));
+    fireEvent.click(screen.getByRole('button', { name: '3 詞重溫' }));
     expect(onStartStudy).toHaveBeenCalledWith('floor2');
   });
 
-  it('keeps Sunday count non-breaking and renders full zhMeaning without truncation in queue preview', async () => {
+  it('keeps Sunday count non-breaking, navigates to Sunday tab, and renders full zhMeaning without truncation', async () => {
+    const onNavigateTab = vi.fn();
     render(
       <AppStoreProvider>
-        <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
-      </AppStoreProvider>
+        <HomeView onStartStudy={vi.fn()} onNavigateTab={onNavigateTab} />
+      </AppStoreProvider>,
     );
     await act(async () => {
       await Promise.resolve();
@@ -268,6 +258,10 @@ describe('HomeView', () => {
     const sundayCount = screen.getByText('0 / 5');
     expect(sundayCount.className).toContain('whitespace-nowrap');
 
+    fireEvent.click(screen.getByRole('button', { name: /週日產出/ }));
+    expect(onNavigateTab).toHaveBeenCalledWith('sunday');
+
+    expect(screen.getByRole('heading', { level: 2, name: '今日生字' })).toBeTruthy();
     const firstMeaning = screen.getByText(VOCAB_LIST[0].zhMeaning);
     expect(firstMeaning.className).not.toContain('truncate');
   });

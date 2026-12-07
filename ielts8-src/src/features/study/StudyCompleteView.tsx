@@ -32,11 +32,11 @@ export interface StudyCompleteViewProps {
 }
 
 const OUTCOME_BADGE: Record<ReviewOutcome, { label: string; tone: BadgeTone }> = {
-  matured: { label: '新熟字 Box 5', tone: 'pine' },
+  matured: { label: 'Box 5 熟字', tone: 'pine' },
   solid: { label: '穩固', tone: 'ok' },
-  requeued_passed: { label: '重溫後過關', tone: 'info' },
+  requeued_passed: { label: '重溫過關', tone: 'info' },
   hard: { label: '有啲難', tone: 'warn' },
-  again: { label: '待再溫', tone: 'err' },
+  again: { label: '再溫', tone: 'err' },
 };
 
 function resolveOutcome(item: ReviewedWordSummary): ReviewOutcome {
@@ -83,33 +83,24 @@ export function StudyCompleteView({
         <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-hairline-default">
           <Badge tone="ok" size="md" className="rounded-[2px]">
             <CheckCircle2 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-            <span>
-              {mode === 'daily10' ? '10 分鐘完整打卡完成' : '2 分鐘保底打卡完成'}
-            </span>
+            <span>{mode === 'daily10' ? '10 分鐘完成' : '2 分鐘完成'}</span>
           </Badge>
 
           <span
             translate="no"
             className="font-ipa text-xs text-ink-muted tabular-nums-data tracking-wide"
           >
-            BAND 8.0 · {mode === 'daily10' ? 'DAILY 10' : 'FLOOR 2'}
+            BAND 8.0
           </span>
         </div>
 
         {/* Monumental Session Summary Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-5">
-          <div className="min-w-0 space-y-2">
-            <h1 className="type-title text-ink-primary">今日訓練已安全紀錄</h1>
-            <p className="type-body text-ink-secondary max-w-[54ch]">
-              {mode === 'daily10'
-                ? '熱力圖已寫入深松綠完整打卡紀錄，保持穩定輸入與主動回憶節奏。'
-                : '熱力圖已保留淺松綠保底打卡紀錄，忙碌日子同樣守住每日連續習慣。'}
-            </p>
-          </div>
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+          <h1 className="type-title text-ink-primary">訓練完成</h1>
 
           <div className="shrink-0 sm:text-right border-l sm:border-l-0 border-hairline-default pl-4 sm:pl-0">
             <p className="type-caption text-ink-tertiary">
-              {streakDisplay !== null ? '連續打卡' : '本輪準確率'}
+              {streakDisplay !== null ? '連續' : '準確率'}
             </p>
             {streakDisplay !== null ? (
               <p className="mt-0.5 flex items-baseline sm:justify-end gap-1">
@@ -136,11 +127,10 @@ export function StudyCompleteView({
           >
             <Award className="size-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
             <p className="min-w-0 leading-relaxed">
-              恭喜！本輪有 {newlyMaturedEntries.length} 個詞彙晉升 Box 5 熟字（
+              晉升 Box 5 熟字（{newlyMaturedEntries.length}）：
               <span lang="en">
                 {newlyMaturedEntries.map((m) => m.entry.word).join(' · ')}
               </span>
-              ），21 日後再檢視。
             </p>
           </div>
         )}
@@ -148,21 +138,21 @@ export function StudyCompleteView({
         {/* 1px Hairline Breakdown Ledger (Bodoni Moda numerals strictly for Latin/Arabic digits) */}
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] sm:grid-cols-4 gap-px bg-hairline-default border-y border-hairline-default">
           <div className="bg-paper-surface py-4 px-3 sm:px-3.5 min-w-0">
-            <p className="type-caption text-ink-secondary truncate">完成卡片</p>
+            <p className="type-caption text-ink-secondary truncate">卡片</p>
             <p translate="no" className="mt-1.5 type-display-num text-ink-primary">
               {cardsReviewed}
             </p>
           </div>
 
           <div className="bg-paper-surface py-4 px-3 sm:px-3.5 min-w-0">
-            <p className="type-caption text-ink-secondary truncate">新學詞彙</p>
+            <p className="type-caption text-ink-secondary truncate">新詞</p>
             <p translate="no" className="mt-1.5 type-display-num text-ink-primary">
               {newWordsLearned}
             </p>
           </div>
 
           <div className="bg-paper-surface py-4 px-3 sm:px-3.5 min-w-0">
-            <p className="type-caption text-ink-secondary truncate">本輪準確率</p>
+            <p className="type-caption text-ink-secondary truncate">準確率</p>
             <p className="mt-1.5 flex items-baseline gap-0.5">
               <span translate="no" className="type-display-num text-ink-primary">
                 {accuracyPercent}
@@ -172,7 +162,7 @@ export function StudyCompleteView({
           </div>
 
           <div className="bg-paper-surface py-4 px-3 sm:px-3.5 min-w-0">
-            <p className="type-caption text-ink-secondary truncate">訓練時間</p>
+            <p className="type-caption text-ink-secondary truncate">時間</p>
             <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1">
               {duration.mins > 0 && (
                 <>
@@ -190,27 +180,20 @@ export function StudyCompleteView({
           </div>
         </div>
 
-        {/* Tomorrow Next-Step Cue */}
-        <div className="flex items-start gap-2.5 text-sm text-ink-secondary">
-          <Calendar
-            className="size-4 shrink-0 mt-0.5 text-pine-ink"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-          <p className="min-w-0 leading-relaxed">
-            {typeof tomorrowDueCount === 'number' && tomorrowDueCount > 0 ? (
-              <>
-                明日預計到期{' '}
-                <span className="font-medium text-ink-primary tabular-nums-data">
-                  {tomorrowDueCount} 詞
-                </span>
-                ，將自動進入語境填空與主動回憶，鞏固記憶曲線。
-              </>
-            ) : (
-              '明日可繼續學習新詞或做 2 分鐘速溫，維持每日連續紀錄。'
-            )}
-          </p>
-        </div>
+        {/* Tomorrow Due Count (shown only when > 0) */}
+        {typeof tomorrowDueCount === 'number' && tomorrowDueCount > 0 && (
+          <div className="flex items-center gap-2 text-sm text-ink-secondary">
+            <Calendar
+              className="size-4 shrink-0 text-pine-ink"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <p className="min-w-0 tabular-nums-data">
+              明日到期{' '}
+              <span className="font-medium text-ink-primary">{tomorrowDueCount} 詞</span>
+            </p>
+          </div>
+        )}
 
         {/* Crisp Primary & Secondary Return Actions */}
         <div className="flex flex-col sm:flex-row gap-3 pt-1">
@@ -221,7 +204,7 @@ export function StudyCompleteView({
             onClick={onReturnHome}
             className="sm:flex-1 min-h-12 rounded-[2px]"
           >
-            返回今日主頁
+            返回
           </Button>
           <Button
             variant="secondary"
@@ -230,7 +213,7 @@ export function StudyCompleteView({
             onClick={onNavigateDashboard}
             className="sm:flex-1 min-h-12 rounded-[2px]"
           >
-            查看 365 熱力圖
+            儀表板
           </Button>
         </div>
       </section>
@@ -246,7 +229,7 @@ export function StudyCompleteView({
               id="session-reviewed-heading"
               className="type-section text-ink-primary"
             >
-              今輪接觸詞彙（{reviewedEntries.length}）
+              本輪詞彙（{reviewedEntries.length}）
             </h2>
           </div>
 

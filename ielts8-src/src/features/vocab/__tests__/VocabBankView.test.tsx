@@ -90,18 +90,17 @@ describe('VocabBankView & 300-word bank regressions', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText('顯示 300 / 300 詞條')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: '詞庫' })).toBeTruthy();
+    expect(screen.getByText('300 / 300')).toBeTruthy();
     expect(
-      screen.getByRole('button', { name: '載入更多（尚餘 270 詞）' }),
+      screen.getByRole('button', { name: '載入更多 (270)' }),
     ).toBeTruthy();
 
-    const searchInput = screen.getByLabelText(
-      '搜尋詞彙、中文意思、搭配或同義詞',
-    ) as HTMLInputElement;
-    expect(searchInput.placeholder).toBe('搜尋英文、中文釋義、搭配或同義詞…');
+    const searchInput = screen.getByLabelText('搜尋單字或釋義') as HTMLInputElement;
+    expect(searchInput.placeholder).toBe('搜尋單字或釋義…');
 
     fireEvent.change(searchInput, { target: { value: 'mitigate' } });
-    expect(screen.getByText('顯示 1 / 300 詞條')).toBeTruthy();
+    expect(screen.getByText('1 / 300')).toBeTruthy();
 
     // Clear button sits inside a dedicated .absolute wrapper on the right
     const clearBtn = screen.getByRole('button', { name: '清除搜尋內容' });
@@ -117,21 +116,22 @@ describe('VocabBankView & 300-word bank regressions', () => {
     // Localized POS in row metadata
     expect(screen.getByText(/動詞 · Band 7\.0 · 萬用論證/)).toBeTruthy();
 
-    // Open word detail modal — headword is elevated into modal header
+    // Open word detail modal — headword is elevated into modal header + concise labels
     fireEvent.click(screen.getByText('mitigate').closest('button')!);
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'mitigate' })).toBeTruthy();
     expect(within(dialog).getByText('reduce / lessen → mitigate')).toBeTruthy();
-    expect(within(dialog).getByText('考官實戰貼士')).toBeTruthy();
+    expect(within(dialog).getByText('Band 8')).toBeTruthy();
+    expect(within(dialog).getByText('用法')).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
     expect(screen.queryByRole('dialog')).toBeNull();
 
     // Empty state + reset
     fireEvent.change(searchInput, { target: { value: 'nonexistentxyzword' } });
-    expect(screen.getByText('找不到符合條件嘅詞條')).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: '重設篩選' })[1]);
-    expect(screen.getByText('顯示 300 / 300 詞條')).toBeTruthy();
+    expect(screen.getByText('無符合詞條')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: '重設' })[1]);
+    expect(screen.getByText('300 / 300')).toBeTruthy();
   });
 
   it('searches acceptedForms inflections, US spellings, wordFamily derivatives, and hyphen-free queries', async () => {
@@ -145,7 +145,7 @@ describe('VocabBankView & 300-word bank regressions', () => {
       await Promise.resolve();
     });
 
-    const searchInput = screen.getByLabelText('搜尋詞彙、中文意思、搭配或同義詞');
+    const searchInput = screen.getByLabelText('搜尋單字或釋義');
 
     const cases: Array<[string, string]> = [
       ['mitigated', 'mitigate'],
@@ -160,7 +160,7 @@ describe('VocabBankView & 300-word bank regressions', () => {
 
     for (const [query, expectedHeadword] of cases) {
       fireEvent.change(searchInput, { target: { value: query } });
-      expect(screen.queryByText('找不到符合條件嘅詞條')).toBeNull();
+      expect(screen.queryByText('無符合詞條')).toBeNull();
       expect(screen.getByText(expectedHeadword)).toBeTruthy();
     }
   });
@@ -183,48 +183,48 @@ describe('VocabBankView & 300-word bank regressions', () => {
 
     // Universal 180 -> Thematic 120 -> Urban 17 -> Universal 180 never contradicts into 0
     fireEvent.click(within(topicGroup).getByRole('button', { name: '萬用論證' }));
-    expect(screen.getByText('顯示 180 / 300 詞條')).toBeTruthy();
+    expect(screen.getByText('180 / 300')).toBeTruthy();
 
     fireEvent.click(within(topicGroup).getByRole('button', { name: '七大主題' }));
-    expect(screen.getByText('顯示 120 / 300 詞條')).toBeTruthy();
+    expect(screen.getByText('120 / 300')).toBeTruthy();
 
     fireEvent.click(within(topicGroup).getByRole('button', { name: '城市規劃' }));
-    expect(screen.getByText('顯示 17 / 300 詞條')).toBeTruthy();
+    expect(screen.getByText('17 / 300')).toBeTruthy();
 
     fireEvent.click(within(topicGroup).getByRole('button', { name: '全部主題' }));
-    expect(screen.getByText('顯示 300 / 300 詞條')).toBeTruthy();
+    expect(screen.getByText('300 / 300')).toBeTruthy();
 
-    // Open mitigate modal -> mark Box 5 -> verify 已掌握熟字 count = 1 -> reset Box 0 -> verify 學習中 count = 1
+    // Open mitigate modal -> mark Box 5 -> verify 熟字 count = 1 -> reset Box 0 -> verify 學習中 count = 1
     fireEvent.click(screen.getByText('mitigate').closest('button')!);
     const dialog = screen.getByRole('dialog');
     await act(async () => {
       fireEvent.click(
-        within(dialog).getByRole('button', { name: '標記已掌握（Box 5）' }),
+        within(dialog).getByRole('button', { name: '標記 Box 5' }),
       );
       await Promise.resolve();
     });
-    expect(within(dialog).getByText('已掌握 Box 5')).toBeTruthy();
+    expect(within(dialog).getByText('Box 5')).toBeTruthy();
 
     const masteryGroup = screen.getByRole('group', { name: '按掌握程度篩選' });
     fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
 
-    fireEvent.click(within(masteryGroup).getByRole('button', { name: '已掌握熟字' }));
-    expect(screen.getByText('顯示 1 / 300 詞條')).toBeTruthy();
+    fireEvent.click(within(masteryGroup).getByRole('button', { name: '熟字' }));
+    expect(screen.getByText('1 / 300')).toBeTruthy();
 
     // Reopen and reset back to Box 0
     fireEvent.click(screen.getByText('mitigate').closest('button')!);
     const reopened = screen.getByRole('dialog');
     await act(async () => {
       fireEvent.click(
-        within(reopened).getByRole('button', { name: '重設為待學（Box 0）' }),
+        within(reopened).getByRole('button', { name: '重設 Box 0' }),
       );
       await Promise.resolve();
     });
-    expect(within(reopened).getByText('Box 0 待重溫')).toBeTruthy();
+    expect(within(reopened).getByText('Box 0')).toBeTruthy();
     fireEvent.click(within(reopened).getByRole('button', { name: '關閉' }));
 
     fireEvent.click(within(masteryGroup).getByRole('button', { name: '學習中' }));
-    expect(screen.getByText('顯示 1 / 300 詞條')).toBeTruthy();
+    expect(screen.getByText('1 / 300')).toBeTruthy();
   });
 
   it('enforces linguistic quality across all 300 entries (US inflections, no opposite-polarity antonyms, no a/an giveaways, clean ellipses)', () => {

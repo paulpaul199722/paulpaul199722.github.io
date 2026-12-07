@@ -54,10 +54,6 @@ export function SpeakingPracticeSection({
   const isRecording = recorder.status === 'recording';
   const canHighlightSave = isRecorded || fallbackCompleted || spokenCueIds.length > 0;
 
-  const timerLabel = isRecorded
-    ? `錄音時長（共 ${recorder.elapsedSec}s）`
-    : '1 分鐘口說倒數計時';
-
   const clockDisplay = isRecorded
     ? formatTimerClock(recorder.elapsedSec)
     : isRecording
@@ -74,44 +70,37 @@ export function SpeakingPracticeSection({
 
   return (
     <div className="space-y-5">
-      <div className="border border-hairline-default border-l-2 border-l-pine-solid bg-paper-surface px-4 py-3 text-sm leading-relaxed text-ink-primary">
-        已隱藏文字草稿，只保留以下 5 個目標詞搭配提示。請用 1 分鐘自然講出你嘅立場、原因同例子，講到邊個詞可以順手點選「✓ 已開口用」。
-      </div>
-
       {/* 1-Minute Control Bar placed ABOVE cue cards so Question + Timer + Cue Cards stay visible */}
       <div className="bg-paper-surface border border-hairline-default rounded-none p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="type-label text-ink-secondary">{timerLabel}</p>
-            <p
-              translate="no"
-              className="mt-1 type-display-num text-ink-primary"
-            >
-              {clockDisplay}
-            </p>
-          </div>
+          <p
+            translate="no"
+            className="type-display-num text-ink-primary"
+          >
+            {clockDisplay}
+          </p>
 
           <div className="flex flex-wrap items-center gap-2">
             {isRecording ? (
               <Badge tone="err" size="md">
-                錄音進行中（{recorder.elapsedSec}s）
+                錄音中 {recorder.elapsedSec}s
               </Badge>
             ) : isRecorded ? (
               <Badge tone="ok" size="md">
-                錄音完成（{recorder.elapsedSec}s）· 僅存於本機
+                已錄 {recorder.elapsedSec}s
               </Badge>
             ) : fallbackRunning ? (
               <Badge tone="pine" size="md">
-                純計時練習中
+                計時中
               </Badge>
             ) : fallbackCompleted ? (
               <Badge tone="ok" size="md">
-                1 分鐘計時練習完成！
+                計時完成
               </Badge>
             ) : null}
 
             <span className="font-sans text-xs font-medium text-ink-tertiary tabular-nums-data">
-              已開口用 {spokenCueIds.length} / {targetWords.length} 詞
+              {spokenCueIds.length} / {targetWords.length} 詞
             </span>
           </div>
         </div>
@@ -119,7 +108,6 @@ export function SpeakingPracticeSection({
         <ProgressBar
           value={progressValue}
           max={60}
-          label="1 分鐘口說進度"
           tone={isRecorded || fallbackCompleted ? 'ok' : 'pine'}
           size="sm"
         />
@@ -133,7 +121,7 @@ export function SpeakingPracticeSection({
                 leftIcon={<Mic className="size-4" />}
                 onClick={onStartRecording}
               >
-                開始 1 分鐘錄音
+                開始錄音
               </Button>
             )}
 
@@ -144,7 +132,7 @@ export function SpeakingPracticeSection({
                 leftIcon={<Square className="size-4" />}
                 onClick={onStopRecording}
               >
-                停止錄音
+                停止
               </Button>
             )}
 
@@ -168,16 +156,16 @@ export function SpeakingPracticeSection({
                 onClick={onToggleFallbackTimer}
               >
                 {fallbackRunning
-                  ? '暫停計時'
+                  ? '暫停'
                   : fallbackRemaining < 60 && fallbackRemaining > 0
-                    ? '繼續純計時練習'
-                    : '純計時 1 分鐘練習（不錄音）'}
+                    ? '繼續'
+                    : '純計時'}
               </Button>
             )}
 
             {!fallbackRunning && fallbackRemaining !== 60 && !isRecording && (
               <Button variant="ghost" size="sm" onClick={onResetFallbackTimer}>
-                重設計時
+                重設
               </Button>
             )}
           </div>
@@ -188,7 +176,7 @@ export function SpeakingPracticeSection({
             leftIcon={<Check className="size-4" />}
             onClick={onSaveSpeakingLog}
           >
-            記錄今輪口說完成
+            完成
           </Button>
         </div>
 
@@ -198,17 +186,14 @@ export function SpeakingPracticeSection({
             aria-live="polite"
             className="rounded-[2px] bg-status-warn-bg border border-status-warn-border px-3.5 py-2.5 text-sm text-status-warn-text"
           >
-            {recorder.errorMessage ??
-              '此瀏覽器不支援 MediaRecorder 錄音，你仍然可以用上方「純計時 1 分鐘練習」訓練開口速度。'}
+            {recorder.errorMessage ?? '不支援錄音，請用「純計時」。'}
           </div>
         )}
 
         {isRecorded && recorder.audioUrl && (
           <div className="space-y-2 border-t border-hairline-default pt-3">
             <audio controls src={recorder.audioUrl} className="w-full" />
-            <p className="type-caption">
-              錄音僅暫存於目前裝置記憶體供即時自我檢查，關閉分頁即自動釋放，絕不會上傳至雲端。
-            </p>
+            <p className="type-caption">僅暫存於本機記憶體，關閉分頁即釋放。</p>
           </div>
         )}
 
@@ -272,7 +257,7 @@ export function SpeakingPracticeSection({
                     ].join(' ')}
                   >
                     {isSpoken && <Check className="size-3.5 shrink-0" aria-hidden="true" />}
-                    <span>{isSpoken ? '已開口用' : '標記已用'}</span>
+                    <span>{isSpoken ? '已用' : '標記'}</span>
                   </button>
 
                   <Button

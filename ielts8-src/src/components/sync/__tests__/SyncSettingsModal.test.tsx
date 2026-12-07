@@ -102,7 +102,7 @@ describe('SyncSettingsModal', () => {
     const keyInput = screen.getByLabelText('本機 API Key（選填）') as HTMLInputElement;
     expect(keyInput.type).toBe('password');
     expect(
-      screen.getByText('此 Key 僅儲存於本機 localStorage，絕不上傳雲端或匯出至 JSON。'),
+      screen.getByText('僅存於本機，絕不上傳。'),
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '顯示 API Key' }));
@@ -164,7 +164,7 @@ describe('SyncSettingsModal', () => {
       fireEvent.click(switchBtn);
       await Promise.resolve();
     });
-    expect(screen.getByText('已切換至 Profile「ipad-2027」並載入進度。')).toBeTruthy();
+    expect(screen.getByText('已切換至「ipad-2027」')).toBeTruthy();
 
     // Switch to AI tab, select OpenAI, type key, blur, click pinned footer Save -> MUST stay on AI tab with 已儲存 visible!
     const aiTab = screen.getByRole('tab', { name: '發音與 AI' });
@@ -179,7 +179,7 @@ describe('SyncSettingsModal', () => {
     fireEvent.blur(keyInput);
     expect(aiTab.getAttribute('aria-selected')).toBe('true');
 
-    fireEvent.click(screen.getByRole('button', { name: '儲存發音與 AI 設定' }));
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }));
     expect(aiTab.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('已儲存')).toBeTruthy();
     expect(localStorage.getItem(AI_KEY_STORAGE_KEY)).toBe('sk-test-secret-12345');

@@ -98,10 +98,10 @@ describe('StudySession', () => {
     });
 
     expect(screen.getByText('1 / 3')).toBeTruthy();
-    expect(screen.getByText('普通字 → Band 8 升級')).toBeTruthy();
+    expect(screen.getByText('Band 8')).toBeTruthy();
 
     // Card 1: Learn -> MCQ -> choose wrong or right -> grade Again (triggers single re-queue!)
-    fireEvent.click(screen.getByRole('button', { name: '記低咗，測試一下' }));
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
     const firstMcqButtons = screen
       .getByRole('group', { name: '選擇填入空格嘅詞彙' })
       .querySelectorAll('button');
@@ -115,7 +115,7 @@ describe('StudySession', () => {
 
     // Cards 2, 3, and re-queued card 4: grade Good
     for (let step = 0; step < 3; step += 1) {
-      fireEvent.click(screen.getByRole('button', { name: '記低咗，測試一下' }));
+      fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
       const group = screen.getByRole('group', { name: '選擇填入空格嘅詞彙' });
       const firstOption = group.querySelector('button');
       expect(firstOption).toBeTruthy();
@@ -128,10 +128,10 @@ describe('StudySession', () => {
       }
     }
 
-    expect(screen.getByText('2 分鐘保底打卡完成')).toBeTruthy();
-    expect(screen.getByText('今日訓練已安全紀錄')).toBeTruthy();
+    expect(screen.getByText('2 分鐘完成')).toBeTruthy();
+    expect(screen.getByText('訓練完成')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '返回今日主頁' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -195,32 +195,32 @@ describe('StudySession', () => {
     });
 
     // Card 1: guidedEntry (Box 1 -> cloze_guided)
-    expect(screen.getByText('語境引導填空')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '提示多一個字母' }));
+    expect(screen.getByText('填空')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '提示' }));
     const guidedInput = screen.getByLabelText(/輸入空格詞彙/);
     fireEvent.change(guidedInput, { target: { value: guidedEntry.clozeAnswer } });
-    fireEvent.click(screen.getByRole('button', { name: '檢查答案' }));
-    expect(screen.getByText(/完全正確/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    expect(screen.getByRole('status').textContent).toContain('正確');
     fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
 
     // Card 2: thirdEntry (Box 2 -> cloze_guided)
-    expect(screen.getByText('語境引導填空')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '直接睇答案' }));
-    expect(screen.getByText(/已顯示標準答案/)).toBeTruthy();
+    expect(screen.getByText('填空')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '顯示答案' }));
+    expect(screen.getByRole('status').textContent).toContain(`答案：${thirdEntry.clozeAnswer}`);
     fireEvent.click(screen.getByRole('button', { name: /有啲難/ }));
 
     // Card 3: audioEntry (Box 3 -> cloze_audio_type)
-    expect(screen.getByText('語音聽寫與主動回憶')).toBeTruthy();
+    expect(screen.getByText('聽寫')).toBeTruthy();
     const audioInput = screen.getByLabelText(/主動串字輸入/);
     fireEvent.change(audioInput, { target: { value: audioEntry.clozeAnswer } });
-    fireEvent.click(screen.getByRole('button', { name: '檢查答案' }));
-    expect(screen.getByText(/完全正確/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    expect(screen.getByRole('status').textContent).toContain('正確');
     fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
     await act(async () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText('今日訓練已安全紀錄')).toBeTruthy();
+    expect(screen.getByText('訓練完成')).toBeTruthy();
   });
 
   it('guards early exit when cards are reviewed or draft typed, and banks floor2 on save-and-exit after >=3 cards', async () => {
@@ -246,7 +246,7 @@ describe('StudySession', () => {
 
     // Complete 3 cards out of daily10 (4 cards), then tap 離開
     for (let i = 0; i < 3; i += 1) {
-      fireEvent.click(screen.getByRole('button', { name: '記低咗，測試一下' }));
+      fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
       const group = screen.getByRole('group', { name: '選擇填入空格嘅詞彙' });
       const firstOption = group.querySelector('button')!;
       fireEvent.click(firstOption);
@@ -255,16 +255,16 @@ describe('StudySession', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '離開' }));
     expect(onExit).not.toHaveBeenCalled();
-    expect(screen.getByText(/已完成 3 張卡，確定結束今輪/)).toBeTruthy();
+    expect(screen.getByText(/已完成 3 張，確定離開/)).toBeTruthy();
 
     // Cancel exit first
     fireEvent.click(screen.getByRole('button', { name: '繼續' }));
-    expect(screen.queryByText(/確定結束今輪/)).toBeNull();
+    expect(screen.queryByText(/確定離開/)).toBeNull();
     expect(onExit).not.toHaveBeenCalled();
 
     // Confirm save & exit -> banks floor2 dailyLog
     fireEvent.click(screen.getByRole('button', { name: '離開' }));
-    fireEvent.click(screen.getByRole('button', { name: '儲存並離開' }));
+    fireEvent.click(screen.getByRole('button', { name: '儲存離開' }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -377,7 +377,7 @@ describe('StudySession', () => {
 
     // Submit exact answer & advance
     fireEvent.change(guidedInput, { target: { value: 'stems from' } });
-    fireEvent.click(screen.getByRole('button', { name: '檢查答案' }));
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
     fireEvent.keyDown(window, { key: '3' });
 
     // Card 2: v003 (Box 4 cloze_audio_type, "undermining")
@@ -391,7 +391,7 @@ describe('StudySession', () => {
 
     // Submit transposition typo "underminnig" -> close_typo + warn blank + spelling diff + Enter defaults to 'hard' (keeps Box 4!)
     fireEvent.change(audioInput, { target: { value: 'underminnig' } });
-    fireEvent.click(screen.getByRole('button', { name: '檢查答案' }));
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
     expect(screen.getByTestId('spelling-diff')).toBeTruthy();
     const blankEl = document.querySelector('.cloze-blank');
     expect(blankEl?.getAttribute('data-state')).toBe('warn');
@@ -406,7 +406,7 @@ describe('StudySession', () => {
     // Card 3: v009 (Box 4 -> Box 5 Mature graduation!)
     const audioInput3 = screen.getByLabelText(/主動串字輸入/);
     fireEvent.change(audioInput3, { target: { value: 'aggravates' } });
-    fireEvent.click(screen.getByRole('button', { name: '檢查答案' }));
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
     fireEvent.keyDown(window, { key: '3' });
     await act(async () => {
       await Promise.resolve();
@@ -414,11 +414,11 @@ describe('StudySession', () => {
 
     expect(loadLocalState('default').progress[aggravateEntry.id].box).toBe(5);
     expect(onToast).toHaveBeenCalledWith(
-      expect.stringContaining('已升級 Box 5 熟字'),
+      expect.stringContaining('Box 5 熟字'),
       'ok'
     );
-    expect(screen.getByText('新熟字 Box 5')).toBeTruthy();
-    expect(screen.getByText(/恭喜！本輪有 1 個詞彙晉升 Box 5 熟字/)).toBeTruthy();
+    expect(screen.getByText('Box 5 熟字')).toBeTruthy();
+    expect(screen.getByText(/晉升 Box 5 熟字（1）/)).toBeTruthy();
   });
 
   it('scopes speaking indicator per button on Box 0 Learn Card', async () => {
@@ -457,8 +457,8 @@ describe('StudySession', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: '朗讀例句' }));
-    // Example button flips to 播放中…, while Word button stays 朗讀單字!
-    expect(screen.getByRole('button', { name: /朗讀單字/ }).textContent).toContain('朗讀單字');
+    // Example button flips to 播放中…, while Word button stays 朗讀!
+    expect(screen.getByRole('button', { name: /朗讀單字/ }).textContent).toContain('朗讀');
     expect(screen.getByText('播放中…')).toBeTruthy();
   });
 });

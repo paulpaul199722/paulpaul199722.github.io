@@ -64,9 +64,9 @@ export interface StudyCardPromptProps {
 type SpeakTarget = 'word' | 'example' | 'cloze' | null;
 
 const STAGE_LABELS: Record<CardStage, string> = {
-  learn_mcq: '新詞學習與即時測試',
-  cloze_guided: '語境引導填空',
-  cloze_audio_type: '語音聽寫與主動回憶',
+  learn_mcq: '學習',
+  cloze_guided: '填空',
+  cloze_audio_type: '聽寫',
 };
 
 function deterministicShuffle(values: readonly string[], seedStr: string): string[] {
@@ -97,19 +97,19 @@ function previewIntervalLabel(
 
   if (rating === 'again') {
     if (!requeuedThisSession) {
-      return '今輪再溫';
+      return '今輪';
     }
     if (currentBox <= 1) {
-      return '留喺 Box 1';
+      return 'Box 1';
     }
   }
 
   if (rating === 'hard') {
     if (currentBox === 0) {
-      return '明日優先';
+      return '明日';
     }
     if (requeuedThisSession && currentBox === 1) {
-      return '維持 1 日後';
+      return '1 日';
     }
   }
 
@@ -120,11 +120,11 @@ function previewIntervalLabel(
     Math.round((Date.parse(simulated.nextReviewAt) - now.getTime()) / 86_400_000)
   );
   if (rating === 'good' && currentBox === 0) {
-    return '1 日後 (B1)';
+    return '1 日';
   }
-  if (diffDays === 0) return '今日再溫';
-  if (simulated.box >= 5 && diffDays >= 21) return `${diffDays} 日 (熟字)`;
-  return `${diffDays} 日後`;
+  if (diffDays === 0) return '今日';
+  if (simulated.box >= 5 && diffDays >= 21) return `${diffDays} 日 · 熟字`;
+  return `${diffDays} 日`;
 }
 
 function formatWordFamily(entry: VocabEntry): Array<{ label: string; value: string }> {
@@ -460,27 +460,35 @@ export function StudyCardPrompt({
     blankState = 'filled';
   }
 
-  // Calm status summary for Unified Answer Block
+  // Concise verdict summary for Unified Answer Block
   let feedbackTone: BadgeTone = 'ok';
   let feedbackText = '';
   if (showAnswerPanel) {
     if (stage === 'learn_mcq') {
       if (selectedMcq === entry.clozeAnswer) {
         feedbackTone = 'ok';
-        feedbackText = `答啱！此空應填「${entry.clozeAnswer}」。`;
+        feedbackText = '正確';
       } else {
         feedbackTone = 'err';
-        feedbackText = `你揀咗「${selectedMcq}」，此語境最適合用「${entry.clozeAnswer}」。`;
+        feedbackText = `答案：${entry.clozeAnswer}`;
       }
     } else if (revealedByGiveUp) {
       feedbackTone = 'warn';
-      feedbackText = `已顯示標準答案：此空應填「${entry.clozeAnswer}」。`;
+      feedbackText = `答案：${entry.clozeAnswer}`;
     } else if (clozeEval) {
-      feedbackText = clozeEval.feedbackZh;
-      if (clozeEval.status === 'exact') feedbackTone = 'ok';
-      else if (clozeEval.status === 'accepted_form') feedbackTone = 'info';
-      else if (clozeEval.status === 'close_typo') feedbackTone = 'warn';
-      else feedbackTone = 'err';
+      if (clozeEval.status === 'exact') {
+        feedbackTone = 'ok';
+        feedbackText = '正確';
+      } else if (clozeEval.status === 'accepted_form') {
+        feedbackTone = 'info';
+        feedbackText = `詞形建議：${entry.clozeAnswer}`;
+      } else if (clozeEval.status === 'close_typo') {
+        feedbackTone = 'warn';
+        feedbackText = '再核對拼法';
+      } else {
+        feedbackTone = 'err';
+        feedbackText = `答案：${entry.clozeAnswer}`;
+      }
     }
   }
 
@@ -493,13 +501,6 @@ export function StudyCardPrompt({
     info: 'bg-status-info-bg border-status-info-border text-status-info-text',
   };
 
-  const enterActionLabel =
-    recommendedRating === 'good'
-      ? '識晒'
-      : recommendedRating === 'hard'
-        ? '有啲難'
-        : '重溫';
-
   return (
     <section className="arch-sheet min-w-0 bg-paper-surface border border-hairline-default rounded-none px-5 py-5 sm:px-8 sm:py-7">
       {/* Top Meta & Star Rail: restrained hairline header */}
@@ -510,7 +511,7 @@ export function StudyCardPrompt({
           </Badge>
           {requeuedThisSession && (
             <Badge tone="warn" size="sm" className="rounded-[2px]">
-              本輪重溫
+              重溫
             </Badge>
           )}
           <span className="text-xs text-ink-tertiary">
@@ -533,7 +534,7 @@ export function StudyCardPrompt({
               onClick={() => setLearnPhase('learn')}
               className="rounded-[2px]"
             >
-              重睇詞卡
+              重睇
             </Button>
           )}
           <Button
@@ -583,7 +584,7 @@ export function StudyCardPrompt({
                 <span>
                   {speech.isSpeaking && speakingTarget === 'word'
                     ? '播放中…'
-                    : '朗讀單字'}
+                    : '朗讀'}
                 </span>
               </button>
             </div>
@@ -593,11 +594,9 @@ export function StudyCardPrompt({
             </p>
           </div>
 
-          {/* Ordinary -> Band 8 Upgrade Anchor (hairline-ruled, zero nested cards) */}
+          {/* Band 8 Upgrade Anchor (hairline-ruled, zero nested cards) */}
           <div className="border-t border-hairline-default pt-3.5 space-y-1">
-            <p className="type-caption text-ink-tertiary">
-              普通字 → Band 8 升級
-            </p>
+            <p className="type-caption text-ink-tertiary">Band 8</p>
             <p lang="en" className="text-base font-medium text-pine-ink leading-snug">
               {entry.upgradeFrom}
             </p>
@@ -606,7 +605,7 @@ export function StudyCardPrompt({
           {/* Collocations & Paraphrases (hairline-divided 2-col ledger; collapsible on mobile) */}
           <div className="border-t border-hairline-default pt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <h3 className="type-caption text-ink-tertiary">常用搭配</h3>
+              <h3 className="type-caption text-ink-tertiary">搭配</h3>
               <ul className="mt-1.5 space-y-1">
                 {entry.collocations.slice(0, 2).map((collocation) => (
                   <li
@@ -621,9 +620,7 @@ export function StudyCardPrompt({
             </div>
 
             <div className="hidden sm:block">
-              <h3 className="type-caption text-ink-tertiary">
-                Reading / Listening 同義替換
-              </h3>
+              <h3 className="type-caption text-ink-tertiary">同義</h3>
               <ul className="mt-1.5 space-y-1">
                 {entry.paraphrases.slice(0, 2).map((para) => (
                   <li
@@ -644,7 +641,7 @@ export function StudyCardPrompt({
                 onClick={() => setShowMobileLearnParaphrases((v) => !v)}
                 className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-ink-secondary cursor-pointer"
               >
-                <span>同義替換（{entry.paraphrases.length}）</span>
+                <span>同義 ({entry.paraphrases.length})</span>
                 <ChevronDown
                   className={[
                     'size-4 transition-transform duration-150 motion-reduce:transition-none',
@@ -675,9 +672,10 @@ export function StudyCardPrompt({
           {/* IELTS Example Sentence (strictly sans-serif, never Bodoni Moda) */}
           <div className="border-t border-hairline-default pt-3.5 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="type-caption text-ink-tertiary">IELTS 實戰例句</h3>
+              <h3 className="type-caption text-ink-tertiary">例句</h3>
               <button
                 type="button"
+                aria-label="朗讀例句"
                 onClick={() => speakForTarget('example', entry.exampleSentence)}
                 disabled={!speech.isSupported}
                 className="inline-flex max-w-full min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[2px] border border-transparent px-2.5 py-1.5 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:text-ink-primary disabled:opacity-50 disabled:cursor-not-allowed"
@@ -686,7 +684,7 @@ export function StudyCardPrompt({
                 <span>
                   {speech.isSpeaking && speakingTarget === 'example'
                     ? '播放中…'
-                    : '朗讀例句'}
+                    : '朗讀'}
                 </span>
               </button>
             </div>
@@ -694,12 +692,6 @@ export function StudyCardPrompt({
               {entry.exampleSentence}
             </p>
           </div>
-
-          {!speech.isSupported && (
-            <p className="text-xs text-ink-tertiary">
-              目前瀏覽器不支援語音朗讀，仍可正常閱讀音標與例句。
-            </p>
-          )}
 
           <div className="pt-1">
             <Button
@@ -709,7 +701,7 @@ export function StudyCardPrompt({
               onClick={() => setLearnPhase('mcq')}
               className="min-h-12 py-3 text-base rounded-[2px]"
             >
-              記低咗，測試一下
+              開始測試
             </Button>
           </div>
         </div>
@@ -719,9 +711,7 @@ export function StudyCardPrompt({
       {stage === 'learn_mcq' && learnPhase === 'mcq' && (
         <div className="pt-5 space-y-5">
           {!showAnswerPanel && (
-            <p className="text-sm text-ink-secondary">
-              意思：<span className="font-medium text-ink-primary">{entry.zhMeaning}</span>
-            </p>
+            <p className="text-sm font-medium text-ink-secondary">{entry.zhMeaning}</p>
           )}
 
           <ClozeSentenceText
@@ -770,23 +760,13 @@ export function StudyCardPrompt({
 
           {!showAnswerPanel && (
             <>
-              <div className="border-y border-hairline-default py-3.5 space-y-2.5">
-                <p className="text-base text-ink-primary">
-                  <span className="text-sm text-ink-tertiary mr-2.5">中文提示</span>
-                  <span className="font-medium">{entry.zhMeaning}</span>
-                </p>
-                <p className="text-sm text-ink-secondary">
-                  <span className="text-ink-tertiary mr-2.5">同義替換</span>
-                  <span lang="en">{entry.paraphrases.slice(0, 2).join(' / ')}</span>
+              <div className="border-y border-hairline-default py-3.5 space-y-2">
+                <p className="text-base font-medium text-ink-primary">{entry.zhMeaning}</p>
+                <p lang="en" className="text-sm text-ink-tertiary">
+                  {entry.paraphrases.slice(0, 2).join(' / ')}
                 </p>
                 <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
                   <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm text-ink-secondary">
-                    <span className="text-ink-tertiary">
-                      字母提示{' '}
-                      <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data">
-                        ({revealedLetters}/{cleanAnswerLetterCount})
-                      </span>
-                    </span>
                     <span
                       lang="en"
                       data-testid="guided-mask"
@@ -798,6 +778,9 @@ export function StudyCardPrompt({
                         </span>
                       ))}
                     </span>
+                    <span className="font-ipa text-xs text-ink-muted tabular-nums-data">
+                      {revealedLetters}/{cleanAnswerLetterCount}
+                    </span>
                   </div>
                   <Button
                     variant="secondary"
@@ -807,18 +790,15 @@ export function StudyCardPrompt({
                     disabled={revealedLetters >= cleanAnswerLetterCount}
                     className="min-h-11 rounded-[2px]"
                   >
-                    提示多一個字母
+                    提示
                   </Button>
                 </div>
               </div>
 
               <form onSubmit={handleSubmitCloze} className="space-y-3">
                 <div>
-                  <label
-                    htmlFor="guided-cloze-input"
-                    className="block text-sm font-medium text-ink-secondary mb-1.5"
-                  >
-                    輸入空格詞彙（注意時態與詞形）
+                  <label htmlFor="guided-cloze-input" className="sr-only">
+                    輸入空格詞彙
                   </label>
                   <input
                     ref={inputRef}
@@ -833,7 +813,7 @@ export function StudyCardPrompt({
                     autoCapitalize="none"
                     autoCorrect="off"
                     enterKeyHint="done"
-                    placeholder="輸入英文詞彙…"
+                    placeholder="輸入答案…"
                     className="w-full min-h-12 scroll-mt-24 rounded-none bg-paper-canvas border border-hairline-default border-b-2 border-b-hairline-strong px-3.5 py-2.5 font-sans text-base text-ink-primary focus:border-ink-primary focus:border-b-ink-primary"
                   />
                 </div>
@@ -846,7 +826,7 @@ export function StudyCardPrompt({
                     disabled={!typedAnswer.trim()}
                     className="min-h-12 rounded-[2px]"
                   >
-                    檢查答案
+                    檢查
                   </Button>
                   <Button
                     type="button"
@@ -856,12 +836,12 @@ export function StudyCardPrompt({
                     onClick={handleRevealGiveUp}
                     className="min-h-12 rounded-[2px]"
                   >
-                    直接睇答案
+                    顯示答案
                   </Button>
                 </div>
 
-                <p className="hidden sm:block text-center font-sans text-xs text-ink-muted tabular-nums-data">
-                  快捷鍵：Enter 檢查答案 · Alt+H 提示字母 · Esc 離開輸入框
+                <p className="hidden sm:block text-center font-ipa text-xs text-ink-muted">
+                  Enter · Alt+H · Esc
                 </p>
               </form>
             </>
@@ -873,66 +853,60 @@ export function StudyCardPrompt({
       {stage === 'cloze_audio_type' && (
         <div className="pt-5 space-y-5">
           {!showAnswerPanel && (
-            <div className="border-b border-hairline-default pb-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium text-ink-secondary">
-                  先聽填空例句發音，再串出空格中嘅詞彙
-                </p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setShowAudioZhHint((v) => !v);
-                    refocusInputOnDesktop();
-                  }}
-                  className="rounded-[2px]"
-                >
-                  {showAudioZhHint ? '隱藏中文提示' : '顯示中文提示'}
-                </Button>
-              </div>
-
+            <div className="border-b border-hairline-default pb-3.5 space-y-2.5">
               {speech.isSupported ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    leftIcon={<Volume2 className="size-4" strokeWidth={1.5} />}
-                    onClick={() => {
-                      speakForTarget('cloze', resolvedClozeSentence);
-                      refocusInputOnDesktop();
-                    }}
-                    className="min-h-11 rounded-[2px]"
-                  >
-                    {speech.isSpeaking && speakingTarget === 'cloze'
-                      ? '播放中…'
-                      : '播放例句語音'}
-                  </Button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      aria-label="播放例句語音"
+                      leftIcon={<Volume2 className="size-4" strokeWidth={1.5} />}
+                      onClick={() => {
+                        speakForTarget('cloze', resolvedClozeSentence);
+                        refocusInputOnDesktop();
+                      }}
+                      className="min-h-11 rounded-[2px]"
+                    >
+                      {speech.isSpeaking && speakingTarget === 'cloze'
+                        ? '播放中…'
+                        : '播放'}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="0.85x 慢速重播"
+                      onClick={() => {
+                        speakForTarget('cloze', resolvedClozeSentence, { rate: 0.85 });
+                        refocusInputOnDesktop();
+                      }}
+                      className="min-h-11 rounded-[2px] font-ipa tabular-nums-data"
+                    >
+                      0.85x
+                    </Button>
+                  </div>
+
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
-                      speakForTarget('cloze', resolvedClozeSentence, { rate: 0.85 });
+                      setShowAudioZhHint((v) => !v);
                       refocusInputOnDesktop();
                     }}
-                    className="min-h-11 rounded-[2px]"
+                    className="rounded-[2px]"
                   >
-                    0.85x 慢速重播
+                    {showAudioZhHint ? '隱藏' : '提示'}
                   </Button>
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                  <p className="text-sm text-status-warn-text">
-                    此瀏覽器未能使用語音合成，已自動為你顯示語義提示作輔助。
-                  </p>
-                  <p className="text-base text-ink-primary font-medium">
-                    {entry.zhMeaning}
-                  </p>
-                </div>
+                <p className="text-base text-ink-primary font-medium">
+                  {entry.zhMeaning}
+                </p>
               )}
 
               {showAudioZhHint && speech.isSupported && (
-                <p className="text-base text-ink-primary pt-2 border-t border-hairline-default">
-                  中文提示：<span className="font-medium">{entry.zhMeaning}</span>
+                <p className="text-base font-medium text-ink-primary pt-2 border-t border-hairline-default">
+                  {entry.zhMeaning}
                 </p>
               )}
             </div>
@@ -947,11 +921,8 @@ export function StudyCardPrompt({
           {!showAnswerPanel && (
             <form onSubmit={handleSubmitCloze} className="space-y-3">
               <div>
-                <label
-                  htmlFor="audio-cloze-input"
-                  className="block text-sm font-medium text-ink-secondary mb-1.5"
-                >
-                  主動串字輸入（IELTS Listening / Writing 拼寫訓練）
+                <label htmlFor="audio-cloze-input" className="sr-only">
+                  主動串字輸入
                 </label>
                 <input
                   ref={inputRef}
@@ -966,7 +937,7 @@ export function StudyCardPrompt({
                   autoCapitalize="none"
                   autoCorrect="off"
                   enterKeyHint="done"
-                  placeholder="聽完後輸入正確串法…"
+                  placeholder="輸入答案…"
                   className="w-full min-h-12 scroll-mt-24 rounded-none bg-paper-canvas border border-hairline-default border-b-2 border-b-hairline-strong px-3.5 py-2.5 font-sans text-base text-ink-primary focus:border-ink-primary focus:border-b-ink-primary"
                 />
               </div>
@@ -979,7 +950,7 @@ export function StudyCardPrompt({
                   disabled={!typedAnswer.trim()}
                   className="min-h-12 rounded-[2px]"
                 >
-                  檢查答案
+                  檢查
                 </Button>
                 <Button
                   type="button"
@@ -989,12 +960,12 @@ export function StudyCardPrompt({
                   onClick={handleRevealGiveUp}
                   className="min-h-12 rounded-[2px]"
                 >
-                  直接睇答案
+                  顯示答案
                 </Button>
               </div>
 
-              <p className="hidden sm:block text-center font-sans text-xs text-ink-muted tabular-nums-data">
-                快捷鍵：Enter 檢查答案 · Alt+R 重播語音 · Esc 離開輸入框
+              <p className="hidden sm:block text-center font-ipa text-xs text-ink-muted">
+                Enter · Alt+R · Esc
               </p>
             </form>
           )}
@@ -1024,8 +995,8 @@ export function StudyCardPrompt({
               <div className="min-w-0 space-y-0.5">
                 <p className="leading-relaxed">{feedbackText}</p>
                 {usedHeavyHints && wasObjectiveCorrect && (
-                  <p className="text-xs opacity-90">
-                    本題已提示 {revealedLetters}/{cleanAnswerLetterCount} 個字母，建議選「有啲難」再鞏固一次。
+                  <p className="text-xs opacity-90 tabular-nums-data">
+                    已提示 {revealedLetters}/{cleanAnswerLetterCount} 字母
                   </p>
                 )}
               </div>
@@ -1038,8 +1009,8 @@ export function StudyCardPrompt({
                 className="rounded-[2px] bg-paper-surface border border-hairline-default px-3.5 py-2.5 text-xs text-ink-primary space-y-1.5"
               >
                 <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="w-14 shrink-0 text-ink-tertiary font-sans font-medium">
-                    你輸入
+                  <span className="w-10 shrink-0 text-ink-tertiary font-sans font-medium">
+                    輸入
                   </span>
                   <span lang="en" className="font-ipa text-sm tracking-wide break-all">
                     {spellingDiff.typedSegments.map((seg, idx) => (
@@ -1057,8 +1028,8 @@ export function StudyCardPrompt({
                   </span>
                 </div>
                 <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="w-14 shrink-0 text-ink-tertiary font-sans font-medium">
-                    正確拼法
+                  <span className="w-10 shrink-0 text-ink-tertiary font-sans font-medium">
+                    答案
                   </span>
                   <span lang="en" className="font-ipa text-sm tracking-wide break-all">
                     {spellingDiff.expectedSegments.map((seg, idx) => (
@@ -1121,9 +1092,7 @@ export function StudyCardPrompt({
           {/* Upgrade Anchor + Complete Example (hairline-ruled, zero nested cards) */}
           <div className="border-t border-hairline-default pt-3.5 space-y-2">
             <p className="text-sm text-ink-secondary">
-              <span className="text-xs font-medium text-ink-tertiary mr-2">
-                升級替換
-              </span>
+              <span className="text-xs font-medium text-ink-tertiary mr-2">Band 8</span>
               <span lang="en" className="font-medium text-pine-ink">
                 {entry.upgradeFrom}
               </span>
@@ -1137,13 +1106,13 @@ export function StudyCardPrompt({
           <div className="arch-ledger divide-y divide-hairline-default text-sm border-y border-hairline-default">
             <div className="py-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="min-w-0">
-                <p className="type-caption text-ink-tertiary">常用搭配</p>
+                <p className="type-caption text-ink-tertiary">搭配</p>
                 <p lang="en" className="mt-1 text-sm sm:text-base text-ink-primary leading-snug">
                   {entry.collocations.join(' · ')}
                 </p>
               </div>
               <div className="min-w-0">
-                <p className="type-caption text-ink-tertiary">同義替換</p>
+                <p className="type-caption text-ink-tertiary">同義</p>
                 <p lang="en" className="mt-1 text-sm sm:text-base text-ink-secondary leading-snug">
                   {entry.paraphrases.join(' · ')}
                 </p>
@@ -1152,8 +1121,8 @@ export function StudyCardPrompt({
 
             {wordFamilyItems.length > 0 && (
               <div className="py-2.5 flex flex-col sm:flex-row sm:gap-4">
-                <span className="w-24 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary">
-                  詞族變化
+                <span className="w-16 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary">
+                  詞族
                 </span>
                 <p className="text-sm sm:text-base text-ink-secondary">
                   {wordFamilyItems.map((wf, idx) => (
@@ -1168,9 +1137,9 @@ export function StudyCardPrompt({
             )}
 
             <div className="py-3 flex flex-col sm:flex-row sm:gap-4">
-              <span className="w-24 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary inline-flex items-center gap-1.5">
+              <span className="w-16 shrink-0 text-xs sm:text-sm font-medium text-ink-tertiary inline-flex items-center gap-1.5">
                 <Lightbulb className="size-3.5 shrink-0 text-pine-ink" strokeWidth={1.5} aria-hidden="true" />
-                <span>IELTS 貼士</span>
+                <span>貼士</span>
               </span>
               <p className="text-sm sm:text-base text-ink-primary leading-relaxed">
                 {entry.ieltsTip}
@@ -1248,8 +1217,8 @@ export function StudyCardPrompt({
               </button>
             </div>
 
-            <p className="hidden sm:block text-center font-sans text-xs text-ink-muted tabular-nums-data">
-              快捷鍵：1–3 評分 · R 朗讀語音 · Space / Enter {enterActionLabel}
+            <p className="hidden sm:block text-center font-ipa text-xs text-ink-muted">
+              1–3 · R · Space
             </p>
           </div>
         </div>

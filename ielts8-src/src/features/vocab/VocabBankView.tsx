@@ -35,21 +35,21 @@ const TOPIC_FILTER_OPTIONS: ReadonlyArray<{ id: TopicScopeFilter; label: string 
 ];
 
 const MASTERY_OPTIONS: ReadonlyArray<{ id: MasteryFilter; label: string }> = [
-  { id: 'all', label: '全部狀態' },
+  { id: 'all', label: '全部' },
   { id: 'unseen', label: '未學' },
   { id: 'learning', label: '學習中' },
-  { id: 'mature', label: '已掌握熟字' },
-  { id: 'starred', label: '已收藏' },
+  { id: 'mature', label: '熟字' },
+  { id: 'starred', label: '收藏' },
 ];
 
 const WORD_FAMILY_LABELS: ReadonlyArray<{
   key: keyof VocabEntry['wordFamily'];
   label: string;
 }> = [
-  { key: 'noun', label: '名詞 Noun' },
-  { key: 'verb', label: '動詞 Verb' },
-  { key: 'adj', label: '形容詞 Adj' },
-  { key: 'adv', label: '副詞 Adv' },
+  { key: 'noun', label: 'n.' },
+  { key: 'verb', label: 'v.' },
+  { key: 'adj', label: 'adj.' },
+  { key: 'adv', label: 'adv.' },
 ];
 
 function getProgressBadge(progress?: WordProgress): {
@@ -60,10 +60,10 @@ function getProgressBadge(progress?: WordProgress): {
     return { tone: 'neutral', label: '未學' };
   }
   if (isMatureWord(progress)) {
-    return { tone: 'ok', label: '已掌握 Box 5' };
+    return { tone: 'ok', label: 'Box 5' };
   }
   if (progress.box === 0) {
-    return { tone: 'warn', label: 'Box 0 待重溫' };
+    return { tone: 'warn', label: 'Box 0' };
   }
   return { tone: 'pine', label: `Box ${progress.box}` };
 }
@@ -227,20 +227,20 @@ export function VocabBankView() {
     ].join(' ');
 
   return (
-    <div className="max-w-4xl space-y-5 sm:space-y-6">
-      {/* Architectural Catalogue Header (zero eyebrow kicker) */}
-      <header className="border-b border-hairline-strong pb-4">
-        <h1 className="type-title">300 核心高頻詞庫</h1>
-        <p className="mt-1 text-sm sm:text-base text-ink-secondary max-w-[65ch]">
-          180 個萬用論證詞 · 120 個七大主題詞塊，支援詞形變化搜尋與星標收藏。
+    <div className="max-w-4xl space-y-4 sm:space-y-5">
+      {/* Crisp Architectural Header (zero subtitle) */}
+      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-hairline-strong pb-3.5">
+        <h1 className="type-title">詞庫</h1>
+        <p className="font-ipa text-sm text-ink-tertiary tabular-nums-data">
+          {filteredEntries.length} / {VOCAB_LIST.length}
         </p>
       </header>
 
-      {/* Sticky Solid Architectural Search Bar (zero backdrop-blur, zero shadow) */}
+      {/* Sticky Solid Architectural Search Bar */}
       <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 bg-paper-canvas border-b border-hairline-default py-2.5">
         <div className="relative">
           <label htmlFor="vocab-search-input" className="sr-only">
-            搜尋詞彙、中文意思、搭配或同義詞
+            搜尋單字或釋義
           </label>
           <Search
             className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-tertiary"
@@ -258,7 +258,7 @@ export function VocabBankView() {
               setSearchQuery(e.target.value);
               setVisibleCount(BATCH_SIZE);
             }}
-            placeholder="搜尋英文、中文釋義、搭配或同義詞…"
+            placeholder="搜尋單字或釋義…"
             className="w-full min-h-12 rounded-[2px] bg-paper-surface border border-hairline-strong pl-10 pr-12 py-2.5 text-base text-ink-primary"
           />
           {searchQuery && (
@@ -280,8 +280,8 @@ export function VocabBankView() {
         </div>
       </div>
 
-      {/* Open Hairline Topic & Mastery Filter Rail (zero outer Card) */}
-      <section aria-label="詞庫篩選控制" className="space-y-3 border-b border-hairline-default pb-3.5">
+      {/* Open Hairline Topic & Mastery Filter Rail */}
+      <section aria-label="詞庫篩選控制" className="space-y-2.5 border-b border-hairline-default pb-3">
         <div
           role="group"
           aria-label="按主題篩選"
@@ -306,7 +306,7 @@ export function VocabBankView() {
           })}
         </div>
 
-        <div className="flex flex-col gap-2.5 border-t border-hairline-default pt-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 border-t border-hairline-default pt-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div
             className="flex items-center gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-x-visible"
             role="group"
@@ -331,32 +331,25 @@ export function VocabBankView() {
             })}
           </div>
 
-          <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 sm:justify-end">
-            <p className="text-xs sm:text-sm text-ink-secondary tabular-nums-data">
-              顯示 {filteredEntries.length} / {VOCAB_LIST.length} 詞條
-            </p>
-            {hasActiveFilter && (
+          {hasActiveFilter && (
+            <div className="flex min-w-0 shrink-0 items-center justify-end">
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={resetFilters}
                 className="min-h-11 pointer-fine:min-h-11 rounded-[2px]"
               >
-                重設篩選
+                重設
               </Button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Architectural Lexicon Ledger or Empty State */}
+      {/* Architectural Lexicon Ledger or Concise Empty State */}
       {filteredEntries.length === 0 ? (
-        <section className="arch-sheet bg-paper-surface border border-hairline-default rounded-none px-5 py-10 text-center space-y-3.5">
-          <h2 className="type-section">找不到符合條件嘅詞條</h2>
-          <p className="type-body text-ink-secondary mx-auto max-w-[48ch]">
-            試下縮短搜尋關鍵字，或者重設主題同掌握狀態篩選，即可睇返全部{' '}
-            {VOCAB_LIST.length} 個核心詞。
-          </p>
+        <section className="arch-sheet bg-paper-surface border border-hairline-default rounded-none px-5 py-8 text-center space-y-3">
+          <h2 className="type-section">無符合詞條</h2>
           <div>
             <Button
               variant="secondary"
@@ -364,7 +357,7 @@ export function VocabBankView() {
               onClick={resetFilters}
               className="min-h-11 rounded-[2px] border-hairline-strong"
             >
-              重設篩選
+              重設
             </Button>
           </div>
         </section>
@@ -416,7 +409,7 @@ export function VocabBankView() {
                         {topicMeta.label}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-sm sm:text-base text-ink-secondary leading-relaxed line-clamp-2">
+                    <p className="mt-1 text-sm sm:text-base text-ink-secondary leading-relaxed line-clamp-2">
                       {entry.zhMeaning}
                     </p>
                   </button>
@@ -457,25 +450,25 @@ export function VocabBankView() {
           </ul>
 
           {remainingCount > 0 && (
-            <div className="pt-5 text-center">
+            <div className="pt-4 text-center">
               <Button
                 variant="secondary"
                 size="md"
                 onClick={() => setVisibleCount((c) => c + BATCH_SIZE)}
                 className="min-h-11 rounded-[2px] border-hairline-strong"
               >
-                載入更多（尚餘 {remainingCount} 詞）
+                載入更多 ({remainingCount})
               </Button>
             </div>
           )}
         </section>
       )}
 
-      {/* Architectural Lexicon Specification Modal (hairline-divided, zero nested recessed cards) */}
+      {/* Concise Architectural Word Detail Modal */}
       <Modal
         open={selectedWord !== null}
         onClose={() => setSelectedWord(null)}
-        title={selectedWord?.word ?? '詞彙詳情'}
+        title={selectedWord?.word ?? '詞彙'}
         size="lg"
         footer={
           selectedWord ? (
@@ -495,7 +488,7 @@ export function VocabBankView() {
                 onClick={() => toggleStarred(selectedWord.id)}
                 className="min-h-11 pointer-fine:min-h-11 rounded-[2px] border-hairline-strong"
               >
-                {selectedWordStarred ? '已收藏星標' : '收藏此詞'}
+                {selectedWordStarred ? '已收藏' : '收藏'}
               </Button>
 
               <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
@@ -512,7 +505,7 @@ export function VocabBankView() {
                     }
                     className="min-h-11 pointer-fine:min-h-11 rounded-[2px] border-hairline-strong"
                   >
-                    重設為待學（Box 0）
+                    重設 Box 0
                   </Button>
                 )}
                 {!selectedWordMature && (
@@ -528,7 +521,7 @@ export function VocabBankView() {
                     }
                     className="min-h-11 pointer-fine:min-h-11 rounded-[2px] bg-ink-primary text-on-accent border border-ink-primary"
                   >
-                    標記已掌握（Box 5）
+                    標記 Box 5
                   </Button>
                 )}
               </div>
@@ -538,9 +531,9 @@ export function VocabBankView() {
       >
         {selectedWord && (
           <div className="ui-answer-reveal min-w-0">
-            {/* Monumental Bodoni Moda Headword Specimen Hero + Audio Action */}
-            <div className="flex flex-wrap items-end justify-between gap-3 pb-4">
-              <div className="min-w-0 max-w-full space-y-2">
+            {/* Monumental Bodoni Moda Headword Specimen Hero */}
+            <div className="flex flex-wrap items-end justify-between gap-3 pb-3.5">
+              <div className="min-w-0 max-w-full space-y-1.5">
                 <p
                   lang="en"
                   translate="no"
@@ -582,35 +575,33 @@ export function VocabBankView() {
                 onClick={() => speak(selectedWord.word)}
                 className="min-h-11 pointer-fine:min-h-11 rounded-[2px] border-hairline-strong"
               >
-                朗讀單字
+                發音
               </Button>
             </div>
 
             <div className="divide-y divide-hairline-default border-t border-hairline-default">
-              <div className="py-3.5">
-                <h3 className="type-label text-ink-tertiary">香港中文釋義</h3>
-                <p className="mt-1.5 type-body font-medium text-ink-primary">
+              <div className="py-3">
+                <h3 className="type-label text-ink-tertiary">釋義</h3>
+                <p className="mt-1 type-body font-medium text-ink-primary">
                   {selectedWord.zhMeaning}
                 </p>
               </div>
 
-              <div className="py-3.5">
-                <h3 className="type-label text-ink-tertiary">
-                  普通字 → Band 8 升級對照
+              <div className="py-3">
+                <h3 lang="en" className="type-label text-ink-tertiary">
+                  Band 8
                 </h3>
                 <p
                   lang="en"
-                  className="mt-1.5 border-l-2 border-pine-solid pl-3 text-base font-medium text-pine-ink"
+                  className="mt-1 border-l-2 border-pine-solid pl-3 text-base font-medium text-pine-ink"
                 >
                   {selectedWord.upgradeFrom}
                 </p>
               </div>
 
-              <div className="py-3.5">
-                <h3 className="type-label text-ink-tertiary">
-                  常用學術搭配（Collocations）
-                </h3>
-                <ul className="mt-2 flex flex-wrap gap-2">
+              <div className="py-3">
+                <h3 className="type-label text-ink-tertiary">搭配</h3>
+                <ul className="mt-1.5 flex flex-wrap gap-2">
                   {selectedWord.collocations.map((col) => (
                     <li
                       key={col}
@@ -623,11 +614,9 @@ export function VocabBankView() {
                 </ul>
               </div>
 
-              <div className="py-3.5">
-                <h3 className="type-label text-ink-tertiary">
-                  Reading / Writing 同義改寫（Paraphrases）
-                </h3>
-                <ul className="mt-1.5 space-y-1 text-base text-ink-secondary">
+              <div className="py-3">
+                <h3 className="type-label text-ink-tertiary">同義</h3>
+                <ul className="mt-1 space-y-1 text-base text-ink-secondary">
                   {selectedWord.paraphrases.map((para) => (
                     <li key={para} lang="en" className="flex items-baseline gap-2">
                       <span aria-hidden="true" className="text-ink-tertiary">
@@ -642,11 +631,9 @@ export function VocabBankView() {
               {WORD_FAMILY_LABELS.some(({ key }) =>
                 Boolean(selectedWord.wordFamily[key]),
               ) && (
-                <div className="py-3.5">
-                  <h3 className="type-label text-ink-tertiary">
-                    詞族變化（Word Family）
-                  </h3>
-                  <dl className="mt-2 grid grid-cols-2 gap-x-5 gap-y-2.5 sm:grid-cols-4">
+                <div className="py-3">
+                  <h3 className="type-label text-ink-tertiary">詞族</h3>
+                  <dl className="mt-1.5 grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-4">
                     {WORD_FAMILY_LABELS.map(({ key, label }) => {
                       const val = selectedWord.wordFamily[key];
                       if (!val) return null;
@@ -655,7 +642,9 @@ export function VocabBankView() {
                           key={key}
                           className="border-l border-hairline-default pl-3"
                         >
-                          <dt className="type-caption text-ink-tertiary">{label}</dt>
+                          <dt lang="en" className="font-ipa text-xs text-ink-tertiary">
+                            {label}
+                          </dt>
                           <dd
                             lang="en"
                             className="mt-0.5 text-sm font-medium text-ink-primary"
@@ -669,9 +658,9 @@ export function VocabBankView() {
                 </div>
               )}
 
-              <div className="py-3.5">
+              <div className="py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="type-label text-ink-tertiary">實戰例句</h3>
+                  <h3 className="type-label text-ink-tertiary">例句</h3>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -679,20 +668,20 @@ export function VocabBankView() {
                     onClick={() => speak(selectedWord.exampleSentence)}
                     className="min-h-11 pointer-fine:min-h-11 rounded-[2px]"
                   >
-                    朗讀例句
+                    朗讀
                   </Button>
                 </div>
                 <p
                   lang="en"
-                  className="mt-1.5 border-l-2 border-hairline-strong pl-3.5 text-base sm:text-[1.0625rem] leading-[1.75] text-ink-primary max-w-[65ch]"
+                  className="mt-1 border-l-2 border-hairline-strong pl-3.5 text-base sm:text-[1.0625rem] leading-[1.75] text-ink-primary max-w-[65ch]"
                 >
                   {selectedWord.exampleSentence}
                 </p>
               </div>
 
-              <div className="pt-3.5">
-                <h3 className="type-label text-ink-tertiary">考官實戰貼士</h3>
-                <p className="mt-1.5 type-body text-ink-secondary max-w-[65ch]">
+              <div className="pt-3">
+                <h3 className="type-label text-ink-tertiary">用法</h3>
+                <p className="mt-1 type-body text-ink-secondary max-w-[65ch]">
                   {selectedWord.ieltsTip}
                 </p>
               </div>

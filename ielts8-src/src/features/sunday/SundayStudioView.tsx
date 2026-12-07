@@ -52,8 +52,8 @@ export interface SundayStudioViewProps {
 }
 
 const STUDIO_MODE_TABS: ReadonlyArray<{ id: StudioMode; label: string }> = [
-  { id: 'writing', label: '寫作練習（80 字）' },
-  { id: 'speaking', label: '屋企開口練（1 分鐘）' },
+  { id: 'writing', label: '寫作 (80 字)' },
+  { id: 'speaking', label: '口說 (1 分鐘)' },
 ];
 
 type PendingConfirmAction =
@@ -102,6 +102,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const [mode, setMode] = useState<StudioMode>(() => initialDraft?.mode ?? 'writing');
 
   const [expandedChipId, setExpandedChipId] = useState<string | null>(null);
+  const [showAngleHint, setShowAngleHint] = useState(false);
   const [content, setContent] = useState(() => initialDraft?.content ?? '');
   const [activeEntryId, setActiveEntryId] = useState<string | null>(
     () => initialDraft?.activeEntryId ?? null,
@@ -444,6 +445,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     (action: PendingConfirmAction) => {
       setPendingAction(null);
       setExpandedChipId(null);
+      setShowAngleHint(false);
       setAiError(null);
       setStudioNotice(null);
       setSpeakingSavedNotice(null);
@@ -474,7 +476,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           setSpokenCueIds([]);
           showTimedNotice({
             tone: 'pine',
-            message: '已載入該口說紀錄嘅 5 個目標詞，可直接寫成約 80 字短文。',
+            message: '已載入 5 個目標詞',
           });
         } else {
           setContent(entry.content);
@@ -485,7 +487,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           setSpokenCueIds([]);
           showTimedNotice({
             tone: 'ok',
-            message: '已載入過往草稿，你可以繼續修訂再保存。',
+            message: '已載入草稿',
           });
         }
         setMode('writing');
@@ -571,7 +573,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     persistWritingEntry();
     showTimedNotice({
       tone: 'ok',
-      message: '已保存至本週紀錄並納入產出 KPI。',
+      message: '已保存',
     });
   };
 
@@ -590,7 +592,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     if (!content.trim()) {
       showTimedNotice({
         tone: 'warn',
-        message: '請先輸入短文內容，再複製 IELTS 批改 Prompt。',
+        message: '請先輸入短文',
       });
       textareaRef.current?.focus();
       return;
@@ -603,8 +605,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
       showTimedNotice(
         {
           tone: 'pine',
-          message:
-            '已複製完整考官批改 Prompt（含題目、思路、5 個目標詞及你嘅草稿），可直接貼入 ChatGPT / Gemini / Claude 批改。',
+          message: '已複製批改 Prompt',
         },
         3000,
       );
@@ -618,7 +619,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     } else {
       showTimedNotice({
         tone: 'warn',
-        message: '無法自動寫入剪貼簿，請檢查瀏覽器權限或手動複製短文內容。',
+        message: '無法存取剪貼簿，請手動複製。',
       });
     }
   };
@@ -628,8 +629,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     const trimmedKey = state.settings.aiApiKeyLocalOnly.trim();
     if (!trimmedKey) {
       setAiError({
-        message:
-          '未設定本機 AI API Key。你可以直接使用「一鍵複製 IELTS 批改 Prompt」，或者先填入本機專用 Key。',
+        message: '未設定本機 AI Key，可使用「複製 Prompt」或先設定 Key。',
         code: 'missing_key',
         missingKey: true,
       });
@@ -637,7 +637,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     }
 
     if (!content.trim()) {
-      setAiError({ message: '請先輸入短文內容，再送出 AI 即場批改。' });
+      setAiError({ message: '請先輸入短文' });
       textareaRef.current?.focus();
       return;
     }
@@ -667,7 +667,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     persistWritingEntry(result.feedback);
     showTimedNotice({
       tone: 'ok',
-      message: 'AI 批改完成，評語已一併保存至紀錄。',
+      message: '批改完成，已保存',
     });
     requestAnimationFrame(() => {
       aiFeedbackRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
@@ -714,30 +714,25 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     saveWriting(entry);
     setSpokenCueIds([]);
     clearSundayDraft(state.settings.profileId);
-    setSpeakingSavedNotice('已記錄今輪口說練習至產出紀錄及本週 KPI。');
+    setSpeakingSavedNotice('已記錄');
   };
 
   const hasLocalAiKey = state.settings.aiApiKeyLocalOnly.trim().length > 0;
   const providerLabel = state.settings.aiProvider === 'gemini' ? 'Gemini' : 'OpenAI';
 
   return (
-    <div className="max-w-4xl space-y-8">
+    <div className="max-w-4xl space-y-6">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="type-title">週日 5 詞主動產出 Studio</h1>
-          <p className="mt-1.5 type-body text-ink-secondary max-w-[65ch]">
-            將今個星期見過嘅同主題詞彙，寫成約 80 字 IELTS 論證段落再開口練 1 分鐘。
-          </p>
-        </div>
+        <h1 className="type-title">週日產出</h1>
       </header>
 
       {/* Topic, Re-roll & Prompt Controls */}
-      <section className="arch-section space-y-6">
+      <section className="arch-section space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
           <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[14rem] sm:max-w-xs">
             <label htmlFor="sunday-topic-select" className="block type-label mb-1.5">
-              主題範疇（同主題 5 詞配對）
+              主題
             </label>
             <div className="relative">
               <select
@@ -771,16 +766,16 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               leftIcon={<Shuffle className="size-4" />}
               onClick={() => requestGuardedAction({ type: 'reroll' })}
             >
-              換一組 5 個詞
+              換一組
             </Button>
 
             {wordBatch.isCustomLoaded ? (
               <Badge tone="pine" size="md">
-                已載入紀錄原詞組
+                原詞組
               </Badge>
             ) : wordBatch.totalBatches > 1 ? (
               <span className="font-sans text-xs font-medium text-ink-tertiary tabular-nums-data px-1">
-                第 {wordBatch.batchIndex} / {wordBatch.totalBatches} 組
+                {wordBatch.batchIndex} / {wordBatch.totalBatches} 組
               </span>
             ) : null}
 
@@ -791,7 +786,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 leftIcon={<RotateCcw className="size-3.5" />}
                 onClick={() => requestGuardedAction({ type: 'reset_words' })}
               >
-                重設本週推薦
+                重設
               </Button>
             )}
           </div>
@@ -809,8 +804,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 {pendingAction.type === 'new_draft'
-                  ? '草稿尚未保存，確定開新草稿？'
-                  : '草稿尚未保存，確定切換／開新草稿？'}
+                  ? '草稿未保存，確定開新草稿？'
+                  : '草稿未保存，確定切換？'}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -830,7 +825,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     executeAction(pendingAction);
                   }}
                 >
-                  先保存再切換
+                  先保存
                 </Button>
               )}
               <Button
@@ -838,13 +833,13 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 size="sm"
                 onClick={() => executeAction(pendingAction)}
               >
-                {pendingAction.type === 'new_draft' ? '捨棄並開新草稿' : '捨棄並切換'}
+                捨棄
               </Button>
             </div>
           </div>
         )}
 
-        {/* Mini IELTS Task 2 Prompt (single clean 1/2/3 switcher) */}
+        {/* Mini IELTS Task 2 Prompt (single clean 1/2/3 switcher + collapsible hint) */}
         <div className="border-y border-hairline-default bg-paper-surface px-4 py-4 sm:px-5 sm:py-5">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -854,8 +849,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               <h2 className="type-section">{activePrompt.title}</h2>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 max-w-full min-w-0" role="group" aria-label="切換同主題題目">
-              <span className="text-xs text-ink-tertiary mr-0.5 hidden sm:inline">題目</span>
+            <div className="flex flex-wrap items-center gap-1.5 max-w-full min-w-0" role="group" aria-label="切換題目">
               {prompts.map((p, idx) => {
                 const selected = idx === promptIdx % prompts.length;
                 return (
@@ -884,9 +878,29 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           <p className="mt-3 type-body font-medium text-ink-primary max-w-[68ch]">
             {activePrompt.question}
           </p>
-          <p className="mt-2 type-body text-ink-secondary max-w-[68ch]">
-            思路提示：{activePrompt.angleHint}
-          </p>
+
+          <div className="mt-2">
+            <button
+              type="button"
+              aria-expanded={showAngleHint}
+              onClick={() => setShowAngleHint((prev) => !prev)}
+              className="inline-flex min-h-11 pointer-fine:min-h-8 items-center gap-1 text-xs font-medium text-ink-tertiary hover:text-ink-primary cursor-pointer"
+            >
+              <span>思路</span>
+              <ChevronDown
+                className={[
+                  'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
+                  showAngleHint ? 'rotate-180' : '',
+                ].join(' ')}
+                aria-hidden="true"
+              />
+            </button>
+            {showAngleHint && (
+              <p className="mt-1 text-sm leading-relaxed text-ink-secondary max-w-[68ch]">
+                {activePrompt.angleHint}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Mode Toggle */}
@@ -894,21 +908,19 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           items={STUDIO_MODE_TABS}
           value={mode}
           onChange={handleModeChange}
-          ariaLabel="選擇週日練習模式"
+          ariaLabel="選擇練習模式"
           variant="underline"
           fullWidth
         />
 
         {mode === 'writing' ? (
           <div className="space-y-5">
-            {/* 5 Live Inflection Target Word Chips (always right above the writing textarea) */}
+            {/* 5 Live Inflection Target Word Chips */}
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                <span className="type-label">
-                  目標詞彙（自動偵測詞形變化，點擊睇搭配與讀音）
-                </span>
+                <span className="type-label">目標詞彙</span>
                 <span className="font-sans text-xs text-ink-tertiary tabular-nums-data">
-                  已用 {matchAnalysis.usedWordIds.length} / {targetWords.length} 詞
+                  已用 {matchAnalysis.usedWordIds.length} / {targetWords.length}
                 </span>
               </div>
 
@@ -946,7 +958,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                         {entry.word}
                       </span>
                       {isRecent && !isUsed && (
-                        <span className="text-xs text-ink-tertiary">新學</span>
+                        <span className="text-xs text-ink-tertiary">新</span>
                       )}
                     </button>
                   );
@@ -958,7 +970,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label htmlFor="sunday-essay-textarea" className="type-label">
-                  短文輸入（目標約 80 字）
+                  短文
                 </label>
                 <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
                   {wordCount} / {WRITING_WORD_GOAL} 字
@@ -978,14 +990,13 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   setStudioNotice(null);
                   setPendingAction(null);
                 }}
-                placeholder="嘗試用上面 5 個同主題詞彙，針對題目寫一段約 80 字嘅學術論證段落…"
+                placeholder="用以上 5 個詞寫約 80 字段落…"
                 className="w-full min-h-[210px] resize-none sm:resize-y rounded-[2px] bg-paper-surface border border-hairline-strong focus:border-ink-primary p-4 sm:p-5 text-base leading-[1.75] text-ink-primary"
               />
 
               <ProgressBar
                 value={wordCount}
                 max={WRITING_WORD_GOAL}
-                label="80 字短文進度"
                 tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
                 size="sm"
                 className="mt-2.5"
@@ -1081,11 +1092,11 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-default pt-2.5">
-                  <p className="type-caption">
-                    可自動配對詞形：<span className="font-ipa">{expandedWord.acceptedForms.join(' / ')}</span>
+                  <p className="font-ipa type-caption break-words">
+                    {expandedWord.acceptedForms.join(' / ')}
                   </p>
                   {!speechSupported && (
-                    <span className="type-caption">此瀏覽器不支援語音朗讀</span>
+                    <span className="type-caption">不支援語音</span>
                   )}
                 </div>
               </div>
@@ -1100,7 +1111,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   disabled={!content.trim()}
                   onClick={handleSaveWriting}
                 >
-                  保存短文
+                  保存
                 </Button>
                 {(content.trim() || activeEntryId) && (
                   <Button
@@ -1108,7 +1119,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     size="md"
                     onClick={() => requestGuardedAction({ type: 'new_draft' })}
                   >
-                    開新草稿
+                    新草稿
                   </Button>
                 )}
               </div>
@@ -1126,7 +1137,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   }
                   onClick={handleCopyPrompt}
                 >
-                  {copyJustSucceeded ? '已複製 Prompt' : '一鍵複製 IELTS 批改 Prompt'}
+                  {copyJustSucceeded ? '已複製' : '複製 Prompt'}
                 </Button>
 
                 <Button
@@ -1136,7 +1147,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   leftIcon={<Sparkles className="size-4" />}
                   onClick={handleByokReview}
                 >
-                  {aiLoading ? '批改中…' : 'AI 即場批改（BYOK）'}
+                  {aiLoading ? '批改中…' : 'AI 批改'}
                 </Button>
 
                 {hasLocalAiKey && (
@@ -1154,8 +1165,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
             {/* Quiet inline key setup link when no local key exists */}
             {!hasLocalAiKey && !aiError && (
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-tertiary">
-                <span>無需 API Key 亦可用「一鍵複製 IELTS 批改 Prompt」；</span>
+              <div className="flex flex-wrap items-center">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1163,7 +1173,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   onClick={() => onOpenSyncModal('ai')}
                   className="text-pine-ink"
                 >
-                  設定本機 AI Key（僅存於此裝置）
+                  設定本機 AI Key
                 </Button>
               </div>
             )}
@@ -1206,7 +1216,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                       leftIcon={<Copy className="size-3.5" />}
                       onClick={handleCopyPrompt}
                     >
-                      一鍵複製 IELTS 批改 Prompt
+                      複製 Prompt
                     </Button>
                   )}
                   {(aiError.missingKey || aiError.code === 'api_error') && (
@@ -1231,7 +1241,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline-default pb-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone="ok" size="sm">
-                      AI 考官批改結果
+                      AI 評語
                     </Badge>
                     <span className="font-ipa text-xs text-ink-tertiary">
                       {providerLabel} · {state.settings.aiModel}
@@ -1262,7 +1272,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                       });
                     }}
                   >
-                    {copiedAiFeedback ? '已複製評語' : '複製評語'}
+                    {copiedAiFeedback ? '已複製' : '複製'}
                   </Button>
                 </div>
 

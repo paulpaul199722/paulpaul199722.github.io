@@ -55,8 +55,8 @@ const ACCENT_OPTIONS: ReadonlyArray<[AccentLocale, string]> = [
 ];
 
 const SPEECH_RATE_OPTIONS: ReadonlyArray<[SpeechRate, string]> = [
-  [1, '1.0x 標準'],
-  [0.85, '0.85x 慢速'],
+  [1, '1.0x'],
+  [0.85, '0.85x'],
 ];
 
 const AI_PROVIDER_OPTIONS: ReadonlyArray<[AiProvider, string]> = [
@@ -303,7 +303,7 @@ export function SyncSettingsModal({
     aiDirtyRef.current = false;
     if (showFeedback) {
       setAiSavedNotice(true);
-      onToast?.('已儲存本機發音與 AI 設定', 'success');
+      onToast?.('已儲存設定', 'success');
     }
   };
 
@@ -319,7 +319,7 @@ export function SyncSettingsModal({
     const ok = await copyText(state.settings.profileId);
     if (ok) {
       setCopiedProfile(true);
-      onToast?.('已複製同步 Profile 代號', 'success');
+      onToast?.('已複製 Profile', 'success');
       window.setTimeout(() => setCopiedProfile(false), 2000);
     }
   };
@@ -328,7 +328,7 @@ export function SyncSettingsModal({
     event.preventDefault();
     if (isSameActiveProfile) {
       setSyncMessage({
-        text: `目前已位於 Profile「${state.settings.profileId}」，按「立即同步」即可更新進度。`,
+        text: `已使用「${state.settings.profileId}」。`,
         tone: 'ok',
       });
       return;
@@ -340,14 +340,14 @@ export function SyncSettingsModal({
     setIsSwitchingProfile(false);
 
     if (!result.ok) {
-      const msg = result.error ?? '無法切換 Profile，請檢查輸入格式。';
+      const msg = result.error ?? 'Profile 格式無效';
       setSyncMessage({ text: msg, tone: 'err' });
       onToast?.(msg, 'warning');
       return;
     }
 
     setProfileInput(result.profileId);
-    const okMsg = `已切換至 Profile「${result.profileId}」並載入進度。`;
+    const okMsg = `已切換至「${result.profileId}」`;
     setSyncMessage({ text: okMsg, tone: 'ok' });
     onToast?.(okMsg, 'success');
   };
@@ -359,11 +359,11 @@ export function SyncSettingsModal({
     setIsSyncingNow(false);
 
     if (ok) {
-      const msg = '雲端雙向同步完成。';
+      const msg = '同步完成';
       setSyncMessage({ text: msg, tone: 'ok' });
       onToast?.(msg, 'success');
     } else {
-      const msg = '暫時未能連接雲端同步（可能離線或未建立資料表），所有進度已安全保留於本機。';
+      const msg = '未能連接雲端，進度已保留於本機。';
       setSyncMessage({ text: msg, tone: 'warn' });
       onToast?.(msg, 'warning');
     }
@@ -398,10 +398,10 @@ export function SyncSettingsModal({
     document.body.removeChild(anchor);
     URL.revokeObjectURL(url);
     setDataMessage({
-      text: '已下載 JSON 備份（不含本機 AI Key）。',
+      text: '已匯出 JSON（不含 API Key）',
       tone: 'ok',
     });
-    onToast?.('已匯出 JSON 備份檔案', 'success');
+    onToast?.('已匯出 JSON', 'success');
   };
 
   const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -412,17 +412,17 @@ export function SyncSettingsModal({
       const raw = await file.text();
       const res = importJson(raw);
       if (!res.ok) {
-        const msg = res.error ?? '匯入失敗，請確認檔案格式。';
+        const msg = res.error ?? '匯入失敗，請確認格式';
         setDataMessage({ text: msg, tone: 'err' });
         onToast?.(msg, 'error');
         return;
       }
       aiDirtyRef.current = false;
-      const msg = '已成功從 JSON 檔案還原學習進度與紀錄。';
+      const msg = '已還原備份';
       setDataMessage({ text: msg, tone: 'ok' });
       onToast?.(msg, 'success');
     } catch {
-      const msg = '無法讀取所選檔案，請重試。';
+      const msg = '無法讀取檔案';
       setDataMessage({ text: msg, tone: 'err' });
       onToast?.(msg, 'error');
     }
@@ -431,14 +431,14 @@ export function SyncSettingsModal({
   const handleImportPaste = () => {
     const res = importJson(importText);
     if (!res.ok) {
-      const msg = res.error ?? '匯入失敗，請檢查 JSON 內容。';
+      const msg = res.error ?? '匯入失敗，請檢查 JSON';
       setDataMessage({ text: msg, tone: 'err' });
       onToast?.(msg, 'error');
       return;
     }
     aiDirtyRef.current = false;
     setImportText('');
-    const msg = '已成功匯入並還原貼上嘅 JSON 備份。';
+    const msg = '已匯入 JSON 備份';
     setDataMessage({ text: msg, tone: 'ok' });
     onToast?.(msg, 'success');
   };
@@ -452,7 +452,7 @@ export function SyncSettingsModal({
     setClearAiKeyOnReset(false);
 
     if (!res.ok) {
-      const msg = res.error ?? '重設失敗，請稍後再試。';
+      const msg = res.error ?? '重設失敗';
       setDataMessage({ text: msg, tone: 'err' });
       onToast?.(msg, 'error');
       return;
@@ -465,10 +465,10 @@ export function SyncSettingsModal({
       setAiApiKey('');
     }
 
-    const keySuffix = shouldClearKey ? '（並已清除本機 AI Key）' : '（本機 AI Key 已保留）';
+    const keySuffix = shouldClearKey ? '（含 AI Key）' : '';
     const msg = res.cloudCleared
-      ? `已永久清除本機及雲端嘅目前 Profile 進度${keySuffix}。`
-      : `已清除本機進度${keySuffix}（雲端離線或未建表，本機已重設為空白）。`;
+      ? `已清除本機及雲端進度${keySuffix}`
+      : `已清除本機進度${keySuffix}`;
     setDataMessage({ text: msg, tone: res.cloudCleared ? 'ok' : 'warn' });
     onToast?.(msg, res.cloudCleared ? 'success' : 'info');
   };
@@ -494,7 +494,7 @@ export function SyncSettingsModal({
           size="md"
           onClick={() => handleSaveAiSettings()}
         >
-          儲存發音與 AI 設定
+          儲存設定
         </Button>
       </div>
     ) : undefined;
@@ -505,8 +505,7 @@ export function SyncSettingsModal({
     <Modal
       open={open}
       onClose={handleModalClose}
-      title="同步、發音與資料設定"
-      description="本機優先儲存；Profile 代號用於跨裝置同步，API Key 絕不上傳雲端。"
+      title="設定"
       size="lg"
       footer={modalFooter}
       initialFocusRef={initialSection === 'ai' ? aiApiKeyInputRef : undefined}
@@ -531,7 +530,7 @@ export function SyncSettingsModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Cloud className="size-4 text-ink-secondary" aria-hidden="true" />
-                  <span className="type-label text-ink-primary">目前同步狀態</span>
+                  <span className="type-label text-ink-primary">同步狀態</span>
                 </div>
                 <Badge tone={getSyncBadgeTone(syncStatus.state)} size="md">
                   {syncStatus.label}
@@ -539,10 +538,10 @@ export function SyncSettingsModal({
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 type-caption tabular-nums-data">
-                <span>目前 Profile：{state.settings.profileId}</span>
-                {formattedLastSynced && <span>上次同步：{formattedLastSynced}</span>}
+                <span>Profile：{state.settings.profileId}</span>
+                {formattedLastSynced && <span>上次：{formattedLastSynced}</span>}
                 {(syncStatus.pendingCount ?? 0) > 0 && (
-                  <span>待上傳變更：{syncStatus.pendingCount} 項</span>
+                  <span>待同步：{syncStatus.pendingCount}</span>
                 )}
               </div>
 
@@ -555,7 +554,7 @@ export function SyncSettingsModal({
             <form onSubmit={handleSwitchProfile} className="space-y-3">
               <div>
                 <label htmlFor="sync-profile-id-input" className="block type-label mb-1.5">
-                  同步 Profile 代號（多裝置共用同一代號即可合併進度）
+                  同步 Profile 代號
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -567,7 +566,7 @@ export function SyncSettingsModal({
                     autoComplete="off"
                     autoCapitalize="none"
                     spellCheck={false}
-                    placeholder="例如 paul-ielts2027…"
+                    placeholder="paul-ielts2027"
                     className="min-w-0 flex-1 min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
                   />
                   <Button
@@ -584,7 +583,7 @@ export function SyncSettingsModal({
                   </Button>
                 </div>
                 <p className="mt-1 type-caption">
-                  只限英文字母、數字、底線（_）或連字號（-），最多 48 字元。
+                  英數字、_、-（≤48 字）
                 </p>
               </div>
 
@@ -627,7 +626,7 @@ export function SyncSettingsModal({
               </p>
             )}
 
-            {/* Collapsible Supabase Schema Guide (architectural hairline section) */}
+            {/* Collapsible Supabase Schema Guide */}
             <details
               className={
                 isSynced
@@ -644,27 +643,20 @@ export function SyncSettingsModal({
                 ].join(' ')}
               >
                 <span>
-                  {isSynced
-                    ? '查看 Supabase 建表 SQL 參考（進階）'
-                    : '如何於 Supabase Dashboard 建立雲端同步資料表？（首次設定用）'}
+                  {isSynced ? 'Supabase SQL' : 'Supabase 建表 SQL（首次設定）'}
                 </span>
                 <ChevronDown
                   className="size-4 shrink-0 text-ink-muted transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
                   aria-hidden="true"
                 />
               </summary>
-              <div className="mt-3 space-y-2.5 text-sm leading-relaxed text-ink-secondary">
+              <div className="mt-2.5 space-y-2.5 text-sm leading-relaxed text-ink-secondary">
                 <p>
-                  本應用共用現有 Supabase 專案，但使用獨立前綴{' '}
+                  貼上至 Supabase SQL Editor 執行（僅用{' '}
                   <span className="font-ipa text-xs text-ink-primary">ielts8_*</span>{' '}
-                  資料表，完全唔會影響現有記錄。
+                  資料表）。
                 </p>
-                <ol className="list-decimal pl-5 space-y-1">
-                  <li>打開下方 SQL 檔案並全選複製內容。</li>
-                  <li>登入 Supabase Dashboard，進入 SQL Editor 新增查詢並貼上執行。</li>
-                  <li>返回此處按「立即同步」，即可喺電腦與手機之間即時雙向同步。</li>
-                </ol>
-                <div className="pt-1">
+                <div>
                   <a
                     href="/ielts8/supabase-schema.sql"
                     target="_blank"
@@ -688,7 +680,7 @@ export function SyncSettingsModal({
           >
             {/* Appearance Theme */}
             <div className="space-y-2">
-              <span className="block type-label">外觀主題</span>
+              <span className="block type-label">外觀</span>
               <ThemeToggle
                 value={state.settings.theme}
                 onChange={(theme) => updateSettings({ theme })}
@@ -699,7 +691,7 @@ export function SyncSettingsModal({
             {/* Speech Accent & Rate */}
             <div className="grid grid-cols-1 gap-4 border-t border-hairline-default pt-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <span className="block type-label">英文發音口音</span>
+                <span className="block type-label">口音</span>
                 <div className="flex gap-2" role="radiogroup" aria-label="英文發音口音">
                   {ACCENT_OPTIONS.map(([val, label], idx) => {
                     const selected = state.settings.accent === val;
@@ -731,7 +723,7 @@ export function SyncSettingsModal({
               </div>
 
               <div className="space-y-2">
-                <span className="block type-label">語音朗讀速度</span>
+                <span className="block type-label">語速</span>
                 <div className="flex gap-2" role="radiogroup" aria-label="語音朗讀速度">
                   {SPEECH_RATE_OPTIONS.map(([val, label], idx) => {
                     const selected = state.settings.speechRate === val;
@@ -772,14 +764,14 @@ export function SyncSettingsModal({
                   speak('Consistent daily mitigation builds lasting lexical precision.')
                 }
               >
-                試聽目前語音效果
+                試聽語音
               </Button>
             </div>
 
             {/* BYOK AI Provider, Model & Key */}
             <div className="space-y-4 border-t border-hairline-default pt-4">
               <div className="space-y-2">
-                <span className="block type-label">週日短文 AI 批改服務（BYOK 自備金鑰）</span>
+                <span className="block type-label">AI 批改（BYOK）</span>
                 <div className="flex gap-2" role="radiogroup" aria-label="AI 服務供應商">
                   {AI_PROVIDER_OPTIONS.map(([val, label], idx) => {
                     const selected = aiProvider === val;
@@ -815,7 +807,7 @@ export function SyncSettingsModal({
 
               <div>
                 <label htmlFor="ai-model-input" className="block type-label mb-1.5">
-                  模型名稱（Model）
+                  模型
                 </label>
                 <input
                   id="ai-model-input"
@@ -854,9 +846,7 @@ export function SyncSettingsModal({
                       aiDirtyRef.current = true;
                       setAiSavedNotice(false);
                     }}
-                    placeholder={
-                      aiProvider === 'gemini' ? '貼上 AIza… Gemini Key' : '貼上 sk-… OpenAI Key'
-                    }
+                    placeholder={aiProvider === 'gemini' ? 'AIza…' : 'sk-…'}
                     className="min-w-0 flex-1 min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
                   />
                   <Button
@@ -872,8 +862,8 @@ export function SyncSettingsModal({
                     )}
                   </Button>
                 </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
-                  此 Key 僅儲存於本機 localStorage，絕不上傳雲端或匯出至 JSON。
+                <p className="mt-1.5 type-caption">
+                  僅存於本機，絕不上傳。
                 </p>
               </div>
             </div>
@@ -884,10 +874,10 @@ export function SyncSettingsModal({
           <div className="space-y-5">
             {/* Export JSON */}
             <div className="space-y-2">
-              <h3 className="type-label text-ink-primary">匯出學習資料備份</h3>
-              <p className="text-sm text-ink-secondary">
-                下載包含詞彙 Boxes、每日打卡熱力圖、週日短文及季度基線嘅 JSON 檔案（自動排除本機 API Key）。
-              </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="type-label text-ink-primary">匯出備份</h3>
+                <span className="type-caption">不含 API Key</span>
+              </div>
               <Button
                 variant="secondary"
                 size="md"
@@ -900,7 +890,7 @@ export function SyncSettingsModal({
 
             {/* Import JSON */}
             <div className="space-y-3 border-t border-hairline-default pt-4">
-              <h3 className="type-label text-ink-primary">匯入 JSON 備份還原</h3>
+              <h3 className="type-label text-ink-primary">匯入備份</h3>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[2px] bg-paper-surface border border-hairline-strong px-4 py-2 text-sm font-medium text-ink-primary hover:bg-paper-hover ui-pressable focus-within:outline-2 focus-within:outline-[var(--focus-ring)] focus-within:outline-offset-2">
                   <Upload className="size-4 shrink-0" aria-hidden="true" />
@@ -916,14 +906,14 @@ export function SyncSettingsModal({
 
               <div>
                 <label htmlFor="import-json-paste" className="block type-caption mb-1.5">
-                  或直接貼上備份 JSON 內容：
+                  貼上 JSON
                 </label>
                 <textarea
                   id="import-json-paste"
-                  rows={4}
+                  rows={3}
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
-                  placeholder='貼上 {"schema": "ielts8-backup-v1", …} JSON 內容…'
+                  placeholder='{"schema": "ielts8-backup-v1", …}'
                   className="w-full rounded-[2px] bg-paper-canvas border border-hairline-strong p-3 font-ipa text-base text-ink-primary"
                 />
                 <div className="mt-2">
@@ -933,7 +923,7 @@ export function SyncSettingsModal({
                     disabled={!importText.trim()}
                     onClick={handleImportPaste}
                   >
-                    匯入貼上內容
+                    匯入
                   </Button>
                 </div>
               </div>
@@ -959,9 +949,9 @@ export function SyncSettingsModal({
             {/* Two-step inline danger confirmation (ZERO nested modal!) */}
             <div className="border-t border-hairline-default pt-4 space-y-3">
               <div>
-                <h3 className="type-label text-status-err-text">危險操作區域</h3>
+                <h3 className="type-label text-status-err-text">重設資料</h3>
                 <p className="mt-0.5 text-sm text-ink-secondary">
-                  清除目前 Profile（{state.settings.profileId}）嘅全部學習進度與紀錄。
+                  清除「{state.settings.profileId}」本機及雲端進度。
                 </p>
               </div>
 
@@ -981,7 +971,7 @@ export function SyncSettingsModal({
                   className="rounded-[2px] bg-status-err-bg border border-status-err-border p-4 space-y-3"
                 >
                   <p className="text-sm font-medium text-status-err-text">
-                    確定要永久清除 Profile「{state.settings.profileId}」嘅所有詞彙進度、打卡熱力圖、週日短文同季度基線？此動作無法復原。
+                    永久清除「{state.settings.profileId}」所有進度與紀錄？此動作無法復原。
                   </p>
                   <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-ink-primary">
                     <input
@@ -990,7 +980,7 @@ export function SyncSettingsModal({
                       onChange={(e) => setClearAiKeyOnReset(e.target.checked)}
                       className="size-4 shrink-0 accent-[var(--ink-primary)]"
                     />
-                    <span>同時清除本機 AI Key（預設保留，方便共用或切換 Profile）</span>
+                    <span>同時清除本機 AI Key</span>
                   </label>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
