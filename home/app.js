@@ -1,13 +1,24 @@
 (() => {
   const THEME_STORAGE_KEY = 'paul_home_theme';
-  const LIGHT_THEME_COLOR = '#FBFAF8';
-  const DARK_THEME_COLOR = '#0F1411';
+  const LIGHT_THEME_COLOR = '#E6E6E2';
+  const DARK_THEME_COLOR = '#0A0B0C';
   const TOOL_IDS = ['ielts8', '1takepass', 'workout', 'pillsreminder'];
+
+  const CHAPTER_META = {
+    ielts8: { indexText: '01 / 04', label: '晨間詞彙' },
+    '1takepass': { indexText: '02 / 04', label: '香港筆試' },
+    workout: { indexText: '03 / 04', label: '晚間訓練' },
+    pillsreminder: { indexText: '04 / 04', label: '四日食藥' },
+  };
 
   const root = document.documentElement;
   const themeToggle = document.getElementById('theme-toggle');
-  const stageEl = document.getElementById('specimen-stage');
-  const canvasEl = document.getElementById('specimen-canvas');
+  const stageEl = document.getElementById('scene-stage');
+  const canvasEl = document.getElementById('scene-canvas');
+  const clockEl = document.getElementById('hk-clock');
+  const ledgerIndexEl = document.getElementById('ledger-index');
+  const ledgerLabelEl = document.getElementById('ledger-label');
+  const nowPillEl = document.getElementById('now-pill');
 
   const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
   const finePointerQuery = window.matchMedia('(hover: hover) and (pointer: fine)');
@@ -86,7 +97,7 @@
     }
   }
 
-  // Initialize theme state synchronously without firing entrance transitions
+  // Initialize theme synchronously without entrance animation
   const initialTheme = getResolvedTheme();
   root.dataset.theme = initialTheme;
   syncToggleState(initialTheme);
@@ -98,7 +109,6 @@
     });
   }
 
-  // Follow OS theme changes live when the user has not set a manual override
   darkQuery.addEventListener('change', (event) => {
     if (getSavedTheme() !== null) return;
     applyTheme(event.matches ? 'dark' : 'light', {
@@ -108,7 +118,23 @@
     });
   });
 
-  // Honest Hong Kong time-of-day cue (05-11 ielts8, 12-17 1takepass, 18-22 workout, 23-04 neutral)
+  // Live Hong Kong Time (HH:MM HKT)
+  function updateHongKongClock() {
+    if (!clockEl) return;
+    try {
+      const timeStr = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Hong_Kong',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(new Date());
+      clockEl.textContent = `${timeStr} HKT`;
+    } catch {
+      clockEl.textContent = 'HKT';
+    }
+  }
+
+  // HK Time-of-day active chapter (06-11 ielts8, 11-18 1takepass, 18-22 workout, 22-06 pillsreminder)
   function getHongKongNowTool() {
     try {
       const hourStr = new Intl.DateTimeFormat('en-GB', {
@@ -117,37 +143,28 @@
         hour12: false,
       }).format(new Date());
       const hour = Number.parseInt(hourStr, 10);
-      if (Number.isNaN(hour)) return null;
-      if (hour >= 5 && hour <= 11) return 'ielts8';
-      if (hour >= 12 && hour <= 17) return '1takepass';
-      if (hour >= 18 && hour <= 22) return 'workout';
-      return null;
+      if (Number.isNaN(hour)) return 'ielts8';
+      if (hour >= 6 && hour < 11) return 'ielts8';
+      if (hour >= 11 && hour < 18) return '1takepass';
+      if (hour >= 18 && hour < 22) return 'workout';
+      return 'pillsreminder';
     } catch {
-      return null;
+      return 'ielts8';
     }
   }
 
-  const rows = Array.from(document.querySelectorAll('.tool-row[data-tool]'));
-  const panels = Array.from(document.querySelectorAll('.dossier-panel[data-dossier]'));
-  const specimenSvgs = Array.from(document.querySelectorAll('.specimen-svg[data-specimen-svg]'));
-  const specimenCaptions = Array.from(
-    document.querySelectorAll('.specimen-caption[data-specimen-caption]'),
-  );
-  const specimenTabs = Array.from(document.querySelectorAll('.specimen-tab[data-specimen-tab]'));
+  updateHongKongClock();
+  const clockInterval = setInterval(updateHongKongClock, 30000);
+
+  const chapterItems = Array.from(document.querySelectorAll('.chapter-item[data-tool]'));
+  const chapterTabs = Array.from(document.querySelectorAll('.chapter-tab[data-chapter-tab]'));
+  const nowTool = getHongKongNowTool();
 
   let activeApp = null;
 
-  function setActiveDossier(toolId, source = 'init') {
-    if (!toolId) return;
+  function setActiveChapter(toolId, source = 'init') {
+    if (!toolId || !CHAPTER_META[toolId]) return;
     if (toolId === activeApp && source !== 'init') return;
-
-    let found = false;
-    panels.forEach((panel) => {
-      const match = panel.dataset.dossier === toolId;
-      panel.hidden = !match;
-      if (match) found = true;
-    });
-    if (!found) return;
 
     const previousAppId = activeApp;
     const index = TOOL_IDS.indexOf(toolId);
@@ -158,23 +175,21 @@
     root.dataset.activeApp = toolId;
     if (stageEl) stageEl.dataset.activeApp = toolId;
 
-    rows.forEach((row) => {
-      row.dataset.active = String(row.dataset.tool === toolId);
+    chapterItems.forEach((item) => {
+      const match = item.dataset.tool === toolId;
+      item.dataset.active = String(match);
     });
 
-    specimenSvgs.forEach((svg) => {
-      svg.toggleAttribute('hidden', svg.dataset.specimenSvg !== toolId);
-    });
-
-    specimenCaptions.forEach((caption) => {
-      caption.toggleAttribute('hidden', caption.dataset.specimenCaption !== toolId);
-    });
-
-    specimenTabs.forEach((btn) => {
-      const match = btn.dataset.specimenTab === toolId;
+    chapterTabs.forEach((btn) => {
+      const match = btn.dataset.chapterTab === toolId;
       btn.setAttribute('aria-pressed', String(match));
       btn.tabIndex = match ? 0 : -1;
     });
+
+    const meta = CHAPTER_META[toolId];
+    if (ledgerIndexEl) ledgerIndexEl.textContent = meta.indexText;
+    if (ledgerLabelEl) ledgerLabelEl.textContent = meta.label;
+    if (nowPillEl) nowPillEl.toggleAttribute('hidden', toolId !== nowTool);
 
     if (source !== 'init') {
       window.dispatchEvent(
@@ -193,54 +208,44 @@
     }
   }
 
-  const nowTool = getHongKongNowTool();
-  if (nowTool) {
-    document.querySelectorAll(`[data-now-cue="${nowTool}"]`).forEach((el) => {
-      el.hidden = false;
-    });
-    const nowRow = document.querySelector(`.tool-row[data-tool="${nowTool}"]`);
-    if (nowRow) nowRow.dataset.now = 'true';
-    setActiveDossier(nowTool, 'init');
-  } else {
-    setActiveDossier('ielts8', 'init');
-  }
+  setActiveChapter(nowTool, 'init');
 
-  // Sync left specification dossier & specimen stage on fine-pointer hover or keyboard focus (0ms instant)
-  rows.forEach((row) => {
-    const toolId = row.dataset.tool;
-    row.addEventListener('pointerenter', (event) => {
+  // Fine-pointer hover & keyboard focus chapter sync
+  chapterItems.forEach((item) => {
+    const toolId = item.dataset.tool;
+    item.addEventListener('pointerenter', (event) => {
       if (event.pointerType === 'mouse' || finePointerQuery.matches) {
-        setActiveDossier(toolId, 'hover');
+        setActiveChapter(toolId, 'hover');
       }
     });
-    row.addEventListener('focusin', () => {
-      setActiveDossier(toolId, 'focus');
+    item.addEventListener('focusin', () => {
+      setActiveChapter(toolId, 'focus');
     });
   });
 
-  // Compact mobile/touch roving-tabindex specimen toolbar
-  specimenTabs.forEach((btn, idx) => {
+  // Compact mobile/touch roving-tabindex chapter preview toolbar
+  chapterTabs.forEach((btn, idx) => {
     btn.addEventListener('click', () => {
-      setActiveDossier(btn.dataset.specimenTab, 'selector');
+      setActiveChapter(btn.dataset.chapterTab, 'selector');
     });
 
     btn.addEventListener('keydown', (event) => {
       let nextIdx = -1;
       if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-        nextIdx = (idx + 1) % specimenTabs.length;
+        nextIdx = (idx + 1) % chapterTabs.length;
       } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-        nextIdx = (idx - 1 + specimenTabs.length) % specimenTabs.length;
+        nextIdx = (idx - 1 + chapterTabs.length) % chapterTabs.length;
       } else if (event.key === 'Home') {
         nextIdx = 0;
       } else if (event.key === 'End') {
-        nextIdx = specimenTabs.length - 1;
+        nextIdx = chapterTabs.length - 1;
       }
       if (nextIdx < 0) return;
 
       event.preventDefault();
-      const targetBtn = specimenTabs[nextIdx];
+      const targetBtn = chapterTabs[nextIdx];
       if (!targetBtn) return;
-      setActiveDossier(targetBtn.dataset.specimenTab, 'selector');
+      setActiveChapter(targetBtn.dataset.chapterTab, 'selector');
       targetBtn.focus();
     });
   });
@@ -250,6 +255,7 @@
     'pagehide',
     () => {
       isNavigatingAway = true;
+      clearInterval(clockInterval);
     },
     { passive: true },
   );
@@ -275,7 +281,7 @@
     true,
   );
 
-  // Keyboard shortcuts 1-4 for immediate launch (0ms delay)
+  // Silent 1-4 keyboard direct launch shortcuts
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.isComposing) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -292,11 +298,11 @@
     }
 
     if (event.key >= '1' && event.key <= '4') {
-      const link = document.querySelector(`a.row-link[data-shortcut="${event.key}"]`);
+      const link = document.querySelector(`a.chapter-link[data-shortcut="${event.key}"]`);
       if (link instanceof HTMLAnchorElement) {
         event.preventDefault();
-        const rowTool = link.closest('.tool-row[data-tool]')?.dataset.tool;
-        if (rowTool) setActiveDossier(rowTool, 'shortcut');
+        const itemTool = link.closest('.chapter-item[data-tool]')?.dataset.tool;
+        if (itemTool) setActiveChapter(itemTool, 'shortcut');
         isNavigatingAway = true;
         link.click();
       }
@@ -318,8 +324,8 @@
     window.dispatchEvent(new CustomEvent('paul-home:scene-fallback', { detail: { reason } }));
   }
 
-  // Zero-block post-paint Three.js boot (static SVG stays visible on offline/WebGL-off with 0 console.error)
-  function scheduleSpecimen3DBoot() {
+  // Zero-block post-paint Three.js gallery scene boot
+  function scheduleGallery3DBoot() {
     if (!stageEl || !(canvasEl instanceof HTMLCanvasElement)) return;
 
     const boot = async () => {
@@ -359,12 +365,12 @@
       }
 
       try {
-        const { initHomeSpecimenStage } = await import('/home/scene3d.js');
+        const { initHomeGalleryScene } = await import('/home/scene3d.js');
         if (isNavigatingAway || gl.isContextLost()) {
           if (!gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
           return;
         }
-        await initHomeSpecimenStage({
+        await initHomeGalleryScene({
           stageEl,
           canvas: canvasEl,
           gl,
@@ -395,5 +401,5 @@
     });
   }
 
-  scheduleSpecimen3DBoot();
+  scheduleGallery3DBoot();
 })();

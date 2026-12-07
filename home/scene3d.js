@@ -1,61 +1,110 @@
-// /home/ — Demand-Driven 3D Architectural Desk Specimen Stage Controller
-// Three.js r186 · Zero idle rAF burn · Critically-damped physics · Clamped camera orbit
-// Strictly conforms to Wave 2 Shared Interface Contract (#122)
+// /home/ — Full-Viewport Architectural Fluted-Glass (長虹玻璃) & Sunlit Gallery Space
+// Three.js r186 · Zero AI slop · Analytical single-pass physical glass · Demand-driven auto-sleep
 
 import * as THREE from 'three';
-import {
-  SPECIMEN_IDS,
-  createSurfaceMaps,
-  createMaterialLibrary,
-  createSpecimens,
-  disposeGroup,
-} from './scene3d-objects.js';
 
-// ==================== CRITICALLY-DAMPED SPRING CONSTANTS (zeta = 1.000) ====================
-const SWITCH_STIFFNESS = 441;       // c = 42, wn = 21 -> t98 = 278ms, t99 = 316ms, <1e-4 @ 617ms
-const DRAG_FOLLOW_STIFFNESS = 2500; // c = 100, wn = 50 -> 40ms ramp lag, crisp dial coupling
-const DRAG_RETURN_STIFFNESS = 361;  // c = 38, wn = 19 -> t98 = 307ms, <1e-4 @ 750ms from 32 deg
-const DRAG_RETURN_OMEGA = Math.sqrt(DRAG_RETURN_STIFFNESS);
-const THEME_STIFFNESS = 400;        // c = 40, wn = 20 -> t98 = 292ms (synced to 280ms icon swap)
+const APP_IDS = ['ielts8', '1takepass', 'workout', 'pillsreminder'];
 
-const EPS_POS = 1e-4;
-const EPS_VEL = 1e-4;
-const SETTLE_CEILING_MS = 780;      // Hard wake-lease cap (< 800ms active-to-sleep guarantee)
+const CHAPTERS = {
+  ielts8: {
+    lightAngle: THREE.MathUtils.degToRad(34),
+    shaftWidth: 0.38,
+    shadowStrength: 0.56,
+    fluteFreq: 14.5,
+    frostSpread: 0.016,
+    tintLight: 0x456657, // Deep architectural sage-ink glass edge
+    tintDark: 0x7ca390,
+    tintAmount: 0.17,
+    camYaw: -0.10,
+    camPitch: 0.04,
+    camDist: 5.55,
+    arcTwist: 0.05,
+    fanSpread: 1.0,
+  },
+  '1takepass': {
+    lightAngle: THREE.MathUtils.degToRad(21),
+    shaftWidth: 0.34,
+    shadowStrength: 0.68,
+    fluteFreq: 21.5,
+    frostSpread: 0.011,
+    tintLight: 0xa66238, // Whisper warm bronze-vermilion catchlight
+    tintDark: 0xc87d4e,
+    tintAmount: 0.18,
+    camYaw: 0.26,
+    camPitch: -0.02,
+    camDist: 5.30,
+    arcTwist: 0.36,
+    fanSpread: 0.92,
+  },
+  workout: {
+    lightAngle: THREE.MathUtils.degToRad(48),
+    shaftWidth: 0.42,
+    shadowStrength: 0.78,
+    fluteFreq: 10.5,
+    frostSpread: 0.009,
+    tintLight: 0x52514d, // Raw architectural graphite-chalk & obsidian chiaroscuro
+    tintDark: 0x8e9399,
+    tintAmount: 0.12,
+    camYaw: -0.26,
+    camPitch: 0.07,
+    camDist: 5.35,
+    arcTwist: -0.44,
+    fanSpread: 1.14,
+  },
+  pillsreminder: {
+    lightAngle: THREE.MathUtils.degToRad(15),
+    shaftWidth: 0.48,
+    shadowStrength: 0.46,
+    fluteFreq: 8.5,
+    frostSpread: 0.025,
+    tintLight: 0x5d8099, // Quiet pale cerulean-mist evening glass
+    tintDark: 0x89afc9,
+    tintAmount: 0.17,
+    camYaw: 0.10,
+    camPitch: 0.02,
+    camDist: 6.05,
+    arcTwist: 0.0,
+    fanSpread: 1.04,
+  },
+};
 
-// ==================== SPECIMEN POSE & CAMERA ORBIT BOUNDS ====================
-const SETTLE_Y_IMPULSE = 0.12;
-const SETTLE_SCALE_START = 0.95;
-const SWITCH_YAW_IMPULSE = THREE.MathUtils.degToRad(7); // <= 8 deg
-const MAX_YAW_RAD = THREE.MathUtils.degToRad(32);       // +/- 32 deg
-const MAX_PITCH_RAD = THREE.MathUtils.degToRad(14);     // +/- 14 deg
-const MIN_POLAR_RAD = THREE.MathUtils.degToRad(45);     // max 45 deg elevation
-const MAX_POLAR_RAD = THREE.MathUtils.degToRad(78);     // min 12 deg above y = 0 floor
-const BASE_ELEVATION_RAD = THREE.MathUtils.degToRad(25);
-const BASE_POLAR_RAD = Math.PI * 0.5 - BASE_ELEVATION_RAD;
-const BASE_AZIMUTH_RAD = 0;
-const CAMERA_FOV = 28;
+// 8 sculptural architectural monolith blades forming a sweeping asymmetrical arc stepping down toward top-right header
+const BLADE_SPECS = [
+  { w: 0.35, h: 2.74, d: 0.078, bevel: 0.020, arcT: -1.00, yBias: -0.08, fluteMul: 0.92, yawBias: -0.08 },
+  { w: 0.22, h: 2.94, d: 0.064, bevel: 0.017, arcT: -0.71, yBias: 0.04,  fluteMul: 1.12, yawBias: 0.04 },
+  { w: 0.32, h: 2.54, d: 0.074, bevel: 0.019, arcT: -0.43, yBias: -0.14, fluteMul: 0.98, yawBias: -0.03 },
+  { w: 0.40, h: 2.86, d: 0.086, bevel: 0.022, arcT: -0.14, yBias: -0.02, fluteMul: 0.88, yawBias: 0.02 },
+  { w: 0.25, h: 2.40, d: 0.068, bevel: 0.018, arcT: 0.14,  yBias: -0.16, fluteMul: 1.08, yawBias: 0.06 },
+  { w: 0.31, h: 2.38, d: 0.074, bevel: 0.019, arcT: 0.43,  yBias: -0.22, fluteMul: 0.96, yawBias: -0.05 },
+  { w: 0.23, h: 2.02, d: 0.064, bevel: 0.017, arcT: 0.71,  yBias: -0.32, fluteMul: 1.14, yawBias: 0.09 },
+  { w: 0.34, h: 2.16, d: 0.076, bevel: 0.020, arcT: 1.00,  yBias: -0.28, fluteMul: 0.94, yawBias: -0.04 },
+];
 
-const TOUCH_SLOP_PX = 6;
-const YAW_SENSITIVITY_RAD = THREE.MathUtils.degToRad(95);
-const PITCH_SENSITIVITY_RAD = THREE.MathUtils.degToRad(45);
-const TOUCH_PITCH_SCALE = 0.25;
+const BLADE_COUNT = BLADE_SPECS.length;
+const SETTLE_CEILING_MS = 1150;
+const EPS_POS = 5e-4;
+const EPS_VEL = 5e-4;
 
-// ==================== SPRING & MATH UTILITIES ====================
+const CHAPTER_OMEGA = 11.5;
+const POINTER_OMEGA = 8.5;
+const THEME_OMEGA = 14.0;
+
+const MAX_PARALLAX_YAW = THREE.MathUtils.degToRad(6.5);
+const MAX_PARALLAX_PITCH = THREE.MathUtils.degToRad(3.0);
+
 function createSpring(initial = 0) {
   return { value: initial, target: initial, velocity: 0 };
 }
 
 /**
- * Exact closed-form critically-damped harmonic integrator (c = 2 * sqrt(k), zeta = 1.0).
- * Unconditionally stable at any dt (20-240Hz) with mathematically zero overshoot.
+ * Analytical closed-form critically-damped spring (zeta = 1.0, zero overshoot).
  */
-function stepCriticallyDamped(spring, stiffness, dt) {
-  const w = Math.sqrt(stiffness);
+function stepSpring(spring, omega, dt) {
   const e = spring.value - spring.target;
-  const exp = Math.exp(-w * dt);
-  const c2 = spring.velocity + w * e;
+  const exp = Math.exp(-omega * dt);
+  const c2 = spring.velocity + omega * e;
   spring.value = spring.target + exp * (e + c2 * dt);
-  spring.velocity = exp * (spring.velocity - c2 * w * dt);
+  spring.velocity = exp * (spring.velocity - c2 * omega * dt);
 }
 
 function isSpringSettled(spring) {
@@ -70,361 +119,364 @@ function snapSpring(spring) {
   spring.velocity = 0;
 }
 
-function softClamp(raw, limit) {
-  return THREE.MathUtils.clamp(limit * Math.tanh(raw / limit), -limit, limit);
-}
-
 /**
- * Analytically prevents zero-crossing overshoot on drag release for any flick speed:
- * e(t) never crosses 0 for t > 0 iff e0 * (v0 + omega * e0) >= 0.
+ * Chamfered architectural slab centered around (0, 0, 0) with crisp beveled arris edges.
  */
-function clampReleaseVelocity(spring, omega) {
-  spring.velocity *= 0.25;
-  const e = spring.value - spring.target;
-  if (e * (spring.velocity + omega * e) < 0) {
-    spring.velocity = -0.8 * omega * e;
-  }
+function createBeveledBladeGeometry(width, height, depth, bevel) {
+  const hw = Math.max(0.05, width * 0.5 - bevel);
+  const hh = Math.max(0.2, height * 0.5 - bevel);
+  const r = Math.min(0.018, hw * 0.25);
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+
+  const coreDepth = Math.max(0.01, depth - bevel * 2);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: coreDepth,
+    bevelEnabled: true,
+    bevelSegments: 3,
+    steps: 1,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    curveSegments: 5,
+  });
+  geo.translate(0, 0, -coreDepth * 0.5);
+  geo.computeBoundingSphere();
+  return geo;
 }
 
-function normalizeFootprint(fp) {
-  if (Array.isArray(fp) && fp.length >= 2) {
-    return [Number(fp[0]) || 0.88, Number(fp[1]) || 0.72];
-  }
-  if (fp && typeof fp === 'object') {
-    return [Number(fp.x) || 0.88, Number(fp.y ?? fp.z) || 0.72];
-  }
-  return [0.88, 0.72];
+// ==================== SHARED GLSL GALLERY LIGHT FIELD ====================
+const GALLERY_FIELD_GLSL = /* glsl */ `
+uniform vec2 uResolution;
+uniform float uAspect;
+uniform float uIsDark;
+uniform float uLightAngle;
+uniform vec2 uLightShift;
+uniform float uShaftWidth;
+uniform float uShadowStrength;
+uniform vec3 uChapterTint;
+uniform float uTintAmount;
+uniform vec2 uParallax;
+uniform float uResponsiveMobile;
+
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
-// ==================== PROCEDURAL PMREM SOFTBOX STUDIO (#117) ====================
-function createSoftboxDiffuserMap() {
-  const size = 64;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, size, size);
-    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 31);
-    g.addColorStop(0.0, 'rgb(255,255,255)');
-    g.addColorStop(0.4, 'rgb(230,230,230)');
-    g.addColorStop(0.75, 'rgb(90,90,90)');
-    g.addColorStop(0.98, 'rgb(0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, size, size);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.45);
+  return fract(p.x * p.y);
 }
 
-function bakeStudioEnvironment(renderer) {
-  const studioScene = new THREE.Scene();
-  const diffuserMap = createSoftboxDiffuserMap();
-  const tempGeos = [];
-  const tempMats = [];
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 
-  const trackGeo = (g) => {
-    tempGeos.push(g);
-    return g;
-  };
-  const trackMat = (m) => {
-    tempMats.push(m);
-    return m;
-  };
+struct GallerySample {
+  vec3 color;
+  float shaft;
+  float plaster;
+};
 
-  // Negative-fill matte studio enclosure so aluminum & satin lacquer read with crisp gallery contrast
-  const roomGeo = trackGeo(new THREE.BoxGeometry(24, 18, 24));
-  const roomMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x242826).multiplyScalar(0.55),
-      side: THREE.BackSide,
-    }),
+GallerySample evalGalleryField(vec2 screenUv, float frostBias) {
+  vec2 p = (screenUv - 0.5) * vec2(uAspect, 1.0);
+
+  // Focal anchor sits right-of-center on desktop and upper-center on portrait mobile
+  vec2 anchor = mix(
+    vec2(0.27 * min(uAspect, 1.85), 0.03),
+    vec2(0.0, 0.19),
+    uResponsiveMobile
   );
-  studioScene.add(new THREE.Mesh(roomGeo, roomMat));
 
-  const addSoftbox = (w, h, pos, target, hex, gain, rotX = null) => {
-    const geo = trackGeo(new THREE.PlaneGeometry(w, h));
-    const mat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(hex).multiplyScalar(gain),
-        alphaMap: diffuserMap,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(pos[0], pos[1], pos[2]);
-    if (rotX !== null) {
-      mesh.rotation.x = rotX;
-    } else if (target) {
-      mesh.lookAt(target[0], target[1], target[2]);
-    }
-    studioScene.add(mesh);
-  };
+  vec2 q = p - anchor + uLightShift + vec2(-uParallax.x * 0.035, uParallax.y * 0.025);
+  float ca = cos(uLightAngle);
+  float sa = sin(uLightAngle);
+  float along = q.x * ca + q.y * sa;   // + toward upper-right skylight aperture
+  float across = -q.x * sa + q.y * ca; // perpendicular across the beam
 
-  addSoftbox(14, 12, [0, 8.9, 0.5], null, 0xfffbf2, 9.0, Math.PI * 0.5);       // Overhead main softbox
-  addSoftbox(9, 9, [-11.8, 3.2, 5.5], [0, 0, 0], 0xfff5e6, 14.0);              // Key left-front softbox
-  addSoftbox(7, 10, [11.8, 2.5, 3.0], [0, 0, 0], 0xe8f0ed, 5.0);               // Cool fill right strip
-  addSoftbox(6, 11, [6.0, 3.6, -11.8], [0, 0, 0], 0xdcf0e6, 12.0);             // Back-right rim strip
-  addSoftbox(20, 20, [0, -8.9, 0], null, 0x7c7a74, 1.2, -Math.PI * 0.5);       // Warm stone floor bounce
+  // Variable penumbra width: crisp near clerestory window, softer deeper in the room
+  float penumbra = mix(0.018, 0.098, clamp(0.55 - along * 0.72, 0.0, 1.0)) + frostBias;
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  let envRT = null;
-  try {
-    envRT = pmrem.fromScene(studioScene, 0.04);
-  } finally {
-    pmrem.dispose();
-    diffuserMap.dispose();
-    for (const g of tempGeos) g.dispose();
-    for (const m of tempMats) m.dispose();
-    studioScene.clear();
+  float aperture = 1.0 - smoothstep(uShaftWidth - penumbra, uShaftWidth + penumbra, abs(across));
+  float mullion1 = smoothstep(0.046, 0.046 + penumbra * 0.85, abs(across - 0.115));
+  float mullion2 = smoothstep(0.034, 0.034 + penumbra * 0.85, abs(across + 0.165));
+  float longFade = smoothstep(-0.92, 0.56, along);
+
+  // Calm typography protection zone on desktop left & mobile bottom
+  float typoCalm = mix(
+    smoothstep(-0.56, 0.06, p.x),
+    smoothstep(-0.28, 0.18, p.y),
+    uResponsiveMobile
+  );
+
+  float rawShaft = aperture * (0.14 + 0.86 * mullion1 * mullion2) * longFade;
+  float sunShaft = rawShaft * mix(0.24, 1.0, typoCalm);
+
+  // Quiet vertical architectural board-form & limestone mineral texture
+  float boardHint = (valueNoise(vec2(p.x * 6.0, p.y * 0.7)) - 0.5) * 0.014;
+  float mineral = (valueNoise(p * 26.0) - 0.5) * 0.016 + (valueNoise(p * 74.0) - 0.5) * 0.008;
+  float plaster = boardHint + mineral;
+
+  // Spatial room depth shadow (subtle upper/lower gallery corner falloff)
+  float roomDepth = clamp(1.0 - length(p - anchor * 0.45) * 0.32, 0.0, 1.0);
+
+  // Light Mode: Pure Tadao Ando Neutral Concrete / Limestone (calibrated through ACESFilmic to #E6E6E2)
+  float louverShadow = aperture * (1.0 - mullion1 * mullion2) * longFade * typoCalm;
+  vec3 lightShadow = vec3(0.495, 0.495, 0.482);
+  vec3 lightBase   = vec3(1.095, 1.095, 1.058);
+  vec3 lightSun    = vec3(1.595, 1.590, 1.535);
+  vec3 colLight = mix(lightShadow, lightBase, 0.46 + 0.54 * roomDepth + plaster);
+  colLight = mix(colLight, lightShadow * 1.12, louverShadow * (0.48 + 0.32 * uShadowStrength));
+  colLight = mix(colLight, lightSun, sunShaft * (0.64 + 0.30 * uShadowStrength));
+
+  // Dark Mode: Pure Deep Gallery Obsidian / Nocturnal Basalt (calibrated through ACESFilmic to #0A0B0C)
+  vec3 darkShadow = vec3(0.0068, 0.0074, 0.0082);
+  vec3 darkBase   = vec3(0.0102, 0.0110, 0.0122);
+  vec3 darkBeam   = vec3(0.056, 0.062, 0.068);
+  vec3 colDark = mix(darkShadow, darkBase, 0.45 + 0.55 * roomDepth + plaster * 0.22);
+  colDark += darkBeam * sunShaft * (0.72 + 0.58 * uShadowStrength);
+
+  GallerySample res;
+  res.color = mix(colLight, colDark, uIsDark);
+  res.shaft = sunShaft;
+  res.plaster = plaster;
+  return res;
+}
+`;
+
+const BACKDROP_VERT = /* glsl */ `
+void main() {
+  gl_Position = vec4(position.xy, 0.9999, 1.0);
+}
+`;
+
+const BACKDROP_FRAG = /* glsl */ `
+${GALLERY_FIELD_GLSL}
+
+uniform vec4 uBladeWall[${BLADE_COUNT}];
+uniform float uBladePower[${BLADE_COUNT}];
+
+void main() {
+  vec2 screenUv = gl_FragCoord.xy / uResolution;
+  GallerySample gs = evalGalleryField(screenUv, 0.0);
+  vec3 col = gs.color;
+
+  // Analytical cast shadow & focused vertical optical caustic ribbons behind the 8 glass monoliths
+  vec2 castDir = vec2(-cos(uLightAngle), -sin(uLightAngle));
+  vec2 castOffset = castDir * vec2(0.092 / max(uAspect, 0.5), 0.072);
+
+  float shadowAccum = 0.0;
+  float causticAccum = 0.0;
+  for (int i = 0; i < ${BLADE_COUNT}; i++) {
+    vec4 b = uBladeWall[i];
+    vec2 center = vec2(b.x, (b.z + b.w) * 0.5);
+    vec2 d = (screenUv - castOffset) - center;
+    float halfH = max((b.w - b.z) * 0.5, 0.04);
+    float vMask = 1.0 - smoothstep(halfH * 0.68, halfH * 1.18, abs(d.y));
+    float nx = abs(d.x) / max(b.y, 0.012);
+    float edgeBand = smoothstep(0.45, 1.05, nx) * (1.0 - smoothstep(1.05, 1.85, nx));
+    float bodyBand = 1.0 - smoothstep(0.0, 1.45, nx);
+    float causticCore = exp(-nx * nx * 2.8);
+    float pwr = uBladePower[i];
+    shadowAccum += (bodyBand * 0.45 + edgeBand * 0.55) * vMask * pwr;
+    causticAccum += causticCore * vMask * pwr;
   }
-  return envRT;
+
+  float sunWeight = 0.25 + 0.75 * gs.shaft;
+  float shadowMask = clamp(shadowAccum * 0.20, 0.0, 0.42) * sunWeight * uShadowStrength;
+  float causticMask = clamp(causticAccum * 0.22, 0.0, 0.46) * gs.shaft;
+
+  vec3 causticLight = mix(
+    vec3(1.46, 1.45, 1.40) * mix(vec3(1.0), uChapterTint * 1.22, uTintAmount * 1.15),
+    mix(vec3(0.068, 0.076, 0.084), uChapterTint * 0.22, uTintAmount * 1.8),
+    uIsDark
+  );
+
+  col *= (1.0 - shadowMask * mix(0.32, 0.45, uIsDark));
+  col = mix(col, causticLight, causticMask * mix(0.42, 0.65, uIsDark));
+
+  // Sub-LSB mineral film & IGN anti-banding grain
+  float fineGrain = (ign(gl_FragCoord.xy) - 0.5) * mix(0.008, 0.005, uIsDark);
+  col = max(col + fineGrain, vec3(0.0));
+
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
+`;
 
-// ==================== 2-LAYER SEAMLESS PAPER SHADOW FLOOR (#112 + #117) ====================
-function createShadowFloor(isDarkInit) {
-  const uViewportSize = { value: new THREE.Vector2(684, 320) };
+const BLADE_VERT = /* glsl */ `
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vWorldTangent;
+varying vec3 vLocalPos;
+varying vec3 vLocalNormal;
 
-  // Layer A: Directional PCF cast shadow with radial + viewport-border alpha feather
-  const castGeo = new THREE.PlaneGeometry(3.6, 3.6);
-  const castMat = new THREE.ShadowMaterial({
-    color: isDarkInit ? 0x080c0a : 0x161b18,
-    opacity: isDarkInit ? 0.24 : 0.13,
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-    premultipliedAlpha: false,
-  });
-  castMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uViewportSize = uViewportSize;
-    shader.vertexShader =
-      'varying vec2 vShadowFadeUv;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvShadowFadeUv = uv;',
-      );
-    shader.fragmentShader =
-      'varying vec2 vShadowFadeUv;\nuniform vec2 uViewportSize;\n' +
-      shader.fragmentShader.replace(
-        '#include <fog_fragment>',
-        `float radialFade = smoothstep(0.80, 0.40, length(vShadowFadeUv * 2.0 - 1.0));
-        vec2 edgePx = min(gl_FragCoord.xy, max(uViewportSize - gl_FragCoord.xy, vec2(0.0)));
-        float edgeSafe = smoothstep(3.0, 14.0, min(edgePx.x, edgePx.y));
-        gl_FragColor.a *= radialFade * edgeSafe;
-        #include <fog_fragment>`,
-      );
-  };
-  castMat.customProgramCacheKey = () => 'home-radial-shadow-fade-v1';
-
-  const castMesh = new THREE.Mesh(castGeo, castMat);
-  castMesh.rotation.x = -Math.PI * 0.5;
-  castMesh.position.y = 0.0005;
-  castMesh.receiveShadow = true;
-  castMesh.castShadow = false;
-  castMesh.renderOrder = 0;
-  castMesh.matrixAutoUpdate = false;
-  castMesh.updateMatrix();
-
-  // Layer B: Analytical elliptical contact-AO floor with IGN sub-LSB dithering (zero banding/edge)
-  const aoUniforms = {
-    uColor: { value: new THREE.Color(isDarkInit ? 0x050807 : 0x101714) },
-    uOpacity: { value: isDarkInit ? 0.48 : 0.22 },
-    uFootprint: { value: new THREE.Vector2(0.86, 0.72) },
-    uLift: { value: 0.0 },
-    uViewportSize,
-  };
-  const aoGeo = new THREE.PlaneGeometry(3.0, 3.0);
-  const aoMat = new THREE.ShaderMaterial({
-    uniforms: aoUniforms,
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-    premultipliedAlpha: false,
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform vec2 uFootprint;
-      uniform float uLift;
-      uniform vec2 uViewportSize;
-      varying vec2 vUv;
-
-      float ign(vec2 p) {
-        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-      }
-
-      void main() {
-        vec2 spread = uFootprint * (1.0 + uLift * 0.28);
-        vec2 p = (vUv * 2.0 - 1.0) / max(spread, vec2(0.2));
-        float d = length(p);
-
-        float rawD = length(vUv * 2.0 - 1.0);
-        float edgeMask = 1.0 - smoothstep(0.56, 0.88, rawD);
-
-        vec2 edgePx = min(gl_FragCoord.xy, max(uViewportSize - gl_FragCoord.xy, vec2(0.0)));
-        float edgeSafe = smoothstep(3.0, 14.0, min(edgePx.x, edgePx.y));
-
-        float umbra = exp(-d * d * 9.5) * 0.65;
-        float penumbra = exp(-d * d * 2.4) * 0.35;
-        float alpha = (umbra + penumbra) * edgeMask * edgeSafe * uOpacity * (1.0 - clamp(uLift, 0.0, 1.0) * 0.45);
-        alpha = clamp(alpha + (ign(gl_FragCoord.xy) - 0.5) / 255.0, 0.0, 1.0);
-        if (alpha <= 0.001) discard;
-
-        gl_FragColor = vec4(uColor, alpha);
-        #include <colorspace_fragment>
-      }
-    `,
-  });
-
-  const aoMesh = new THREE.Mesh(aoGeo, aoMat);
-  aoMesh.rotation.x = -Math.PI * 0.5;
-  aoMesh.position.y = 0.0012;
-  aoMesh.receiveShadow = false;
-  aoMesh.castShadow = false;
-  aoMesh.renderOrder = -1;
-  aoMesh.matrixAutoUpdate = false;
-  aoMesh.updateMatrix();
-
-  return {
-    castMesh,
-    castMat,
-    aoMesh,
-    aoMat,
-    aoUniforms,
-    uViewportSize,
-    dispose() {
-      castGeo.dispose();
-      castMat.dispose();
-      aoGeo.dispose();
-      aoMat.dispose();
-    },
-  };
+void main() {
+  vLocalPos = position;
+  vLocalNormal = normal;
+  vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  vWorldTangent = normalize(mat3(modelMatrix) * vec3(1.0, 0.0, 0.0));
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
+`;
 
-// ==================== PER-SPECIMEN AUTOMATIC BOX3 FRAMING ====================
-function measureRotatedBounds(group, heroYaw) {
-  const prevVis = group.visible;
-  const prevRotY = group.rotation.y;
-  group.visible = true;
-  group.rotation.y = heroYaw;
-  group.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(group);
-  group.rotation.y = prevRotY;
-  group.visible = prevVis;
-  group.updateMatrixWorld(true);
+const BLADE_FRAG = /* glsl */ `
+${GALLERY_FIELD_GLSL}
 
-  if (box.isEmpty()) {
-    return {
-      minX: -0.8,
-      maxX: 0.8,
-      minY: 0,
-      maxY: 0.7,
-      minZ: -0.55,
-      maxZ: 0.55,
-    };
+uniform float uFluteFreq;
+uniform float uBladeFluteMul;
+uniform float uFrostSpread;
+uniform float uBladeOpacity;
+uniform float uBladeIndex;
+
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vWorldTangent;
+varying vec3 vLocalPos;
+varying vec3 vLocalNormal;
+
+void main() {
+  vec2 screenUv = gl_FragCoord.xy / uResolution;
+  float faceSign = gl_FrontFacing ? 1.0 : -1.0;
+  vec3 N = normalize(vWorldNormal) * faceSign;
+  vec3 T = normalize(vWorldTangent);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+
+  // Distinguish broad fluted face (|localNormal.z| ~ 1) from 45-deg chamfered glass edges
+  float isBevel = 1.0 - smoothstep(0.58, 0.93, abs(vLocalNormal.z));
+
+  // Semi-cylindrical convex vertical reed flutes (長虹玻璃) with fwidth anti-aliasing
+  float fluteCoord = vLocalPos.x * uFluteFreq * uBladeFluteMul + uBladeIndex * 0.37;
+  float reedU = fract(fluteCoord) * 2.0 - 1.0;
+  float aa = 1.0 - smoothstep(0.22, 0.85, fwidth(fluteCoord));
+  float reedSlope = sin(reedU * 1.42) * aa;
+  float groove = smoothstep(0.84, 0.99, abs(reedU)) * aa;
+
+  // 3D normal bent horizontally across each cylindrical reed
+  vec3 N_flute = normalize(N + T * (reedSlope * (1.0 - isBevel) * 0.68));
+
+  // Snell refraction (soda-lime architectural glass IOR = 1.52)
+  vec3 refractDir = refract(-V, N_flute, 1.0 / 1.52);
+  vec2 bendBase = (refractDir.xy - (-V.xy)) * mix(0.148, 0.045, isBevel);
+  // Subtle vertical prism step per flute when angled light crosses vertical reeds
+  float prismStepY = reedSlope * 0.020 * sin(uLightAngle) * (1.0 - isBevel);
+  vec2 bend = bendBase + vec2(0.0, prismStepY);
+
+  // 5-tap frosted horizontal/vertical optical diffusion sampling the shared gallery light field
+  vec2 tapAxis = normalize(vec2(1.0, 0.22));
+  float spread = uFrostSpread * mix(1.0, 0.35, isBevel);
+  vec3 refracted = vec3(0.0);
+  float w[5];
+  w[0] = 0.12; w[1] = 0.22; w[2] = 0.32; w[3] = 0.22; w[4] = 0.12;
+  float shaftAcc = 0.0;
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i - 2);
+    vec2 suv = clamp(screenUv + bend + tapAxis * (fi * spread), vec2(0.002), vec2(0.998));
+    GallerySample gs = evalGalleryField(suv, spread * 1.5);
+    refracted += gs.color * w[i];
+    shaftAcc += gs.shaft * w[i];
   }
-  return {
-    minX: box.min.x,
-    maxX: box.max.x,
-    minY: Math.max(0, box.min.y),
-    maxY: box.max.y,
-    minZ: box.min.z,
-    maxZ: box.max.z,
-  };
+
+  // Optical glass thickness absorption + chapter edge tint (strictly inside glass, zero wall tint)
+  vec3 glassBodyTint = mix(
+    mix(vec3(0.95, 0.955, 0.945), uChapterTint * 0.85 + 0.26, uTintAmount * 1.25),
+    mix(vec3(0.68, 0.72, 0.74), uChapterTint * 0.95 + 0.18, uTintAmount * 1.6),
+    uIsDark
+  );
+  vec3 edgeAbsorb = mix(
+    uChapterTint * 0.56 + 0.09,
+    uChapterTint * 0.45 + 0.05,
+    uIsDark
+  );
+  vec3 transmitted = refracted * mix(glassBodyTint, edgeAbsorb, isBevel * 0.78);
+  // Subtle directional optical contrast across each convex reed (dark refraction flank vs sunlit flank)
+  float reedContrast = reedSlope * (1.0 - isBevel) * mix(0.085, 0.06, uIsDark);
+  transmitted *= (1.0 + reedContrast);
+  // Frosted luminous lift inside sunlit shafts
+  transmitted += mix(
+    vec3(0.056, 0.056, 0.052),
+    mix(vec3(0.025, 0.030, 0.034), uChapterTint * 0.09, uTintAmount * 2.0),
+    uIsDark
+  ) * shaftAcc;
+
+  // Schlick Fresnel (F0 = 0.04) & grazing gallery catchlights
+  float NdotV = clamp(dot(N_flute, V), 0.0, 1.0);
+  float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 3.6);
+
+  // Key sunlight & pointer-reactive grazing highlight sweep across vertical flutes
+  vec3 sunDir = normalize(vec3(
+    cos(uLightAngle) * 0.72 + uParallax.x * 0.26,
+    sin(uLightAngle) * 0.62 + 0.34 + uParallax.y * 0.14,
+    0.58
+  ));
+  vec3 rimDir = normalize(vec3(-0.68 + uParallax.x * 0.18, 0.52, 0.48));
+  vec3 H_sun = normalize(sunDir + V);
+  vec3 H_rim = normalize(rimDir + V);
+
+  float specBroad = pow(clamp(dot(N_flute, H_sun), 0.0, 1.0), 22.0);
+  float specSharp = pow(clamp(dot(N_flute, H_sun), 0.0, 1.0), 128.0);
+  float specEdge  = pow(clamp(dot(N, H_sun), 0.0, 1.0), 76.0) * isBevel;
+  float rimCatch  = pow(clamp(dot(N_flute, H_rim), 0.0, 1.0), 32.0);
+
+  vec3 specLightColor = mix(
+    vec3(1.52, 1.51, 1.46),
+    mix(vec3(0.46, 0.50, 0.53), uChapterTint * 0.85 + 0.26, uTintAmount * 1.4),
+    uIsDark
+  );
+  vec3 fresnelSky = mix(
+    vec3(1.20, 1.20, 1.16),
+    mix(vec3(0.085, 0.098, 0.110), uChapterTint * 0.24 + 0.05, uTintAmount * 1.7),
+    uIsDark
+  );
+
+  // V-groove optical shadow & bright internal total-reflection lip
+  float grooveEdge = smoothstep(0.74, 0.90, abs(reedU)) * (1.0 - groove) * aa;
+  vec3 col = transmitted;
+  col *= (1.0 - groove * mix(0.28, 0.28, uIsDark));
+  col += specLightColor * (grooveEdge * mix(0.11, 0.10, uIsDark) * (0.4 + 0.6 * shaftAcc));
+  col = mix(col, fresnelSky, fresnel * mix(0.38, 0.66, uIsDark));
+  col += specLightColor * (specBroad * mix(0.14, 0.14, uIsDark) + specSharp * mix(0.46, 0.38, uIsDark));
+  col += specLightColor * (specEdge * mix(0.68, 0.55, uIsDark) + rimCatch * mix(0.06, 0.12, uIsDark));
+
+  // Crisp subtle edge definition so monolith silhouette always reads cleanly
+  float edgeRim = pow(1.0 - NdotV, 5.0) * mix(0.14, 0.26, uIsDark);
+  col += mix(uChapterTint * 0.42 + 0.22, uChapterTint * 0.45 + 0.24, uIsDark) * edgeRim;
+
+  // Anti-banding sub-LSB dither
+  col = max(col + (ign(gl_FragCoord.xy) - 0.5) * 0.004, vec3(0.0));
+
+  float alpha = clamp(
+    0.76 + fresnel * 0.18 + isBevel * 0.14 + specSharp * 0.12 + specEdge * 0.10,
+    0.74,
+    0.97
+  ) * uBladeOpacity;
+
+  gl_FragColor = vec4(col, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
+`;
 
-function solveCameraFraming(bounds, aspect) {
-  const safeAspect = Math.max(1.2, Math.min(4.5, aspect || 2.14));
-  const corners = [
-    [bounds.minX, bounds.minY, bounds.minZ],
-    [bounds.minX, bounds.minY, bounds.maxZ],
-    [bounds.minX, bounds.maxY, bounds.minZ],
-    [bounds.minX, bounds.maxY, bounds.maxZ],
-    [bounds.maxX, bounds.minY, bounds.minZ],
-    [bounds.maxX, bounds.minY, bounds.maxZ],
-    [bounds.maxX, bounds.maxY, bounds.minZ],
-    [bounds.maxX, bounds.maxY, bounds.maxZ],
-  ];
-
-  const tanHalf = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV * 0.5));
-  const cosElev = Math.cos(BASE_ELEVATION_RAD);
-  const sinElev = Math.sin(BASE_ELEVATION_RAD);
-
-  const projectAt = (dist, targetY) => {
-    const cy = targetY + dist * sinElev;
-    const cz = dist * cosElev;
-    const fy = targetY - cy;
-    const fz = -cz;
-    const fl = Math.hypot(fy, fz);
-    const nfy = fy / fl;
-    const nfz = fz / fl;
-    // Camera right = (1, 0, 0), camera up = right x forward = (0, -nfz, nfy)
-    const uy = -nfz;
-    const uz = nfy;
-
-    let minNx = Infinity;
-    let maxNx = -Infinity;
-    let minNy = Infinity;
-    let maxNy = -Infinity;
-    for (let i = 0; i < 8; i++) {
-      const [px, py, pz] = corners[i];
-      const dy = py - cy;
-      const dz = pz - cz;
-      const vz = dy * nfy + dz * nfz;
-      if (vz <= 0.05) return { minNx: -9, maxNx: 9, minNy: -9, maxNy: 9 };
-      const nx = px / (vz * tanHalf * safeAspect);
-      const ny = (dy * uy + dz * uz) / (vz * tanHalf);
-      if (nx < minNx) minNx = nx;
-      if (nx > maxNx) maxNx = nx;
-      if (ny < minNy) minNy = ny;
-      if (ny > maxNy) maxNy = ny;
-    }
-    return { minNx, maxNx, minNy, maxNy };
-  };
-
-  let targetY = THREE.MathUtils.clamp((bounds.minY + bounds.maxY) * 0.45, 0.06, 0.56);
-
-  const solveDist = (ty) => {
-    let lo = 2.45;
-    let hi = 5.8;
-    for (let i = 0; i < 20; i++) {
-      const mid = (lo + hi) * 0.5;
-      const p = projectAt(mid, ty);
-      if (
-        Math.max(Math.abs(p.minNx), Math.abs(p.maxNx)) <= 0.68 &&
-        p.maxNy <= 0.76 &&
-        p.minNy >= -0.70
-      ) {
-        hi = mid;
-      } else {
-        lo = mid;
-      }
-    }
-    return hi;
-  };
-
-  let dist = solveDist(targetY);
-  const p0 = projectAt(dist, targetY);
-  const midOffset = (p0.minNy + p0.maxNy) * 0.5 - 0.02;
-  targetY = THREE.MathUtils.clamp(targetY + midOffset * dist * tanHalf * 0.85, 0.06, 0.56);
-  dist = Math.max(2.88, solveDist(targetY));
-
-  return { dist, targetY };
-}
-
-// ==================== MAIN STAGE ENTRYPOINT (#122 CONTRACT) ====================
-export async function initHomeSpecimenStage({
+// ==================== MAIN GALLERY ENTRYPOINT (v2 CONTRACT #143) ====================
+export async function initHomeGalleryScene({
   stageEl,
   canvas,
   gl = null,
@@ -443,14 +495,14 @@ export async function initHomeSpecimenStage({
   const reducedMql = window.matchMedia('(prefers-reduced-motion: reduce)');
   const coarseMql = window.matchMedia('(pointer: coarse)');
   const getTargetDpr = () =>
-    Math.min(window.devicePixelRatio || 1, coarseMql.matches || window.innerWidth < 960 ? 1.75 : 2.0);
+    Math.min(window.devicePixelRatio || 1, coarseMql.matches ? 1.5 : 2.0);
 
   const resolveAppId = (candidate) =>
-    SPECIMEN_IDS.includes(candidate)
+    APP_IDS.includes(candidate)
       ? candidate
-      : SPECIMEN_IDS.includes(root.dataset.activeApp)
+      : APP_IDS.includes(root.dataset.activeApp)
         ? root.dataset.activeApp
-        : SPECIMEN_IDS[0];
+        : APP_IDS[0];
 
   const resolveTheme = (candidate) =>
     candidate === 'dark' || candidate === 'light'
@@ -482,267 +534,280 @@ export async function initHomeSpecimenStage({
   renderer.setPixelRatio(getTargetDpr());
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = isDarkInit ? 0.98 : 1.05;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap; // r186 soft PCF (PCFSoftShadowMap deprecated)
-  renderer.shadowMap.autoUpdate = false;
+  renderer.toneMappingExposure = 1.04;
   renderer.setClearColor(0x000000, 0);
 
-  const maxAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-
-  // ==================== SCENE, CAMERA & STUDIO ENVIRONMENT ====================
+  // ==================== SCENE & CAMERA ====================
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 2.14, 0.1, 30);
+  const camera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 30);
 
-  const envRT = bakeStudioEnvironment(renderer);
-  const studioEnvTex = envRT ? envRT.texture : null;
-  scene.environment = studioEnvTex;
-  scene.environmentIntensity = isDarkInit ? 0.58 : 0.85;
+  // ==================== SHARED GALLERY UNIFORMS ====================
+  const initChapter = CHAPTERS[activeApp];
+  const initTint = new THREE.Color(isDarkInit ? initChapter.tintDark : initChapter.tintLight);
 
-  // ==================== DUAL-THEME 4-LIGHT ARCHITECTURAL RIG (#117) ====================
-  const THEME_COLORS = {
-    hemiSkyL: new THREE.Color(0xfdfbf7),
-    hemiSkyD: new THREE.Color(0xb6cfc3),
-    hemiGndL: new THREE.Color(0xe2dfd7),
-    hemiGndD: new THREE.Color(0x121815),
-    keyL: new THREE.Color(0xfff9ee),
-    keyD: new THREE.Color(0xedf3ef),
-    fillL: new THREE.Color(0xeaeff2),
-    fillD: new THREE.Color(0x8caea0),
-    rimL: new THREE.Color(0xf2f7f4),
-    rimD: new THREE.Color(0xc5e5d6),
-    castShadowL: new THREE.Color(0x161b18),
-    castShadowD: new THREE.Color(0x080c0a),
-    aoShadowL: new THREE.Color(0x101714),
-    aoShadowD: new THREE.Color(0x050807),
+  const bladeWallVecs = Array.from({ length: BLADE_COUNT }, () => new THREE.Vector4(0.5, 0.04, 0.1, 0.9));
+  const bladeWallPower = new Float32Array(BLADE_COUNT).fill(1.0);
+
+  const sharedUniforms = {
+    uResolution: { value: new THREE.Vector2(1280, 800) },
+    uAspect: { value: 1.6 },
+    uIsDark: { value: isDarkInit ? 1.0 : 0.0 },
+    uLightAngle: { value: initChapter.lightAngle },
+    uLightShift: { value: new THREE.Vector2(0, 0) },
+    uShaftWidth: { value: initChapter.shaftWidth },
+    uShadowStrength: { value: initChapter.shadowStrength },
+    uChapterTint: { value: initTint.clone() },
+    uTintAmount: { value: initChapter.tintAmount },
+    uParallax: { value: new THREE.Vector2(0, 0) },
+    uResponsiveMobile: { value: 0.0 },
   };
 
-  const hemiLight = new THREE.HemisphereLight(
-    isDarkInit ? 0xb6cfc3 : 0xfdfbf7,
-    isDarkInit ? 0x121815 : 0xe2dfd7,
-    isDarkInit ? 0.46 : 0.78,
-  );
-  scene.add(hemiLight);
-
-  const keyLight = new THREE.DirectionalLight(
-    isDarkInit ? 0xedf3ef : 0xfff9ee,
-    isDarkInit ? 1.95 : 2.25,
-  );
-  keyLight.position.set(-3.2, 5.4, 3.8);
-  keyLight.target.position.set(0, 0.3, 0);
-  keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.left = -1.9;
-  keyLight.shadow.camera.right = 1.9;
-  keyLight.shadow.camera.top = 1.9;
-  keyLight.shadow.camera.bottom = -1.9;
-  keyLight.shadow.camera.near = 1.5;
-  keyLight.shadow.camera.far = 14.0;
-  keyLight.shadow.radius = 3.2;
-  keyLight.shadow.bias = -0.0002;
-  keyLight.shadow.normalBias = 0.015;
-  keyLight.shadow.intensity = 1.0;
-  scene.add(keyLight, keyLight.target);
-
-  const fillLight = new THREE.DirectionalLight(
-    isDarkInit ? 0x8caea0 : 0xeaeff2,
-    isDarkInit ? 0.48 : 0.62,
-  );
-  fillLight.position.set(4.2, 2.2, 3.0);
-  fillLight.target.position.set(0, 0.3, 0);
-  scene.add(fillLight, fillLight.target);
-
-  const rimLight = new THREE.DirectionalLight(
-    isDarkInit ? 0xc5e5d6 : 0xf2f7f4,
-    isDarkInit ? 1.25 : 0.85,
-  );
-  rimLight.position.set(2.6, 3.4, -4.4);
-  rimLight.target.position.set(0, 0.4, 0);
-  scene.add(rimLight, rimLight.target);
-
-  // ==================== MATERIALS, SPECIMENS & SHADOW FLOOR ====================
-  const surfaceMaps = createSurfaceMaps(maxAnisotropy);
-  const { paperTex, metalTex } = surfaceMaps;
-  const matLib = createMaterialLibrary({
-    studioEnvTex,
-    paperTex,
-    metalTex,
-    isDark: isDarkInit,
+  // 1. Full-Screen Architectural Gallery Wall (1 geometry, 1 draw call)
+  const backdropGeo = new THREE.PlaneGeometry(2, 2);
+  const backdropMat = new THREE.ShaderMaterial({
+    uniforms: {
+      ...sharedUniforms,
+      uBladeWall: { value: bladeWallVecs },
+      uBladePower: { value: bladeWallPower },
+    },
+    vertexShader: BACKDROP_VERT,
+    fragmentShader: BACKDROP_FRAG,
+    depthTest: false,
+    depthWrite: false,
   });
-  const { materials, sharedMaterialSet, updateTheme: updateMaterialTheme } = matLib;
+  const backdropMesh = new THREE.Mesh(backdropGeo, backdropMat);
+  backdropMesh.frustumCulled = false;
+  backdropMesh.renderOrder = -10;
+  scene.add(backdropMesh);
 
-  const specimenBundle = createSpecimens(materials, { studioEnvTex, maxAnisotropy });
-  const { groupsById, ownedTextures = [] } = specimenBundle;
+  // 2. Hero 3D Architectural Fluted-Glass Monoliths (8 beveled blades in sweeping arc)
+  const glassRig = new THREE.Group();
+  scene.add(glassRig);
 
-  const shadowFloor = createShadowFloor(isDarkInit);
-  scene.add(shadowFloor.aoMesh, shadowFloor.castMesh);
+  const bladeEntries = [];
+  const geometriesToDispose = [backdropGeo];
+  const materialsToDispose = [backdropMat];
 
-  const specimenRig = new THREE.Group();
-  specimenRig.rotation.order = 'YXZ';
-  scene.add(specimenRig);
+  for (let i = 0; i < BLADE_COUNT; i++) {
+    const spec = BLADE_SPECS[i];
+    const geo = createBeveledBladeGeometry(spec.w, spec.h, spec.d, spec.bevel);
+    geometriesToDispose.push(geo);
 
-  const boundsById = Object.create(null);
-  const heroYawById = Object.create(null);
-  const footprintById = Object.create(null);
-  const framingById = Object.create(null);
+    const bladeUniforms = {
+      ...sharedUniforms,
+      uFluteFreq: { value: initChapter.fluteFreq },
+      uBladeFluteMul: { value: spec.fluteMul },
+      uFrostSpread: { value: initChapter.frostSpread },
+      uBladeOpacity: { value: 1.0 },
+      uBladeIndex: { value: i },
+    };
 
-  for (const id of SPECIMEN_IDS) {
-    const group = groupsById[id];
-    if (!group) continue;
-    const heroYaw = Number.isFinite(group.userData?.heroYaw) ? group.userData.heroYaw : 0;
-    // Clear pre-applied root yaw so specimenRig.rotation.y is the sole owner of heroYaw (zero double-rotation)
-    group.rotation.y = 0;
-    group.updateMatrixWorld(true);
-    heroYawById[id] = heroYaw;
-    footprintById[id] = normalizeFootprint(group.userData?.shadowFootprint);
-    boundsById[id] = measureRotatedBounds(group, heroYaw);
-    specimenRig.add(group);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: bladeUniforms,
+      vertexShader: BLADE_VERT,
+      fragmentShader: BLADE_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    materialsToDispose.push(mat);
+
+    const mesh = new THREE.Mesh(geo, mat);
+    glassRig.add(mesh);
+    bladeEntries.push({ mesh, spec, uniforms: bladeUniforms, depthSq: 0 });
   }
 
-  function recomputeAllFramings(aspect) {
-    for (const id of SPECIMEN_IDS) {
-      if (!boundsById[id]) continue;
-      framingById[id] = solveCameraFraming(boundsById[id], aspect);
-    }
-  }
+  // ==================== SPRING STATE (CRITICALLY DAMPED, ZERO ALLOCS) ====================
+  const sThemeMix = createSpring(isDarkInit ? 1 : 0);
+  const sLightAngle = createSpring(initChapter.lightAngle);
+  const sShaftWidth = createSpring(initChapter.shaftWidth);
+  const sShadowStrength = createSpring(initChapter.shadowStrength);
+  const sFluteFreq = createSpring(initChapter.fluteFreq);
+  const sFrostSpread = createSpring(initChapter.frostSpread);
+  const sTintR = createSpring(initTint.r);
+  const sTintG = createSpring(initTint.g);
+  const sTintB = createSpring(initTint.b);
+  const sTintAmount = createSpring(initChapter.tintAmount);
+  const sCamYaw = createSpring(initChapter.camYaw);
+  const sCamPitch = createSpring(initChapter.camPitch);
+  const sCamDist = createSpring(initChapter.camDist);
+  const sArcTwist = createSpring(initChapter.arcTwist);
+  const sFanSpread = createSpring(initChapter.fanSpread);
+  const sPointerX = createSpring(0);
+  const sPointerY = createSpring(0);
 
-  // ==================== SPRING STATE (ZERO PER-FRAME HEAP ALLOCS) ====================
-  const initHeroYaw = heroYawById[activeApp] ?? 0;
-  const settleY = createSpring(0);
-  const settleScale = createSpring(1);
-  const settleYaw = createSpring(initHeroYaw);
-  const dragYaw = createSpring(0);
-  const dragPitch = createSpring(0);
-  const themeMix = createSpring(isDarkInit ? 1 : 0);
-  const camDist = createSpring(3.75);
-  const camTargetY = createSpring(0.36);
-
-  const allSprings = [
-    settleY,
-    settleScale,
-    settleYaw,
-    dragYaw,
-    dragPitch,
-    themeMix,
-    camDist,
-    camTargetY,
+  const chapterSprings = [
+    sLightAngle,
+    sShaftWidth,
+    sShadowStrength,
+    sFluteFreq,
+    sFrostSpread,
+    sTintR,
+    sTintG,
+    sTintB,
+    sTintAmount,
+    sCamYaw,
+    sCamPitch,
+    sCamDist,
+    sArcTwist,
+    sFanSpread,
   ];
+  const allSprings = [...chapterSprings, sThemeMix, sPointerX, sPointerY];
 
-  const lookTarget = new THREE.Vector3(0, 0.36, 0);
+  // Preallocated scratch vectors for depth sorting & wall shadow projection
+  const tempCamLook = new THREE.Vector3();
   const tempSpherical = new THREE.Spherical();
-  const tempOffset = new THREE.Vector3();
+  const tempCamOffset = new THREE.Vector3();
+  const tempCenterW = new THREE.Vector3();
+  const tempProj = new THREE.Vector3();
+  const tempColor = new THREE.Color();
+  const tempLightCol = new THREE.Color();
+  const tempDarkCol = new THREE.Color();
 
-  // ==================== LOOP & LIFECYCLE STATE ====================
+  // ==================== LIFECYCLE & RESIZE STATE ====================
   const timer = new THREE.Timer();
   timer.connect(document);
 
   let rafId = 0;
   let resizeRafId = 0;
-  let reducedDragRafId = 0;
   let renderCount = 0;
   let isInViewport = true;
   let isDisposed = false;
   let isContextLost = false;
-  let isDragging = false;
-  let isSwitching = false;
   let dirtyWhilePaused = false;
-  let needsShadowUpdate = true;
   let lastImpulseAt = 0;
-  let readyAt = 0;
   let lastW = 0;
   let lastH = 0;
   let lastDpr = 0;
+  let responsiveMobile = 0;
 
-  // Pointer drag state
-  let activePointerId = null;
-  let dragMode = 'idle'; // 'idle' | 'pending' | 'active' | 'ignored'
-  let startClientX = 0;
-  let startClientY = 0;
-  let lastClientX = 0;
-  let lastClientY = 0;
-  let rawDragYaw = 0;
-  let rawDragPitch = 0;
+  // Touch swipe tracking (only on non-interactive surface, never blocks vertical scroll)
+  let touchPointerId = null;
+  let touchStartX = 0;
 
-  function applyThemeBlend(tDark) {
-    const t = THREE.MathUtils.clamp(tDark, 0, 1);
-    hemiLight.color.lerpColors(THEME_COLORS.hemiSkyL, THEME_COLORS.hemiSkyD, t);
-    hemiLight.groundColor.lerpColors(THEME_COLORS.hemiGndL, THEME_COLORS.hemiGndD, t);
-    hemiLight.intensity = THREE.MathUtils.lerp(0.78, 0.46, t);
+  function resizeStageImmediate(explicitW, explicitH) {
+    const w = Math.max(1, Math.round(explicitW ?? stageEl.clientWidth ?? window.innerWidth));
+    const h = Math.max(1, Math.round(explicitH ?? stageEl.clientHeight ?? window.innerHeight));
+    const dpr = getTargetDpr();
 
-    keyLight.color.lerpColors(THEME_COLORS.keyL, THEME_COLORS.keyD, t);
-    keyLight.intensity = THREE.MathUtils.lerp(2.25, 1.95, t);
+    if (w === lastW && h === lastH && dpr === lastDpr) return false;
+    lastW = w;
+    lastH = h;
+    lastDpr = dpr;
 
-    fillLight.color.lerpColors(THEME_COLORS.fillL, THEME_COLORS.fillD, t);
-    fillLight.intensity = THREE.MathUtils.lerp(0.62, 0.48, t);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(w, h, false);
 
-    rimLight.color.lerpColors(THEME_COLORS.rimL, THEME_COLORS.rimD, t);
-    rimLight.intensity = THREE.MathUtils.lerp(0.85, 1.25, t);
+    const aspect = w / h;
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
 
-    scene.environmentIntensity = THREE.MathUtils.lerp(0.85, 0.58, t);
-    renderer.toneMappingExposure = THREE.MathUtils.lerp(1.05, 0.98, t);
+    // Smooth blend between desktop landscape (0) and mobile portrait (1)
+    responsiveMobile = 1.0 - THREE.MathUtils.smoothstep(aspect, 0.72, 1.15);
 
-    shadowFloor.castMat.color.lerpColors(THEME_COLORS.castShadowL, THEME_COLORS.castShadowD, t);
-    shadowFloor.aoUniforms.uColor.value.lerpColors(
-      THEME_COLORS.aoShadowL,
-      THEME_COLORS.aoShadowD,
-      t,
-    );
-
-    if (typeof updateMaterialTheme === 'function') {
-      updateMaterialTheme(t);
-    }
+    sharedUniforms.uResolution.value.set(Math.max(1, canvas.width), Math.max(1, canvas.height));
+    sharedUniforms.uAspect.value = aspect;
+    sharedUniforms.uResponsiveMobile.value = responsiveMobile;
+    return true;
   }
 
-  function applyTransforms() {
-    specimenRig.position.y = settleY.value;
-    specimenRig.scale.setScalar(settleScale.value);
-    specimenRig.rotation.set(0, settleYaw.value, 0);
+  function applySceneState() {
+    const tDark = THREE.MathUtils.clamp(sThemeMix.value, 0, 1);
+    sharedUniforms.uIsDark.value = tDark;
+    sharedUniforms.uLightAngle.value = sLightAngle.value;
+    sharedUniforms.uShaftWidth.value = sShaftWidth.value;
+    sharedUniforms.uShadowStrength.value = sShadowStrength.value;
+    sharedUniforms.uChapterTint.value.setRGB(sTintR.value, sTintG.value, sTintB.value);
+    sharedUniforms.uTintAmount.value = sTintAmount.value;
+    sharedUniforms.uParallax.value.set(sPointerX.value, sPointerY.value);
+    sharedUniforms.uLightShift.value.set(sPointerX.value * 0.025, -sPointerY.value * 0.018);
 
-    const lift = THREE.MathUtils.clamp(settleY.value / SETTLE_Y_IMPULSE, 0, 1);
-    const tDark = THREE.MathUtils.clamp(themeMix.value, 0, 1);
-    shadowFloor.aoUniforms.uLift.value = lift;
-    shadowFloor.aoUniforms.uOpacity.value = THREE.MathUtils.lerp(0.22, 0.48, tDark);
-    shadowFloor.castMat.opacity =
-      THREE.MathUtils.lerp(0.13, 0.24, tDark) * (1 - lift * 0.4);
+    // Position the sculptural arc right-of-center on desktop, upper-center on portrait mobile
+    const desktopScale = THREE.MathUtils.clamp(sharedUniforms.uAspect.value * 0.62, 0.78, 1.00);
+    const mobileScale = 0.68;
+    const rigScale = THREE.MathUtils.lerp(desktopScale, mobileScale, responsiveMobile);
 
-    applyThemeBlend(tDark);
+    const rigX = THREE.MathUtils.lerp(1.18 * desktopScale, 0.0, responsiveMobile);
+    const rigY = THREE.MathUtils.lerp(0.02, 0.94, responsiveMobile);
+    glassRig.position.set(rigX, rigY, 0);
+    glassRig.scale.setScalar(rigScale);
 
-    // Camera spherical inspection orbit around specimen's optical center (specimen stays flush at y=0)
-    const theta = BASE_AZIMUTH_RAD - dragYaw.value;
-    const phi = THREE.MathUtils.clamp(
-      BASE_POLAR_RAD - dragPitch.value,
-      MIN_POLAR_RAD,
-      MAX_POLAR_RAD,
-    );
-    lookTarget.set(0, camTargetY.value, 0);
-    tempSpherical.set(camDist.value, phi, theta);
-    tempOffset.setFromSpherical(tempSpherical);
-    camera.position.copy(lookTarget).add(tempOffset);
-    camera.lookAt(lookTarget);
+    // Arrange the 8 monoliths along a graceful sweeping 3D arc
+    const spread = sFanSpread.value;
+    const twist = sArcTwist.value;
+    for (let i = 0; i < BLADE_COUNT; i++) {
+      const { mesh, spec, uniforms } = bladeEntries[i];
+      uniforms.uFluteFreq.value = sFluteFreq.value;
+      uniforms.uFrostSpread.value = sFrostSpread.value;
 
-    // Subtle canvas opacity crossfade on switch (only after initial CSS 180ms reveal completes)
-    if (isSwitching && !reducedMql.matches && readyAt > 0 && performance.now() - readyAt > 220) {
-      const progress = THREE.MathUtils.clamp(
-        (settleScale.value - SETTLE_SCALE_START) / (1 - SETTLE_SCALE_START),
-        0,
-        1,
-      );
-      canvas.style.transition = 'none';
-      canvas.style.opacity = (0.86 + 0.14 * progress).toFixed(3);
+      const t = spec.arcT;
+      const x = t * 1.24 * spread;
+      const z = -Math.cos(t * 1.15) * 0.56 + Math.sin(t * 1.4) * 0.14;
+      const y = spec.yBias + t * twist * 0.14;
+      const rotY = t * 0.34 * spread + twist + spec.yawBias;
+
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(0, rotY, 0);
     }
-  }
 
-  function clearSwitchOpacityOverride() {
-    isSwitching = false;
-    canvas.style.opacity = '';
-    canvas.style.transition = '';
+    // Camera framing + subtle damped pointer parallax (+/- 6.5 deg yaw, +/- 3 deg pitch)
+    const distMobilePad = responsiveMobile * 1.65;
+    const dist = sCamDist.value + distMobilePad;
+    const yaw = sCamYaw.value + sPointerX.value * MAX_PARALLAX_YAW;
+    const pitch = sCamPitch.value + sPointerY.value * MAX_PARALLAX_PITCH;
+
+    const lookX = THREE.MathUtils.lerp(0.14, 0.0, responsiveMobile);
+    const lookY = THREE.MathUtils.lerp(0.0, 0.12, responsiveMobile);
+    tempCamLook.set(lookX, lookY, 0);
+
+    const phi = THREE.MathUtils.clamp(Math.PI * 0.5 - pitch, 1.05, 1.85);
+    tempSpherical.set(dist, phi, yaw);
+    tempCamOffset.setFromSpherical(tempSpherical);
+    camera.position.copy(tempCamLook).add(tempCamOffset);
+    camera.lookAt(tempCamLook);
+    camera.updateMatrixWorld();
+    glassRig.updateMatrixWorld(true);
+
+    // Depth sort blades strictly back-to-front + project 2D footprints for wall shadows/caustics
+    for (let i = 0; i < BLADE_COUNT; i++) {
+      const entry = bladeEntries[i];
+      const { mesh, spec } = entry;
+      mesh.getWorldPosition(tempCenterW);
+      entry.depthSq = tempCenterW.distanceToSquared(camera.position);
+
+      const hw = spec.w * 0.5;
+      const hh = spec.h * 0.5;
+
+      // Project center & edges to normalized screen UV [0, 1]
+      tempProj.copy(tempCenterW).project(camera);
+      const cu = tempProj.x * 0.5 + 0.5;
+
+      tempProj.set(-hw, 0, 0).applyMatrix4(mesh.matrixWorld).project(camera);
+      const lu = tempProj.x * 0.5 + 0.5;
+      tempProj.set(hw, 0, 0).applyMatrix4(mesh.matrixWorld).project(camera);
+      const ru = tempProj.x * 0.5 + 0.5;
+      const halfW = Math.max(Math.abs(ru - lu) * 0.5, 0.012);
+
+      tempProj.set(0, -hh, 0).applyMatrix4(mesh.matrixWorld).project(camera);
+      const bv = tempProj.y * 0.5 + 0.5;
+      tempProj.set(0, hh, 0).applyMatrix4(mesh.matrixWorld).project(camera);
+      const tv = tempProj.y * 0.5 + 0.5;
+
+      bladeWallVecs[i].set(cu, halfW, Math.min(bv, tv), Math.max(bv, tv));
+      bladeWallPower[i] = 0.35 + 0.65 * Math.abs(Math.cos(mesh.rotation.y));
+    }
+
+    // Back-to-front render order (furthest blade gets renderOrder = 1, closest gets BLADE_COUNT)
+    const sorted = bladeEntries.slice().sort((a, b) => b.depthSq - a.depthSq);
+    for (let i = 0; i < sorted.length; i++) {
+      sorted[i].mesh.renderOrder = i + 1;
+    }
   }
 
   function snapAllToTarget() {
     for (let i = 0; i < allSprings.length; i++) {
       snapSpring(allSprings[i]);
     }
-    clearSwitchOpacityOverride();
   }
 
   function sleepLoop() {
@@ -750,42 +815,24 @@ export async function initHomeSpecimenStage({
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    if (reducedDragRafId !== 0) {
-      cancelAnimationFrame(reducedDragRafId);
-      reducedDragRafId = 0;
-    }
   }
 
-  function renderSingleFrame(updateShadows = false) {
+  function renderSingleFrame() {
     if (isDisposed || isContextLost || document.hidden || !isInViewport) {
       dirtyWhilePaused = true;
-      if (updateShadows) needsShadowUpdate = true;
       return;
-    }
-    if (updateShadows || needsShadowUpdate) {
-      renderer.shadowMap.needsUpdate = true;
-      needsShadowUpdate = false;
     }
     renderer.render(scene, camera);
     renderCount += 1;
   }
 
-  function stepSprings(dt) {
-    const dragK = isDragging ? DRAG_FOLLOW_STIFFNESS : DRAG_RETURN_STIFFNESS;
-    stepCriticallyDamped(settleY, SWITCH_STIFFNESS, dt);
-    stepCriticallyDamped(settleScale, SWITCH_STIFFNESS, dt);
-    stepCriticallyDamped(settleYaw, SWITCH_STIFFNESS, dt);
-    stepCriticallyDamped(camDist, SWITCH_STIFFNESS, dt);
-    stepCriticallyDamped(camTargetY, SWITCH_STIFFNESS, dt);
-    stepCriticallyDamped(dragYaw, dragK, dt);
-    stepCriticallyDamped(dragPitch, dragK, dt);
-    stepCriticallyDamped(themeMix, THEME_STIFFNESS, dt);
-
-    const rigMoving =
-      !isSpringSettled(settleY) ||
-      !isSpringSettled(settleScale) ||
-      !isSpringSettled(settleYaw);
-    if (rigMoving) needsShadowUpdate = true;
+  function stepAllSprings(dt) {
+    for (let i = 0; i < chapterSprings.length; i++) {
+      stepSpring(chapterSprings[i], CHAPTER_OMEGA, dt);
+    }
+    stepSpring(sThemeMix, THEME_OMEGA, dt);
+    stepSpring(sPointerX, POINTER_OMEGA, dt);
+    stepSpring(sPointerY, POINTER_OMEGA, dt);
 
     for (let i = 0; i < allSprings.length; i++) {
       if (!isSpringSettled(allSprings[i])) return false;
@@ -802,331 +849,178 @@ export async function initHomeSpecimenStage({
 
     timer.update();
     const dt = Math.min(timer.getDelta(), 0.05);
-    const allConverged = stepSprings(dt);
-    const settleExpired = !isDragging && now - lastImpulseAt >= SETTLE_CEILING_MS;
+    const converged = stepAllSprings(dt);
+    const expired = now - lastImpulseAt >= SETTLE_CEILING_MS;
 
-    if (!isDragging && (allConverged || settleExpired)) {
-      const wasRigOffset =
-        Math.abs(settleY.value) > 1e-6 ||
-        Math.abs(settleScale.value - 1) > 1e-6 ||
-        Math.abs(settleYaw.value - settleYaw.target) > 1e-6;
+    if (converged || expired) {
       snapAllToTarget();
-      applyTransforms();
-      renderSingleFrame(wasRigOffset || needsShadowUpdate);
-      sleepLoop(); // 0 rAF callbacks immediately upon settle (< 800ms)
+      applySceneState();
+      renderSingleFrame();
+      sleepLoop();
       return;
     }
 
-    applyTransforms();
-    renderSingleFrame(needsShadowUpdate);
+    applySceneState();
+    renderSingleFrame();
     rafId = requestAnimationFrame(tick);
   }
 
-  function markDirty() {
+  function wakeLoop() {
     if (isDisposed || isContextLost) return;
-    if (reducedMql.matches) {
-      sleepLoop();
-      snapAllToTarget();
-      applyTransforms();
-      renderSingleFrame(true);
-      return;
-    }
     lastImpulseAt = performance.now();
     if (document.hidden || !isInViewport) {
       dirtyWhilePaused = true;
       return;
     }
+    if (reducedMql.matches) {
+      snapAllToTarget();
+      applySceneState();
+      renderSingleFrame();
+      return;
+    }
     if (rafId === 0) {
-      timer.update(); // Reset timer delta baseline after sleep (prevents Frame-1 dt jump)
+      timer.update();
+      timer.getDelta();
       rafId = requestAnimationFrame(tick);
     }
   }
 
-  function setOnlySpecimenVisible(id) {
-    for (const key of SPECIMEN_IDS) {
-      const g = groupsById[key];
-      if (g) g.visible = key === id;
-    }
-    const [fx, fz] = footprintById[id] || [0.88, 0.72];
-    shadowFloor.aoUniforms.uFootprint.value.set(fx, fz);
+  // ==================== CHAPTER & THEME CONTROLS ====================
+  function updateChapterTargets() {
+    const ch = CHAPTERS[activeApp] || CHAPTERS.ielts8;
+    const isDarkTarget = sThemeMix.target >= 0.5;
+    tempLightCol.setHex(ch.tintLight);
+    tempDarkCol.setHex(ch.tintDark);
+    tempColor.copy(isDarkTarget ? tempDarkCol : tempLightCol);
+
+    sLightAngle.target = ch.lightAngle;
+    sShaftWidth.target = ch.shaftWidth;
+    sShadowStrength.target = ch.shadowStrength;
+    sFluteFreq.target = ch.fluteFreq;
+    sFrostSpread.target = ch.frostSpread;
+    sTintR.target = tempColor.r;
+    sTintG.target = tempColor.g;
+    sTintB.target = tempColor.b;
+    sTintAmount.target = ch.tintAmount;
+    sCamYaw.target = ch.camYaw;
+    sCamPitch.target = ch.camPitch;
+    sCamDist.target = ch.camDist;
+    sArcTwist.target = ch.arcTwist;
+    sFanSpread.target = ch.fanSpread;
   }
 
-  function resizeStageImmediate(w = stageEl.clientWidth, h = stageEl.clientHeight) {
-    const width = Math.round(w);
-    const height = Math.round(h);
-    const dpr = getTargetDpr();
-    if (width < 8 || height < 8) {
-      sleepLoop();
-      return false;
-    }
-    if (width === lastW && height === lastH && dpr === lastDpr) return false;
-    lastW = width;
-    lastH = height;
-    lastDpr = dpr;
-
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(width, height, false); // false -> CSS owns layout box (0.000 CLS)
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-    shadowFloor.uViewportSize.value.set(width * dpr, height * dpr);
-
-    recomputeAllFramings(camera.aspect);
-    const framing = framingById[activeApp];
-    if (framing) {
-      camDist.target = framing.dist;
-      camTargetY.target = framing.targetY;
-      if (rafId === 0) {
-        snapSpring(camDist);
-        snapSpring(camTargetY);
-      }
-    }
-    return true;
-  }
-
-  // ==================== APP & THEME STATE HANDLERS ====================
-  function setActiveApp(nextId, { direction = 0, immediate = false } = {}) {
-    if (isDisposed || isContextLost) return;
-    if (!SPECIMEN_IDS.includes(nextId) || !groupsById[nextId]) return;
-    if (nextId === activeApp && !immediate) return;
-
-    const prevIndex = SPECIMEN_IDS.indexOf(activeApp);
-    const nextIndex = SPECIMEN_IDS.indexOf(nextId);
-    const dir = direction !== 0 ? Math.sign(direction) : Math.sign(nextIndex - prevIndex) || 1;
-
-    activeApp = nextId;
-    setOnlySpecimenVisible(activeApp);
-
-    const heroYaw = heroYawById[activeApp] ?? 0;
-    const framing = framingById[activeApp] || { dist: 3.75, targetY: 0.36 };
-
-    settleY.target = 0;
-    settleScale.target = 1;
-    settleYaw.target = heroYaw;
-    camDist.target = framing.dist;
-    camTargetY.target = framing.targetY;
-    if (!isDragging) {
-      dragYaw.target = 0;
-      dragPitch.target = 0;
-    }
-    needsShadowUpdate = true;
+  function setApp(nextId, { immediate = false } = {}) {
+    const resolved = resolveAppId(nextId);
+    if (resolved === activeApp && !immediate) return;
+    activeApp = resolved;
+    updateChapterTargets();
 
     if (immediate || reducedMql.matches) {
       sleepLoop();
       snapAllToTarget();
-      applyTransforms();
-      renderSingleFrame(true);
+      applySceneState();
+      renderSingleFrame();
       return;
     }
-
-    settleY.value = SETTLE_Y_IMPULSE;
-    settleY.velocity = 0;
-    settleScale.value = SETTLE_SCALE_START;
-    settleScale.velocity = 0;
-    settleYaw.value = heroYaw - dir * SWITCH_YAW_IMPULSE;
-    settleYaw.velocity = 0;
-    isSwitching = true;
-    markDirty();
+    wakeLoop();
   }
 
   function setTheme(nextTheme, { immediate = false } = {}) {
-    if (isDisposed || isContextLost) return;
-    const normalized = nextTheme === 'dark' ? 'dark' : 'light';
-    if (normalized === currentTheme && !immediate) return;
-
-    currentTheme = normalized;
-    themeMix.target = normalized === 'dark' ? 1 : 0;
+    const resolved = resolveTheme(nextTheme);
+    if (resolved === currentTheme && !immediate) return;
+    currentTheme = resolved;
+    sThemeMix.target = resolved === 'dark' ? 1 : 0;
+    updateChapterTargets();
 
     if (immediate || reducedMql.matches) {
       sleepLoop();
-      snapSpring(themeMix);
-      applyTransforms();
-      renderSingleFrame(false);
+      snapAllToTarget();
+      applySceneState();
+      renderSingleFrame();
       return;
     }
-    markDirty();
+    wakeLoop();
   }
 
-  // ==================== POINTER DRAG-TO-INSPECT ON stageEl (NEVER canvas!) ====================
-  function releaseDrag(snapImmediately = false) {
-    if (activePointerId !== null) {
-      try {
-        if (stageEl.hasPointerCapture(activePointerId)) {
-          stageEl.releasePointerCapture(activePointerId);
-        }
-      } catch {}
-    }
-    const wasActive = dragMode === 'active' || isDragging;
-    activePointerId = null;
-    dragMode = 'idle';
-    isDragging = false;
-    rawDragYaw = 0;
-    rawDragPitch = 0;
-    delete stageEl.dataset.dragging;
-
-    if (!wasActive) return;
-
-    dragYaw.target = 0;
-    dragPitch.target = 0;
-
-    if (snapImmediately || reducedMql.matches) {
-      sleepLoop();
-      snapSpring(dragYaw);
-      snapSpring(dragPitch);
-      applyTransforms();
-      renderSingleFrame(false);
-      return;
-    }
-
-    clampReleaseVelocity(dragYaw, DRAG_RETURN_OMEGA);
-    clampReleaseVelocity(dragPitch, DRAG_RETURN_OMEGA);
-    markDirty();
-  }
-
-  stageEl.addEventListener(
-    'pointerdown',
-    (event) => {
-      if (isDisposed || isContextLost) return;
-      if (stageEl.dataset.sceneState !== 'ready') return;
-      if (event.target instanceof Element && event.target.closest('button, a, [role="toolbar"]')) {
-        return;
-      }
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      if (activePointerId !== null) return;
-
-      activePointerId = event.pointerId;
-      startClientX = event.clientX;
-      startClientY = event.clientY;
-      lastClientX = event.clientX;
-      lastClientY = event.clientY;
-
-      // Sync raw drag accumulator to current clamped orbit so re-grabbing mid-return is seamless
-      rawDragYaw = dragYaw.value;
-      rawDragPitch = dragPitch.value;
-
-      if (event.pointerType === 'touch') {
-        // Never capture touch on pointerdown: wait for 6px horizontal-vs-vertical slop so vertical scroll never hijacks
-        dragMode = 'pending';
-      } else {
-        dragMode = 'active';
-        isDragging = true;
-        stageEl.dataset.dragging = 'true';
-        try {
-          stageEl.setPointerCapture(event.pointerId);
-        } catch {}
-      }
-    },
-    { signal },
-  );
-
-  stageEl.addEventListener(
+  // ==================== PASSIVE POINTER PARALLAX (ZERO SCROLL/CLICK HIJACK) ====================
+  window.addEventListener(
     'pointermove',
     (event) => {
-      if (event.pointerId !== activePointerId) return;
-      if (dragMode === 'idle' || dragMode === 'ignored') return;
-
-      const totalDx = event.clientX - startClientX;
-      const totalDy = event.clientY - startClientY;
-
-      if (dragMode === 'pending') {
-        if (Math.hypot(totalDx, totalDy) < TOUCH_SLOP_PX) return;
-        if (Math.abs(totalDy) >= Math.abs(totalDx)) {
-          // Vertical swipe wins: yield 100% to native page scroll
-          dragMode = 'ignored';
-          activePointerId = null;
-          return;
-        }
-        if (Math.abs(totalDx) <= Math.abs(totalDy) * 1.15) return;
-
-        dragMode = 'active';
-        isDragging = true;
-        stageEl.dataset.dragging = 'true';
-        lastClientX = event.clientX;
-        lastClientY = event.clientY;
-        try {
-          stageEl.setPointerCapture(event.pointerId);
-        } catch {}
+      if (isDisposed || isContextLost || reducedMql.matches) return;
+      if (event.pointerType === 'touch') {
+        if (touchPointerId !== event.pointerId) return;
+        const w = Math.max(window.innerWidth, 320);
+        const dx = (event.clientX - touchStartX) / w;
+        sPointerX.target = THREE.MathUtils.clamp(dx * 1.4, -1, 1);
+        wakeLoop();
         return;
       }
 
-      const dx = event.clientX - lastClientX;
-      const dy = event.clientY - lastClientY;
-      lastClientX = event.clientX;
-      lastClientY = event.clientY;
-      if (dx === 0 && dy === 0) return;
+      const w = Math.max(window.innerWidth, 320);
+      const h = Math.max(window.innerHeight, 320);
+      const nx = THREE.MathUtils.clamp((event.clientX / w) * 2 - 1, -1, 1);
+      const ny = THREE.MathUtils.clamp((event.clientY / h) * 2 - 1, -1, 1);
+      sPointerX.target = nx;
+      sPointerY.target = ny;
+      wakeLoop();
+    },
+    { passive: true, signal },
+  );
 
-      const stageW = Math.max(stageEl.clientWidth, 160);
-      const stageH = Math.max(stageEl.clientHeight, 96);
-      const pitchScale = event.pointerType === 'touch' ? TOUCH_PITCH_SCALE : 1;
-
-      rawDragYaw = THREE.MathUtils.clamp(
-        rawDragYaw + (dx / stageW) * YAW_SENSITIVITY_RAD,
-        -MAX_YAW_RAD * 3,
-        MAX_YAW_RAD * 3,
-      );
-      rawDragPitch = THREE.MathUtils.clamp(
-        rawDragPitch + (dy / stageH) * PITCH_SENSITIVITY_RAD * pitchScale,
-        -MAX_PITCH_RAD * 3,
-        MAX_PITCH_RAD * 3,
-      );
-
-      dragYaw.target = softClamp(rawDragYaw, MAX_YAW_RAD);
-      dragPitch.target = softClamp(rawDragPitch, MAX_PITCH_RAD);
-
-      if (reducedMql.matches) {
-        // Direct 1:1 discrete scrubbing under reduced-motion (0 spring, 0 continuous loop)
-        dragYaw.value = dragYaw.target;
-        dragYaw.velocity = 0;
-        dragPitch.value = dragPitch.target;
-        dragPitch.velocity = 0;
-        if (reducedDragRafId === 0) {
-          reducedDragRafId = requestAnimationFrame(() => {
-            reducedDragRafId = 0;
-            applyTransforms();
-            renderSingleFrame(false);
-          });
-        }
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (isDisposed || isContextLost || reducedMql.matches) return;
+      if (event.pointerType !== 'touch') return;
+      const t = event.target;
+      if (t instanceof Element && t.closest('a, button, input, select, textarea, [role="button"]')) {
+        touchPointerId = null;
         return;
       }
-
-      markDirty();
+      touchPointerId = event.pointerId;
+      touchStartX = event.clientX;
     },
-    { signal },
+    { passive: true, signal },
   );
 
-  stageEl.addEventListener(
-    'pointerup',
-    (event) => {
-      if (event.pointerId === activePointerId) releaseDrag(false);
+  const releaseTouchParallax = (event) => {
+    if (event.pointerId !== touchPointerId) return;
+    touchPointerId = null;
+    sPointerX.target = 0;
+    sPointerY.target = 0;
+    wakeLoop();
+  };
+
+  window.addEventListener('pointerup', releaseTouchParallax, { passive: true, signal });
+  window.addEventListener('pointercancel', releaseTouchParallax, { passive: true, signal });
+
+  document.addEventListener(
+    'mouseleave',
+    () => {
+      if (isDisposed || isContextLost || reducedMql.matches) return;
+      sPointerX.target = 0;
+      sPointerY.target = 0;
+      wakeLoop();
     },
-    { signal },
+    { passive: true, signal },
   );
 
-  stageEl.addEventListener(
-    'pointercancel',
-    (event) => {
-      if (event.pointerId === activePointerId) releaseDrag(false);
+  window.addEventListener(
+    'blur',
+    () => {
+      if (isDisposed || isContextLost) return;
+      touchPointerId = null;
+      if (!reducedMql.matches) {
+        sPointerX.target = 0;
+        sPointerY.target = 0;
+        wakeLoop();
+      }
     },
-    { signal },
+    { passive: true, signal },
   );
 
-  stageEl.addEventListener(
-    'lostpointercapture',
-    (event) => {
-      if (event.pointerId === activePointerId) releaseDrag(false);
-    },
-    { signal },
-  );
-
-  // ==================== PRE-COMPILE & RENDER FRAME #1 BEFORE REVEAL ====================
-  for (const id of SPECIMEN_IDS) {
-    if (groupsById[id]) groupsById[id].visible = true;
-  }
+  // ==================== PRE-COMPILE & FRAME #1 BEFORE REVEAL ====================
   resizeStageImmediate();
-  const initFraming = framingById[activeApp] || { dist: 3.75, targetY: 0.36 };
-  camDist.value = camDist.target = initFraming.dist;
-  camTargetY.value = camTargetY.target = initFraming.targetY;
-  applyTransforms();
-
   if (typeof renderer.compileAsync === 'function') {
     await renderer.compileAsync(scene, camera);
   }
@@ -1136,25 +1030,15 @@ export async function initHomeSpecimenStage({
     return null;
   }
 
-  // Pull latest live state in case the user hovered or flipped theme during compileAsync
+  // Sync with any DOM changes made during compileAsync
   activeApp = resolveAppId(root.dataset.activeApp || activeApp);
   currentTheme = resolveTheme(root.dataset.theme || currentTheme);
-  setOnlySpecimenVisible(activeApp);
-
-  const liveHeroYaw = heroYawById[activeApp] ?? 0;
-  const liveFraming = framingById[activeApp] || initFraming;
-  settleY.value = settleY.target = 0;
-  settleScale.value = settleScale.target = 1;
-  settleYaw.value = settleYaw.target = liveHeroYaw;
-  camDist.value = camDist.target = liveFraming.dist;
-  camTargetY.value = camTargetY.target = liveFraming.targetY;
-  themeMix.value = themeMix.target = currentTheme === 'dark' ? 1 : 0;
+  sThemeMix.target = currentTheme === 'dark' ? 1 : 0;
+  updateChapterTargets();
   snapAllToTarget();
-  applyTransforms();
+  applySceneState();
 
-  // Render Frame #1 synchronously while canvas is still opacity: 0 -> 0.000 CLS, 0 blank flash, 0 idle rAF!
-  renderSingleFrame(true);
-  readyAt = performance.now();
+  renderSingleFrame();
   stageEl.dataset.sceneState = 'ready';
   window.dispatchEvent(
     new CustomEvent('paul-home:scene-ready', {
@@ -1168,10 +1052,7 @@ export async function initHomeSpecimenStage({
     (event) => {
       const detail = event.detail || {};
       const nextId = detail.id ?? detail.appId ?? root.dataset.activeApp;
-      setActiveApp(nextId, {
-        direction: detail.direction ?? 0,
-        immediate: Boolean(detail.immediate),
-      });
+      setApp(nextId, { immediate: Boolean(detail.immediate) });
     },
     { signal },
   );
@@ -1189,30 +1070,29 @@ export async function initHomeSpecimenStage({
   reducedMql.addEventListener(
     'change',
     () => {
-      if (reducedMql.matches && (rafId !== 0 || isDragging)) {
-        releaseDrag(true);
+      if (reducedMql.matches) {
         sleepLoop();
+        sPointerX.target = 0;
+        sPointerY.target = 0;
         snapAllToTarget();
-        applyTransforms();
-        renderSingleFrame(true);
+        applySceneState();
+        renderSingleFrame();
       }
     },
     { signal },
   );
 
-  // Lightweight backup observer so direct dataset mutations also stay in sync (idempotent via dedup)
   const mo = new MutationObserver(() => {
     if (isDisposed || isContextLost) return;
     if (root.dataset.theme === 'light' || root.dataset.theme === 'dark') {
       if (root.dataset.theme !== currentTheme) setTheme(root.dataset.theme);
     }
     if (root.dataset.activeApp && root.dataset.activeApp !== activeApp) {
-      setActiveApp(root.dataset.activeApp);
+      setApp(root.dataset.activeApp);
     }
   });
   mo.observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-active-app'] });
 
-  // rAF-coalesced ResizeObserver (uses contentBoxSize -> zero layout thrash, redraws 1 frame if sleeping)
   let pendingW = lastW;
   let pendingH = lastH;
   const ro = new ResizeObserver((entries) => {
@@ -1227,24 +1107,22 @@ export async function initHomeSpecimenStage({
       resizeRafId = 0;
       if (isDisposed || isContextLost) return;
       if (resizeStageImmediate(pendingW, pendingH)) {
-        applyTransforms();
-        if (rafId === 0) renderSingleFrame(false);
+        applySceneState();
+        if (rafId === 0) renderSingleFrame();
       }
     });
   });
   ro.observe(stageEl);
 
-  // IntersectionObserver + visibilitychange -> immediate 0% CPU/GPU when off-screen or hidden
   const io = new IntersectionObserver(
     (entries) => {
       isInViewport = entries.some((e) => e.isIntersecting);
       if (!isInViewport) {
-        releaseDrag(true);
         sleepLoop();
       } else if (dirtyWhilePaused && !document.hidden) {
         dirtyWhilePaused = false;
-        applyTransforms();
-        renderSingleFrame(needsShadowUpdate);
+        applySceneState();
+        renderSingleFrame();
       }
     },
     { threshold: 0.01 },
@@ -1255,18 +1133,17 @@ export async function initHomeSpecimenStage({
     'visibilitychange',
     () => {
       if (document.hidden) {
-        releaseDrag(true);
         sleepLoop();
       } else if (dirtyWhilePaused && isInViewport) {
         dirtyWhilePaused = false;
-        applyTransforms();
-        renderSingleFrame(needsShadowUpdate);
+        applySceneState();
+        renderSingleFrame();
       }
     },
     { signal },
   );
 
-  // ==================== TEARDOWN & WEBGL CONTEXT LOSS SAFETY ====================
+  // ==================== DISPOSAL & WEBGL CONTEXT LOSS ====================
   function dispose({ fromContextLost = false } = {}) {
     if (isDisposed) return;
     isDisposed = true;
@@ -1281,35 +1158,18 @@ export async function initHomeSpecimenStage({
     mo.disconnect();
     timer.dispose();
 
-    clearSwitchOpacityOverride();
-    delete stageEl.dataset.dragging;
     stageEl.dataset.sceneState = 'fallback';
 
-    for (const id of SPECIMEN_IDS) {
-      const g = groupsById[id];
-      if (g) disposeGroup(g, sharedMaterialSet);
+    for (let i = 0; i < geometriesToDispose.length; i++) {
+      geometriesToDispose[i].dispose();
     }
-
-    const extraTextures = new Set(ownedTextures);
-    if (paperTex) extraTextures.add(paperTex);
-    if (metalTex) extraTextures.add(metalTex);
-    for (const tex of extraTextures) {
-      if (tex && typeof tex.dispose === 'function') tex.dispose();
+    for (let i = 0; i < materialsToDispose.length; i++) {
+      materialsToDispose[i].dispose();
     }
-
-    if (sharedMaterialSet) {
-      for (const mat of sharedMaterialSet) {
-        if (mat && typeof mat.dispose === 'function') mat.dispose();
-      }
-    }
-
-    shadowFloor.dispose();
-    if (envRT) envRT.dispose();
     scene.clear();
 
     renderer.setAnimationLoop(null);
     renderer.dispose();
-    // Guard !isContextLost(): calling forceContextLoss() on an already-lost context logs a Chromium warning
     if (!fromContextLost && webglCtx && !webglCtx.isContextLost()) {
       renderer.forceContextLoss();
     }
@@ -1320,8 +1180,6 @@ export async function initHomeSpecimenStage({
     (event) => {
       event.preventDefault();
       isContextLost = true;
-      isDragging = false;
-      delete stageEl.dataset.dragging;
       sleepLoop();
       stageEl.dataset.sceneState = 'fallback';
       window.dispatchEvent(
@@ -1335,7 +1193,6 @@ export async function initHomeSpecimenStage({
   window.addEventListener(
     'pagehide',
     (event) => {
-      releaseDrag(true);
       sleepLoop();
       if (!event.persisted) {
         dispose({ fromContextLost: false });
@@ -1353,21 +1210,16 @@ export async function initHomeSpecimenStage({
         return;
       }
       setTheme(resolveTheme(root.dataset.theme), { immediate: true });
-      setActiveApp(resolveAppId(root.dataset.activeApp), { immediate: true });
-      renderSingleFrame(true);
+      setApp(resolveAppId(root.dataset.activeApp), { immediate: true });
+      renderSingleFrame();
     },
     { signal },
   );
 
-  // ==================== WAVE 3 READ-ONLY DIAGNOSTIC HOOK (#115 / #122) ====================
   const getDiagnostics = () => ({
     activeApp,
     theme: currentTheme,
     isSleeping: rafId === 0,
-    yawRad: dragYaw.value,
-    pitchRad: dragPitch.value,
-    targetYawRad: dragYaw.target,
-    targetPitchRad: dragPitch.target,
     reducedMotion: reducedMql.matches,
     calls: isDisposed ? 0 : renderer.info.render.calls,
     triangles: isDisposed ? 0 : renderer.info.render.triangles,
@@ -1380,7 +1232,7 @@ export async function initHomeSpecimenStage({
   window.__HOME_3D_DIAG__ = getDiagnostics;
 
   return {
-    setApp: setActiveApp,
+    setApp,
     setTheme,
     dispose,
     getDiagnostics,
