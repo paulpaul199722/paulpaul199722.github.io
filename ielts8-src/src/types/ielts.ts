@@ -128,6 +128,10 @@ export interface AppSettings {
   /** Stored strictly in localStorage; never synced to Supabase */
   aiApiKeyLocalOnly: string;
   aiModel: string;
+  /** Gemini App custom skill/gem command name without leading slash (default 'ielts8-examiner') */
+  geminiSkillName?: string;
+  /** Optional custom API base URL for BYOK direct requests */
+  aiCustomBaseUrl?: string;
 }
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';

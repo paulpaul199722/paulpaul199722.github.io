@@ -25,7 +25,10 @@ import { useAppStore } from '../../context/AppStore';
 import { useSpeech } from '../../hooks/useSpeech';
 import {
   DEFAULT_AI_MODELS,
+  DEFAULT_GEMINI_SKILL_NAME,
   formatLocalDate,
+  normalizeAiCustomBaseUrl,
+  normalizeGeminiSkillName,
   sanitizeProfileInput,
 } from '../../lib/storage';
 import type { AccentLocale, AiProvider, SpeechRate, SyncState } from '../../types/ielts';
@@ -166,9 +169,15 @@ export function SyncSettingsModal({
   } | null>(null);
 
   // Tab 2: Audio & AI state
+  const [geminiSkillName, setGeminiSkillName] = useState(
+    normalizeGeminiSkillName(state.settings.geminiSkillName),
+  );
   const [aiProvider, setAiProvider] = useState<AiProvider>(state.settings.aiProvider);
   const [aiModel, setAiModel] = useState(
     state.settings.aiModel || DEFAULT_AI_MODELS[state.settings.aiProvider],
+  );
+  const [aiCustomBaseUrl, setAiCustomBaseUrl] = useState(
+    normalizeAiCustomBaseUrl(state.settings.aiCustomBaseUrl),
   );
   const [aiApiKey, setAiApiKey] = useState(state.settings.aiApiKeyLocalOnly);
   const [showKey, setShowKey] = useState(false);
@@ -188,7 +197,7 @@ export function SyncSettingsModal({
   const wasOpenRef = useRef(false);
   const lastProfileIdRef = useRef(state.settings.profileId);
   const aiDirtyRef = useRef(false);
-  const aiApiKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const geminiSkillInputRef = useRef<HTMLInputElement | null>(null);
   const resetConfirmRef = useRef<HTMLDivElement | null>(null);
 
   // Only reset active tab, draft fields, and inline banners when modal transitions closed -> open
@@ -202,8 +211,10 @@ export function SyncSettingsModal({
 
     setActiveTab(initialSection);
     setProfileInput(state.settings.profileId);
+    setGeminiSkillName(normalizeGeminiSkillName(state.settings.geminiSkillName));
     setAiProvider(state.settings.aiProvider);
     setAiModel(state.settings.aiModel || DEFAULT_AI_MODELS[state.settings.aiProvider]);
+    setAiCustomBaseUrl(normalizeAiCustomBaseUrl(state.settings.aiCustomBaseUrl));
     setAiApiKey(state.settings.aiApiKeyLocalOnly);
     setShowKey(false);
     setAiSavedNotice(false);
@@ -214,7 +225,7 @@ export function SyncSettingsModal({
 
     if (initialSection === 'ai') {
       const frameId = requestAnimationFrame(() => {
-        const input = aiApiKeyInputRef.current;
+        const input = geminiSkillInputRef.current;
         if (!input) return;
         if (typeof input.scrollIntoView === 'function') {
           input.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -228,8 +239,10 @@ export function SyncSettingsModal({
     open,
     initialSection,
     state.settings.profileId,
+    state.settings.geminiSkillName,
     state.settings.aiProvider,
     state.settings.aiModel,
+    state.settings.aiCustomBaseUrl,
     state.settings.aiApiKeyLocalOnly,
   ]);
 
@@ -243,15 +256,19 @@ export function SyncSettingsModal({
       lastProfileIdRef.current = state.settings.profileId;
       aiDirtyRef.current = false;
       setProfileInput(state.settings.profileId);
+      setGeminiSkillName(normalizeGeminiSkillName(state.settings.geminiSkillName));
       setAiProvider(state.settings.aiProvider);
       setAiModel(state.settings.aiModel || DEFAULT_AI_MODELS[state.settings.aiProvider]);
+      setAiCustomBaseUrl(normalizeAiCustomBaseUrl(state.settings.aiCustomBaseUrl));
       setAiApiKey(state.settings.aiApiKeyLocalOnly);
     }
   }, [
     open,
     state.settings.profileId,
+    state.settings.geminiSkillName,
     state.settings.aiProvider,
     state.settings.aiModel,
+    state.settings.aiCustomBaseUrl,
     state.settings.aiApiKeyLocalOnly,
   ]);
 
@@ -290,15 +307,23 @@ export function SyncSettingsModal({
     sanitizedProfileInput.length > 0 &&
     sanitizedProfileInput === state.settings.profileId;
 
+  const resolvedGeminiSkillPreview = normalizeGeminiSkillName(geminiSkillName);
+
   const commitAiDraft = (showFeedback: boolean) => {
     const resolvedModel = aiModel.trim() || DEFAULT_AI_MODELS[aiProvider];
     const trimmedKey = aiApiKey.trim();
+    const normalizedSkill = normalizeGeminiSkillName(geminiSkillName);
+    const normalizedBaseUrl = normalizeAiCustomBaseUrl(aiCustomBaseUrl);
     setAiModel(resolvedModel);
     setAiApiKey(trimmedKey);
+    setGeminiSkillName(normalizedSkill);
+    setAiCustomBaseUrl(normalizedBaseUrl);
     updateSettings({
       aiProvider,
       aiModel: resolvedModel,
       aiApiKeyLocalOnly: trimmedKey,
+      geminiSkillName: normalizedSkill,
+      aiCustomBaseUrl: normalizedBaseUrl,
     });
     aiDirtyRef.current = false;
     if (showFeedback) {
@@ -459,8 +484,10 @@ export function SyncSettingsModal({
     }
 
     aiDirtyRef.current = false;
+    setGeminiSkillName(DEFAULT_GEMINI_SKILL_NAME);
     setAiProvider('gemini');
     setAiModel(DEFAULT_AI_MODELS.gemini);
+    setAiCustomBaseUrl('');
     if (shouldClearKey) {
       setAiApiKey('');
     }
@@ -508,7 +535,7 @@ export function SyncSettingsModal({
       title="設定"
       size="lg"
       footer={modalFooter}
-      initialFocusRef={initialSection === 'ai' ? aiApiKeyInputRef : undefined}
+      initialFocusRef={initialSection === 'ai' ? geminiSkillInputRef : undefined}
     >
       <div className="space-y-5">
         <Tabs
@@ -675,6 +702,7 @@ export function SyncSettingsModal({
         {activeTab === 'ai' && (
           <form
             id="sync-ai-settings-form"
+            noValidate
             onSubmit={handleSaveAiSettings}
             className="space-y-5"
           >
@@ -768,104 +796,218 @@ export function SyncSettingsModal({
               </Button>
             </div>
 
-            {/* BYOK AI Provider, Model & Key */}
+            {/* Primary AI Section: Mobile Free Gemini Skill & Remote MCP */}
             <div className="space-y-4 border-t border-hairline-default pt-4">
-              <div className="space-y-2">
-                <span className="block type-label">AI 批改（BYOK）</span>
-                <div className="flex gap-2" role="radiogroup" aria-label="AI 服務供應商">
-                  {AI_PROVIDER_OPTIONS.map(([val, label], idx) => {
-                    const selected = aiProvider === val;
-                    return (
-                      <button
-                        key={val}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        tabIndex={selected ? 0 : -1}
-                        onClick={() => handleProviderChange(val)}
-                        onKeyDown={(e) =>
-                          handleRadioGroupKeyDown(
-                            e,
-                            AI_PROVIDER_OPTIONS,
-                            idx,
-                            handleProviderChange,
-                          )
-                        }
-                        className={[
-                          'flex-1 min-h-11 rounded-[2px] border px-3 py-2 text-sm font-medium cursor-pointer ui-pressable',
-                          selected
-                            ? 'bg-ink-primary text-on-accent border-ink-primary'
-                            : 'bg-paper-surface text-ink-secondary border-hairline-default hover:border-hairline-strong hover:text-ink-primary',
-                        ].join(' ')}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="space-y-1">
+                <h3 className="type-label text-ink-primary">
+                  手機免費 Gemini 技能連動
+                </h3>
+                <p className="text-sm leading-relaxed text-ink-secondary">
+                  免 API Key 搭配手機 Gemini App 專屬技能與遠端 MCP，自動讀取學習進度並回寫批改紀錄。
+                </p>
               </div>
 
               <div>
-                <label htmlFor="ai-model-input" className="block type-label mb-1.5">
-                  模型
+                <label
+                  htmlFor="gemini-skill-name-input"
+                  className="block type-label mb-1.5"
+                >
+                  Gemini 技能指令名稱
                 </label>
                 <input
-                  id="ai-model-input"
-                  name="aiModel"
+                  ref={geminiSkillInputRef}
+                  id="gemini-skill-name-input"
+                  name="geminiSkillName"
                   type="text"
                   autoComplete="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  value={aiModel}
+                  value={geminiSkillName}
                   onChange={(e) => {
-                    setAiModel(e.target.value);
+                    setGeminiSkillName(e.target.value);
                     aiDirtyRef.current = true;
                     setAiSavedNotice(false);
                   }}
-                  placeholder={DEFAULT_AI_MODELS[aiProvider]}
+                  placeholder={DEFAULT_GEMINI_SKILL_NAME}
                   className="w-full min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
                 />
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 type-caption">
+                  <span>
+                    指令預覽：
+                    <code className="font-ipa text-ink-primary">
+                      /{resolvedGeminiSkillPreview}
+                    </code>
+                  </span>
+                  <span>會自動移除前導斜線（預設 {DEFAULT_GEMINI_SKILL_NAME}）</span>
+                </div>
               </div>
 
-              <div>
-                <label htmlFor="ai-apikey-input" className="block type-label mb-1.5">
-                  本機 API Key（選填）
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={aiApiKeyInputRef}
-                    id="ai-apikey-input"
-                    name="aiApiKeyLocalOnly"
-                    type={showKey ? 'text' : 'password'}
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={aiApiKey}
-                    onChange={(e) => {
-                      setAiApiKey(e.target.value);
-                      aiDirtyRef.current = true;
-                      setAiSavedNotice(false);
-                    }}
-                    placeholder={aiProvider === 'gemini' ? 'AIza…' : 'sk-…'}
-                    className="min-w-0 flex-1 min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
-                  />
-                  <Button
-                    variant="secondary"
-                    size="icon"
-                    aria-label={showKey ? '隱藏 API Key' : '顯示 API Key'}
-                    onClick={() => setShowKey((prev) => !prev)}
-                  >
-                    {showKey ? (
-                      <EyeOff className="size-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="size-4" aria-hidden="true" />
-                    )}
-                  </Button>
-                </div>
-                <p className="mt-1.5 type-caption">
-                  僅存於本機，絕不上傳。
+              <div className="rounded-[2px] border border-hairline-default bg-paper-canvas px-4 py-3 space-y-2.5">
+                <h4 className="type-label text-ink-primary">MCP 遠端直連說明</h4>
+                <p className="text-sm leading-relaxed text-ink-secondary">
+                  於 Gemini App（
+                  <code className="font-ipa text-xs text-ink-primary">
+                    gemini.google.com/customize/connectors
+                  </code>
+                  ）連接{' '}
+                  <code className="font-ipa text-xs text-ink-primary">ielts8-mcp</code>{' '}
+                  遠端伺服器後，即可直接讀取個人學習進度與弱項詞彙，並自動寫回作文批改評語及口說練習紀錄。
                 </p>
+                <p className="type-caption">
+                  安全規範：請自行貼上個人專用 MCP 連接網址，本設定頁不會內建或儲存任何密鑰。
+                </p>
+                <div>
+                  <a
+                    href="https://gemini.google.com/customize/connectors"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-[2px] bg-paper-surface border border-hairline-strong px-3.5 py-2 text-sm font-medium text-ink-primary hover:bg-paper-hover ui-pressable"
+                  >
+                    <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
+                    <span>開啟 Gemini 連接器</span>
+                  </a>
+                </div>
               </div>
+
+              {/* Collapsed BYOK API Key Disclosure */}
+              <details className="group rounded-[2px] border border-hairline-default bg-paper-surface">
+                <summary className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium text-ink-primary hover:bg-paper-hover">
+                  <span>進階：自備 API Key 直連</span>
+                  <ChevronDown
+                    className="size-4 shrink-0 text-ink-muted transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
+                    aria-hidden="true"
+                  />
+                </summary>
+                <div className="space-y-4 border-t border-hairline-default px-4 py-4">
+                  <div className="space-y-2">
+                    <span className="block type-label">AI 服務供應商</span>
+                    <div className="flex gap-2" role="radiogroup" aria-label="AI 服務供應商">
+                      {AI_PROVIDER_OPTIONS.map(([val, label], idx) => {
+                        const selected = aiProvider === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            tabIndex={selected ? 0 : -1}
+                            onClick={() => handleProviderChange(val)}
+                            onKeyDown={(e) =>
+                              handleRadioGroupKeyDown(
+                                e,
+                                AI_PROVIDER_OPTIONS,
+                                idx,
+                                handleProviderChange,
+                              )
+                            }
+                            className={[
+                              'flex-1 min-h-11 rounded-[2px] border px-3 py-2 text-sm font-medium cursor-pointer ui-pressable',
+                              selected
+                                ? 'bg-ink-primary text-on-accent border-ink-primary'
+                                : 'bg-paper-surface text-ink-secondary border-hairline-default hover:border-hairline-strong hover:text-ink-primary',
+                            ].join(' ')}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="ai-model-input" className="block type-label mb-1.5">
+                      模型
+                    </label>
+                    <input
+                      id="ai-model-input"
+                      name="aiModel"
+                      type="text"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={aiModel}
+                      onChange={(e) => {
+                        setAiModel(e.target.value);
+                        aiDirtyRef.current = true;
+                        setAiSavedNotice(false);
+                      }}
+                      placeholder={DEFAULT_AI_MODELS[aiProvider]}
+                      className="w-full min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="ai-custom-base-url-input"
+                      className="block type-label mb-1.5"
+                    >
+                      自訂 Base URL（選填）
+                    </label>
+                    <input
+                      id="ai-custom-base-url-input"
+                      name="aiCustomBaseUrl"
+                      type="url"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={aiCustomBaseUrl}
+                      onChange={(e) => {
+                        setAiCustomBaseUrl(e.target.value);
+                        aiDirtyRef.current = true;
+                        setAiSavedNotice(false);
+                      }}
+                      placeholder={
+                        aiProvider === 'gemini'
+                          ? 'https://generativelanguage.googleapis.com'
+                          : 'https://api.openai.com/v1'
+                      }
+                      className="w-full min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
+                    />
+                    <p className="mt-1.5 type-caption">
+                      留空則使用官方預設端點。
+                    </p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="ai-apikey-input" className="block type-label mb-1.5">
+                      本機 API Key（選填）
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="ai-apikey-input"
+                        name="aiApiKeyLocalOnly"
+                        type={showKey ? 'text' : 'password'}
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={aiApiKey}
+                        onChange={(e) => {
+                          setAiApiKey(e.target.value);
+                          aiDirtyRef.current = true;
+                          setAiSavedNotice(false);
+                        }}
+                        placeholder={aiProvider === 'gemini' ? 'AIza…' : 'sk-…'}
+                        className="min-w-0 flex-1 min-h-11 rounded-[2px] bg-paper-canvas border border-hairline-strong px-3 py-2 font-ipa text-base text-ink-primary"
+                      />
+                      <Button
+                        variant="secondary"
+                        size="icon"
+                        aria-label={showKey ? '隱藏 API Key' : '顯示 API Key'}
+                        onClick={() => setShowKey((prev) => !prev)}
+                      >
+                        {showKey ? (
+                          <EyeOff className="size-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="size-4" aria-hidden="true" />
+                        )}
+                      </Button>
+                    </div>
+                    <p className="mt-1.5 type-caption">
+                      僅存於本機，絕不上傳。
+                    </p>
+                  </div>
+                </div>
+              </details>
             </div>
           </form>
         )}

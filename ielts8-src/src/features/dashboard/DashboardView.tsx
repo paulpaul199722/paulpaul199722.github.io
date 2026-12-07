@@ -1,15 +1,24 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { ArrowRight, Check, Edit3 } from 'lucide-react';
+import { ArrowRight, Check, Copy, Edit3, Share2 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { VOCAB_LIST } from '../../data/vocab';
+import {
+  buildWeakWordsDialoguePrompt,
+  handoffToGemini,
+  normalizeGeminiSkillName,
+  parseGeminiFeedbackScores,
+  selectWeakWordsForRadio,
+  type ParsedGeminiScores,
+} from '../../lib/geminiHandoff';
 import {
   buildHeatmapGrid,
   computeKpiMetrics,
@@ -23,6 +32,7 @@ import type {
   QuarterId,
   QuarterlyCheckin,
   SessionMode,
+  WritingEntry,
 } from '../../types/ielts';
 import {
   Badge,
@@ -197,6 +207,169 @@ const BOX_TIERS: ReadonlyArray<{
   { box: 0, label: 'Box 0', barCls: 'bg-box-bar-0' },
 ];
 
+const TREND_SVG_WIDTH = 520;
+const TREND_SVG_HEIGHT = 200;
+const TREND_PAD_LEFT = 42;
+const TREND_PAD_RIGHT = 24;
+const TREND_PAD_TOP = 18;
+const TREND_PAD_BOTTOM = 32;
+const TREND_PLOT_WIDTH = TREND_SVG_WIDTH - TREND_PAD_LEFT - TREND_PAD_RIGHT;
+const TREND_PLOT_HEIGHT = TREND_SVG_HEIGHT - TREND_PAD_TOP - TREND_PAD_BOTTOM;
+const TREND_GRID_BANDS = [5, 6, 7, 8, 9] as const;
+const TREND_MIN_LABEL_GAP_X = 92;
+const RADIO_HANDOFF_TITLE = 'IELTS8 本週弱詞英式電台獨白';
+
+const WRITING_CRITERIA_FIELDS: ReadonlyArray<{
+  key: 'tr' | 'cc' | 'lr' | 'gra';
+  label: string;
+}> = [
+  { key: 'tr', label: 'TR' },
+  { key: 'cc', label: 'CC' },
+  { key: 'lr', label: 'LR' },
+  { key: 'gra', label: 'GRA' },
+];
+
+interface ScoredWritingEntry {
+  entry: WritingEntry;
+  scores: ParsedGeminiScores;
+}
+
+interface TrendChartPoint {
+  id: string;
+  date: string;
+  shortDate: string;
+  x: number;
+  y: number;
+  scores: ParsedGeminiScores;
+}
+
+interface WritingTrendChartModel {
+  points: TrendChartPoint[];
+  gridLines: Array<{ band: number; y: number; isTarget: boolean }>;
+  visibleDateIndices: Set<number>;
+  polylinePoints: string;
+  minOverall: number;
+  maxOverall: number;
+}
+
+interface RadioNotice {
+  tone: 'ok' | 'warn' | 'neutral';
+  text: string;
+}
+
+/**
+ * Sorts scored writing entries chronologically by calendar `date` ascending,
+ * breaking same-day ties by `createdAt` timestamp and entry `id`.
+ */
+function compareWritingChronological(a: WritingEntry, b: WritingEntry): number {
+  const dateCmp = a.date.localeCompare(b.date);
+  if (dateCmp !== 0) return dateCmp;
+
+  const aCreatedMs = Date.parse(a.createdAt);
+  const bCreatedMs = Date.parse(b.createdAt);
+  if (
+    Number.isFinite(aCreatedMs) &&
+    Number.isFinite(bCreatedMs) &&
+    aCreatedMs !== bCreatedMs
+  ) {
+    return aCreatedMs - bCreatedMs;
+  }
+
+  const createdStrCmp = a.createdAt.localeCompare(b.createdAt);
+  if (createdStrCmp !== 0) return createdStrCmp;
+  return a.id.localeCompare(b.id);
+}
+
+function formatShortChartDate(dateStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (match) return `${match[2]}/${match[3]}`;
+  return dateStr.slice(0, 10);
+}
+
+function formatBandDelta(delta: number): string {
+  const rounded = Math.round(delta * 10) / 10;
+  if (rounded > 0) return `+${rounded.toFixed(1)}`;
+  if (rounded < 0) return rounded.toFixed(1);
+  return '±0.0';
+}
+
+/**
+ * Builds finite architectural SVG coordinates, hairline gridlines (5.0–9.0 with
+ * Band 8.0 target datum), and collision-free X-axis date indices.
+ */
+function buildWritingTrendChartModel(
+  scoredWritings: readonly ScoredWritingEntry[],
+): WritingTrendChartModel {
+  const overalls = scoredWritings.map((item) => item.scores.overall);
+  const minOverall = overalls.length > 0 ? Math.min(...overalls) : 5;
+  const maxOverall = overalls.length > 0 ? Math.max(...overalls) : 9;
+  const yMin = minOverall < 5 ? Math.max(0, Math.floor(minOverall)) : 5;
+  const yMax = 9;
+  const ySpan = yMax - yMin || 1;
+
+  const yForBand = (band: number): number => {
+    const clamped = Math.min(yMax, Math.max(yMin, band));
+    const ratio = (yMax - clamped) / ySpan;
+    return Number((TREND_PAD_TOP + ratio * TREND_PLOT_HEIGHT).toFixed(2));
+  };
+
+  const count = scoredWritings.length;
+  const points: TrendChartPoint[] = scoredWritings.map((item, idx) => {
+    const rawX =
+      count === 1
+        ? TREND_PAD_LEFT + TREND_PLOT_WIDTH / 2
+        : TREND_PAD_LEFT + (idx / (count - 1)) * TREND_PLOT_WIDTH;
+    return {
+      id: item.entry.id,
+      date: item.entry.date,
+      shortDate: formatShortChartDate(item.entry.date),
+      x: Number(rawX.toFixed(2)),
+      y: yForBand(item.scores.overall),
+      scores: item.scores,
+    };
+  });
+
+  const gridLines = TREND_GRID_BANDS.map((band) => ({
+    band,
+    y: yForBand(band),
+    isTarget: band === 8,
+  }));
+
+  const visibleDateIndices = new Set<number>();
+  if (points.length === 1) {
+    visibleDateIndices.add(0);
+  } else if (points.length >= 2) {
+    visibleDateIndices.add(0);
+    let lastShownX = points[0].x;
+    const endIdx = points.length - 1;
+    const endX = points[endIdx].x;
+
+    for (let i = 1; i < endIdx; i += 1) {
+      const currX = points[i].x;
+      if (
+        currX - lastShownX >= TREND_MIN_LABEL_GAP_X &&
+        endX - currX >= TREND_MIN_LABEL_GAP_X
+      ) {
+        visibleDateIndices.add(i);
+        lastShownX = currX;
+      }
+    }
+    visibleDateIndices.add(endIdx);
+  }
+
+  const polylinePoints =
+    points.length >= 2 ? points.map((pt) => `${pt.x},${pt.y}`).join(' ') : '';
+
+  return {
+    points,
+    gridLines,
+    visibleDateIndices,
+    polylinePoints,
+    minOverall,
+    maxOverall,
+  };
+}
+
 export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProps) {
   const { state, saveCheckin } = useAppStore();
   const numberFormatter = useMemo(() => new Intl.NumberFormat('zh-HK'), []);
@@ -215,6 +388,10 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
 
   const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
   const cellRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const trendChartTitleId = useId();
+
+  const [radioNotice, setRadioNotice] = useState<RadioNotice | null>(null);
+  const [isHandingOffRadio, setIsHandingOffRadio] = useState(false);
 
   const todayStr = formatLocalDate();
   const hasCheckedInToday = Boolean(state.dailyLogs[todayStr]);
@@ -504,6 +681,96 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
       filledSkillsCount: filled,
     };
   }, [draft.listening, draft.reading, draft.speaking, draft.writing]);
+
+  const scoredWritings = useMemo<ScoredWritingEntry[]>(() => {
+    const parsed: ScoredWritingEntry[] = [];
+    for (const entry of state.writings) {
+      if (!entry.aiFeedback?.trim()) continue;
+      const scores = parseGeminiFeedbackScores(entry.aiFeedback);
+      if (!scores || !Number.isFinite(scores.overall)) continue;
+      parsed.push({ entry, scores });
+    }
+    parsed.sort((a, b) => compareWritingChronological(a.entry, b.entry));
+    return parsed;
+  }, [state.writings]);
+
+  const trendChart = useMemo(
+    () => (scoredWritings.length > 0 ? buildWritingTrendChartModel(scoredWritings) : null),
+    [scoredWritings],
+  );
+
+  const latestScored =
+    scoredWritings.length > 0 ? scoredWritings[scoredWritings.length - 1] : null;
+  const previousScored =
+    scoredWritings.length >= 2 ? scoredWritings[scoredWritings.length - 2] : null;
+  const latestBandDelta =
+    latestScored && previousScored
+      ? Math.round((latestScored.scores.overall - previousScored.scores.overall) * 10) / 10
+      : null;
+
+  const trendChartAriaLabel = useMemo(() => {
+    if (!latestScored) return '寫作 Band 趨勢圖';
+    if (scoredWritings.length === 1) {
+      return `寫作 Band 趨勢圖：共 1 篇評分，${latestScored.entry.date} Overall ${latestScored.scores.overall.toFixed(1)}`;
+    }
+    const first = scoredWritings[0];
+    return `寫作 Band 趨勢圖：共 ${scoredWritings.length} 篇評分，由 ${first.entry.date} Band ${first.scores.overall.toFixed(1)} 至 ${latestScored.entry.date} Band ${latestScored.scores.overall.toFixed(1)}`;
+  }, [latestScored, scoredWritings]);
+
+  const radioSelection = useMemo(
+    () => selectWeakWordsForRadio(state.progress, VOCAB_LIST),
+    [state.progress],
+  );
+
+  const resolvedSkillName = normalizeGeminiSkillName(state.settings.geminiSkillName);
+
+  const handleRadioHandoff = useCallback(
+    async (preferShare: boolean) => {
+      if (isHandingOffRadio) return;
+      setIsHandingOffRadio(true);
+      try {
+        const prompt = buildWeakWordsDialoguePrompt({
+          skillName: resolvedSkillName,
+          words: radioSelection.words,
+          progress: state.progress,
+        });
+        const result = await handoffToGemini(prompt, {
+          title: RADIO_HANDOFF_TITLE,
+          preferShare,
+        });
+
+        if (result.shared) {
+          setRadioNotice({
+            tone: 'ok',
+            text: '已開啟分享選單，可將電台獨白 Prompt 傳送至 Gemini 朗讀。',
+          });
+        } else if (result.copied && result.opened) {
+          setRadioNotice({
+            tone: 'ok',
+            text: '已複製電台獨白 Prompt 並開啟 Gemini，貼上執行後即可點選「朗讀」。',
+          });
+        } else if (result.copied) {
+          setRadioNotice({
+            tone: 'ok',
+            text: '已複製電台獨白 Prompt，請前往 Gemini 貼上並點選「朗讀」。',
+          });
+        } else if (preferShare) {
+          setRadioNotice({
+            tone: 'neutral',
+            text: '已取消分享，可改按「複製電台獨白 Prompt 去 Gemini」。',
+          });
+        } else {
+          setRadioNotice({
+            tone: 'warn',
+            text: '未能自動複製 Prompt，請確認瀏覽器剪貼簿權限後再試。',
+          });
+        }
+      } finally {
+        setIsHandingOffRadio(false);
+      }
+    },
+    [isHandingOffRadio, radioSelection.words, resolvedSkillName, state.progress],
+  );
 
   return (
     <div className="max-w-5xl space-y-9">
@@ -1021,6 +1288,384 @@ export function DashboardView({ onStartStudy, onNavigateTab }: DashboardViewProp
           )}
         </section>
       </div>
+
+      {/* Writing Band Trend (Architectural Hairline SVG) */}
+      <section className="arch-section min-w-0" aria-label="寫作 Band 趨勢">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="type-section flex flex-wrap items-baseline gap-2">
+            <span>寫作 Band 趨勢</span>
+            <span className="font-ipa text-xs font-medium text-ink-tertiary">Writing Trend</span>
+          </h2>
+          {scoredWritings.length > 0 && (
+            <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data">
+              {scoredWritings.length} 篇已評分
+            </span>
+          )}
+        </div>
+
+        {!latestScored || !trendChart ? (
+          <div className="mt-4 border border-hairline-default bg-paper-surface p-4 sm:p-5 rounded-none">
+            <p className="type-body text-sm text-ink-secondary">
+              尚無寫作評分紀錄。於「週日產出」貼上 Gemini 批改結果，或經由 Supabase MCP 寫入評分後，此處將自動繪製 Overall 與四項指標趨勢。
+            </p>
+            {state.writings.length > 0 && (
+              <p className="mt-2 font-ipa text-xs text-ink-tertiary tabular-nums-data">
+                目前已儲存 {state.writings.length} 篇產出草稿，待補上 Gemini 評分後即會納入趨勢。
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 min-w-0 max-w-full bg-paper-surface border border-hairline-default rounded-none p-4 sm:p-5">
+            {/* Latest Band & 4-Criterion Breakdown */}
+            <div className="flex flex-col gap-4 border-b border-hairline-default pb-4 md:flex-row md:items-end md:justify-between">
+              <div className="min-w-0">
+                <p className="type-label text-ink-tertiary">
+                  最新寫作 Overall ·{' '}
+                  <span className="font-ipa tabular-nums-data">{latestScored.entry.date}</span>
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                  <span translate="no" className="type-display-num text-ink-primary">
+                    {latestScored.scores.overall.toFixed(1)}
+                  </span>
+                  <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data">
+                    / 9.0
+                  </span>
+                  {latestBandDelta !== null && (
+                    <span
+                      className={[
+                        'font-ipa text-sm font-medium tabular-nums-data',
+                        latestBandDelta > 0
+                          ? 'text-pine-ink'
+                          : latestBandDelta < 0
+                            ? 'text-status-warn-text'
+                            : 'text-ink-tertiary',
+                      ].join(' ')}
+                    >
+                      較上篇 {formatBandDelta(latestBandDelta)}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 divide-x divide-hairline-default border-y border-hairline-default md:min-w-[18rem]">
+                {WRITING_CRITERIA_FIELDS.map((item) => (
+                  <div key={item.key} className="min-w-0 px-2.5 py-2 text-center sm:px-3.5 sm:text-left">
+                    <span className="block font-ipa text-xs font-medium text-ink-tertiary">
+                      {item.label}
+                    </span>
+                    <span className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data">
+                      {latestScored.scores[item.key].toFixed(1)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Responsive Architectural Hairline SVG Line Chart */}
+            <div className="mt-4 w-full min-w-0">
+              <svg
+                role="img"
+                viewBox={`0 0 ${TREND_SVG_WIDTH} ${TREND_SVG_HEIGHT}`}
+                aria-label={trendChartAriaLabel}
+                aria-labelledby={trendChartTitleId}
+                className="block w-full h-auto"
+              >
+                <title id={trendChartTitleId}>{trendChartAriaLabel}</title>
+
+                {/* Horizontal Band Gridlines (5.0–9.0, dashed 8.0 target) */}
+                {trendChart.gridLines.map((line) => (
+                  <g key={line.band}>
+                    <line
+                      x1={TREND_PAD_LEFT}
+                      y1={line.y}
+                      x2={TREND_SVG_WIDTH - TREND_PAD_RIGHT}
+                      y2={line.y}
+                      stroke={line.isTarget ? 'var(--pine-ink)' : 'var(--hairline-default)'}
+                      strokeOpacity={line.isTarget ? 0.65 : 1}
+                      strokeWidth={1}
+                      strokeDasharray={line.isTarget ? '4 4' : undefined}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <text
+                      x={TREND_PAD_LEFT - 8}
+                      y={line.y}
+                      dominantBaseline="central"
+                      textAnchor="end"
+                      fill={line.isTarget ? 'var(--pine-ink)' : 'var(--ink-tertiary)'}
+                      fontSize={12}
+                      fontFamily="var(--font-mono)"
+                      style={{ fontVariantNumeric: 'tabular-nums' }}
+                    >
+                      {line.band.toFixed(1)}
+                    </text>
+                  </g>
+                ))}
+
+                {/* Left Vertical Axis Spine */}
+                <line
+                  x1={TREND_PAD_LEFT}
+                  y1={TREND_PAD_TOP}
+                  x2={TREND_PAD_LEFT}
+                  y2={TREND_PAD_TOP + TREND_PLOT_HEIGHT}
+                  stroke="var(--hairline-default)"
+                  strokeWidth={1}
+                  vectorEffect="non-scaling-stroke"
+                />
+
+                {/* Single-Point Datum Guide or Multi-Point Architectural Polyline */}
+                {trendChart.points.length === 1 ? (
+                  <line
+                    x1={trendChart.points[0].x}
+                    y1={trendChart.points[0].y}
+                    x2={trendChart.points[0].x}
+                    y2={TREND_PAD_TOP + TREND_PLOT_HEIGHT}
+                    stroke="var(--hairline-strong)"
+                    strokeWidth={1}
+                    strokeDasharray="2 3"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ) : (
+                  <polyline
+                    fill="none"
+                    stroke="var(--ink-primary)"
+                    strokeWidth={1.75}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    points={trendChart.polylinePoints}
+                  />
+                )}
+
+                {/* Data Point Nodes & Thinned X-Axis Date Ticks */}
+                {trendChart.points.map((pt, idx) => {
+                  const isLatest = idx === trendChart.points.length - 1;
+                  const showDateLabel = trendChart.visibleDateIndices.has(idx);
+                  const textAnchor =
+                    trendChart.points.length === 1
+                      ? 'middle'
+                      : idx === 0
+                        ? 'start'
+                        : idx === trendChart.points.length - 1
+                          ? 'end'
+                          : 'middle';
+
+                  return (
+                    <g key={pt.id}>
+                      <title>
+                        {`${pt.date}: Overall ${pt.scores.overall.toFixed(1)} (TR ${pt.scores.tr.toFixed(1)}, CC ${pt.scores.cc.toFixed(1)}, LR ${pt.scores.lr.toFixed(1)}, GRA ${pt.scores.gra.toFixed(1)})`}
+                      </title>
+                      {showDateLabel && (
+                        <>
+                          <line
+                            x1={pt.x}
+                            y1={TREND_PAD_TOP + TREND_PLOT_HEIGHT}
+                            x2={pt.x}
+                            y2={TREND_PAD_TOP + TREND_PLOT_HEIGHT + 4}
+                            stroke="var(--hairline-strong)"
+                            strokeWidth={1}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                          <text
+                            x={pt.x}
+                            y={TREND_PAD_TOP + TREND_PLOT_HEIGHT + 18}
+                            textAnchor={textAnchor}
+                            fill="var(--ink-tertiary)"
+                            fontSize={12}
+                            fontFamily="var(--font-mono)"
+                            style={{ fontVariantNumeric: 'tabular-nums' }}
+                          >
+                            {pt.shortDate}
+                          </text>
+                        </>
+                      )}
+                      {isLatest ? (
+                        <>
+                          <circle
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={8}
+                            fill="none"
+                            stroke="var(--pine-ink)"
+                            strokeOpacity={0.4}
+                            strokeWidth={1}
+                          />
+                          <circle
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={4}
+                            fill="var(--pine-ink)"
+                            stroke="var(--paper-surface)"
+                            strokeWidth={1.5}
+                          />
+                        </>
+                      ) : (
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={3.25}
+                          fill="var(--paper-surface)"
+                          stroke="var(--ink-primary)"
+                          strokeWidth={1.5}
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {/* Quiet Legend & Latest Top Fix */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-default pt-3 text-xs text-ink-tertiary">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="inline-block w-4 border-t border-dashed border-pine-ink"
+                    aria-hidden="true"
+                  />
+                  <span>Band 8.0 目標線</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 14 14"
+                    className="shrink-0"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="7"
+                      cy="7"
+                      r="5.5"
+                      fill="none"
+                      stroke="var(--pine-ink)"
+                      strokeOpacity={0.4}
+                      strokeWidth={1}
+                    />
+                    <circle cx="7" cy="7" r="3" fill="var(--pine-ink)" />
+                  </svg>
+                  <span>最新評分</span>
+                </span>
+              </div>
+              {trendChart.points.length >= 2 && (
+                <span className="font-ipa tabular-nums-data">
+                  區間 {trendChart.minOverall.toFixed(1)}–{trendChart.maxOverall.toFixed(1)}
+                </span>
+              )}
+            </div>
+
+            {latestScored.scores.topFix && (
+              <div className="mt-3 border-t border-hairline-default pt-3">
+                <p className="text-xs font-medium text-ink-tertiary">首要改進重點</p>
+                <p className="mt-1 type-body text-sm text-ink-secondary break-words max-w-[68ch]">
+                  {latestScored.scores.topFix}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Weekly Weak Words 3-Min BBC Solo British Radio Monologue */}
+      <section className="arch-section min-w-0" aria-label="本週弱詞 3 分鐘英式電台獨白">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="type-section flex flex-wrap items-baseline gap-2">
+            <span>本週弱詞 3 分鐘英式電台獨白（去 Gemini 朗讀）</span>
+            <span className="font-ipa text-xs font-medium text-ink-tertiary">BBC Solo Radio</span>
+          </h2>
+          <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data">
+            /{resolvedSkillName}
+          </span>
+        </div>
+
+        <p className="mt-2 type-body text-sm text-ink-secondary max-w-[68ch]">
+          優先抽取 Box 0–2 與較易答錯的弱項詞彙，請 Gemini 以單一 BBC 英國電台主持口吻串連成約 3 分鐘獨白，直接語音朗讀通勤重聽。
+        </p>
+
+        <div className="mt-4 grid grid-cols-1 border-y border-hairline-default sm:grid-cols-2">
+          <div className="min-w-0 border-b border-hairline-default py-4 sm:border-b-0 sm:border-r sm:pr-5">
+            <p className="type-label text-ink-tertiary">待鞏固弱詞</p>
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5">
+              <span translate="no" className="type-display-num text-ink-primary">
+                {numberFormatter.format(radioSelection.weakLearnedCount)}
+              </span>
+              <span className="text-sm text-ink-tertiary">詞</span>
+            </div>
+            <p className="mt-2 font-ipa text-xs text-ink-tertiary tabular-nums-data break-words">
+              {radioSelection.usedStarterFallback
+                ? `本次選取 ${radioSelection.words.length} 詞（含精選 Starter 補齊 10 詞）`
+                : `本次選取 ${radioSelection.words.length} 詞 · 已學共 ${radioSelection.totalLearnedCount} 詞`}
+            </p>
+          </div>
+
+          <div className="min-w-0 py-4 sm:pl-5">
+            <p className="type-label text-ink-tertiary">獨白規格</p>
+            <p className="mt-1.5 font-ipa text-base font-medium text-ink-primary tabular-nums-data">
+              3 分鐘 · 單人英式電台主持
+            </p>
+            <p className="mt-2 font-sans text-xs text-ink-tertiary">
+              純英文連續獨白（無雙人對話標籤），附香港繁體中文搭配速覽
+            </p>
+          </div>
+        </div>
+
+        <ul
+          aria-label="本次電台獨白詞彙清單"
+          className="mt-4 flex flex-wrap gap-2"
+        >
+          {radioSelection.items.map((item) => (
+            <li
+              key={item.entry.id}
+              className="inline-flex max-w-full items-baseline gap-2 border border-hairline-default bg-paper-surface px-2.5 py-1.5 rounded-none text-sm"
+            >
+              <span lang="en" className="font-sans font-medium text-ink-primary break-words">
+                {item.entry.word}
+              </span>
+              <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data shrink-0">
+                {item.progress ? `Box ${item.progress.box}` : 'Starter'}
+              </span>
+            </li>
+          ))}
+        </ul>
+
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <Button
+            variant="primary"
+            size="md"
+            multiline
+            loading={isHandingOffRadio}
+            disabled={radioSelection.words.length === 0}
+            leftIcon={<Copy className="size-4" />}
+            onClick={() => void handleRadioHandoff(false)}
+          >
+            複製電台獨白 Prompt 去 Gemini
+          </Button>
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={isHandingOffRadio || radioSelection.words.length === 0}
+            leftIcon={<Share2 className="size-4" />}
+            onClick={() => void handleRadioHandoff(true)}
+          >
+            分享 Prompt
+          </Button>
+        </div>
+
+        {radioNotice && (
+          <p
+            role="status"
+            aria-live="polite"
+            className={[
+              'mt-3 text-sm',
+              radioNotice.tone === 'ok'
+                ? 'text-status-ok-text'
+                : radioNotice.tone === 'warn'
+                  ? 'text-status-warn-text'
+                  : 'text-ink-secondary',
+            ].join(' ')}
+          >
+            {radioNotice.text}
+          </p>
+        )}
+      </section>
 
       {/* Quarterly Baseline Check-in Ledger */}
       <section className="arch-section">

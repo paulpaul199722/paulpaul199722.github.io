@@ -10,6 +10,8 @@ import {
 } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { VOCAB_BY_ID, VOCAB_LIST } from '../../../data/vocab';
+import type { UseSpeechReturn } from '../../../hooks/useSpeech';
+import { StudyCardPrompt } from '../StudyCardPrompt';
 import { StudySession } from '../StudySession';
 
 function createMemoryStorage(): Storage {
@@ -460,5 +462,492 @@ describe('StudySession', () => {
     // Example button flips to 播放中…, while Word button stays 朗讀!
     expect(screen.getByRole('button', { name: /朗讀單字/ }).textContent).toContain('朗讀');
     expect(screen.getByText('播放中…')).toBeTruthy();
+  });
+
+  it('passes Kokoro audioKey (word & example) across learn, MCQ answer, dictation, keyboard shortcuts, and session completion', async () => {
+    const speakMock = vi.fn();
+    const speechStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: false,
+      activeAudioKey: null,
+      speak: speakMock,
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+
+    const entry = VOCAB_BY_ID['v001'];
+
+    const { unmount } = render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'learn_mcq',
+          isNew: true,
+          isDue: false,
+          overdueDays: 0,
+          attemptKey: 1,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+
+    // Stage 1A Learn Card: word & example buttons + R shortcut
+    fireEvent.click(screen.getByRole('button', { name: `朗讀單字 ${entry.word}` }));
+    expect(speakMock).toHaveBeenLastCalledWith(entry.word, {
+      audioKey: { wordId: entry.id, kind: 'word' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '朗讀例句' }));
+    expect(speakMock).toHaveBeenLastCalledWith(entry.exampleSentence, {
+      audioKey: { wordId: entry.id, kind: 'example' },
+    });
+
+    fireEvent.keyDown(window, { key: 'r' });
+    expect(speakMock).toHaveBeenLastCalledWith(entry.word, {
+      audioKey: { wordId: entry.id, kind: 'word' },
+    });
+
+    // Advance to MCQ -> reveal answer -> verify Unified Answer Block audioKey calls
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    const mcqGroup = screen.getByRole('group', { name: '選擇填入空格嘅詞彙' });
+    const correctMcqBtn = Array.from(mcqGroup.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes(entry.clozeAnswer)
+    )!;
+    fireEvent.click(correctMcqBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: '單字' }));
+    expect(speakMock).toHaveBeenLastCalledWith(entry.word, {
+      audioKey: { wordId: entry.id, kind: 'word' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '例句' }));
+    expect(speakMock).toHaveBeenLastCalledWith(entry.exampleSentence, {
+      audioKey: { wordId: entry.id, kind: 'example' },
+    });
+
+    fireEvent.keyDown(window, { key: 'r' });
+    expect(speakMock).toHaveBeenLastCalledWith(entry.exampleSentence, {
+      audioKey: { wordId: entry.id, kind: 'example' },
+    });
+    unmount();
+
+    // Stage 3 Dictation: resolvedClozeSentence differs from exampleSentence -> does NOT pass mismatched example audioKey
+    speakMock.mockClear();
+    const { unmount: unmountDictation } = render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'cloze_audio_type',
+          isNew: false,
+          isDue: true,
+          overdueDays: 1,
+          attemptKey: 2,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+
+    const resolvedCloze = entry.clozeSentence.replace('______', entry.clozeAnswer);
+    fireEvent.click(screen.getByRole('button', { name: '播放例句語音' }));
+    expect(speakMock).toHaveBeenLastCalledWith(resolvedCloze, undefined);
+
+    fireEvent.click(screen.getByRole('button', { name: '0.85x 慢速重播' }));
+    expect(speakMock).toHaveBeenLastCalledWith(resolvedCloze, { rate: 0.85 });
+
+    // After reveal in dictation, 單字 and 例句 pass Kokoro word & example audioKeys
+    fireEvent.click(screen.getByRole('button', { name: '顯示答案' }));
+    fireEvent.click(screen.getByRole('button', { name: '單字' }));
+    expect(speakMock).toHaveBeenLastCalledWith(entry.word, {
+      audioKey: { wordId: entry.id, kind: 'word' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '例句' }));
+    expect(speakMock).toHaveBeenLastCalledWith(entry.exampleSentence, {
+      audioKey: { wordId: entry.id, kind: 'example' },
+    });
+    unmountDictation();
+
+    // Stage 3 Dictation when cloze sentence matches entry.exampleSentence -> passes Kokoro example audioKey & preserves rate
+    speakMock.mockClear();
+    const matchingClozeEntry = {
+      ...entry,
+      clozeSentence: entry.exampleSentence.replace(entry.word, '______'),
+      clozeAnswer: entry.word,
+    };
+    const { unmount: unmountMatching } = render(
+      <StudyCardPrompt
+        item={{
+          entry: matchingClozeEntry,
+          stage: 'cloze_audio_type',
+          isNew: false,
+          isDue: true,
+          overdueDays: 1,
+          attemptKey: 3,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '0.85x 慢速重播' }));
+    expect(speakMock).toHaveBeenLastCalledWith(matchingClozeEntry.exampleSentence, {
+      rate: 0.85,
+      audioKey: { wordId: matchingClozeEntry.id, kind: 'example' },
+    });
+    unmountMatching();
+
+    // Full StudySession integration with mocked Audio verifying actual Kokoro MP3 URLs (including StudyCompleteView)
+    const playedUrls: string[] = [];
+    class FakeAudio {
+      src = '';
+      playbackRate = 1;
+      defaultPlaybackRate = 1;
+      preservesPitch = true;
+      paused = true;
+      currentTime = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onpause: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      pause() {
+        this.paused = true;
+      }
+      play() {
+        this.paused = false;
+        playedUrls.push(this.src);
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('Audio', FakeAudio);
+
+    render(
+      <AppStoreProvider>
+        <StudySession
+          mode="floor2"
+          onExit={vi.fn()}
+          onNavigateDashboard={vi.fn()}
+        />
+      </AppStoreProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const firstWordHeading = screen.getByRole('heading', { level: 2 }).textContent?.trim() ?? '';
+    const firstEntry = VOCAB_LIST.find((v) => v.word === firstWordHeading)!;
+    expect(firstEntry).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: `朗讀單字 ${firstEntry.word}` }));
+    expect(playedUrls[playedUrls.length - 1]).toContain(`/audio/en-GB/${firstEntry.id}-w.mp3`);
+
+    fireEvent.click(screen.getByRole('button', { name: '朗讀例句' }));
+    expect(playedUrls[playedUrls.length - 1]).toContain(`/audio/en-GB/${firstEntry.id}-ex.mp3`);
+
+    // Finish all 3 cards and verify completion ledger also uses Kokoro word MP3
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+      const option = screen
+        .getByRole('group', { name: '選擇填入空格嘅詞彙' })
+        .querySelector('button')!;
+      fireEvent.click(option);
+      fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+    }
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: `朗讀 ${firstEntry.word}` }));
+    expect(playedUrls[playedUrls.length - 1]).toContain(`/audio/en-GB/${firstEntry.id}-w.mp3`);
+  });
+
+  it('hides 「問 Gemini 點解錯」 while answering and on correct MCQ, and triggers prompt handoff with custom skillName after wrong MCQ', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', {
+      ...window.navigator,
+      clipboard: { writeText },
+    });
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const state = createDefaultAppState('default');
+    state.settings.geminiSkillName = 'my-hk-examiner';
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <StudySession
+          mode="floor2"
+          onExit={vi.fn()}
+          onNavigateDashboard={vi.fn()}
+        />
+      </AppStoreProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Card 1: Learn phase -> button strictly hidden
+    const card1Word = screen.getByRole('heading', { level: 2 }).textContent?.trim() ?? '';
+    const card1Entry = VOCAB_LIST.find((v) => v.word === card1Word)!;
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+
+    // Card 1: MCQ active answering -> button strictly hidden
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+
+    // Card 1: Pick CORRECT option -> button MUST remain hidden
+    const card1Group = screen.getByRole('group', { name: '選擇填入空格嘅詞彙' });
+    const card1CorrectBtn = Array.from(card1Group.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.includes(card1Entry.clozeAnswer)
+    )!;
+    fireEvent.click(card1CorrectBtn);
+    expect(screen.getByRole('status').textContent).toContain('正確');
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+
+    // Advance to Card 2
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+
+    const card2Word = screen.getByRole('heading', { level: 2 }).textContent?.trim() ?? '';
+    const card2Entry = VOCAB_LIST.find((v) => v.word === card2Word)!;
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+
+    // Card 2: Pick a WRONG distractor -> button appears!
+    const wrongOption = card2Entry.distractors[0];
+    const card2Group = screen.getByRole('group', { name: '選擇填入空格嘅詞彙' });
+    const card2WrongBtn = Array.from(card2Group.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.includes(wrongOption)
+    )!;
+    fireEvent.click(card2WrongBtn);
+
+    const askGeminiBtn = screen.getByRole('button', { name: '問 Gemini 點解錯' });
+    expect(askGeminiBtn).toBeTruthy();
+    expect(askGeminiBtn.className).toContain('min-h-11');
+    expect(askGeminiBtn.className).toContain('rounded-none');
+    expect(askGeminiBtn.className).toContain('border-hairline-default');
+
+    await act(async () => {
+      fireEvent.click(askGeminiBtn);
+      await Promise.resolve();
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copiedPrompt = writeText.mock.calls[0][0] as string;
+    expect(copiedPrompt).toContain('/my-hk-examiner');
+    expect(copiedPrompt).toContain(card2Entry.word);
+    expect(copiedPrompt).toContain(card2Entry.zhMeaning);
+    expect(copiedPrompt).toContain(card2Entry.upgradeFrom);
+    expect(copiedPrompt).toContain(card2Entry.collocations[0]);
+    expect(copiedPrompt).toContain(card2Entry.exampleSentence);
+    expect(copiedPrompt).toContain(card2Entry.clozeSentence);
+    expect(copiedPrompt).toContain(wrongOption);
+    expect(copiedPrompt).toContain('四選一語境選擇題 (MCQ)');
+
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://gemini.google.com/app',
+      '_blank',
+      'noopener,noreferrer'
+    );
+    expect(screen.getByText('已複製 Prompt，正開啟 Gemini…')).toBeTruthy();
+  });
+
+  it('enforces 「問 Gemini 點解錯」 visibility across cloze_guided and cloze_audio_type (hidden while answering or correct, shown on wrong/give-up)', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', {
+      ...window.navigator,
+      clipboard: { writeText },
+    });
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const state = createDefaultAppState('default');
+    const nowMs = Date.now();
+    const guidedCorrectEntry = VOCAB_LIST[0];
+    const guidedWrongEntry = VOCAB_LIST[1];
+    const dictationCorrectEntry = VOCAB_LIST[2];
+    const dictationWrongEntry = VOCAB_LIST[3];
+
+    state.progress[guidedCorrectEntry.id] = {
+      box: 1,
+      nextReviewAt: new Date(nowMs - 6 * 86_400_000).toISOString(),
+      lastReviewedAt: new Date(nowMs - 8 * 86_400_000).toISOString(),
+      attempts: 1,
+      correctCount: 1,
+      wrongCount: 0,
+      streak: 1,
+      learnedDate: '2026-11-20',
+      updatedAt: new Date(nowMs - 8 * 86_400_000).toISOString(),
+    };
+    state.progress[guidedWrongEntry.id] = {
+      box: 2,
+      nextReviewAt: new Date(nowMs - 5 * 86_400_000).toISOString(),
+      lastReviewedAt: new Date(nowMs - 8 * 86_400_000).toISOString(),
+      attempts: 2,
+      correctCount: 2,
+      wrongCount: 0,
+      streak: 2,
+      learnedDate: '2026-11-20',
+      updatedAt: new Date(nowMs - 8 * 86_400_000).toISOString(),
+    };
+    state.progress[dictationCorrectEntry.id] = {
+      box: 3,
+      nextReviewAt: new Date(nowMs - 4 * 86_400_000).toISOString(),
+      lastReviewedAt: new Date(nowMs - 8 * 86_400_000).toISOString(),
+      attempts: 3,
+      correctCount: 3,
+      wrongCount: 0,
+      streak: 3,
+      learnedDate: '2026-11-20',
+      updatedAt: new Date(nowMs - 8 * 86_400_000).toISOString(),
+    };
+    state.progress[dictationWrongEntry.id] = {
+      box: 4,
+      nextReviewAt: new Date(nowMs - 3 * 86_400_000).toISOString(),
+      lastReviewedAt: new Date(nowMs - 8 * 86_400_000).toISOString(),
+      attempts: 4,
+      correctCount: 4,
+      wrongCount: 0,
+      streak: 4,
+      learnedDate: '2026-11-20',
+      updatedAt: new Date(nowMs - 8 * 86_400_000).toISOString(),
+    };
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <StudySession
+          mode="daily10"
+          onExit={vi.fn()}
+          onNavigateDashboard={vi.fn()}
+        />
+      </AppStoreProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Card 1: cloze_guided — hidden while answering and hidden after CORRECT submission
+    expect(screen.getByText('填空')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/輸入空格詞彙/), {
+      target: { value: guidedCorrectEntry.clozeAnswer },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    expect(screen.getByRole('status').textContent).toContain('正確');
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+
+    // Card 2: cloze_guided — hidden while answering, SHOWN after WRONG answer
+    expect(screen.getByText('填空')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/輸入空格詞彙/), {
+      target: { value: 'totallywrong' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    const guidedAskBtn = screen.getByRole('button', { name: '問 Gemini 點解錯' });
+    await act(async () => {
+      fireEvent.click(guidedAskBtn);
+      await Promise.resolve();
+    });
+    const guidedPrompt = writeText.mock.calls[0][0] as string;
+    expect(guidedPrompt).toContain('/ielts8-examiner');
+    expect(guidedPrompt).toContain(guidedWrongEntry.word);
+    expect(guidedPrompt).toContain('totallywrong');
+    expect(guidedPrompt).toContain('引導式學術填空 (Guided Cloze)');
+    fireEvent.click(screen.getByRole('button', { name: /有啲難/ }));
+
+    // Card 3: cloze_audio_type — hidden while answering and hidden after CORRECT submission
+    expect(screen.getByText('聽寫')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/主動串字輸入/), {
+      target: { value: dictationCorrectEntry.clozeAnswer },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    expect(screen.getByRole('status').textContent).toContain('正確');
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+
+    // Card 4: cloze_audio_type — hidden while answering, SHOWN after WRONG dictation reveal
+    expect(screen.getByText('聽寫')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/主動串字輸入/), {
+      target: { value: 'wrongdictation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    const dictationAskBtn = screen.getByRole('button', { name: '問 Gemini 點解錯' });
+    await act(async () => {
+      fireEvent.click(dictationAskBtn);
+      await Promise.resolve();
+    });
+    const dictationPrompt = writeText.mock.calls[1][0] as string;
+    expect(dictationPrompt).toContain('/ielts8-examiner');
+    expect(dictationPrompt).toContain(dictationWrongEntry.word);
+    expect(dictationPrompt).toContain('wrongdictation');
+    expect(dictationPrompt).toContain('英式聽寫填空 (Audio Dictation Cloze)');
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+  });
+
+  it('shows 「問 Gemini 點解錯」 after give-up reveal (顯示答案) with unanswered marker', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', {
+      ...window.navigator,
+      clipboard: { writeText },
+    });
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const speechStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: false,
+      activeAudioKey: null,
+      speak: vi.fn(),
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+    const entry = VOCAB_BY_ID['v002'];
+
+    render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'cloze_guided',
+          isNew: false,
+          isDue: true,
+          overdueDays: 1,
+          attemptKey: 1,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        geminiSkillName="ielts8-examiner"
+        onGrade={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: '問 Gemini 點解錯' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '顯示答案' }));
+
+    const askBtn = screen.getByRole('button', { name: '問 Gemini 點解錯' });
+    await act(async () => {
+      fireEvent.click(askBtn);
+      await Promise.resolve();
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const prompt = writeText.mock.calls[0][0] as string;
+    expect(prompt).toContain('/ielts8-examiner');
+    expect(prompt).toContain(entry.word);
+    expect(prompt).toContain('（未作答／直接看答案）');
   });
 });

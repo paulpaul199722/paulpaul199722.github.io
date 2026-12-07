@@ -1,4 +1,5 @@
 import type { AiProvider, VocabEntry } from '../types/ielts';
+import { normalizeGeminiSkillName } from './geminiHandoff';
 import { DEFAULT_AI_MODELS } from './storage';
 
 export type TargetWordInput =
@@ -15,12 +16,14 @@ export interface ExaminerPromptInput {
   usedWords: readonly string[];
   content: string;
   wordCount: number;
+  skillName?: string;
 }
 
 export interface ByokReviewParams {
   provider: AiProvider;
   apiKey: string;
   model?: string;
+  customBaseUrl?: string;
   prompt: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -49,7 +52,22 @@ export type ByokReviewResult =
       status?: number;
     };
 
+export type CustomBaseUrlValidation =
+  | {
+      ok: true;
+      /** `null` when blank/omitted (caller should use default provider endpoint). */
+      originAndPath: string | null;
+      origin: string | null;
+      pathname: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
 const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_GEMINI_ORIGIN = 'https://generativelanguage.googleapis.com';
+const DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
 
 export function buildIeltsExaminerPrompt({
   topicLabel,
@@ -59,7 +77,9 @@ export function buildIeltsExaminerPrompt({
   usedWords,
   content,
   wordCount,
+  skillName,
 }: ExaminerPromptInput): string {
+  const normalizedSkill = normalizeGeminiSkillName(skillName);
   const usedSet = new Set(usedWords.map((item) => item.trim().toLowerCase()));
 
   const targetLines = targetWords.map((item, idx) => {
@@ -84,6 +104,7 @@ export function buildIeltsExaminerPrompt({
   const cleanAngleHint = angleHint?.trim();
 
   return [
+    `/${normalizedSkill}`,
     '你是一位資深 IELTS Academic Writing 考官（熟悉 Band 7.0–9.0 評分準則），專門指導香港母語為粵語的進階學習者衝刺 IELTS Band 8.0。',
     '請以**香港書面繁體中文**撰寫評語與解釋，並以**地道學術英文**提供搭配示範、句式修改及 Band 8.0 示範改寫。',
     '',
@@ -106,7 +127,130 @@ export function buildIeltsExaminerPrompt({
     '3. **逐句精修（Line-by-Line Fixes）**：挑出有中式英語、搭配生硬、冠詞／時態／單複數或邏輯銜接問題的句子，按「原句 → 建議改寫（簡明解釋）」列出。',
     '4. **Band 8.0 示範改寫（Model Rewrite）**：保留學生原本論點，寫一段約 85–110 字、流暢自然並融入全部 5 個目標詞彙的 Band 8.0 學術段落（以 **粗體** 標示目標詞）。',
     '5. **下次寫作 1 個即時改進重點**：濃縮成 1 句具體、可立即執行的行動建議。',
+    '',
+    '## 結構化評分區塊（請務必置於回覆最末端）',
+    '請在完成上述 5 部分評語後，於回覆最後附上以下 `ielts8-score` 結構化 JSON 區塊（分數以 0.5 為一級，介乎 0.0–9.0，請勿省略）：',
+    '```ielts8-score',
+    '{"tr": 7.0, "cc": 7.0, "lr": 7.0, "gra": 7.0, "overall": 7.0, "topFix": "1 句具體可執行的即時改進重點"}',
+    '```',
   ].join('\n');
+}
+
+/**
+ * Validates an optional custom BYOK API base URL:
+ * - Omitted or blank strings return `{ ok: true, originAndPath: null }` (use provider default).
+ * - Non-empty strings must parse as a valid URL using `https://` OR local `http://localhost` / `http://127.0.0.1`
+ *   without embedded credentials, query strings, or hash fragments.
+ */
+export function validateCustomBaseUrl(customBaseUrl?: string): CustomBaseUrlValidation {
+  const trimmed = customBaseUrl?.trim() ?? '';
+  if (!trimmed) {
+    return {
+      ok: true,
+      originAndPath: null,
+      origin: null,
+      pathname: '',
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      error:
+        '自訂 Base URL 格式無效（請填寫完整 https:// 網址，或本機 http://localhost / http://127.0.0.1）。',
+    };
+  }
+
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      error: '自訂 Base URL 不可包含帳號或密碼資訊。',
+    };
+  }
+
+  if (parsed.search || parsed.hash) {
+    return {
+      ok: false,
+      error: '自訂 Base URL 請勿包含查詢參數（?）或錨點（#）。',
+    };
+  }
+
+  const isHttps = parsed.protocol === 'https:';
+  const isLocalHttp =
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+
+  if (!isHttps && !isLocalHttp) {
+    return {
+      ok: false,
+      error:
+        '自訂 Base URL 必須使用 https:// 安全連線（僅本機測試可使用 http://localhost 或 http://127.0.0.1）。',
+    };
+  }
+
+  const cleanPathname = parsed.pathname.replace(/\/+$/, '');
+  return {
+    ok: true,
+    originAndPath: `${parsed.origin}${cleanPathname}`,
+    origin: parsed.origin,
+    pathname: cleanPathname,
+  };
+}
+
+function resolveProviderEndpoint(
+  provider: AiProvider,
+  resolvedModel: string,
+  customBaseUrl?: string,
+): { ok: true; endpoint: string } | { ok: false; error: string } {
+  const validated = validateCustomBaseUrl(customBaseUrl);
+  if (!validated.ok) {
+    return validated;
+  }
+
+  const encodedModel = encodeURIComponent(resolvedModel);
+
+  if (provider === 'gemini') {
+    if (!validated.originAndPath) {
+      return {
+        ok: true,
+        endpoint: `${DEFAULT_GEMINI_ORIGIN}/v1beta/models/${encodedModel}:generateContent`,
+      };
+    }
+
+    const base = validated.originAndPath;
+    const path = validated.pathname;
+    if (path.endsWith(':generateContent')) {
+      return { ok: true, endpoint: base };
+    }
+    if (path.endsWith('/models')) {
+      return { ok: true, endpoint: `${base}/${encodedModel}:generateContent` };
+    }
+    if (path.endsWith('/v1beta') || path.endsWith('/v1')) {
+      return { ok: true, endpoint: `${base}/models/${encodedModel}:generateContent` };
+    }
+    return { ok: true, endpoint: `${base}/v1beta/models/${encodedModel}:generateContent` };
+  }
+
+  // OpenAI / OpenAI-compatible provider
+  if (!validated.originAndPath) {
+    return {
+      ok: true,
+      endpoint: DEFAULT_OPENAI_ENDPOINT,
+    };
+  }
+
+  const base = validated.originAndPath;
+  const path = validated.pathname;
+  if (path.endsWith('/chat/completions')) {
+    return { ok: true, endpoint: base };
+  }
+  if (!path) {
+    return { ok: true, endpoint: `${base}/v1/chat/completions` };
+  }
+  return { ok: true, endpoint: `${base}/chat/completions` };
 }
 
 function resolveModel(provider: AiProvider, model?: string): string {
@@ -190,6 +334,7 @@ export async function requestByokAiReview({
   provider,
   apiKey,
   model,
+  customBaseUrl,
   prompt,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   fetchImpl = globalThis.fetch,
@@ -213,6 +358,16 @@ export async function requestByokAiReview({
     };
   }
 
+  const resolvedModel = resolveModel(provider, model);
+  const endpointResult = resolveProviderEndpoint(provider, resolvedModel, customBaseUrl);
+  if (!endpointResult.ok) {
+    return {
+      ok: false,
+      code: 'api_error',
+      error: endpointResult.error,
+    };
+  }
+
   if (typeof fetchImpl !== 'function') {
     return {
       ok: false,
@@ -221,7 +376,6 @@ export async function requestByokAiReview({
     };
   }
 
-  const resolvedModel = resolveModel(provider, model);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -229,10 +383,7 @@ export async function requestByokAiReview({
     let response: Response;
 
     if (provider === 'gemini') {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        resolvedModel
-      )}:generateContent`;
-      response = await fetchImpl(endpoint, {
+      response = await fetchImpl(endpointResult.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -245,7 +396,7 @@ export async function requestByokAiReview({
         }),
       });
     } else {
-      response = await fetchImpl('https://api.openai.com/v1/chat/completions', {
+      response = await fetchImpl(endpointResult.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -5,7 +5,14 @@ import { AppStoreProvider } from '../../../context/AppStore';
 import {
   AI_KEY_STORAGE_KEY,
   createDefaultAppState,
+  createDefaultSettings,
+  exportStateJson,
+  loadLocalState,
+  normalizeAiCustomBaseUrl,
+  normalizeGeminiSkillName,
+  parseImportedStateJson,
   saveLocalState,
+  stateStorageKey,
 } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { SyncSettingsModal } from '../SyncSettingsModal';
@@ -98,7 +105,15 @@ describe('SyncSettingsModal', () => {
       await Promise.resolve();
     });
 
-    // Opens directly to AI tab
+    // Opens directly to AI tab; BYOK <details> is collapsed by default
+    const summaryEl = screen.getByText('進階：自備 API Key 直連').closest('summary');
+    const byokDetails = summaryEl?.closest('details') as HTMLDetailsElement | null;
+    expect(byokDetails).toBeTruthy();
+    expect(byokDetails?.open).toBe(false);
+
+    fireEvent.click(summaryEl!);
+    expect(byokDetails?.open).toBe(true);
+
     const keyInput = screen.getByLabelText('本機 API Key（選填）') as HTMLInputElement;
     expect(keyInput.type).toBe('password');
     expect(
@@ -166,10 +181,14 @@ describe('SyncSettingsModal', () => {
     });
     expect(screen.getByText('已切換至「ipad-2027」')).toBeTruthy();
 
-    // Switch to AI tab, select OpenAI, type key, blur, click pinned footer Save -> MUST stay on AI tab with 已儲存 visible!
+    // Switch to AI tab, expand BYOK disclosure, select OpenAI, type key, blur, click pinned footer Save -> MUST stay on AI tab with 已儲存 visible!
     const aiTab = screen.getByRole('tab', { name: '發音與 AI' });
     fireEvent.click(aiTab);
     expect(aiTab.getAttribute('aria-selected')).toBe('true');
+
+    const byokSummary = screen.getByText('進階：自備 API Key 直連').closest('summary');
+    expect((byokSummary?.closest('details') as HTMLDetailsElement | null)?.open).toBe(false);
+    fireEvent.click(byokSummary!);
 
     fireEvent.click(screen.getByRole('radio', { name: 'OpenAI' }));
     expect(aiTab.getAttribute('aria-selected')).toBe('true');
@@ -229,5 +248,171 @@ describe('SyncSettingsModal', () => {
     });
 
     expect(localStorage.getItem(AI_KEY_STORAGE_KEY)).toBeNull();
+  });
+
+  it('renders Gemini Skill section with live slash preview & MCP guide, normalizes and persists geminiSkillName', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    const onClose = vi.fn();
+    const onToast = vi.fn();
+
+    render(
+      <AppStoreProvider>
+        <SyncSettingsModal
+          open
+          onClose={onClose}
+          initialSection="ai"
+          onToast={onToast}
+        />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Primary section heading & MCP guidance visible without opening BYOK disclosure
+    expect(screen.getByText('手機免費 Gemini 技能連動')).toBeTruthy();
+    expect(screen.getByText('MCP 遠端直連說明')).toBeTruthy();
+    expect(screen.getByText(/gemini\.google\.com\/customize\/connectors/)).toBeTruthy();
+    expect(screen.getByText(/ielts8-mcp/)).toBeTruthy();
+
+    const skillInput = screen.getByLabelText('Gemini 技能指令名稱') as HTMLInputElement;
+    expect(skillInput.value).toBe('ielts8-examiner');
+    expect(screen.getByText('/ielts8-examiner')).toBeTruthy();
+
+    // Live preview strips leading slash & whitespace while editing
+    fireEvent.change(skillInput, { target: { value: '  /ielts8-coach  ' } });
+    expect(screen.getByText('/ielts8-coach')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }));
+    expect(screen.getByText('已儲存')).toBeTruthy();
+    expect(skillInput.value).toBe('ielts8-coach');
+    expect(loadLocalState('default').settings.geminiSkillName).toBe('ielts8-coach');
+
+    // Clearing to whitespace/slashes falls back to ielts8-examiner and flushes on Escape
+    fireEvent.change(skillInput, { target: { value: '  ///  ' } });
+    expect(screen.getByText('/ielts8-examiner')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(loadLocalState('default').settings.geminiSkillName).toBe('ielts8-examiner');
+  });
+
+  it('keeps BYOK <details> collapsed by default even when configured and saves/flushes aiCustomBaseUrl', async () => {
+    const state = createDefaultAppState('default');
+    state.settings.aiApiKeyLocalOnly = 'sk-existing-key';
+    state.settings.aiCustomBaseUrl = 'https://initial.proxy.example/v1';
+    saveLocalState(state);
+
+    const onClose = vi.fn();
+    render(
+      <AppStoreProvider>
+        <SyncSettingsModal open onClose={onClose} initialSection="ai" />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const summaryEl = screen.getByText('進階：自備 API Key 直連').closest('summary');
+    const detailsEl = summaryEl?.closest('details') as HTMLDetailsElement;
+    expect(detailsEl.open).toBe(false);
+
+    fireEvent.click(summaryEl!);
+    expect(detailsEl.open).toBe(true);
+
+    const baseUrlInput = screen.getByLabelText('自訂 Base URL（選填）') as HTMLInputElement;
+    expect(baseUrlInput.value).toBe('https://initial.proxy.example/v1');
+
+    fireEvent.change(baseUrlInput, {
+      target: { value: '  https://openrouter.ai/api/v1  ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }));
+
+    expect(baseUrlInput.value).toBe('https://openrouter.ai/api/v1');
+    expect(loadLocalState('default').settings.aiCustomBaseUrl).toBe(
+      'https://openrouter.ai/api/v1',
+    );
+
+    // Edit base URL and close via Escape -> flushes trimmed value
+    fireEvent.change(baseUrlInput, {
+      target: { value: '  https://gateway.example.net/v2  ' },
+    });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(loadLocalState('default').settings.aiCustomBaseUrl).toBe(
+      'https://gateway.example.net/v2',
+    );
+  });
+
+  it('hydrates legacy localStorage snapshots safely and normalizes geminiSkillName and aiCustomBaseUrl', () => {
+    expect(createDefaultSettings('p1')).toMatchObject({
+      geminiSkillName: 'ielts8-examiner',
+      aiCustomBaseUrl: '',
+    });
+
+    expect(normalizeGeminiSkillName(undefined)).toBe('ielts8-examiner');
+    expect(normalizeGeminiSkillName('   ')).toBe('ielts8-examiner');
+    expect(normalizeGeminiSkillName('///')).toBe('ielts8-examiner');
+    expect(normalizeGeminiSkillName('  /my-examiner  ')).toBe('my-examiner');
+    expect(normalizeGeminiSkillName(42)).toBe('ielts8-examiner');
+
+    expect(normalizeAiCustomBaseUrl(undefined)).toBe('');
+    expect(normalizeAiCustomBaseUrl('   ')).toBe('');
+    expect(normalizeAiCustomBaseUrl('  https://api.proxy.test/v1  ')).toBe(
+      'https://api.proxy.test/v1',
+    );
+    expect(normalizeAiCustomBaseUrl(null)).toBe('');
+
+    // Simulate legacy snapshot written before geminiSkillName and aiCustomBaseUrl existed
+    localStorage.setItem(
+      stateStorageKey('legacy-user'),
+      JSON.stringify({
+        progress: {},
+        dailyLogs: {},
+        writings: [],
+        checkins: {},
+        settings: {
+          profileId: 'legacy-user',
+          theme: 'dark',
+          accent: 'en-US',
+          speechRate: 0.85,
+          aiProvider: 'openai',
+          aiModel: 'gpt-4o',
+        },
+        starredIds: ['v002'],
+      }),
+    );
+
+    const hydrated = loadLocalState('legacy-user');
+    expect(hydrated.settings.theme).toBe('dark');
+    expect(hydrated.settings.accent).toBe('en-US');
+    expect(hydrated.settings.speechRate).toBe(0.85);
+    expect(hydrated.settings.aiProvider).toBe('openai');
+    expect(hydrated.settings.aiModel).toBe('gpt-4o');
+    expect(hydrated.settings.geminiSkillName).toBe('ielts8-examiner');
+    expect(hydrated.settings.aiCustomBaseUrl).toBe('');
+
+    // Save custom values and verify export/import round-trip preserves them without leaking API key
+    hydrated.settings.geminiSkillName = '/custom-tutor ';
+    hydrated.settings.aiCustomBaseUrl = '  https://custom.endpoint/v1  ';
+    hydrated.settings.aiApiKeyLocalOnly = 'sk-never-export';
+    saveLocalState(hydrated);
+
+    const reloaded = loadLocalState('legacy-user');
+    expect(reloaded.settings.geminiSkillName).toBe('custom-tutor');
+    expect(reloaded.settings.aiCustomBaseUrl).toBe('https://custom.endpoint/v1');
+
+    const exported = exportStateJson(reloaded);
+    expect(exported).not.toContain('sk-never-export');
+    const imported = parseImportedStateJson(exported);
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.state.settings.geminiSkillName).toBe('custom-tutor');
+      expect(imported.state.settings.aiCustomBaseUrl).toBe('https://custom.endpoint/v1');
+      expect(imported.state.settings.aiApiKeyLocalOnly).toBe('');
+    }
   });
 });

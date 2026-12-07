@@ -1,0 +1,4 @@
+project_id = "zwrnjqzagbepowsiwzyf"
+
+[functions.ielts8-mcp]
+verify_jwt = false

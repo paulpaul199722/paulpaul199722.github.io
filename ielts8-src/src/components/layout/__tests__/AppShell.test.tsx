@@ -8,7 +8,7 @@ describe('AppShell', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders slim 32px neutral sync pill, touch-safe top nav (>=44px), and motion-reduce spinner', () => {
+  it('renders >=44px neutral sync button without absolute hit-extender, responsive wrap nav, and motion-reduce spinner', () => {
     render(
       <AppShell
         activeTab="today"
@@ -22,15 +22,30 @@ describe('AppShell', () => {
       </AppShell>
     );
 
+    const header = screen.getByRole('banner');
+    expect(header.className).toContain('@container');
+
+    const brandBtn = screen.getByRole('button', { name: /IELTS 8\.0/ });
+    expect(brandBtn.className).toContain('md:shrink-0');
+    expect(brandBtn.parentElement?.className).toContain('md:shrink-0');
+
     const syncBtn = screen.getByRole('button', { name: /雲端同步與設定/ });
-    expect(syncBtn.className).toContain('h-8');
+    expect(syncBtn.className).toContain('min-h-11');
     expect(syncBtn.className).toContain('bg-paper-canvas');
     expect(syncBtn.className).not.toContain('bg-pine-tint');
+    expect(syncBtn.querySelector('.pointer-fine\\:hidden')).toBeNull();
+    expect(syncBtn.parentElement?.className).toContain('shrink-0');
 
     const spinnerSvg = syncBtn.querySelector('svg');
     expect(spinnerSvg?.getAttribute('class') ?? '').toContain('motion-reduce:animate-none');
 
     const desktopNav = screen.getByRole('navigation', { name: '主要導覽' });
+    expect(desktopNav.className).toContain('order-3');
+    expect(desktopNav.className).toContain('w-full');
+    expect(desktopNav.className).toContain('flex-wrap');
+    expect(desktopNav.className).toContain('@min-[54em]:order-2');
+    expect(desktopNav.className).toContain('@min-[54em]:w-auto');
+
     const navButtons = desktopNav.querySelectorAll('button');
     expect(navButtons.length).toBe(4);
     navButtons.forEach((btn) => {

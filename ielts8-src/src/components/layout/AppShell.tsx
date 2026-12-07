@@ -190,25 +190,25 @@ export function AppShell({
         </a>
 
         {!hideNavigation && (
-          <header className="sticky top-0 z-30 safe-top bg-[var(--bg)] border-b border-hairline-default">
-            <div className="mx-auto flex min-h-14 py-1 flex-wrap max-w-5xl items-center justify-between gap-x-2 gap-y-1 px-3 sm:px-6">
-              {/* Left: Quiet /home/ backlink + Bodoni Moda masthead */}
-              <div className="flex flex-1 items-center gap-1.5 sm:gap-2.5 min-w-0 overflow-hidden">
+          <header className="sticky top-0 z-30 safe-top bg-[var(--bg)] border-b border-hairline-default @container">
+            <div className="mx-auto flex min-h-14 py-1 flex-wrap max-w-5xl items-center justify-between gap-x-2 gap-y-1.5 px-2.5 sm:px-6">
+              {/* Left: Quiet /home/ backlink + Bodoni Moda masthead (never collapses at md+) */}
+              <div className="order-1 flex flex-wrap md:flex-nowrap items-center gap-1 sm:gap-2.5 min-w-0 max-w-full md:shrink-0 @min-[54em]:flex-1">
                 <a
                   href="/home/"
                   aria-label="返回 Paul 首頁"
-                  className="inline-flex min-h-11 items-center gap-1 -ml-1.5 px-1.5 rounded-[2px] text-xs font-medium tracking-[0.16em] sm:tracking-[0.22em] text-ink-muted hover:text-ink-primary whitespace-nowrap ui-pressable"
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1 -ml-1.5 px-1.5 rounded-[2px] text-xs font-medium tracking-[0.16em] sm:tracking-[0.22em] text-ink-muted hover:text-ink-primary whitespace-nowrap ui-pressable"
                 >
                   <span aria-hidden="true">←</span>
                   <span translate="no">PAUL</span>
                 </a>
-                <span aria-hidden="true" className="text-hairline-strong select-none">
+                <span aria-hidden="true" className="text-hairline-strong select-none shrink-0">
                   /
                 </span>
                 <button
                   type="button"
                   onClick={() => onTabChange('today')}
-                  className="relative inline-flex min-h-11 min-w-0 items-center px-1 rounded-[2px] text-left cursor-pointer ui-pressable"
+                  className="relative inline-flex min-h-11 min-w-0 md:shrink-0 items-center px-1 rounded-[2px] text-left cursor-pointer ui-pressable"
                 >
                   <span className="inline-flex items-baseline gap-1.5 min-w-0">
                     <span
@@ -217,17 +217,17 @@ export function AppShell({
                     >
                       IELTS 8.0
                     </span>
-                    <span className="hidden sm:inline font-ipa text-[11px] text-ink-muted whitespace-nowrap">
+                    <span className="hidden lg:inline font-ipa text-[11px] text-ink-muted whitespace-nowrap">
                       2027
                     </span>
                   </span>
                 </button>
               </div>
 
-              {/* Center: Desktop hairline chapter navigation (4 buttons, zero font-weight shift, touch-safe >=44px on iPad) */}
+              {/* Center: Desktop hairline chapter navigation (wraps cleanly onto row 2 when width is tight or text-zoomed) */}
               <nav
                 aria-label="主要導覽"
-                className="hidden md:flex items-stretch gap-1 shrink-0"
+                className="order-3 hidden md:flex w-full flex-wrap items-stretch justify-center gap-1 border-t border-hairline-default pt-1 @min-[54em]:order-2 @min-[54em]:w-auto @min-[54em]:shrink-0 @min-[54em]:border-t-0 @min-[54em]:pt-0"
               >
                 {NAV_ITEMS.map((item) => {
                   const isActive = activeTab === item.id;
@@ -263,23 +263,19 @@ export function AppShell({
                 })}
               </nav>
 
-              {/* Right: Sharp 32px neutral sync button (h-8 + bg-paper-canvas + 48px touch extender) + 44px ThemeToggle */}
-              <div className="flex flex-1 items-center justify-end gap-1.5 sm:gap-2 min-w-0">
+              {/* Right: Clean >=44px neutral sync button (zero overlapping hit-extender) + 44px ThemeToggle */}
+              <div className="order-2 ml-auto flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 max-w-full @min-[54em]:order-3 @min-[54em]:ml-0 @min-[54em]:flex-1">
                 <button
                   type="button"
                   onClick={onOpenSyncModal}
                   aria-label={`雲端同步與設定（${syncStatus.label}）`}
                   title={syncStatus.label}
                   className={[
-                    'relative inline-flex h-8 max-w-[7.25rem] sm:max-w-[9.5rem] items-center gap-1.5 rounded-[2px] border',
+                    'relative inline-flex min-h-11 max-w-[7.25rem] sm:max-w-[9.5rem] items-center gap-1.5 rounded-[2px] border',
                     'px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
                     syncDisplay.toneClass,
                   ].join(' ')}
                 >
-                  <span
-                    className="pointer-fine:hidden absolute top-1/2 left-1/2 h-[max(100%,3rem)] w-[max(100%,3rem)] -translate-x-1/2 -translate-y-1/2"
-                    aria-hidden="true"
-                  />
                   {SyncIcon ? (
                     <SyncIcon
                       className={[

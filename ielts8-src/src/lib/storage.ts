@@ -50,6 +50,21 @@ export const DEFAULT_AI_MODELS: Record<AiProvider, string> = {
   openai: 'gpt-4o-mini',
 };
 
+export const DEFAULT_GEMINI_SKILL_NAME = 'ielts8-examiner';
+
+/** Normalize Gemini skill command name by stripping leading slashes and falling back when blank. */
+export function normalizeGeminiSkillName(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_GEMINI_SKILL_NAME;
+  const cleaned = raw.trim().replace(/^\/+/, '').trim();
+  return cleaned || DEFAULT_GEMINI_SKILL_NAME;
+}
+
+/** Normalize optional BYOK custom API base URL to a trimmed string (empty when blank). */
+export function normalizeAiCustomBaseUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim();
+}
+
 export interface PendingSyncQueue {
   progressIds: string[];
   dailyLogDates: string[];
@@ -190,6 +205,8 @@ export function createDefaultSettings(profileId: string = DEFAULT_PROFILE_ID): A
     aiProvider: 'gemini',
     aiApiKeyLocalOnly: '',
     aiModel: DEFAULT_AI_MODELS.gemini,
+    geminiSkillName: DEFAULT_GEMINI_SKILL_NAME,
+    aiCustomBaseUrl: '',
   };
 }
 
@@ -385,6 +402,8 @@ function sanitizeSettings(
     aiProvider,
     aiApiKeyLocalOnly: localAiKey,
     aiModel,
+    geminiSkillName: normalizeGeminiSkillName(raw.geminiSkillName),
+    aiCustomBaseUrl: normalizeAiCustomBaseUrl(raw.aiCustomBaseUrl),
   };
 }
 

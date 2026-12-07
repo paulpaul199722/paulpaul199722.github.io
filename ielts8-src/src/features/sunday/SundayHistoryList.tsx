@@ -1,6 +1,11 @@
 import { Check, ChevronDown, Trash2 } from 'lucide-react';
 import { Badge, Button, MarkdownView } from '../../components/ui';
 import { TOPIC_META, VOCAB_BY_ID } from '../../data/vocab';
+import {
+  parseGeminiFeedbackScores,
+  stripTrailingScoreBlock,
+  type ParsedGeminiScores,
+} from '../../lib/geminiHandoff';
 import type { WritingEntry } from '../../types/ielts';
 import { SPEAKING_TITLE_PREFIX, stripSpeakingTitlePrefix } from './sundayHelpers';
 
@@ -10,6 +15,100 @@ export interface SundayHistoryListProps {
   onRequestDelete: (id: string | null) => void;
   onConfirmDelete: (id: string) => void;
   onLoadEntry: (entry: WritingEntry) => void;
+}
+
+export interface GeminiBandScoreBarProps {
+  scores: ParsedGeminiScores;
+  compact?: boolean;
+}
+
+const CRITERION_META: ReadonlyArray<{
+  key: 'tr' | 'cc' | 'lr' | 'gra';
+  code: 'TR' | 'CC' | 'LR' | 'GRA';
+  fullName: string;
+}> = [
+  { key: 'tr', code: 'TR', fullName: 'Task Response' },
+  { key: 'cc', code: 'CC', fullName: 'Coherence & Cohesion' },
+  { key: 'lr', code: 'LR', fullName: 'Lexical Resource' },
+  { key: 'gra', code: 'GRA', fullName: 'Grammatical Range & Accuracy' },
+];
+
+export function formatBandScore(score: number): string {
+  return score.toFixed(1);
+}
+
+/**
+ * Architectural monochrome Band score summary grid:
+ * Bodoni Moda Overall figure paired with IBM Plex Mono TR / CC / LR / GRA
+ * figures separated by 1px hairlines, plus optional topFix action row.
+ */
+export function GeminiBandScoreBar({
+  scores,
+  compact = false,
+}: GeminiBandScoreBarProps) {
+  return (
+    <div
+      aria-label={`IELTS 評分摘要 Overall ${formatBandScore(scores.overall)}`}
+      className="border border-hairline-default bg-paper-canvas rounded-none"
+    >
+      <div className="grid grid-cols-1 sm:grid-cols-[minmax(8.5rem,auto)_1fr]">
+        <div className="flex items-baseline justify-between gap-2 border-b border-hairline-default px-4 py-3.5 sm:flex-col sm:justify-center sm:border-b-0 sm:border-r">
+          <span className="font-ipa text-xs text-ink-tertiary">Overall Band</span>
+          <span
+            translate="no"
+            className={
+              compact
+                ? 'font-editorial tabular-nums-data text-[2rem] leading-none tracking-[-0.02em] text-ink-primary'
+                : 'type-display-num text-ink-primary'
+            }
+          >
+            {formatBandScore(scores.overall)}
+          </span>
+        </div>
+
+        <dl className="grid grid-cols-2 sm:grid-cols-4">
+          {CRITERION_META.map((item, idx) => {
+            const borderClass =
+              idx === 0
+                ? 'border-r border-b sm:border-b-0 border-hairline-default'
+                : idx === 1
+                  ? 'border-b sm:border-b-0 sm:border-r border-hairline-default'
+                  : idx === 2
+                    ? 'border-r border-hairline-default'
+                    : '';
+            return (
+              <div
+                key={item.code}
+                className={`flex flex-col justify-center gap-1 px-3.5 py-3 ${borderClass}`}
+              >
+                <dt
+                  className="font-ipa text-xs text-ink-tertiary"
+                  title={item.fullName}
+                >
+                  {item.code}
+                </dt>
+                <dd
+                  translate="no"
+                  className="font-ipa tabular-nums-data text-base sm:text-lg font-medium text-ink-primary"
+                >
+                  {formatBandScore(scores[item.key])}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      </div>
+
+      {scores.topFix && (
+        <div className="flex flex-col gap-1 border-t border-hairline-default px-4 py-3 sm:flex-row sm:items-baseline sm:gap-3">
+          <span className="font-ipa text-xs text-ink-tertiary shrink-0">下次重點</span>
+          <p className="text-sm leading-relaxed text-ink-primary max-w-[68ch]">
+            {scores.topFix}
+          </p>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -44,6 +143,12 @@ export function SundayHistoryList({
             const isConfirmingDelete = confirmDeleteId === entry.id;
             const isSpeakingEntry = entry.promptTitle.startsWith(SPEAKING_TITLE_PREFIX);
             const displayTitle = stripSpeakingTitlePrefix(entry.promptTitle);
+            const parsedScores = entry.aiFeedback
+              ? parseGeminiFeedbackScores(entry.aiFeedback)
+              : null;
+            const cleanedFeedback = entry.aiFeedback
+              ? stripTrailingScoreBlock(entry.aiFeedback)
+              : '';
 
             return (
               <details key={entry.id} className="group py-3">
@@ -76,11 +181,18 @@ export function SundayHistoryList({
                     <span>
                       {entry.usedWordIds.length}/{entry.targetWordIds.length} 詞
                     </span>
-                    {entry.aiFeedback && (
+                    {parsedScores ? (
+                      <span
+                        translate="no"
+                        className="inline-flex items-center rounded-none border border-ink-primary bg-paper-canvas px-2 py-0.5 font-ipa text-xs font-medium text-ink-primary tabular-nums-data"
+                      >
+                        Band {formatBandScore(parsedScores.overall)}
+                      </span>
+                    ) : entry.aiFeedback ? (
                       <Badge tone="ok" size="sm">
                         AI 評語
                       </Badge>
-                    )}
+                    ) : null}
                     <ChevronDown
                       className="size-4 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
                       aria-hidden="true"
@@ -108,14 +220,17 @@ export function SundayHistoryList({
                     </div>
                   )}
 
-                  <p className="type-body whitespace-pre-wrap text-ink-primary max-w-[68ch]">
-                    {entry.content}
-                  </p>
+                  {entry.content.trim() && (
+                    <p className="type-body whitespace-pre-wrap text-ink-primary max-w-[68ch]">
+                      {entry.content}
+                    </p>
+                  )}
 
                   {entry.aiFeedback && (
-                    <div className="border-t border-hairline-default pt-3">
-                      <p className="type-label mb-2 text-pine-ink">AI 評語</p>
-                      <MarkdownView content={entry.aiFeedback} />
+                    <div className="border-t border-hairline-default pt-3 space-y-3">
+                      <p className="type-label text-pine-ink">AI 評語</p>
+                      {parsedScores && <GeminiBandScoreBar scores={parsedScores} compact />}
+                      {cleanedFeedback.trim() && <MarkdownView content={cleanedFeedback} />}
                     </div>
                   )}
 

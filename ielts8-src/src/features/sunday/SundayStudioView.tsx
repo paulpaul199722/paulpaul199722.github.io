@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
+  ClipboardPaste,
   Copy,
   KeyRound,
   RotateCcw,
@@ -15,12 +16,18 @@ import {
 import { useAppStore } from '../../context/AppStore';
 import { TOPIC_LIST, TOPIC_META, VOCAB_LIST } from '../../data/vocab';
 import { useRecorder } from '../../hooks/useRecorder';
-import { useSpeech } from '../../hooks/useSpeech';
+import { useSpeech, type SpeechAudioKey } from '../../hooks/useSpeech';
 import {
   buildIeltsExaminerPrompt,
   requestByokAiReview,
   type AiReviewErrorCode,
 } from '../../lib/aiReview';
+import {
+  handoffToGemini,
+  normalizeGeminiSkillName,
+  parseGeminiFeedbackScores,
+  stripTrailingScoreBlock,
+} from '../../lib/geminiHandoff';
 import { formatLocalDate, pickSundayWords } from '../../lib/srs';
 import { analyzeUsedTargetWords, countEnglishWords } from '../../lib/textMatch';
 import type { TopicId, WritingEntry } from '../../types/ielts';
@@ -33,7 +40,11 @@ import {
   Tabs,
 } from '../../components/ui';
 import { SpeakingPracticeSection } from './SpeakingPracticeSection';
-import { SundayHistoryList } from './SundayHistoryList';
+import {
+  GeminiBandScoreBar,
+  SundayHistoryList,
+  formatBandScore,
+} from './SundayHistoryList';
 import {
   SPEAKING_TITLE_PREFIX,
   WRITING_WORD_GOAL,
@@ -126,6 +137,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     () => initialDraft?.aiFeedback ?? null,
   );
   const [aiError, setAiError] = useState<AiErrorState | null>(null);
+  const [pastePanelOpen, setPastePanelOpen] = useState(false);
+  const [pasteDraft, setPasteDraft] = useState('');
 
   const [spokenCueIds, setSpokenCueIds] = useState<string[]>(
     () => initialDraft?.spokenCueIds ?? [],
@@ -148,6 +161,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const copiedFeedbackTimerRef = useRef<number | null>(null);
   const profileRef = useRef(state.settings.profileId);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const pasteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const aiFeedbackRef = useRef<HTMLDivElement | null>(null);
   const confirmBarRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef(recorder);
@@ -232,6 +246,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     setExpandedChipId(null);
     setStudioNotice(null);
     setAiError(null);
+    setPastePanelOpen(false);
+    setPasteDraft('');
     setSpeakingSavedNotice(null);
 
     if (nextDraft) {
@@ -447,6 +463,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
       setExpandedChipId(null);
       setShowAngleHint(false);
       setAiError(null);
+      setPastePanelOpen(false);
+      setPasteDraft('');
       setStudioNotice(null);
       setSpeakingSavedNotice(null);
 
@@ -553,11 +571,17 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     if (nextMode !== 'speaking') {
       stopActiveMicAndTimer();
     }
+    stopSpeech();
+    setSpeakingTargetId(null);
     setPendingAction(null);
     setMode(nextMode);
   };
 
-  const handleSpeakText = (targetId: string, text: string) => {
+  const handleSpeakText = (
+    targetId: string,
+    text: string,
+    audioKey?: SpeechAudioKey,
+  ) => {
     if (!speechSupported) return;
     if (isSpeaking && speakingTargetId === targetId) {
       stopSpeech();
@@ -565,7 +589,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
       return;
     }
     setSpeakingTargetId(targetId);
-    speak(text);
+    speak(text, audioKey ? { audioKey } : undefined);
   };
 
   const handleSaveWriting = () => {
@@ -577,6 +601,10 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     });
   };
 
+  const resolvedSkillName = normalizeGeminiSkillName(
+    state.settings.geminiSkillName,
+  );
+
   const buildCurrentPromptText = () =>
     buildIeltsExaminerPrompt({
       topicLabel: `${topicMeta.label} (${topicMeta.enLabel})`,
@@ -586,6 +614,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
       usedWords: matchAnalysis.usedWordIds,
       content,
       wordCount,
+      skillName: state.settings.geminiSkillName,
     });
 
   const handleCopyPrompt = async () => {
@@ -599,15 +628,20 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     }
 
     const promptText = buildCurrentPromptText();
-    const ok = await copyTextSafely(promptText);
-    if (ok) {
+    const result = await handoffToGemini(promptText, {
+      title: `IELTS 寫作批改：${activePrompt.title}`,
+      preferShare: false,
+    });
+    if (result.copied || result.shared) {
       setCopyJustSucceeded(true);
       showTimedNotice(
         {
           tone: 'pine',
-          message: '已複製批改 Prompt',
+          message: result.opened
+            ? '已複製批改 Prompt 並開啟 Gemini，批改完成後再貼回自動記分。'
+            : '已複製批改 Prompt，請於 Gemini App 貼上批改後再貼回自動記分。',
         },
-        3000,
+        4000,
       );
       if (copyBtnTimerRef.current !== null) {
         window.clearTimeout(copyBtnTimerRef.current);
@@ -624,12 +658,88 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     }
   };
 
+  const applyGeminiFeedback = useCallback(
+    (rawFeedbackInput: string) => {
+      const trimmedRaw = rawFeedbackInput.trim();
+      if (!trimmedRaw) {
+        showTimedNotice({
+          tone: 'warn',
+          message: '請先貼上 Gemini 評語內容。',
+        });
+        return;
+      }
+
+      setAiError(null);
+      setAiFeedback(trimmedRaw);
+      persistWritingEntry(trimmedRaw);
+      setPasteDraft('');
+      setPastePanelOpen(false);
+
+      const parsed = parseGeminiFeedbackScores(trimmedRaw);
+      showTimedNotice({
+        tone: 'ok',
+        message: parsed
+          ? `已套用 Gemini 評語並記分（Overall ${formatBandScore(parsed.overall)}），已保存。`
+          : '已保存 Gemini 評語。',
+      });
+
+      requestAnimationFrame(() => {
+        aiFeedbackRef.current?.scrollIntoView?.({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      });
+    },
+    [persistWritingEntry, showTimedNotice],
+  );
+
+  const openManualPastePanel = useCallback((notice?: StudioNotice) => {
+    setPastePanelOpen(true);
+    if (notice) {
+      showTimedNotice(notice);
+    }
+    requestAnimationFrame(() => {
+      pasteTextareaRef.current?.focus();
+      pasteTextareaRef.current?.scrollIntoView?.({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+  }, [showTimedNotice]);
+
+  const handlePasteGeminiFeedback = async () => {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.clipboard?.readText === 'function'
+    ) {
+      try {
+        const clipText = await navigator.clipboard.readText();
+        if (clipText && clipText.trim()) {
+          applyGeminiFeedback(clipText);
+          return;
+        }
+        openManualPastePanel({
+          tone: 'warn',
+          message: '剪貼簿為空，請直接於下方欄位貼上 Gemini 評語。',
+        });
+        return;
+      } catch {
+        // Clipboard read denied or unavailable (e.g. iOS Safari) -> fall through to manual paste box
+      }
+    }
+
+    openManualPastePanel({
+      tone: 'pine',
+      message: '請於下方欄位貼上 Gemini 完整評語，再按「套用評語並記分」。',
+    });
+  };
+
   const handleByokReview = async () => {
     setAiError(null);
     const trimmedKey = state.settings.aiApiKeyLocalOnly.trim();
     if (!trimmedKey) {
       setAiError({
-        message: '未設定本機 AI Key，可使用「複製 Prompt」或先設定 Key。',
+        message: '未設定本機 AI Key，可使用「複製 Prompt 去 Gemini 批改」或先設定 Key。',
         code: 'missing_key',
         missingKey: true,
       });
@@ -649,6 +759,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
       provider: state.settings.aiProvider,
       apiKey: trimmedKey,
       model: state.settings.aiModel,
+      customBaseUrl: state.settings.aiCustomBaseUrl,
       prompt: promptText,
     });
 
@@ -719,9 +830,17 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
   const hasLocalAiKey = state.settings.aiApiKeyLocalOnly.trim().length > 0;
   const providerLabel = state.settings.aiProvider === 'gemini' ? 'Gemini' : 'OpenAI';
+  const parsedFeedbackScores = useMemo(
+    () => (aiFeedback ? parseGeminiFeedbackScores(aiFeedback) : null),
+    [aiFeedback],
+  );
+  const renderedFeedbackContent = useMemo(
+    () => (aiFeedback ? stripTrailingScoreBlock(aiFeedback) : ''),
+    [aiFeedback],
+  );
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="max-w-4xl space-y-6 pb-10 sm:pb-6">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-3">
         <h1 className="type-title">週日產出</h1>
@@ -884,7 +1003,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               type="button"
               aria-expanded={showAngleHint}
               onClick={() => setShowAngleHint((prev) => !prev)}
-              className="inline-flex min-h-11 pointer-fine:min-h-8 items-center gap-1 text-xs font-medium text-ink-tertiary hover:text-ink-primary cursor-pointer"
+              className="inline-flex min-h-11 min-w-11 items-center gap-1 text-xs font-medium text-ink-tertiary hover:text-ink-primary cursor-pointer"
             >
               <span>思路</span>
               <ChevronDown
@@ -1039,7 +1158,11 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                           : `朗讀 ${expandedWord.word}`
                       }
                       onClick={() =>
-                        handleSpeakText(`chip:${expandedWord.id}`, expandedWord.word)
+                        handleSpeakText(
+                          `chip:${expandedWord.id}`,
+                          expandedWord.word,
+                          { wordId: expandedWord.id, kind: 'word' },
+                        )
                       }
                       className={
                         isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
@@ -1102,11 +1225,11 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               </div>
             )}
 
-            {/* Primary Save & Dual-Track AI Review Actions */}
+            {/* Draft Save Controls */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline-default pt-4">
               <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <Button
-                  variant="primary"
+                  variant="secondary"
                   size="md"
                   disabled={!content.trim()}
                   onClick={handleSaveWriting}
@@ -1124,10 +1247,31 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 )}
               </div>
 
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<Settings2 className="size-3.5" />}
+                onClick={() => onOpenSyncModal('ai')}
+              >
+                Gemini 技能設定
+              </Button>
+            </div>
+
+            {/* Primary Hero Review Flow: Gemini Free Handoff + Paste & Auto-Score */}
+            <div className="border border-hairline-default bg-paper-surface rounded-none p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="type-label text-ink-primary">Gemini 考官批改</h3>
+                <span className="font-ipa text-xs text-ink-tertiary">
+                  /{resolvedSkillName}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   size="md"
+                  multiline
+                  className="rounded-none text-left"
                   leftIcon={
                     copyJustSucceeded ? (
                       <Check className="size-4" />
@@ -1135,48 +1279,95 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                       <Copy className="size-4" />
                     )
                   }
-                  onClick={handleCopyPrompt}
+                  onClick={() => void handleCopyPrompt()}
                 >
-                  {copyJustSucceeded ? '已複製' : '複製 Prompt'}
+                  複製 Prompt 去 Gemini 批改
                 </Button>
 
                 <Button
                   variant="secondary"
                   size="md"
-                  loading={aiLoading}
-                  leftIcon={<Sparkles className="size-4" />}
-                  onClick={handleByokReview}
+                  multiline
+                  className="rounded-none border-hairline-strong text-left"
+                  leftIcon={<ClipboardPaste className="size-4" />}
+                  onClick={() => void handlePasteGeminiFeedback()}
                 >
-                  {aiLoading ? '批改中…' : 'AI 批改'}
+                  貼上 Gemini 評語並自動記分
                 </Button>
 
-                {hasLocalAiKey && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leftIcon={<Settings2 className="size-3.5" />}
-                    onClick={() => onOpenSyncModal('ai')}
-                  >
-                    AI 設定（{providerLabel} · {state.settings.aiModel}）
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* Quiet inline key setup link when no local key exists */}
-            {!hasLocalAiKey && !aiError && (
-              <div className="flex flex-wrap items-center">
                 <Button
                   variant="ghost"
-                  size="sm"
-                  leftIcon={<KeyRound className="size-3.5" />}
-                  onClick={() => onOpenSyncModal('ai')}
-                  className="text-pine-ink"
+                  size="md"
+                  aria-expanded={pastePanelOpen}
+                  aria-controls="gemini-feedback-paste-panel"
+                  onClick={() => {
+                    if (pastePanelOpen) {
+                      setPastePanelOpen(false);
+                    } else {
+                      openManualPastePanel();
+                    }
+                  }}
                 >
-                  設定本機 AI Key
+                  {pastePanelOpen ? '收合貼上欄' : '手動貼上'}
                 </Button>
               </div>
-            )}
+
+              {pastePanelOpen && (
+                <div
+                  id="gemini-feedback-paste-panel"
+                  data-editor-focused="true"
+                  className="border-t border-hairline-default pt-4 pb-2 space-y-3 scroll-mb-24"
+                >
+                  <label
+                    htmlFor="gemini-feedback-paste-textarea"
+                    className="block type-label text-ink-primary"
+                  >
+                    貼上 Gemini 完整評語
+                  </label>
+                  <textarea
+                    ref={pasteTextareaRef}
+                    id="gemini-feedback-paste-textarea"
+                    name="geminiFeedbackPaste"
+                    data-editor-focused="true"
+                    autoComplete="off"
+                    rows={6}
+                    value={pasteDraft}
+                    onChange={(e) => setPasteDraft(e.target.value)}
+                    placeholder="將 Gemini 回覆整段貼上（含文末 ielts8-score 或四項分數 JSON）…"
+                    className="w-full min-h-[144px] resize-y rounded-[2px] bg-paper-canvas border border-hairline-strong focus:border-ink-primary p-3.5 text-base leading-relaxed text-ink-primary scroll-mb-24"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="primary"
+                        size="md"
+                        className="rounded-none"
+                        disabled={!pasteDraft.trim()}
+                        onClick={() => applyGeminiFeedback(pasteDraft)}
+                      >
+                        套用評語並記分
+                      </Button>
+                      {pasteDraft.trim() && (
+                        <Button
+                          variant="ghost"
+                          size="md"
+                          onClick={() => setPasteDraft('')}
+                        >
+                          清除
+                        </Button>
+                      )}
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="md"
+                      onClick={() => setPastePanelOpen(false)}
+                    >
+                      收合
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Unified Transient Status Notice (never stacks save + copy alerts) */}
             {studioNotice && (
@@ -1184,7 +1375,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 role={studioNotice.tone === 'warn' ? 'alert' : 'status'}
                 aria-live="polite"
                 className={[
-                  'rounded-[2px] border px-3.5 py-2.5 text-sm',
+                  'rounded-none border px-3.5 py-2.5 text-sm',
                   studioNotice.tone === 'ok'
                     ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
                     : studioNotice.tone === 'pine'
@@ -1196,56 +1387,113 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               </p>
             )}
 
-            {aiError && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
-              >
-                <div className="flex items-start gap-2 min-w-0 flex-1">
-                  <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>{aiError.message}</span>
-                </div>
+            {/* Secondary Folded Option: BYOK Direct API Review */}
+            <details className="group border border-hairline-default bg-paper-surface rounded-none">
+              <summary className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium text-ink-secondary hover:bg-paper-hover hover:text-ink-primary">
+                <span>進階：自備 API Key 直接批改</span>
+                <ChevronDown
+                  className="size-4 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
+                  aria-hidden="true"
+                />
+              </summary>
+
+              <div className="space-y-3 border-t border-hairline-default px-4 py-4">
                 <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-                  {(aiError.code === 'rate_limit' ||
-                    aiError.code === 'network' ||
-                    aiError.code === 'timeout' ||
-                    aiError.code === 'empty_response') && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    loading={aiLoading}
+                    leftIcon={<Sparkles className="size-4" />}
+                    onClick={() => void handleByokReview()}
+                  >
+                    {aiLoading ? '批改中…' : 'AI 批改'}
+                  </Button>
+
+                  {hasLocalAiKey ? (
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="sm"
-                      leftIcon={<Copy className="size-3.5" />}
-                      onClick={handleCopyPrompt}
-                    >
-                      複製 Prompt
-                    </Button>
-                  )}
-                  {(aiError.missingKey || aiError.code === 'api_error') && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leftIcon={<KeyRound className="size-4" />}
+                      leftIcon={<Settings2 className="size-3.5" />}
                       onClick={() => onOpenSyncModal('ai')}
                     >
-                      前往 AI 設定
+                      AI 設定（{providerLabel} · {state.settings.aiModel}）
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leftIcon={<KeyRound className="size-3.5" />}
+                      onClick={() => onOpenSyncModal('ai')}
+                      className="text-pine-ink"
+                    >
+                      設定本機 AI Key
                     </Button>
                   )}
                 </div>
+
+                {state.settings.aiCustomBaseUrl?.trim() && (
+                  <p className="font-ipa type-caption break-all">
+                    自訂端點：{state.settings.aiCustomBaseUrl.trim()}
+                  </p>
+                )}
+
+                {aiError && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-none bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
+                  >
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{aiError.message}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                      {(aiError.code === 'rate_limit' ||
+                        aiError.code === 'network' ||
+                        aiError.code === 'timeout' ||
+                        aiError.code === 'empty_response') && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          leftIcon={<Copy className="size-3.5" />}
+                          onClick={() => void handleCopyPrompt()}
+                        >
+                          複製 Prompt 去 Gemini 批改
+                        </Button>
+                      )}
+                      {(aiError.missingKey || aiError.code === 'api_error') && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          leftIcon={<KeyRound className="size-4" />}
+                          onClick={() => onOpenSyncModal('ai')}
+                        >
+                          前往 AI 設定
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
+            </details>
 
             {aiFeedback && (
               <div
                 ref={aiFeedbackRef}
-                className="scroll-mt-20 min-w-0 border-t border-ink-primary border-x border-b border-x-hairline-default border-b-hairline-default bg-paper-surface p-4 sm:p-5 space-y-3"
+                className="scroll-mt-20 min-w-0 border-t border-ink-primary border-x border-b border-x-hairline-default border-b-hairline-default bg-paper-surface rounded-none p-4 sm:p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline-default pb-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone="ok" size="sm">
                       AI 評語
                     </Badge>
-                    <span className="font-ipa text-xs text-ink-tertiary">
-                      {providerLabel} · {state.settings.aiModel}
-                    </span>
+                    {parsedFeedbackScores && (
+                      <span
+                        translate="no"
+                        className="inline-flex items-center rounded-none border border-ink-primary bg-paper-canvas px-2 py-0.5 font-ipa text-xs font-medium text-ink-primary tabular-nums-data"
+                      >
+                        Band {formatBandScore(parsedFeedbackScores.overall)}
+                      </span>
+                    )}
                   </div>
                   <Button
                     variant="ghost"
@@ -1276,12 +1524,26 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   </Button>
                 </div>
 
-                <MarkdownView content={aiFeedback} />
+                {parsedFeedbackScores && (
+                  <GeminiBandScoreBar scores={parsedFeedbackScores} />
+                )}
+
+                {renderedFeedbackContent.trim() && (
+                  <MarkdownView content={renderedFeedbackContent} />
+                )}
               </div>
             )}
           </div>
         ) : (
           <SpeakingPracticeSection
+            topic={selectedTopic}
+            topicLabel={`${topicMeta.label} (${topicMeta.enLabel})`}
+            promptTitle={activePrompt.title}
+            promptQuestion={activePrompt.question}
+            geminiSkillName={state.settings.geminiSkillName}
+            userNotes={content.trim() || undefined}
+            accent={state.settings.accent}
+            speechRate={state.settings.speechRate}
             targetWords={targetWords}
             spokenCueIds={spokenCueIds}
             onToggleCueWord={(wordId) => {
@@ -1292,11 +1554,6 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   : [...prev, wordId],
               );
             }}
-            speakingTargetId={isSpeaking ? speakingTargetId : null}
-            speechSupported={speechSupported}
-            onSpeakWord={(entry) =>
-              handleSpeakText(`spk:${entry.id}`, entry.word)
-            }
             recorder={recorder}
             fallbackRunning={fallbackRunning}
             fallbackRemaining={fallbackRemaining}

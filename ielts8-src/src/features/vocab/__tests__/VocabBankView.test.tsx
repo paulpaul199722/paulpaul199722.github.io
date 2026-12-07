@@ -10,6 +10,11 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
 import { VOCAB_BY_ID, VOCAB_LIST } from '../../../data/vocab';
+import * as useSpeechModule from '../../../hooks/useSpeech';
+import {
+  createDefaultAppState,
+  stateStorageKey,
+} from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { VocabBankView } from '../VocabBankView';
 
@@ -67,8 +72,52 @@ function createOfflineSupabaseMock(): SupabaseClient {
   } as unknown as SupabaseClient;
 }
 
+class FakeUtterance {
+  text: string;
+  lang = '';
+  rate = 1;
+  voice: SpeechSynthesisVoice | null = null;
+  onend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+class FakeAudio extends EventTarget {
+  static instances: FakeAudio[] = [];
+
+  src = '';
+  playbackRate = 1;
+  defaultPlaybackRate = 1;
+  currentTime = 0;
+  paused = true;
+  preservesPitch = false;
+  mozPreservesPitch = false;
+  webkitPreservesPitch = false;
+  onended: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onpause: (() => void) | null = null;
+
+  play = vi.fn(() => {
+    this.paused = false;
+    return Promise.resolve();
+  });
+
+  pause = vi.fn(() => {
+    this.paused = true;
+  });
+
+  constructor() {
+    super();
+    FakeAudio.instances.push(this);
+  }
+}
+
 describe('VocabBankView & 300-word bank regressions', () => {
   beforeEach(() => {
+    FakeAudio.instances = [];
     vi.stubGlobal('localStorage', createMemoryStorage());
     setSupabaseClientOverride(createOfflineSupabaseMock());
   });
@@ -76,6 +125,8 @@ describe('VocabBankView & 300-word bank regressions', () => {
   afterEach(() => {
     cleanup();
     setSupabaseClientOverride(null);
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -297,5 +348,281 @@ describe('VocabBankView & 300-word bank regressions', () => {
 
     expect(VOCAB_BY_ID.v270.ieltsTip).toContain('用法係 infrastructure is…');
     expect(VOCAB_BY_ID.v270.ieltsTip).not.toContain('爲');
+  });
+
+  it('wires catalog list word playback and detail modal word/example playback to Kokoro audioKey with 1.0x/0.85x rates and calm hairline active states', async () => {
+    vi.stubEnv('BASE_URL', '/ielts8/');
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+
+    const actualUseSpeech = useSpeechModule.useSpeech;
+    const speakCalls: Array<{
+      text: string;
+      override?: useSpeechModule.SpeakCallOptions;
+    }> = [];
+
+    vi.spyOn(useSpeechModule, 'useSpeech').mockImplementation((options) => {
+      const real = actualUseSpeech(options);
+      return {
+        ...real,
+        speak: (text, override) => {
+          speakCalls.push({ text, override });
+          real.speak(text, override);
+        },
+      };
+    });
+
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 1. Catalog list row word playback (v001: mitigate)
+    const rowPlayMitigateBtn = screen.getByRole('button', {
+      name: '朗讀 mitigate',
+    });
+    expect(rowPlayMitigateBtn.getAttribute('data-playing')).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(rowPlayMitigateBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls).toHaveLength(1);
+    expect(speakCalls[0]).toEqual({
+      text: 'mitigate',
+      override: {
+        audioKey: { wordId: 'v001', kind: 'word' },
+      },
+    });
+    expect(FakeAudio.instances).toHaveLength(1);
+    const audio = FakeAudio.instances[0];
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-w.mp3');
+    expect(audio.playbackRate).toBe(1);
+    expect(audio.preservesPitch).toBe(true);
+    expect(rowPlayMitigateBtn.getAttribute('data-playing')).toBe('true');
+    expect(rowPlayMitigateBtn.className).toContain('border-hairline-strong');
+
+    // Natural end clears calm active hairline indicator
+    act(() => {
+      audio.dispatchEvent(new Event('ended'));
+    });
+    expect(rowPlayMitigateBtn.getAttribute('data-playing')).toBeNull();
+
+    // 2. Entry #300 in catalog list also passes exact audioKey
+    const lastEntry = VOCAB_LIST[VOCAB_LIST.length - 1];
+    const searchInput = screen.getByLabelText('搜尋單字或釋義');
+    fireEvent.change(searchInput, { target: { value: lastEntry.word } });
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: `朗讀 ${lastEntry.word}` }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[1]).toEqual({
+      text: lastEntry.word,
+      override: {
+        audioKey: { wordId: lastEntry.id, kind: 'word' },
+      },
+    });
+    expect(audio.src).toBe(`/ielts8/audio/en-GB/${lastEntry.id}-w.mp3`);
+
+    // Clear search back to full list and open mitigate detail modal
+    fireEvent.click(screen.getByRole('button', { name: '清除搜尋內容' }));
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+
+    const modalWordBtn = within(dialog).getByRole('button', { name: '發音' });
+    const modalWordSlowBtn = within(dialog).getByRole('button', {
+      name: '0.85x 慢速發音',
+    });
+    const modalExampleBtn = within(dialog).getByRole('button', {
+      name: '朗讀',
+    });
+    const modalExampleSlowBtn = within(dialog).getByRole('button', {
+      name: '0.85x 慢速朗讀例句',
+    });
+
+    // 3. Modal headword normal playback -> kind: 'word', rate 1.0x
+    await act(async () => {
+      fireEvent.click(modalWordBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[2]).toEqual({
+      text: 'mitigate',
+      override: {
+        audioKey: { wordId: 'v001', kind: 'word' },
+      },
+    });
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-w.mp3');
+    expect(audio.playbackRate).toBe(1);
+    expect(modalWordBtn.getAttribute('data-playing')).toBe('true');
+    expect(modalWordSlowBtn.getAttribute('data-playing')).toBeNull();
+
+    // 4. Modal headword 0.85x slow playback -> kind: 'word', rate: 0.85
+    await act(async () => {
+      fireEvent.click(modalWordSlowBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[3]).toEqual({
+      text: 'mitigate',
+      override: {
+        rate: 0.85,
+        audioKey: { wordId: 'v001', kind: 'word' },
+      },
+    });
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-w.mp3');
+    expect(audio.playbackRate).toBe(0.85);
+    expect(audio.preservesPitch).toBe(true);
+    expect(modalWordSlowBtn.getAttribute('data-playing')).toBe('true');
+    expect(modalWordBtn.getAttribute('data-playing')).toBeNull();
+
+    // 5. Modal example sentence normal playback -> kind: 'example', rate 1.0x
+    await act(async () => {
+      fireEvent.click(modalExampleBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[4]).toEqual({
+      text: VOCAB_BY_ID.v001.exampleSentence,
+      override: {
+        audioKey: { wordId: 'v001', kind: 'example' },
+      },
+    });
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-ex.mp3');
+    expect(audio.playbackRate).toBe(1);
+    expect(modalExampleBtn.getAttribute('data-playing')).toBe('true');
+    expect(modalExampleSlowBtn.getAttribute('data-playing')).toBeNull();
+    expect(modalWordSlowBtn.getAttribute('data-playing')).toBeNull();
+
+    // 6. Modal example sentence 0.85x slow playback -> kind: 'example', rate: 0.85
+    await act(async () => {
+      fireEvent.click(modalExampleSlowBtn);
+      await Promise.resolve();
+    });
+
+    expect(speakCalls[5]).toEqual({
+      text: VOCAB_BY_ID.v001.exampleSentence,
+      override: {
+        rate: 0.85,
+        audioKey: { wordId: 'v001', kind: 'example' },
+      },
+    });
+    expect(audio.src).toBe('/ielts8/audio/en-GB/v001-ex.mp3');
+    expect(audio.playbackRate).toBe(0.85);
+    expect(audio.preservesPitch).toBe(true);
+    expect(modalExampleSlowBtn.getAttribute('data-playing')).toBe('true');
+    expect(modalExampleBtn.getAttribute('data-playing')).toBeNull();
+
+    // Closing modal stops active audio playback cleanly
+    const pauseCallsBeforeClose = audio.pause.mock.calls.length;
+    fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
+    expect(audio.pause.mock.calls.length).toBeGreaterThan(pauseCallsBeforeClose);
+  });
+
+  it('preserves user-configured slow speechRate (0.85x) and en-US accent settings while passing audioKey on catalog and modal playback', async () => {
+    vi.stubEnv('BASE_URL', '/ielts8/');
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+
+    const spokenUtterances: FakeUtterance[] = [];
+    vi.stubGlobal('speechSynthesis', {
+      getVoices: () => [
+        {
+          name: 'Samantha (Enhanced)',
+          voiceURI: 'Samantha (Enhanced)',
+          lang: 'en-US',
+          default: false,
+          localService: true,
+        } satisfies SpeechSynthesisVoice,
+      ],
+      cancel: vi.fn(),
+      resume: vi.fn(),
+      speak: vi.fn((u: FakeUtterance) => {
+        spokenUtterances.push(u);
+      }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      onvoiceschanged: null,
+    });
+
+    // Case A: en-GB + global speechRate = 0.85 -> plays Kokoro MP3 at 0.85x
+    const gbSlowState = createDefaultAppState();
+    gbSlowState.settings.accent = 'en-GB';
+    gbSlowState.settings.speechRate = 0.85;
+    window.localStorage.setItem(
+      stateStorageKey('default'),
+      JSON.stringify(gbSlowState),
+    );
+
+    const { unmount } = render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '朗讀 mitigate' }));
+      await Promise.resolve();
+    });
+
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(FakeAudio.instances[0].src).toBe('/ielts8/audio/en-GB/v001-w.mp3');
+    expect(FakeAudio.instances[0].playbackRate).toBe(0.85);
+    expect(FakeAudio.instances[0].preservesPitch).toBe(true);
+
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '朗讀' }));
+      await Promise.resolve();
+    });
+    expect(FakeAudio.instances[0].src).toBe('/ielts8/audio/en-GB/v001-ex.mp3');
+    expect(FakeAudio.instances[0].playbackRate).toBe(0.85);
+
+    unmount();
+
+    // Case B: en-US + global speechRate = 0.85 -> still passes audioKey, routes to US speechSynthesis at 0.85x
+    FakeAudio.instances = [];
+    const usSlowState = createDefaultAppState();
+    usSlowState.settings.accent = 'en-US';
+    usSlowState.settings.speechRate = 0.85;
+    window.localStorage.setItem(
+      stateStorageKey('default'),
+      JSON.stringify(usSlowState),
+    );
+
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: '朗讀 mitigate' }));
+    });
+
+    expect(FakeAudio.instances).toHaveLength(0);
+    expect(spokenUtterances).toHaveLength(1);
+    expect(spokenUtterances[0].text).toBe('mitigate');
+    expect(spokenUtterances[0].rate).toBe(0.85);
+    expect(spokenUtterances[0].lang).toBe('en-US');
   });
 });

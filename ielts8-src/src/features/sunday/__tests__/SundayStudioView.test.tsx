@@ -1,8 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
-import { createDefaultAppState, saveLocalState } from '../../../lib/storage';
+import {
+  createDefaultAppState,
+  loadLocalState,
+  saveLocalState,
+} from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { SundayStudioView } from '../SundayStudioView';
 
@@ -69,15 +81,17 @@ describe('SundayStudioView', () => {
   afterEach(() => {
     cleanup();
     setSupabaseClientOverride(null);
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it('matches inflected target words live, warns on empty copy, copies prompt, routes missing AI key, and hides draft in speaking mode', async () => {
+  it('copies Gemini prompt with /ielts8-examiner and ielts8-score footer, matches inflected words, folds BYOK, and switches to speaking mode', async () => {
     const writeText = vi.fn(async (_text: string) => undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText },
     });
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
 
     const onOpenSyncModal = vi.fn();
     render(
@@ -92,9 +106,12 @@ describe('SundayStudioView', () => {
 
     // Empty prompt copy warns instead of copying "(學生尚未輸入內容)"
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '複製 Prompt' }));
+      fireEvent.click(
+        screen.getByRole('button', { name: '複製 Prompt 去 Gemini 批改' }),
+      );
     });
     expect(writeText).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
     expect(screen.getByText(/請先輸入短文/)).toBeTruthy();
 
     // Select Universal Argument topic where v001 'mitigate' is first word
@@ -102,8 +119,10 @@ describe('SundayStudioView', () => {
       target: { value: 'argument' },
     });
 
-    // Collapsible 思路 hint toggles cleanly on demand
+    // Collapsible 思路 hint toggles cleanly on demand and keeps >= 44×44px touch target
     const hintBtn = screen.getByRole('button', { name: '思路' });
+    expect(hintBtn.className).toContain('min-h-11');
+    expect(hintBtn.className).toContain('min-w-11');
     expect(hintBtn.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(hintBtn);
     expect(hintBtn.getAttribute('aria-expanded')).toBe('true');
@@ -125,15 +144,33 @@ describe('SundayStudioView', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByLabelText('mitigate 詞彙詳情')).toBeNull();
 
-    // Track 1: Copy Examiner prompt
+    // Primary Hero Flow: Copy prompt to Gemini (/ielts8-examiner + ielts8-score footer)
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '複製 Prompt' }));
+      fireEvent.click(
+        screen.getByRole('button', { name: '複製 Prompt 去 Gemini 批改' }),
+      );
     });
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(writeText.mock.calls[0][0]).toContain('Public subsidies have mitigated');
-    expect(writeText.mock.calls[0][0]).toContain('切勿因單段練習未達 250 字');
+    const copiedPrompt = writeText.mock.calls[0][0];
+    expect(copiedPrompt.startsWith('/ielts8-examiner\n')).toBe(true);
+    expect(copiedPrompt).toContain('Public subsidies have mitigated');
+    expect(copiedPrompt).toContain('切勿因單段練習未達 250 字');
+    expect(copiedPrompt).toContain('```ielts8-score');
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://gemini.google.com/app',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(screen.getByRole('status').textContent).toContain('已複製批改 Prompt');
 
-    // Track 2: Missing local key opens calm inline prompt & routes to settings
+    // Secondary BYOK direct review is collapsed by default inside <details>
+    const byokSummary = screen.getByText('進階：自備 API Key 直接批改');
+    const byokDetails = byokSummary.closest('details') as HTMLDetailsElement;
+    expect(byokDetails).toBeTruthy();
+    expect(byokDetails.open).toBe(false);
+
+    // Expanding BYOK reveals missing-key inline prompt & settings route
+    byokDetails.open = true;
     fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
     expect(screen.getByText(/未設定本機 AI Key/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '前往 AI 設定' }));
@@ -157,6 +194,115 @@ describe('SundayStudioView', () => {
     expect(screen.getByText('2 篇')).toBeTruthy();
   });
 
+  it('pastes bare single-line JSON Gemini feedback via clipboard or manual fallback, renders monochrome score bar, hides raw JSON visually, preserves raw aiFeedback, and tags history with Band score', async () => {
+    const bareJsonFeedback = [
+      '### 1. 評分估算',
+      '單段論點聚焦，`mitigate` 搭配自然。',
+      '',
+      'ielts8-score',
+      '{"tr":7.5,"cc":7.0,"lr":8.0,"gra":6.5,"overall":7.5,"topFix":"補強第三句因果轉折並檢查單複數一致性。"}',
+    ].join('\n');
+
+    const readText = vi.fn(async () => bareJsonFeedback);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async () => undefined),
+        readText,
+      },
+    });
+
+    render(
+      <AppStoreProvider>
+        <SundayStudioView onOpenSyncModal={vi.fn()} />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByLabelText('主題'), {
+      target: { value: 'argument' },
+    });
+    fireEvent.change(screen.getByLabelText('短文'), {
+      target: {
+        value: 'Targeted subsidies can mitigate fiscal shocks while sustaining urban resilience.',
+      },
+    });
+
+    // One-click clipboard read & auto-score
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: '貼上 Gemini 評語並自動記分' }),
+      );
+    });
+
+    expect(readText).toHaveBeenCalledTimes(1);
+
+    // Monochrome Band score bar renders Overall + TR/CC/LR/GRA + topFix
+    const scoreBars = screen.getAllByLabelText('IELTS 評分摘要 Overall 7.5');
+    expect(scoreBars).toHaveLength(2); // hero feedback panel + history item
+    const heroBar = within(scoreBars[0]);
+    expect(heroBar.getByText('Overall Band')).toBeTruthy();
+    expect(heroBar.getByText('TR')).toBeTruthy();
+    expect(heroBar.getByText('CC')).toBeTruthy();
+    expect(heroBar.getByText('LR')).toBeTruthy();
+    expect(heroBar.getByText('GRA')).toBeTruthy();
+    expect(heroBar.getAllByText('7.5').length).toBeGreaterThanOrEqual(2);
+    expect(heroBar.getByText('7.0')).toBeTruthy();
+    expect(heroBar.getByText('8.0')).toBeTruthy();
+    expect(heroBar.getByText('6.5')).toBeTruthy();
+    expect(heroBar.getByText('補強第三句因果轉折並檢查單複數一致性。')).toBeTruthy();
+
+    // Prose Markdown renders cleanly while trailing raw JSON & orphaned header are hidden visually
+    expect(
+      screen.getAllByRole('heading', { level: 4, name: '1. 評分估算' }),
+    ).toHaveLength(2);
+    expect(screen.queryByText(/"tr":7\.5/)).toBeNull();
+    expect(screen.queryByText(/"topFix"/)).toBeNull();
+    expect(screen.queryByText(/ielts8-score/)).toBeNull();
+
+    // History summary row displays crisp monochrome Band tag
+    const historyHeading = screen.getByRole('heading', { name: '產出紀錄' });
+    const historySection = historyHeading.closest('section')!;
+    expect(within(historySection).getByText('Band 7.5')).toBeTruthy();
+    expect(within(historySection).queryByText(/"tr":7\.5/)).toBeNull();
+
+    // Persisted WritingEntry preserves raw aiFeedback completely intact (including bare JSON)
+    const savedState = loadLocalState('default');
+    expect(savedState?.writings).toHaveLength(1);
+    expect(savedState?.writings[0].aiFeedback).toBe(bareJsonFeedback);
+
+    // Manual paste fallback when clipboard readText is denied (e.g. iOS Safari)
+    readText.mockRejectedValueOnce(new Error('Permission denied'));
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: '貼上 Gemini 評語並自動記分' }),
+      );
+    });
+
+    const pasteTextarea = screen.getByLabelText(
+      '貼上 Gemini 完整評語',
+    ) as HTMLTextAreaElement;
+    const fencedFeedback = [
+      '### 1. 評分估算',
+      '詞彙精準度達 Band 8.0 水準。',
+      '',
+      '```ielts8-score',
+      '{"tr": 8.0, "cc": 7.5, "lr": 8.0, "gra": 8.5, "overall": 8.0, "topFix": "以名詞化精簡開首句。"}',
+      '```',
+    ].join('\n');
+
+    fireEvent.change(pasteTextarea, { target: { value: fencedFeedback } });
+    fireEvent.click(screen.getByRole('button', { name: '套用評語並記分' }));
+
+    expect(screen.getAllByLabelText('IELTS 評分摘要 Overall 8.0')).toHaveLength(2);
+    expect(within(historySection).getByText('Band 8.0')).toBeTruthy();
+    expect(screen.queryByText(/"gra": 8\.5/)).toBeNull();
+    expect(loadLocalState('default')?.writings[0].aiFeedback).toBe(fencedFeedback);
+  });
+
   it('persists unsaved draft across unmount/remount, guards dirty reset/topic switch, and restores saved targetWordIds on history load', async () => {
     const onOpenSyncModal = vi.fn();
     const { unmount } = render(
@@ -178,7 +324,8 @@ describe('SundayStudioView', () => {
     expect(screen.getByText('2 / 36 組')).toBeTruthy();
 
     const textarea = screen.getByLabelText('短文') as HTMLTextAreaElement;
-    const draftText = 'Strict laws can curb emissions, foster trust, bolster stability, avoid aggravating risks, and deter waste.';
+    const draftText =
+      'Strict laws can curb emissions, foster trust, bolster stability, avoid aggravating risks, and deter waste.';
     fireEvent.change(textarea, { target: { value: draftText } });
     expect(screen.getByText('已用 5 / 5')).toBeTruthy();
 
@@ -226,7 +373,7 @@ describe('SundayStudioView', () => {
     expect(screen.getByText('1 篇')).toBeTruthy();
   });
 
-  it('renders BYOK AI Markdown feedback cleanly and stops live microphone recording when switching back to writing mode', async () => {
+  it('wires folded BYOK details with customBaseUrl, renders Markdown feedback, surfaces 429 handoff, and stops live mic when switching modes', async () => {
     const trackStop = vi.fn();
     const mockStream = {
       getTracks: () => [{ stop: trackStop }],
@@ -254,36 +401,158 @@ describe('SundayStudioView', () => {
       configurable: true,
       value: { getUserMedia: vi.fn(async () => mockStream) },
     });
-    vi.stubGlobal('URL', {
-      ...URL,
-      createObjectURL: vi.fn(() => 'blob:mock-audio'),
-      revokeObjectURL: vi.fn(),
-    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-audio');
+    URL.revokeObjectURL = vi.fn();
 
-    const state = createDefaultAppState('default');
-    state.settings.aiProvider = 'gemini';
-    state.settings.aiApiKeyLocalOnly = 'test-gemini-key';
-    saveLocalState(state);
+    try {
+      const state = createDefaultAppState('default');
+      state.settings.aiProvider = 'openai';
+      state.settings.aiModel = 'gpt-4o-mini';
+      state.settings.aiCustomBaseUrl = 'https://proxy.example.com/v1';
+      state.settings.aiApiKeyLocalOnly = 'sk-test-custom-key';
+      saveLocalState(state);
 
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: '### 1. 評分估算\nLexical Resource: **8.0**（`mitigate` 搭配自然）',
+      const fetchMock = vi.fn(
+        async (_input: RequestInfo | URL, _init?: RequestInit) =>
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content:
+                      '### 1. 評分估算\nLexical Resource: **8.0**（`mitigate` 搭配自然）',
                   },
-                ],
-              },
-            },
-          ],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      render(
+        <AppStoreProvider>
+          <SundayStudioView onOpenSyncModal={vi.fn()} />
+        </AppStoreProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // BYOK <details> is collapsed by default
+      const byokSummary = screen.getByText('進階：自備 API Key 直接批改');
+      const byokDetails = byokSummary.closest('details') as HTMLDetailsElement;
+      expect(byokDetails.open).toBe(false);
+      byokDetails.open = true;
+
+      expect(screen.getByRole('button', { name: /AI 設定（OpenAI/ })).toBeTruthy();
+      expect(
+        screen.getByText('自訂端點：https://proxy.example.com/v1'),
+      ).toBeTruthy();
+
+      fireEvent.change(screen.getByLabelText('短文'), {
+        target: {
+          value: 'Targeted policies can mitigate long-term inequalities effectively.',
+        },
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
+
+      await waitFor(() => {
+        expect(
+          screen.getAllByRole('heading', { level: 4, name: '1. 評分估算' }),
+        ).toHaveLength(2);
+      });
+      expect(screen.queryByText(/###/)).toBeNull();
+      expect(screen.queryByText(/\*\*8\.0\*\*/)).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'https://proxy.example.com/v1/chat/completions',
+      );
+      expect(screen.getAllByText('AI 評語').length).toBeGreaterThanOrEqual(2);
+
+      // Verify 429 rate-limit alert surfaces inline copy-prompt button
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'Quota exceeded' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
         }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    );
-    vi.stubGlobal('fetch', fetchMock);
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('429');
+      });
+      const alertBox = screen.getByRole('alert');
+      expect(alertBox.querySelector('button')?.textContent).toContain(
+        '複製 Prompt 去 Gemini 批改',
+      );
+
+      // Switch to Speaking mode, start mic recording, then switch back to Writing: mic track MUST stop!
+      fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '開始錄音' }));
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('button', { name: '停止' })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('tab', { name: '寫作 (80 字)' }));
+      expect(trackStop).toHaveBeenCalled();
+      cleanup();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it('copies Gemini Live speaking prompt with custom skillName and plays Kokoro audioKey on speaking target words', async () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const playedAudios: Array<{
+      src: string;
+      playbackRate: number;
+      preservesPitch?: boolean;
+      play: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class MockAudio {
+      src = '';
+      playbackRate = 1;
+      defaultPlaybackRate = 1;
+      preservesPitch = false;
+      paused = true;
+      currentTime = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onpause: (() => void) | null = null;
+      play = vi.fn(() => {
+        this.paused = false;
+        return Promise.resolve();
+      });
+      pause = vi.fn(() => {
+        this.paused = true;
+      });
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+
+      constructor() {
+        playedAudios.push(this);
+      }
+    }
+    vi.stubGlobal('Audio', MockAudio);
+
+    const seeded = createDefaultAppState('default');
+    seeded.settings.geminiSkillName = 'my-speaking-coach';
+    seeded.settings.accent = 'en-GB';
+    seeded.settings.speechRate = 0.85;
+    saveLocalState(seeded);
 
     render(
       <AppStoreProvider>
@@ -295,48 +564,46 @@ describe('SundayStudioView', () => {
       await Promise.resolve();
     });
 
-    // Shows compact AI Settings button when local key exists
-    expect(screen.getByRole('button', { name: /AI 設定（Gemini/ })).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText('短文'), {
-      target: { value: 'Targeted policies can mitigate long-term inequalities effectively.' },
+    fireEvent.change(screen.getByLabelText('主題'), {
+      target: { value: 'argument' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
-
-    await waitFor(() => {
-      // Structured Markdown renders <h4> for ### without literal "###" or "**"
-      expect(screen.getAllByRole('heading', { level: 4, name: '1. 評分估算' })).toHaveLength(2);
-    });
-    expect(screen.queryByText(/###/)).toBeNull();
-    expect(screen.queryByText(/\*\*8\.0\*\*/)).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.getAllByText('AI 評語').length).toBeGreaterThanOrEqual(2);
-
-    // Verify 429 rate-limit alert surfaces inline copy-prompt button
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: { message: 'Quota exceeded' } }), {
-        status: 429,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
-    await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('429');
-    });
-    const alertBox = screen.getByRole('alert');
-    expect(alertBox.querySelector('button')?.textContent).toContain('複製 Prompt');
-
-    // Switch to Speaking mode, start mic recording, then switch back to Writing: mic track MUST stop!
     fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '開始錄音' }));
-      await Promise.resolve();
-    });
-    expect(screen.getByRole('button', { name: '停止' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('tab', { name: '寫作 (80 字)' }));
-    expect(trackStop).toHaveBeenCalled();
+    // Copy Gemini Live speaking prompt with configured custom skill name
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: '複製去 Gemini Live 練口試' }),
+      );
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const livePrompt = writeText.mock.calls[0][0];
+    expect(livePrompt.startsWith('/my-speaking-coach\n')).toBe(true);
+    expect(livePrompt).toContain('Gemini Live');
+    expect(livePrompt).toContain('mitigate');
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://gemini.google.com/app',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(
+      screen.getAllByRole('status').some((el) =>
+        el.textContent?.includes('已複製口試 Prompt'),
+      ),
+    ).toBe(true);
+
+    // Trigger Kokoro en-GB pronunciation on first target word (v001 = mitigate)
+    const speakBtn = screen.getByRole('button', { name: '朗讀 mitigate' });
+    expect(speakBtn.className).toContain('min-h-11');
+    expect(speakBtn.className).toContain('min-w-11');
+    fireEvent.click(speakBtn);
+
+    expect(playedAudios).toHaveLength(1);
+    expect(playedAudios[0].src).toMatch(/\/audio\/en-GB\/v001-w\.mp3$/);
+    expect(playedAudios[0].playbackRate).toBe(0.85);
+    expect(playedAudios[0].preservesPitch).toBe(true);
+    expect(playedAudios[0].play).toHaveBeenCalledTimes(1);
   });
 
   it('dismisses mic-denied banner when silent 1-min timer starts and displays completion badge at 00:00', async () => {

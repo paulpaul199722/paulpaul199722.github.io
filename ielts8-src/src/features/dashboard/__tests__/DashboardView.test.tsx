@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
 import { VOCAB_LIST } from '../../../data/vocab';
@@ -405,5 +413,417 @@ describe('DashboardView', () => {
 
       expect(screen.getByText(c.expected)).toBeTruthy();
     }
+  });
+
+  it('renders minimalist empty state for writing Band trend when 0 scored entries exist', async () => {
+    const state = createDefaultAppState('default');
+    state.writings = [
+      {
+        id: 'w-unscored',
+        date: '2026-12-06',
+        topic: 'argument',
+        promptTitle: 'Unscored Draft',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Some draft essay without parsed band scores yet.',
+        wordCount: 8,
+        aiFeedback: 'Nice structure overall, keep developing concrete examples.',
+        createdAt: '2026-12-06T10:00:00.000Z',
+        updatedAt: '2026-12-06T10:00:00.000Z',
+      },
+    ];
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    expect(screen.getByText('寫作 Band 趨勢')).toBeTruthy();
+    expect(screen.getByText(/尚無寫作評分紀錄/)).toBeTruthy();
+    expect(screen.getByText(/目前已儲存 1 篇產出草稿/)).toBeTruthy();
+    expect(screen.queryByRole('img', { name: /寫作 Band 趨勢圖/ })).toBeNull();
+  });
+
+  it('renders valid SVG with zero NaN coordinates for a single scored writing entry', async () => {
+    const state = createDefaultAppState('default');
+    state.writings = [
+      {
+        id: 'w-single',
+        date: '2026-12-07',
+        topic: 'environment',
+        promptTitle: 'Carbon Pricing Policy',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay body...',
+        wordCount: 265,
+        aiFeedback: [
+          'Strong analytical framing with clear progression.',
+          '',
+          '```ielts8-score',
+          '{"tr":7.0,"cc":7.5,"lr":7.0,"gra":6.5,"overall":7.0,"topFix":"Tighten topic sentence cohesion"}',
+          '```',
+        ].join('\n'),
+        createdAt: '2026-12-07T09:00:00.000Z',
+        updatedAt: '2026-12-07T09:00:00.000Z',
+      },
+    ];
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    const section = screen.getByRole('region', { name: '寫作 Band 趨勢' });
+    expect(within(section).getByText('1 篇已評分')).toBeTruthy();
+    expect(within(section).getByText('Tighten topic sentence cohesion')).toBeTruthy();
+    expect(within(section).queryByText(/較上篇/)).toBeNull();
+    expect(within(section).getByText('6.5')).toBeTruthy();
+    expect(within(section).getByText('7.5')).toBeTruthy();
+
+    const svg = within(section).getByRole('img', { name: /寫作 Band 趨勢圖：共 1 篇評分/ });
+    expect(svg.querySelector('polyline')).toBeNull();
+
+    const circles = Array.from(svg.querySelectorAll('circle'));
+    expect(circles.length).toBeGreaterThanOrEqual(1);
+    for (const el of svg.querySelectorAll('circle, line, text')) {
+      for (const attr of ['cx', 'cy', 'r', 'x', 'y', 'x1', 'y1', 'x2', 'y2']) {
+        const val = el.getAttribute(attr);
+        if (val !== null) {
+          expect(val).not.toContain('NaN');
+          expect(Number.isFinite(Number(val))).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('parses bare JSON and fenced ielts8-score entries chronologically, plots polyline, and thins X-axis dates', async () => {
+    const state = createDefaultAppState('default');
+    // Intentionally stored out of chronological order (newest-first mixed)
+    state.writings = [
+      {
+        id: 'w-7',
+        date: '2027-02-14',
+        topic: 'technology',
+        promptTitle: 'AI Regulation',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 7',
+        wordCount: 280,
+        aiFeedback:
+          'Balanced evaluation.\n\n```ielts8-score\n{"tr":7.5,"cc":8.0,"lr":7.5,"gra":8.0,"overall":8.0,"topFix":"Sharpen counter-argument concession"}\n```',
+        createdAt: '2027-02-14T11:00:00.000Z',
+        updatedAt: '2027-02-14T11:00:00.000Z',
+      },
+      {
+        id: 'w-6',
+        date: '2027-02-07',
+        topic: 'economy',
+        promptTitle: 'Fiscal Policy',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 6',
+        wordCount: 270,
+        aiFeedback:
+          'Gemini copy stripped fences {"tr":7.5,"cc":7.5,"lr":7.5,"gra":7.5,"overall":7.5,"topFix":"Vary passive structures"}',
+        createdAt: '2027-02-07T11:00:00.000Z',
+        updatedAt: '2027-02-07T11:00:00.000Z',
+      },
+      {
+        id: 'w-1',
+        date: '2026-12-06',
+        topic: 'argument',
+        promptTitle: 'Short-term vs Long-term',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 1',
+        wordCount: 250,
+        aiFeedback:
+          'Baseline review {"tr":6.0,"cc":6.5,"lr":6.0,"gra":6.0,"overall":6.0}',
+        createdAt: '2026-12-06T11:00:00.000Z',
+        updatedAt: '2026-12-06T11:00:00.000Z',
+      },
+      {
+        id: 'w-3',
+        date: '2026-12-20',
+        topic: 'education',
+        promptTitle: 'University Funding',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 3',
+        wordCount: 260,
+        aiFeedback:
+          '```ielts8-score\n{"tr":6.5,"cc":6.5,"lr":7.0,"gra":6.5,"overall":6.5}\n```',
+        createdAt: '2026-12-20T11:00:00.000Z',
+        updatedAt: '2026-12-20T11:00:00.000Z',
+      },
+      {
+        id: 'w-2',
+        date: '2026-12-13',
+        topic: 'urban',
+        promptTitle: 'Public Transit',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 2',
+        wordCount: 255,
+        aiFeedback:
+          'Review body {"tr":6.5,"cc":6.0,"lr":6.5,"gra":6.5,"overall":6.5}',
+        createdAt: '2026-12-13T11:00:00.000Z',
+        updatedAt: '2026-12-13T11:00:00.000Z',
+      },
+      {
+        id: 'w-4',
+        date: '2027-01-10',
+        topic: 'health',
+        promptTitle: 'Preventive Care',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 4',
+        wordCount: 268,
+        aiFeedback:
+          '```ielts8-score\n{"tr":7.0,"cc":7.0,"lr":7.0,"gra":7.0,"overall":7.0}\n```',
+        createdAt: '2027-01-10T11:00:00.000Z',
+        updatedAt: '2027-01-10T11:00:00.000Z',
+      },
+      {
+        id: 'w-5',
+        date: '2027-01-24',
+        topic: 'society',
+        promptTitle: 'Media Literacy',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 5',
+        wordCount: 274,
+        aiFeedback:
+          'Review body {"tr":7.0,"cc":7.5,"lr":7.0,"gra":7.0,"overall":7.0}',
+        createdAt: '2027-01-24T11:00:00.000Z',
+        updatedAt: '2027-01-24T11:00:00.000Z',
+      },
+    ];
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    const section = screen.getByRole('region', { name: '寫作 Band 趨勢' });
+    expect(within(section).getByText('7 篇已評分')).toBeTruthy();
+    expect(within(section).getByText('較上篇 +0.5')).toBeTruthy();
+    expect(within(section).getByText('Sharpen counter-argument concession')).toBeTruthy();
+    expect(within(section).getByText('區間 6.0–8.0')).toBeTruthy();
+
+    const svg = within(section).getByRole('img', {
+      name: /寫作 Band 趨勢圖：共 7 篇評分，由 2026-12-06 Band 6\.0 至 2027-02-14 Band 8\.0/,
+    });
+    const polyline = svg.querySelector('polyline');
+    expect(polyline).toBeTruthy();
+    const coords = (polyline!.getAttribute('points') ?? '').trim().split(/\s+/);
+    expect(coords).toHaveLength(7);
+
+    let prevX = -Infinity;
+    for (const pair of coords) {
+      expect(pair).not.toContain('NaN');
+      const [xStr, yStr] = pair.split(',');
+      const x = Number(xStr);
+      const y = Number(yStr);
+      expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+      expect(x).toBeGreaterThan(prevX);
+      prevX = x;
+    }
+
+    // X-axis date labels should be thinned (< 7 date labels) and preserve first & last
+    const allTexts = Array.from(svg.querySelectorAll('text')).map((t) => t.textContent);
+    expect(allTexts).toContain('12/06');
+    expect(allTexts).toContain('02/14');
+    const dateLabels = allTexts.filter((txt) => /^\d{2}\/\d{2}$/.test(txt ?? ''));
+    expect(dateLabels.length).toBeLessThan(7);
+  });
+
+  it('renders Box 1-2 weak word BBC radio monologue section and handles copy + share Gemini handoff', async () => {
+    const state = createDefaultAppState('default');
+    state.settings.geminiSkillName = 'bbc-ielts-coach';
+    const nowIso = new Date().toISOString();
+
+    // 4 mastered Box 5 words (should NOT be selected ahead of 11 weak words)
+    for (let i = 0; i < 4; i += 1) {
+      state.progress[VOCAB_LIST[i].id] = {
+        box: 5,
+        nextReviewAt: '2099-01-01T00:00:00.000Z',
+        lastReviewedAt: nowIso,
+        attempts: 8,
+        correctCount: 8,
+        wrongCount: 0,
+        streak: 8,
+        learnedDate: '2026-12-01',
+        updatedAt: nowIso,
+      };
+    }
+
+    // 11 weak Box 1-2 words
+    const weakEntries = VOCAB_LIST.slice(10, 21);
+    weakEntries.forEach((entry, idx) => {
+      state.progress[entry.id] = {
+        box: idx % 2 === 0 ? 1 : 2,
+        nextReviewAt: '2026-12-01T00:00:00.000Z',
+        lastReviewedAt: nowIso,
+        attempts: 4,
+        correctCount: 1,
+        wrongCount: 3,
+        streak: 0,
+        learnedDate: '2026-12-02',
+        updatedAt: nowIso,
+      };
+    });
+
+    saveLocalState(state);
+
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    const openMock = vi.fn().mockReturnValue({});
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+    const origCanShare = Object.getOwnPropertyDescriptor(navigator, 'canShare');
+    const origOpen = window.open;
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    window.open = openMock;
+
+    try {
+      render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+
+      await flushStoreSync();
+
+      const radioSection = screen.getByRole('region', {
+        name: '本週弱詞 3 分鐘英式電台獨白',
+      });
+      expect(within(radioSection).getByText('11')).toBeTruthy();
+      expect(within(radioSection).getByText('/bbc-ielts-coach')).toBeTruthy();
+      expect(within(radioSection).getByText('本次選取 11 詞 · 已學共 15 詞')).toBeTruthy();
+
+      const wordList = within(radioSection).getByRole('list', {
+        name: '本次電台獨白詞彙清單',
+      });
+      const items = within(wordList).getAllByRole('listitem');
+      expect(items).toHaveLength(11);
+
+      for (const weak of weakEntries) {
+        expect(within(wordList).getByText(weak.word)).toBeTruthy();
+      }
+      for (const strong of VOCAB_LIST.slice(0, 4)) {
+        expect(within(wordList).queryByText(strong.word)).toBeNull();
+      }
+
+      // Copy prompt handoff
+      fireEvent.click(
+        within(radioSection).getByRole('button', {
+          name: '複製電台獨白 Prompt 去 Gemini',
+        }),
+      );
+
+      await waitFor(() => {
+        expect(within(radioSection).getByRole('status').textContent).toContain(
+          '已複製電台獨白 Prompt',
+        );
+      });
+
+      expect(writeTextMock).toHaveBeenCalledTimes(1);
+      const copiedPrompt = writeTextMock.mock.calls[0][0] as string;
+      expect(copiedPrompt.startsWith('/bbc-ielts-coach\n')).toBe(true);
+      expect(copiedPrompt).toContain('Solo British Radio Presenter Monologue');
+      expect(copiedPrompt).toContain('NO multi-speaker dialogue tags');
+      expect(copiedPrompt).not.toMatch(/\bHost\s*[AB]\b/i);
+      for (const weak of weakEntries) {
+        expect(copiedPrompt).toContain(weak.word);
+      }
+
+      expect(openMock).toHaveBeenCalledWith(
+        'https://gemini.google.com/app',
+        '_blank',
+        'noopener,noreferrer',
+      );
+
+      // Native share handoff
+      Object.defineProperty(navigator, 'share', {
+        configurable: true,
+        value: shareMock,
+      });
+      Object.defineProperty(navigator, 'canShare', {
+        configurable: true,
+        value: vi.fn().mockReturnValue(true),
+      });
+
+      fireEvent.click(within(radioSection).getByRole('button', { name: '分享 Prompt' }));
+
+      await waitFor(() => {
+        expect(within(radioSection).getByRole('status').textContent).toContain(
+          '已開啟分享選單',
+        );
+      });
+      expect(shareMock).toHaveBeenCalledTimes(1);
+      expect(shareMock.mock.calls[0][0]).toEqual({
+        title: 'IELTS8 本週弱詞英式電台獨白',
+        text: copiedPrompt,
+      });
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, 'clipboard', origClipboard);
+      } else {
+        delete (navigator as { clipboard?: Clipboard }).clipboard;
+      }
+      if (origShare) {
+        Object.defineProperty(navigator, 'share', origShare);
+      } else {
+        delete (navigator as { share?: Navigator['share'] }).share;
+      }
+      if (origCanShare) {
+        Object.defineProperty(navigator, 'canShare', origCanShare);
+      } else {
+        delete (navigator as { canShare?: Navigator['canShare'] }).canShare;
+      }
+      window.open = origOpen;
+    }
+  });
+
+  it('backfills radio monologue list to 10 starter words when 0 weak words are learned', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    const radioSection = screen.getByRole('region', {
+      name: '本週弱詞 3 分鐘英式電台獨白',
+    });
+    expect(within(radioSection).getByText('/ielts8-examiner')).toBeTruthy();
+    expect(within(radioSection).getByText('本次選取 10 詞（含精選 Starter 補齊 10 詞）')).toBeTruthy();
+
+    const wordList = within(radioSection).getByRole('list', {
+      name: '本次電台獨白詞彙清單',
+    });
+    expect(within(wordList).getAllByRole('listitem')).toHaveLength(10);
+    expect(within(wordList).getAllByText('Starter')).toHaveLength(10);
   });
 });

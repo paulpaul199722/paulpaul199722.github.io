@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   buildIeltsExaminerPrompt,
   requestByokAiReview,
+  validateCustomBaseUrl,
 } from '../aiReview';
 import type { VocabEntry } from '../../types/ielts';
 
@@ -26,7 +27,7 @@ const SAMPLE_TARGETS: Array<
 ];
 
 describe('aiReview', () => {
-  it('builds a structured Band 8.0 Examiner prompt highlighting used vs unused target words, angleHint, upgradeFrom, and 80-110 word guardrail', () => {
+  it('builds a structured Band 8.0 Examiner prompt with /<skillName> header, used vs unused target words, angleHint, upgradeFrom, 80-110 word guardrail, and ielts8-score JSON footer', () => {
     const prompt = buildIeltsExaminerPrompt({
       topicLabel: '環境與氣候政策',
       promptTitle: 'Should governments impose stricter regulations on industrial emissions?',
@@ -37,6 +38,7 @@ describe('aiReview', () => {
       wordCount: 8,
     });
 
+    expect(prompt.split('\n')[0]).toBe('/ielts8-examiner');
     expect(prompt).toContain('環境與氣候政策');
     expect(prompt).toContain('Should governments impose stricter regulations on industrial emissions?');
     expect(prompt).toContain('從碳稅誘因與規管執法兩面論證。');
@@ -49,6 +51,19 @@ describe('aiReview', () => {
     expect(prompt).toContain('[未使用]');
     expect(prompt).toContain('Governments must mitigate pollution through clearer policies.');
     expect(prompt).toContain('Band 8.0 示範改寫');
+    expect(prompt).toContain('```ielts8-score');
+    expect(prompt).toContain('"topFix"');
+
+    const customSkillPrompt = buildIeltsExaminerPrompt({
+      topicLabel: '萬用論證',
+      promptTitle: 'Test prompt',
+      targetWords: ['mitigate'],
+      usedWords: [],
+      content: 'Sample paragraph.',
+      wordCount: 2,
+      skillName: '  /my-ielts-skill  ',
+    });
+    expect(customSkillPrompt.split('\n')[0]).toBe('/my-ielts-skill');
   });
 
   it('returns clear HK Chinese error without network call when API key is missing', async () => {
@@ -68,7 +83,7 @@ describe('aiReview', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('calls Gemini generateContent endpoint and extracts feedback cleanly', async () => {
+  it('calls Gemini generateContent endpoint and extracts feedback cleanly (including blank customBaseUrl fallback)', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -87,6 +102,7 @@ describe('aiReview', () => {
       provider: 'gemini',
       apiKey: 'gm-test-key',
       model: 'gemini-2.5-flash',
+      customBaseUrl: '   ',
       prompt: 'Grade my IELTS paragraph',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
@@ -139,6 +155,96 @@ describe('aiReview', () => {
       provider: 'openai',
       model: 'gpt-4o-mini',
     });
+  });
+
+  it('validates and routes customBaseUrl for https://, http://localhost, and http://127.0.0.1 while blocking insecure or invalid URLs', async () => {
+    expect(validateCustomBaseUrl('').ok).toBe(true);
+    expect(validateCustomBaseUrl('https://openrouter.ai/api/v1').ok).toBe(true);
+    expect(validateCustomBaseUrl('http://localhost:11434/v1').ok).toBe(true);
+    expect(validateCustomBaseUrl('http://127.0.0.1:1234').ok).toBe(true);
+    expect(validateCustomBaseUrl('http://insecure.example.com/v1').ok).toBe(false);
+    expect(validateCustomBaseUrl('ftp://example.com/v1').ok).toBe(false);
+    expect(validateCustomBaseUrl('https://user:pass@example.com/v1').ok).toBe(false);
+    expect(validateCustomBaseUrl('not-a-valid-url').ok).toBe(false);
+
+    // 1. OpenAI-compatible https:// customBaseUrl with path
+    const openRouterFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: 'OpenRouter feedback' } }],
+      }),
+    });
+    const resOpenRouter = await requestByokAiReview({
+      provider: 'openai',
+      apiKey: 'sk-or-test',
+      model: 'openai/gpt-4o-mini',
+      customBaseUrl: 'https://openrouter.ai/api/v1/',
+      prompt: 'Review',
+      fetchImpl: openRouterFetch as unknown as typeof fetch,
+    });
+    expect(resOpenRouter.ok).toBe(true);
+    expect(openRouterFetch.mock.calls[0][0]).toBe(
+      'https://openrouter.ai/api/v1/chat/completions',
+    );
+
+    // 2. Localhost http://127.0.0.1 without /v1 path auto-appends /v1/chat/completions
+    const localFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: 'Local LLM feedback' } }],
+      }),
+    });
+    const resLocal = await requestByokAiReview({
+      provider: 'openai',
+      apiKey: 'local-key',
+      model: 'qwen2.5',
+      customBaseUrl: 'http://127.0.0.1:11434',
+      prompt: 'Review',
+      fetchImpl: localFetch as unknown as typeof fetch,
+    });
+    expect(resLocal.ok).toBe(true);
+    expect(localFetch.mock.calls[0][0]).toBe(
+      'http://127.0.0.1:11434/v1/chat/completions',
+    );
+
+    // 3. Gemini custom proxy https:// base URL
+    const geminiProxyFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'Proxied Gemini feedback' }] } }],
+      }),
+    });
+    const resGeminiProxy = await requestByokAiReview({
+      provider: 'gemini',
+      apiKey: 'gm-proxy-key',
+      model: 'gemini-2.5-flash',
+      customBaseUrl: 'https://gemini-gateway.example.com/v1beta/',
+      prompt: 'Review',
+      fetchImpl: geminiProxyFetch as unknown as typeof fetch,
+    });
+    expect(resGeminiProxy.ok).toBe(true);
+    expect(geminiProxyFetch.mock.calls[0][0]).toBe(
+      'https://gemini-gateway.example.com/v1beta/models/gemini-2.5-flash:generateContent',
+    );
+
+    // 4. Remote plain-HTTP customBaseUrl is rejected before any fetch call (protects API key)
+    const blockedFetch = vi.fn();
+    const resBlocked = await requestByokAiReview({
+      provider: 'openai',
+      apiKey: 'sk-secret',
+      customBaseUrl: 'http://remote-proxy.example.com/v1',
+      prompt: 'Review',
+      fetchImpl: blockedFetch as unknown as typeof fetch,
+    });
+    expect(resBlocked.ok).toBe(false);
+    if (!resBlocked.ok) {
+      expect(resBlocked.code).toBe('api_error');
+      expect(resBlocked.error).toContain('https://');
+    }
+    expect(blockedFetch).not.toHaveBeenCalled();
   });
 
   it('maps 401 invalid key, 429 rate limit, timeout, and network failures to clear HK Chinese errors', async () => {

@@ -1,16 +1,33 @@
-import { Check, Mic, RotateCcw, Square, Volume2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Mic, RotateCcw, Square, Volume2 } from 'lucide-react';
 import { Badge, Button, POS_LABELS, ProgressBar } from '../../components/ui';
 import type { UseRecorderReturn } from '../../hooks/useRecorder';
-import type { VocabEntry } from '../../types/ielts';
+import { useSpeech } from '../../hooks/useSpeech';
+import {
+  buildGeminiLiveSpeakingPrompt,
+  handoffToGemini,
+  normalizeGeminiSkillName,
+} from '../../lib/geminiHandoff';
+import type {
+  AccentLocale,
+  SpeechRate,
+  TopicId,
+  VocabEntry,
+} from '../../types/ielts';
 import { formatTimerClock } from './sundayHelpers';
 
 export interface SpeakingPracticeSectionProps {
+  topic: TopicId;
+  topicLabel: string;
+  promptTitle: string;
+  promptQuestion: string;
+  geminiSkillName?: string;
+  userNotes?: string;
+  accent: AccentLocale;
+  speechRate: SpeechRate;
   targetWords: VocabEntry[];
   spokenCueIds: string[];
   onToggleCueWord: (wordId: string) => void;
-  speakingTargetId: string | null;
-  speechSupported: boolean;
-  onSpeakWord: (entry: VocabEntry) => void;
   recorder: UseRecorderReturn;
   fallbackRunning: boolean;
   fallbackRemaining: number;
@@ -25,17 +42,28 @@ export interface SpeakingPracticeSectionProps {
   speakingSavedNotice: string | null;
 }
 
+interface LiveHandoffNotice {
+  tone: 'pine' | 'warn';
+  message: string;
+}
+
 /**
  * 1-Minute At-Home Speaking practice view with above-the-fold timer/recording bar,
- * interactive cue cards (with upgrade anchors), and KPI completion logging.
+ * Gemini Live speaking prompt handoff, Kokoro British pronunciation cue cards,
+ * and KPI completion logging.
  */
 export function SpeakingPracticeSection({
+  topic,
+  topicLabel,
+  promptTitle,
+  promptQuestion,
+  geminiSkillName,
+  userNotes,
+  accent,
+  speechRate,
   targetWords,
   spokenCueIds,
   onToggleCueWord,
-  speakingTargetId,
-  speechSupported,
-  onSpeakWord,
   recorder,
   fallbackRunning,
   fallbackRemaining,
@@ -49,10 +77,35 @@ export function SpeakingPracticeSection({
   onSaveSpeakingLog,
   speakingSavedNotice,
 }: SpeakingPracticeSectionProps) {
+  const {
+    isSupported: speechSupported,
+    isSpeaking,
+    activeAudioKey,
+    speak,
+    stop: stopSpeech,
+  } = useSpeech({
+    accent,
+    rate: speechRate,
+  });
+
+  const [liveHandoffCopied, setLiveHandoffCopied] = useState(false);
+  const [liveHandoffNotice, setLiveHandoffNotice] =
+    useState<LiveHandoffNotice | null>(null);
+  const liveCopyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (liveCopyTimerRef.current !== null) {
+        window.clearTimeout(liveCopyTimerRef.current);
+      }
+    };
+  }, []);
+
   const spokenSet = new Set(spokenCueIds);
   const isRecorded = recorder.status === 'recorded';
   const isRecording = recorder.status === 'recording';
   const canHighlightSave = isRecorded || fallbackCompleted || spokenCueIds.length > 0;
+  const resolvedSkillName = normalizeGeminiSkillName(geminiSkillName);
 
   const clockDisplay = isRecorded
     ? formatTimerClock(recorder.elapsedSec)
@@ -68,15 +121,68 @@ export function SpeakingPracticeSection({
     !dismissedRecorderError &&
     !fallbackRunning;
 
+  const handleSpeakCueWord = (entry: VocabEntry) => {
+    if (!speechSupported) return;
+    const isPlayingThis =
+      isSpeaking &&
+      activeAudioKey?.wordId === entry.id &&
+      activeAudioKey?.kind === 'word';
+    if (isPlayingThis) {
+      stopSpeech();
+      return;
+    }
+    speak(entry.word, {
+      accent,
+      rate: speechRate,
+      audioKey: { wordId: entry.id, kind: 'word' },
+    });
+  };
+
+  const handleCopyGeminiLivePrompt = async () => {
+    const promptText = buildGeminiLiveSpeakingPrompt({
+      skillName: geminiSkillName,
+      topic,
+      topicLabel,
+      promptTitle,
+      promptQuestion,
+      targetWords,
+      ...(userNotes?.trim() ? { userNotes } : {}),
+    });
+
+    const result = await handoffToGemini(promptText, {
+      title: `IELTS 口試練習：${promptTitle}`,
+      preferShare: false,
+    });
+
+    if (result.copied || result.shared) {
+      setLiveHandoffCopied(true);
+      setLiveHandoffNotice({
+        tone: 'pine',
+        message: result.opened
+          ? '已複製口試 Prompt 並開啟 Gemini，貼上即可開始 Live 練口試。'
+          : '已複製口試 Prompt，請於 Gemini App 貼上開始 Live 練口試。',
+      });
+      if (liveCopyTimerRef.current !== null) {
+        window.clearTimeout(liveCopyTimerRef.current);
+      }
+      liveCopyTimerRef.current = window.setTimeout(() => {
+        setLiveHandoffCopied(false);
+        liveCopyTimerRef.current = null;
+      }, 2500);
+    } else {
+      setLiveHandoffNotice({
+        tone: 'warn',
+        message: '無法存取剪貼簿，請手動複製。',
+      });
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* 1-Minute Control Bar placed ABOVE cue cards so Question + Timer + Cue Cards stay visible */}
       <div className="bg-paper-surface border border-hairline-default rounded-none p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p
-            translate="no"
-            className="type-display-num text-ink-primary"
-          >
+          <p translate="no" className="type-display-num text-ink-primary">
             {clockDisplay}
           </p>
 
@@ -180,6 +286,44 @@ export function SpeakingPracticeSection({
           </Button>
         </div>
 
+        {/* Architectural Hairline Gemini Live Speaking Handoff Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-hairline-default pt-3">
+          <Button
+            variant="secondary"
+            size="md"
+            multiline
+            className="rounded-none border-hairline-strong text-left"
+            leftIcon={
+              liveHandoffCopied ? (
+                <Check className="size-4" />
+              ) : (
+                <Copy className="size-4" />
+              )
+            }
+            onClick={() => void handleCopyGeminiLivePrompt()}
+          >
+            複製去 Gemini Live 練口試
+          </Button>
+          <span className="font-ipa text-xs text-ink-tertiary">
+            /{resolvedSkillName}
+          </span>
+        </div>
+
+        {liveHandoffNotice && (
+          <p
+            role={liveHandoffNotice.tone === 'warn' ? 'alert' : 'status'}
+            aria-live="polite"
+            className={[
+              'rounded-none border px-3.5 py-2 text-sm',
+              liveHandoffNotice.tone === 'pine'
+                ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
+                : 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
+            ].join(' ')}
+          >
+            {liveHandoffNotice.message}
+          </p>
+        )}
+
         {showRecorderNotice && (
           <div
             role="status"
@@ -212,7 +356,10 @@ export function SpeakingPracticeSection({
       <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-l border-hairline-default bg-paper-surface">
         {targetWords.map((entry, idx) => {
           const isSpoken = spokenSet.has(entry.id);
-          const isSpeakingThis = speakingTargetId === entry.id;
+          const isSpeakingThis =
+            isSpeaking &&
+            activeAudioKey?.wordId === entry.id &&
+            activeAudioKey?.kind === 'word';
           const spanClass =
             idx === 4 && targetWords.length === 5 ? 'sm:col-span-2' : '';
 
@@ -264,9 +411,15 @@ export function SpeakingPracticeSection({
                     variant="ghost"
                     size="icon"
                     disabled={!speechSupported}
+                    aria-pressed={isSpeakingThis}
                     aria-label={isSpeakingThis ? `停止朗讀 ${entry.word}` : `朗讀 ${entry.word}`}
-                    onClick={() => onSpeakWord(entry)}
-                    className={isSpeakingThis ? 'text-pine-ink bg-pine-tint' : ''}
+                    onClick={() => handleSpeakCueWord(entry)}
+                    className={[
+                      'min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11',
+                      isSpeakingThis ? 'text-pine-ink bg-pine-tint' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                   >
                     <Volume2 className="size-4" aria-hidden="true" />
                   </Button>

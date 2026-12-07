@@ -9,7 +9,7 @@ import type {
 } from '../../types/ielts';
 import { useAppStore } from '../../context/AppStore';
 import { VOCAB_LIST } from '../../data/vocab';
-import { useSpeech } from '../../hooks/useSpeech';
+import { useSpeech, type UseSpeechReturn } from '../../hooks/useSpeech';
 import {
   FLOOR2_CARD_COUNT,
   MATURE_BOX_LEVEL,
@@ -338,6 +338,30 @@ export function StudySession({
     return Math.max(cardsReviewed > 0 ? 1 : 0, kpi.currentStreak);
   }, [cardsReviewed, isComplete, state.dailyLogs, state.writings]);
 
+  const completeViewSpeech = useMemo((): UseSpeechReturn => {
+    const wordIdByWord = new Map<string, string>();
+    for (const item of Object.values(reviewedMap)) {
+      wordIdByWord.set(item.entry.word, item.entry.id);
+    }
+
+    return {
+      ...speech,
+      speak: (text, override) => {
+        if (override?.audioKey) {
+          speech.speak(text, override);
+          return;
+        }
+        const matchedWordId = wordIdByWord.get(text.trim());
+        speech.speak(
+          text,
+          matchedWordId
+            ? { ...override, audioKey: { wordId: matchedWordId, kind: 'word' } }
+            : override
+        );
+      },
+    };
+  }, [reviewedMap, speech]);
+
   // Empty queue graceful state
   if (queue.length === 0) {
     return (
@@ -376,7 +400,7 @@ export function StudySession({
         currentStreak={currentStreak}
         reviewedEntries={Object.values(reviewedMap)}
         tomorrowDueCount={tomorrowDueCount}
-        speech={speech}
+        speech={completeViewSpeech}
         onReturnHome={onExit}
         onNavigateDashboard={onNavigateDashboard}
       />
@@ -532,6 +556,7 @@ export function StudySession({
           isStarred={starredSet.has(currentCard.entry.id)}
           onToggleStar={toggleStarred}
           speech={speech}
+          geminiSkillName={state.settings.geminiSkillName}
           onGrade={handleGrade}
           onDraftChange={setHasUnsavedDraft}
         />

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { CheckCircle2, RotateCcw, Search, Star, Volume2, X } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { TOPIC_LIST, TOPIC_META, VOCAB_LIST } from '../../data/vocab';
-import { useSpeech } from '../../hooks/useSpeech';
+import { useSpeech, type SpeechAudioKey } from '../../hooks/useSpeech';
 import {
   BOX_INTERVAL_DAYS,
   MATURE_BOX_LEVEL,
@@ -138,7 +138,7 @@ function buildManualResetBox0Progress(
 
 export function VocabBankView() {
   const { state, toggleStarred, recordWordReview } = useAppStore();
-  const { speak } = useSpeech({
+  const { speak, stop, isSpeaking, activeAudioKey } = useSpeech({
     accent: state.settings.accent,
     rate: state.settings.speechRate,
   });
@@ -148,6 +148,28 @@ export function VocabBankView() {
   const [masteryFilter, setMasteryFilter] = useState<MasteryFilter>('all');
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const [selectedWord, setSelectedWord] = useState<VocabEntry | null>(null);
+  const [activeRateTrigger, setActiveRateTrigger] = useState<{
+    wordId: string;
+    kind: SpeechAudioKey['kind'];
+    slowOverride: boolean;
+  } | null>(null);
+
+  const handlePlayAudio = (
+    text: string,
+    audioKey: SpeechAudioKey,
+    rateOverride?: 0.85,
+  ) => {
+    setActiveRateTrigger({
+      wordId: audioKey.wordId,
+      kind: audioKey.kind,
+      slowOverride: rateOverride === 0.85,
+    });
+    if (rateOverride !== undefined) {
+      speak(text, { rate: rateOverride, audioKey });
+    } else {
+      speak(text, { audioKey });
+    }
+  };
 
   const starredSet = useMemo(
     () => new Set(state.starredIds ?? []),
@@ -217,6 +239,32 @@ export function VocabBankView() {
   const canResetSelectedWord = Boolean(
     selectedWordProgress && selectedWordProgress.box > 0,
   );
+
+  const isSelectedWordAudioActive =
+    selectedWord !== null &&
+    isSpeaking &&
+    activeAudioKey?.wordId === selectedWord.id &&
+    activeAudioKey?.kind === 'word';
+  const isSelectedWordSlowPlaying =
+    isSelectedWordAudioActive &&
+    activeRateTrigger?.wordId === selectedWord?.id &&
+    activeRateTrigger?.kind === 'word' &&
+    activeRateTrigger.slowOverride;
+  const isSelectedWordNormalPlaying =
+    isSelectedWordAudioActive && !isSelectedWordSlowPlaying;
+
+  const isSelectedExampleAudioActive =
+    selectedWord !== null &&
+    isSpeaking &&
+    activeAudioKey?.wordId === selectedWord.id &&
+    activeAudioKey?.kind === 'example';
+  const isSelectedExampleSlowPlaying =
+    isSelectedExampleAudioActive &&
+    activeRateTrigger?.wordId === selectedWord?.id &&
+    activeRateTrigger?.kind === 'example' &&
+    activeRateTrigger.slowOverride;
+  const isSelectedExampleNormalPlaying =
+    isSelectedExampleAudioActive && !isSelectedExampleSlowPlaying;
 
   const filterChipClassName = (active: boolean) =>
     [
@@ -369,6 +417,10 @@ export function VocabBankView() {
               const progressMeta = getProgressBadge(progress);
               const isStarred = starredSet.has(entry.id);
               const topicMeta = TOPIC_META[entry.topic];
+              const isRowWordPlaying =
+                isSpeaking &&
+                activeAudioKey?.wordId === entry.id &&
+                activeAudioKey?.kind === 'word';
 
               return (
                 <li
@@ -416,10 +468,16 @@ export function VocabBankView() {
 
                   <div className="ml-auto flex shrink-0 items-center gap-1.5 pr-1.5 sm:pr-3 pb-1.5 sm:pb-0">
                     <Button
-                      variant="ghost"
+                      variant={isRowWordPlaying ? 'secondary' : 'ghost'}
                       size="icon"
                       aria-label={`朗讀 ${entry.word}`}
-                      onClick={() => speak(entry.word)}
+                      data-playing={isRowWordPlaying ? 'true' : undefined}
+                      onClick={() =>
+                        handlePlayAudio(entry.word, {
+                          wordId: entry.id,
+                          kind: 'word',
+                        })
+                      }
                       className="min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-[2px]"
                     >
                       <Volume2 className="size-4" aria-hidden="true" />
@@ -467,7 +525,10 @@ export function VocabBankView() {
       {/* Concise Architectural Word Detail Modal */}
       <Modal
         open={selectedWord !== null}
-        onClose={() => setSelectedWord(null)}
+        onClose={() => {
+          stop();
+          setSelectedWord(null);
+        }}
         title={selectedWord?.word ?? '詞彙'}
         size="lg"
         footer={
@@ -568,15 +629,42 @@ export function VocabBankView() {
                 </div>
               </div>
 
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<Volume2 className="size-4" />}
-                onClick={() => speak(selectedWord.word)}
-                className="min-h-11 pointer-fine:min-h-11 rounded-[2px] border-hairline-strong"
-              >
-                發音
-              </Button>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Button
+                  variant={isSelectedWordNormalPlaying ? 'primary' : 'secondary'}
+                  size="sm"
+                  leftIcon={<Volume2 className="size-4" />}
+                  data-playing={isSelectedWordNormalPlaying ? 'true' : undefined}
+                  onClick={() =>
+                    handlePlayAudio(selectedWord.word, {
+                      wordId: selectedWord.id,
+                      kind: 'word',
+                    })
+                  }
+                  className="min-h-11 pointer-fine:min-h-11 rounded-[2px]"
+                >
+                  發音
+                </Button>
+                <Button
+                  variant={isSelectedWordSlowPlaying ? 'secondary' : 'ghost'}
+                  size="sm"
+                  aria-label="0.85x 慢速發音"
+                  data-playing={isSelectedWordSlowPlaying ? 'true' : undefined}
+                  onClick={() =>
+                    handlePlayAudio(
+                      selectedWord.word,
+                      {
+                        wordId: selectedWord.id,
+                        kind: 'word',
+                      },
+                      0.85,
+                    )
+                  }
+                  className="min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-[2px] font-ipa text-xs tabular-nums-data"
+                >
+                  0.85x
+                </Button>
+              </div>
             </div>
 
             <div className="divide-y divide-hairline-default border-t border-hairline-default">
@@ -661,15 +749,42 @@ export function VocabBankView() {
               <div className="py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="type-label text-ink-tertiary">例句</h3>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leftIcon={<Volume2 className="size-4" />}
-                    onClick={() => speak(selectedWord.exampleSentence)}
-                    className="min-h-11 pointer-fine:min-h-11 rounded-[2px]"
-                  >
-                    朗讀
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      variant={isSelectedExampleNormalPlaying ? 'secondary' : 'ghost'}
+                      size="sm"
+                      leftIcon={<Volume2 className="size-4" />}
+                      data-playing={isSelectedExampleNormalPlaying ? 'true' : undefined}
+                      onClick={() =>
+                        handlePlayAudio(selectedWord.exampleSentence, {
+                          wordId: selectedWord.id,
+                          kind: 'example',
+                        })
+                      }
+                      className="min-h-11 pointer-fine:min-h-11 rounded-[2px]"
+                    >
+                      朗讀
+                    </Button>
+                    <Button
+                      variant={isSelectedExampleSlowPlaying ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-label="0.85x 慢速朗讀例句"
+                      data-playing={isSelectedExampleSlowPlaying ? 'true' : undefined}
+                      onClick={() =>
+                        handlePlayAudio(
+                          selectedWord.exampleSentence,
+                          {
+                            wordId: selectedWord.id,
+                            kind: 'example',
+                          },
+                          0.85,
+                        )
+                      }
+                      className="min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-[2px] font-ipa text-xs tabular-nums-data"
+                    >
+                      0.85x
+                    </Button>
+                  </div>
                 </div>
                 <p
                   lang="en"

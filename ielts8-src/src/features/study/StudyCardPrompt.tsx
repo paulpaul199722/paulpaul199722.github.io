@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
   ChevronDown,
   Eye,
@@ -24,8 +25,12 @@ import type {
   VocabEntry,
   WordProgress,
 } from '../../types/ielts';
-import type { UseSpeechReturn } from '../../hooks/useSpeech';
+import type { SpeechAudioKey, UseSpeechReturn } from '../../hooks/useSpeech';
 import { TOPIC_META } from '../../data/vocab';
+import {
+  buildStudyWrongExplainPrompt,
+  handoffToGemini,
+} from '../../lib/geminiHandoff';
 import { gradeWord, type CardStage } from '../../lib/srs';
 import {
   buildGuidedMask,
@@ -57,6 +62,7 @@ export interface StudyCardPromptProps {
   isStarred: boolean;
   onToggleStar: (wordId: string) => void;
   speech: UseSpeechReturn;
+  geminiSkillName?: string;
   onGrade: (rating: GradeRating, objectiveCorrect: boolean) => void;
   onDraftChange?: (hasDraft: boolean) => void;
 }
@@ -148,6 +154,7 @@ export function StudyCardPrompt({
   isStarred,
   onToggleStar,
   speech,
+  geminiSkillName,
   onGrade,
   onDraftChange,
 }: StudyCardPromptProps) {
@@ -163,10 +170,20 @@ export function StudyCardPrompt({
   const [revealedByGiveUp, setRevealedByGiveUp] = useState(false);
   const [speakingTarget, setSpeakingTarget] = useState<SpeakTarget>(null);
   const [showMobileLearnParaphrases, setShowMobileLearnParaphrases] = useState(false);
+  const [geminiStatus, setGeminiStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
+  const [geminiStatusMessage, setGeminiStatusMessage] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const statusRef = useRef<HTMLDivElement | null>(null);
   const didMountPhaseRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const showAnswerPanel =
     stage === 'learn_mcq'
@@ -238,9 +255,18 @@ export function StudyCardPrompt({
   const speakForTarget = useCallback(
     (target: Exclude<SpeakTarget, null>, text: string, override?: { rate?: 1 | 0.85 }) => {
       setSpeakingTarget(target);
-      speech.speak(text, override);
+      const audioKey: SpeechAudioKey | undefined =
+        target === 'word'
+          ? { wordId: entry.id, kind: 'word' }
+          : target === 'example'
+            ? { wordId: entry.id, kind: 'example' }
+            : text.trim() === entry.exampleSentence.trim()
+              ? { wordId: entry.id, kind: 'example' }
+              : undefined;
+
+      speech.speak(text, audioKey ? { ...override, audioKey } : override);
     },
-    [speech]
+    [entry.exampleSentence, entry.id, speech]
   );
 
   const refocusInputOnDesktop = useCallback(() => {
@@ -257,6 +283,69 @@ export function StudyCardPrompt({
     if (revealedByGiveUp || !clozeEval) return false;
     return clozeEval.isUnderstood;
   }, [stage, selectedMcq, entry.clozeAnswer, revealedByGiveUp, clozeEval]);
+
+  const isWrongAnswerRevealed = showAnswerPanel && !wasObjectiveCorrect;
+
+  const submittedUserAnswer = useMemo(() => {
+    if (stage === 'learn_mcq') {
+      return selectedMcq ?? undefined;
+    }
+    const trimmed = typedAnswer.trim();
+    return trimmed || undefined;
+  }, [selectedMcq, stage, typedAnswer]);
+
+  const handleAskGeminiWrong = useCallback(async () => {
+    if (!isWrongAnswerRevealed || geminiStatus === 'copying') return;
+    setGeminiStatus('copying');
+    const prompt = buildStudyWrongExplainPrompt({
+      skillName: geminiSkillName,
+      word: entry.word,
+      pos: entry.pos,
+      band: entry.band,
+      zhMeaning: entry.zhMeaning,
+      upgradeFrom: entry.upgradeFrom,
+      collocations: entry.collocations,
+      exampleSentence: entry.exampleSentence,
+      clozeSentence: entry.clozeSentence,
+      userAnswer: submittedUserAnswer,
+      questionMode: stage,
+    });
+
+    const result = await handoffToGemini(prompt, {
+      title: `IELTS8 錯題解析：${entry.word}`,
+    });
+
+    if (!mountedRef.current) return;
+
+    if (result.shared) {
+      setGeminiStatus('copied');
+      setGeminiStatusMessage('已開啟分享，貼入 Gemini 即可查看解析');
+    } else if (result.copied) {
+      setGeminiStatus('copied');
+      setGeminiStatusMessage(
+        result.opened
+          ? '已複製 Prompt，正開啟 Gemini…'
+          : '已複製 Prompt，可直接貼到 Gemini'
+      );
+    } else {
+      setGeminiStatus('failed');
+      setGeminiStatusMessage('未能自動複製，請檢查瀏覽器剪貼簿權限');
+    }
+  }, [
+    entry.band,
+    entry.clozeSentence,
+    entry.collocations,
+    entry.exampleSentence,
+    entry.pos,
+    entry.upgradeFrom,
+    entry.word,
+    entry.zhMeaning,
+    geminiSkillName,
+    geminiStatus,
+    isWrongAnswerRevealed,
+    stage,
+    submittedUserAnswer,
+  ]);
 
   const recommendedRating: GradeRating = useMemo(() => {
     if (clozeEval?.status === 'close_typo') return 'hard';
@@ -1050,6 +1139,37 @@ export function StudyCardPrompt({
             )}
           </div>
 
+          {isWrongAnswerRevealed && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <button
+                type="button"
+                onClick={() => void handleAskGeminiWrong()}
+                disabled={geminiStatus === 'copying'}
+                className="inline-flex max-w-full min-h-11 items-center justify-center gap-2 rounded-none border border-hairline-default bg-paper-canvas px-3.5 py-2 text-sm font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:border-hairline-strong disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <ArrowUpRight
+                  className="size-4 shrink-0 text-ink-secondary"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span>問 Gemini 點解錯</span>
+              </button>
+              {geminiStatusMessage && (
+                <p
+                  aria-live="polite"
+                  className={[
+                    'text-xs leading-snug',
+                    geminiStatus === 'failed'
+                      ? 'text-status-err-text'
+                      : 'text-ink-secondary',
+                  ].join(' ')}
+                >
+                  {geminiStatusMessage}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Monumental Bilingual Lexical Lockup (Bodoni Moda Latin Headword + IBM Plex Mono IPA) */}
           <div className="space-y-2.5">
             <h2
@@ -1163,11 +1283,11 @@ export function StudyCardPrompt({
               >
                 <span className="text-sm font-medium leading-tight">
                   重溫{' '}
-                  <kbd className="hidden sm:inline font-ipa text-[11px] opacity-75">
+                  <kbd className="hidden sm:inline font-ipa text-[11px]">
                     [1]
                   </kbd>
                 </span>
-                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
+                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs tabular-nums-data leading-tight text-center">
                   {previewIntervalLabel(progress, 'again', requeuedThisSession)}
                 </span>
               </button>
@@ -1185,11 +1305,11 @@ export function StudyCardPrompt({
               >
                 <span className="text-sm font-medium leading-tight">
                   有啲難{' '}
-                  <kbd className="hidden sm:inline font-ipa text-[11px] opacity-75">
+                  <kbd className="hidden sm:inline font-ipa text-[11px]">
                     [2]
                   </kbd>
                 </span>
-                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
+                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs tabular-nums-data leading-tight text-center">
                   {previewIntervalLabel(progress, 'hard', requeuedThisSession)}
                 </span>
               </button>
@@ -1207,11 +1327,11 @@ export function StudyCardPrompt({
               >
                 <span className="text-sm font-medium leading-tight">
                   識晒{' '}
-                  <kbd className="hidden sm:inline font-ipa text-[11px] opacity-75">
+                  <kbd className="hidden sm:inline font-ipa text-[11px]">
                     [3]
                   </kbd>
                 </span>
-                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs opacity-85 tabular-nums-data leading-tight text-center">
+                <span className="max-w-full whitespace-normal break-words font-sans text-[11px] sm:text-xs tabular-nums-data leading-tight text-center">
                   {previewIntervalLabel(progress, 'good', requeuedThisSession)}
                 </span>
               </button>
