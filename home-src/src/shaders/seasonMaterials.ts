@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { CABIN_ARCHITECTURE } from '../scene/cabinContract';
 
 /**
- * Runtime frame parameters driving the 4-season Oklab foliage palette,
- * dynamic Cycles RGB lightmap blending, exterior winter snow accumulation,
- * snow-cap emergence, and night/day architectural glass sheen.
+ * Runtime frame parameters driving the 4-season Oklab botanical foliage palette,
+ * dappled leaf-shadow depth sync, dynamic Cycles RGB lightmap blending, exterior
+ * winter snow accumulation, snow-cap emergence, and exterior window frost/rain glass.
  */
 export interface SeasonShaderParams {
   time: number;
@@ -15,31 +15,48 @@ export interface SeasonShaderParams {
   gardenGlow: number;
   blindsOpen: number;
   windStrength?: number;
+  rainIntensity?: number;
+  cutawayFactor?: number;
+  stringLightsGlow?: number;
+}
+
+export type SeasonMaterialsUpdateParams = SeasonShaderParams;
+
+export interface ApplySeasonMaterialsOptions {
+  readonly isMobile?: boolean;
 }
 
 export interface SeasonDebugStats {
   patchedStatic: number;
   patchedFoliage: number;
+  patchedFoliageDepth: number;
+  patchedBlooms: number;
   patchedSnow: number;
   patchedGlass: number;
+  patchedExteriorGlass: number;
 }
 
 export interface SeasonMaterialsController {
-  update(params: SeasonShaderParams): void;
+  update(params: SeasonMaterialsUpdateParams): void;
   getDebugStats(): SeasonDebugStats;
   dispose(): void;
 }
 
-type FoliageSpeciesCode = 0 | 1 | 2 | 3; // 0=pine, 1=maple, 2=birch, 3=shrub
+// 0=pine, 1=maple, 2=birch, 3=shrub/fern/reed, 4=spring micro-blooms
+type FoliageSpeciesCode = 0 | 1 | 2 | 3 | 4;
 
 interface SharedSeasonUniforms {
   uTime: { value: number };
   uSeason: { value: number };
   uDayFactor: { value: number };
+  uSpringWeight: { value: number };
   uWinterWeight: { value: number };
   uDeciduousShrink: { value: number };
   uSnowScaleY: { value: number };
   uWindStrength: { value: number };
+  uRainIntensity: { value: number };
+  uCutawayFactor: { value: number };
+  uStringLightsGlow: { value: number };
   uInteriorWarmth: { value: number };
   uFireplaceGlow: { value: number };
   uGardenGlow: { value: number };
@@ -71,6 +88,7 @@ const HEARTH_SPILL_COLOR = new THREE.Color(1.0, 0.36, 0.09); // 1950K rich firep
 
 const SCRATCH_COLOR_A = new THREE.Color();
 const SCRATCH_COLOR_B = new THREE.Color();
+const SCRATCH_VEC3 = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 // Math & Season Curve Helpers
@@ -90,6 +108,23 @@ function wrapSeason(seasonValue: number): number {
 }
 
 /**
+ * Smooth cyclic spring weight in [0, 1] across seasonValue in [0, 4):
+ * - Spring (0.0) -> 1.0 (full wildflower micro-blooms)
+ * - Late Spring into early Summer (0.38..0.88) -> smoothly fades to 0.0
+ * - Summer (1.0), Autumn (2.0), Winter (3.0) -> 0.0
+ * - Late Winter thaw (3.30..3.85) -> smoothly buds back to 1.0 before Spring wrap
+ */
+function computeSpringWeight(seasonWrapped: number): number {
+  if (seasonWrapped <= 0.92) {
+    return 1.0 - smoothstep(0.38, 0.88, seasonWrapped);
+  }
+  if (seasonWrapped >= 3.25) {
+    return smoothstep(3.3, 3.85, seasonWrapped);
+  }
+  return 0.0;
+}
+
+/**
  * Smooth cyclic winter weight in [0, 1] across seasonValue in [0, 4):
  * - Spring (0.0), Summer (1.0), Autumn (2.0) -> 0.0 (snow-free)
  * - Late Autumn (2.15..2.95) -> ramps smoothly to 1.0
@@ -105,7 +140,7 @@ function computeWinterWeight(seasonWrapped: number): number {
 }
 
 /**
- * Deciduous maple & birch leaf-cluster winter shrink curve in [0, 1].
+ * Deciduous maple & birch leaf-cluster winter pull-in curve in [0, 1].
  * Begins shedding slightly after autumn peak and buds quickly into spring.
  */
 function computeDeciduousShrink(seasonWrapped: number): number {
@@ -120,12 +155,16 @@ function computeDeciduousShrink(seasonWrapped: number): number {
 // Shared GLSL Building Blocks (100% WebGL2 / Chrome / Mobile Safari Safe)
 // ---------------------------------------------------------------------------
 
-const GLSL_NOISE_HELPERS = /* glsl */ `
+const GLSL_HASH31_HELPER = /* glsl */ `
 float seasonHash31( vec3 p ) {
   p = fract( p * 0.1031 );
   p += dot( p, p.yzx + 33.33 );
   return fract( ( p.x + p.y ) * p.z );
 }
+`;
+
+const GLSL_NOISE_HELPERS = /* glsl */ `
+${GLSL_HASH31_HELPER}
 
 float seasonNoise3D( vec3 p ) {
   vec3 i = floor( p );
@@ -221,6 +260,148 @@ vec3 seasonBlendSrgbOklabLinear( vec3 srgbA, vec3 srgbB, float t ) {
 `;
 
 /**
+ * Shared scale-invariant foliage vertex displacement (used identically by BOTH
+ * the main `MeshStandardMaterial` foliage shader AND its synchronized `customDepthMaterial`
+ * so directional sunlight casts crisp feathery leaf shadows matching the visible cards 1:1).
+ *
+ * Crucially converts world-meter wind offsets through `inverse(mat3(modelMatrix))`
+ * (via exact orthogonal column projection) so `KHR_mesh_quantization` node scales
+ * (`~12..127`) NEVER amplify wind sway into meter-wide jumps!
+ */
+const GLSL_FOLIAGE_VERTEX_MOTION = /* glsl */ `
+vec3 foliageClusterCenter = aFoliageMeta.xyz;
+float foliageWindWeight = aFoliageMeta.w;
+
+vec3 foliageCardWorldCenter = ( modelMatrix * vec4( foliageClusterCenter, 1.0 ) ).xyz;
+vFoliageCardRand = seasonHash31( floor( foliageCardWorldCenter * 12.0 + vec3( 0.5 ) ) );
+
+// 1) Deciduous winter twig pull-in (gentle contraction around each card's twig center)
+if ( uIsDeciduous > 0.5 && uDeciduousShrink > 0.001 ) {
+  float winterClusterScale = mix( 1.0, 0.56, uDeciduousShrink );
+  transformed = foliageClusterCenter + ( transformed - foliageClusterCenter ) * winterClusterScale;
+}
+
+// 2) Spring micro-bloom gentle blossoming bud growth
+if ( uSpecies > 3.5 ) {
+  float bloomBudScale = mix( 0.35, 1.0, smoothstep( 0.10, 0.55, uSpringWeight ) );
+  transformed = foliageClusterCenter + ( transformed - foliageClusterCenter ) * bloomBudScale;
+}
+
+// 3) Scale-safe world-meter organic wind sway + delicate leaf-tip flutter
+vec3 foliageWorldSeed = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+float baseWorldAmp = uSpecies > 3.5 ? 0.018 : ( uSpecies > 2.5 ? 0.028 : 0.042 );
+float windAmpMeters = mix( baseWorldAmp, baseWorldAmp * 0.52, uDeciduousShrink * uIsDeciduous ) * uWindStrength * foliageWindWeight;
+float windPhase = uTime * ( 1.32 + 0.34 * uWindStrength ) + foliageWorldSeed.x * 0.72 + foliageWorldSeed.z * 0.61 + vFoliageCardRand * 1.9;
+float windGust = sin( windPhase ) + 0.42 * sin( windPhase * 2.13 + foliageWorldSeed.y * 0.85 );
+float windCross = cos( windPhase * 0.83 + foliageWorldSeed.z * 0.91 ) * 0.65;
+float leafFlutter = sin( uTime * 3.4 + foliageWorldSeed.x * 4.3 + foliageWorldSeed.y * 3.7 + vFoliageCardRand * 6.2831 ) * 0.22;
+
+vec3 worldWindOffset = vec3(
+  ( windGust + leafFlutter ) * windAmpMeters,
+  sin( windPhase * 1.67 + foliageWorldSeed.x ) * windAmpMeters * 0.22,
+  ( windCross - leafFlutter * 0.7 ) * windAmpMeters
+);
+
+// Convert world-meter displacement cleanly into quantized local space
+mat3 folM3 = mat3( modelMatrix );
+vec3 localWindOffset = vec3(
+  dot( worldWindOffset, folM3[0] ) / max( dot( folM3[0], folM3[0] ), 1e-6 ),
+  dot( worldWindOffset, folM3[1] ) / max( dot( folM3[1], folM3[1] ), 1e-6 ),
+  dot( worldWindOffset, folM3[2] ) / max( dot( folM3[2], folM3[2] ), 1e-6 )
+);
+transformed += localWindOffset;
+`;
+
+/**
+ * Shared dynamic alpha-clipping block (used identically by BOTH the main foliage
+ * fragment shader AND the synchronized `customDepthMaterial` shadow fragment shader):
+ *  - Spring micro-blooms (`uSpecies == 4`): smoothly raise cutoff toward `1.05` when
+ *    `uSpringWeight < 0.12` so wildflower blooms appear ONLY in Spring (zero phantom shadows!).
+ *  - Deciduous Maples & Birches (`uIsDeciduous > 0.5`): smoothly raise alpha cutoff
+ *    `mix(0.45, 0.84, smoothstep(0.25, 0.95, uWinterWeight))` combined with organic
+ *    per-card & fine leaf-edge thinning so dense crowns open into airy winter twigs.
+ *  - Desktop MSAA (`ALPHA_TO_COVERAGE`): silky subpixel coverage fade; mobile/shadow: crisp clip.
+ */
+const GLSL_FOLIAGE_ALPHA_CLIP = /* glsl */ `
+#ifdef USE_ALPHATEST
+  float foliageCutoff = alphaTest;
+  if ( uSpecies > 3.5 ) {
+    foliageCutoff = mix( 1.05, alphaTest, smoothstep( 0.12, 0.44, uSpringWeight ) );
+  } else if ( uIsDeciduous > 0.5 && uWinterWeight > 0.01 ) {
+    float dropCurve = smoothstep( 0.25, 0.95, uWinterWeight );
+    foliageCutoff = mix( alphaTest, 0.84, dropCurve );
+    float dropNoise = seasonNoise3D( vSeasonWorldPos * 3.8 + vec3( 5.3, 1.9, 8.7 ) );
+    float cardKeep = smoothstep( 0.62, 0.92, vFoliageCardRand );
+    diffuseColor.a -= dropCurve * ( ( 1.0 - cardKeep ) * 0.48 + dropNoise * 0.22 );
+  }
+  #ifdef ALPHA_TO_COVERAGE
+    float foliageAlphaFw = max( fwidth( diffuseColor.a ), 0.001 );
+    diffuseColor.a = smoothstep( foliageCutoff, foliageCutoff + foliageAlphaFw, diffuseColor.a );
+    if ( diffuseColor.a <= 0.001 ) discard;
+  #else
+    if ( diffuseColor.a < foliageCutoff ) discard;
+  #endif
+#endif
+`;
+
+/**
+ * Procedural gravity-drifting rain streaks & condensation micro-beads for `Glass_Exterior_Panes`.
+ * Uses physical pane coordinates in meters (`paneXY`) so raindrops maintain consistent
+ * architectural scale across both wide panoramic panes and slim sidelights.
+ */
+const GLSL_GLASS_RAIN_HELPERS = /* glsl */ `
+// Returns vec4( dropHeadMask, trailMask, upperCoolRim, lowerWarmGlint )
+vec4 seasonGlassRainLayer( vec2 paneXY, float time, float colDensity, float rowHeight, float seedOffset ) {
+  vec2 grid = vec2( paneXY.x * colDensity, paneXY.y / max( rowHeight, 0.05 ) );
+  float colIdx = floor( grid.x );
+  float colHash = seasonHash31( vec3( colIdx, seedOffset, 17.3 ) );
+  float colHash2 = seasonHash31( vec3( colIdx + 31.7, seedOffset * 1.7, 9.1 ) );
+
+  float speed = 0.52 + 0.56 * colHash;
+  float tFlow = time * speed + colHash2 * 13.7;
+  float meander = sin( paneXY.y * 5.6 + colHash * 6.2831 ) * 0.13
+                + sin( paneXY.y * 12.8 + colHash2 * 6.2831 ) * 0.055;
+
+  vec2 uv = vec2( fract( grid.x ) - 0.5 + meander, fract( grid.y + tFlow ) );
+  float rowIdx = floor( grid.y + tFlow );
+  float cellRand = seasonHash31( vec3( colIdx, rowIdx, seedOffset + 5.2 ) );
+  float activeDrop = step( 0.44, cellRand );
+
+  float dropY = 0.18 + 0.64 * fract( cellRand * 7.31 );
+  vec2 headDelta = vec2( uv.x, ( uv.y - dropY ) * 1.85 );
+  float headDist = length( headDelta );
+  float headRadius = mix( 0.08, 0.13, fract( cellRand * 19.1 ) );
+  float headMask = smoothstep( headRadius, headRadius * 0.24, headDist ) * activeDrop;
+
+  float behindHead = smoothstep( dropY - 0.02, dropY + 0.05, uv.y )
+                   * ( 1.0 - smoothstep( dropY + 0.12, min( 0.99, dropY + 0.66 ), uv.y ) );
+  float trailWidth = mix( 0.034, 0.013, clamp( ( uv.y - dropY ) * 1.65, 0.0, 1.0 ) );
+  float trailCore = smoothstep( trailWidth, trailWidth * 0.15, abs( uv.x ) ) * behindHead * activeDrop;
+  float trailBeadCell = fract( uv.y * 14.0 + cellRand * 5.0 ) - 0.5;
+  float trailBead = smoothstep( 0.34, 0.08, length( vec2( uv.x * 16.0, trailBeadCell * 1.4 ) ) ) * behindHead * activeDrop;
+  float trailMask = max( trailCore * 0.44, trailBead * 0.70 );
+
+  float upperCoolRim = smoothstep( -0.02, 0.085, headDelta.y ) * headMask;
+  float lowerWarmGlint = smoothstep( -0.02, 0.085, -headDelta.y ) * headMask;
+
+  return vec4( headMask, trailMask, upperCoolRim, lowerWarmGlint );
+}
+
+float seasonGlassRainMicroBeads( vec2 paneXY, float time ) {
+  vec2 g = paneXY * 26.0;
+  vec2 cell = floor( g );
+  vec2 f = fract( g ) - 0.5;
+  float r1 = seasonHash31( vec3( cell, 2.3 ) );
+  float r2 = seasonHash31( vec3( cell, 8.7 ) );
+  float r3 = seasonHash31( vec3( cell, 15.1 ) );
+  vec2 offset = ( vec2( r1, r2 ) - 0.5 ) * 0.54;
+  float rad = mix( 0.055, 0.145, r3 );
+  float pulse = 0.80 + 0.20 * sin( time * 0.55 + r1 * 6.2831 );
+  return smoothstep( rad, rad * 0.25, length( f - offset ) ) * step( 0.50, r3 ) * pulse;
+}
+`;
+
+/**
  * Generates the exact interior exclusion GLSL function derived directly from
  * `CABIN_ARCHITECTURE` (Single Source of Truth in `cabinContract.ts`).
  *
@@ -297,19 +478,25 @@ float seasonExteriorMask( vec3 wp ) {
 const GLSL_INTERIOR_EXCLUSION = buildInteriorExclusionGlsl();
 
 // ---------------------------------------------------------------------------
-// Load-Time Geometry Attribute Builders (O(N), < 1ms total)
+// Load-Time Geometry Attribute Builders (Quantization-Safe, O(N), ~2ms total)
 // ---------------------------------------------------------------------------
 
 /**
- * Finds connected vertex components using triangle connectivity + 1mm spatial welding
- * so split-normal/UV seams within the same icosphere tuft or snow cushion stay unified.
+ * Finds connected vertex components using triangle connectivity + 2mm WORLD-space
+ * spatial welding so split-normal/UV seams within the same leaf card, snow cushion,
+ * or window pane box stay unified even under `KHR_mesh_quantization` node scales.
  */
-function computeConnectedComponents(geometry: THREE.BufferGeometry): {
+function computeConnectedComponents(
+  geometry: THREE.BufferGeometry,
+  matrixWorld: THREE.Matrix4,
+): {
   componentOf: Int32Array;
   componentCount: number;
+  worldPositions: Float32Array;
 } {
   const posAttr = geometry.getAttribute('position');
   const vCount = posAttr.count;
+  const worldPositions = new Float32Array(vCount * 3);
   const parent = new Int32Array(vCount);
   for (let i = 0; i < vCount; i++) parent[i] = i;
 
@@ -331,10 +518,18 @@ function computeConnectedComponents(geometry: THREE.BufferGeometry): {
     if (ra !== rb) parent[rb] = ra;
   };
 
-  // Weld coincident vertices (1mm grid) so smooth/hard seam splits stay in the same cluster
+  // Transform to world meters & weld coincident vertices (2mm world grid)
   const posMap = new Map<string, number>();
   for (let i = 0; i < vCount; i++) {
-    const key = `${Math.round(posAttr.getX(i) * 1000)},${Math.round(posAttr.getY(i) * 1000)},${Math.round(posAttr.getZ(i) * 1000)}`;
+    SCRATCH_VEC3.fromBufferAttribute(posAttr, i).applyMatrix4(matrixWorld);
+    const wx = SCRATCH_VEC3.x;
+    const wy = SCRATCH_VEC3.y;
+    const wz = SCRATCH_VEC3.z;
+    worldPositions[i * 3] = wx;
+    worldPositions[i * 3 + 1] = wy;
+    worldPositions[i * 3 + 2] = wz;
+
+    const key = `${Math.round(wx * 500)},${Math.round(wy * 500)},${Math.round(wz * 500)}`;
     const prev = posMap.get(key);
     if (prev !== undefined) {
       union(prev, i);
@@ -372,16 +567,18 @@ function computeConnectedComponents(geometry: THREE.BufferGeometry): {
     }
     componentOf[i] = cid;
   }
-  return { componentOf, componentCount };
+  return { componentOf, componentCount, worldPositions };
 }
 
 /**
- * Attaches `aFoliageMeta` (vec4: xyz = local cluster centroid, w = normalized wind weight 0..1)
- * to a foliage mesh geometry so:
- *  - Deciduous maples & birches shrink each individual leaf cluster tightly around its own twig tip.
- *  - Shrubs/grasses stay anchored at their soil/planter root (w = 0 at base) while canopies sway smoothly.
+ * Attaches `aFoliageMeta` (vec4: xyz = local card/cluster centroid, w = wind weight 0..1)
+ * using world-space heights so `KHR_mesh_quantization` scales never distort height gradients:
+ *  - Deciduous maples & birches contract each individual leaf card cleanly around its twig center.
+ *  - Ground shrubs, ferns, reeds & spring micro-blooms anchor firmly at each card's root (`w = 0`).
+ *  - Tree canopies sway organically with canopy elevation (`0.30 -> 1.0`).
  */
 function attachFoliageMetaAttribute(
+  mesh: THREE.Mesh,
   geometry: THREE.BufferGeometry,
   species: FoliageSpeciesCode,
 ): void {
@@ -389,65 +586,69 @@ function attachFoliageMetaAttribute(
   const posAttr = geometry.getAttribute('position');
   if (!posAttr) return;
 
-  geometry.computeBoundingBox();
-  const bbox = geometry.boundingBox;
-  const minY = bbox ? bbox.min.y : 0;
-  const maxY = bbox ? bbox.max.y : 1;
-  const spanY = Math.max(maxY - minY, 0.25);
-
   const vCount = posAttr.count;
-  const meta = new Float32Array(vCount * 4);
-  const isDeciduous = species === 1 || species === 2;
+  const { componentOf, componentCount, worldPositions } = computeConnectedComponents(
+    geometry,
+    mesh.matrixWorld,
+  );
 
-  let clusterCenters: Float32Array | null = null;
-  let componentOf: Int32Array | null = null;
-
-  if (isDeciduous) {
-    const comp = computeConnectedComponents(geometry);
-    componentOf = comp.componentOf;
-    const sumX = new Float64Array(comp.componentCount);
-    const sumY = new Float64Array(comp.componentCount);
-    const sumZ = new Float64Array(comp.componentCount);
-    const counts = new Uint32Array(comp.componentCount);
-
-    for (let i = 0; i < vCount; i++) {
-      const cid = componentOf[i]!;
-      sumX[cid] = sumX[cid]! + posAttr.getX(i);
-      sumY[cid] = sumY[cid]! + posAttr.getY(i);
-      sumZ[cid] = sumZ[cid]! + posAttr.getZ(i);
-      counts[cid] = counts[cid]! + 1;
-    }
-
-    clusterCenters = new Float32Array(comp.componentCount * 3);
-    for (let c = 0; c < comp.componentCount; c++) {
-      const inv = 1 / Math.max(1, counts[c]!);
-      clusterCenters[c * 3] = sumX[c]! * inv;
-      clusterCenters[c * 3 + 1] = sumY[c]! * inv;
-      clusterCenters[c * 3 + 2] = sumZ[c]! * inv;
-    }
-  }
+  let minWorldY = Infinity;
+  let maxWorldY = -Infinity;
+  const sumX = new Float64Array(componentCount);
+  const sumY = new Float64Array(componentCount);
+  const sumZ = new Float64Array(componentCount);
+  const compMinY = new Float32Array(componentCount);
+  const compMaxY = new Float32Array(componentCount);
+  const counts = new Uint32Array(componentCount);
+  compMinY.fill(Infinity);
+  compMaxY.fill(-Infinity);
 
   for (let i = 0; i < vCount; i++) {
-    const x = posAttr.getX(i);
-    const y = posAttr.getY(i);
-    const z = posAttr.getZ(i);
-    const hNorm = clamp01((y - minY) / spanY);
+    const wy = worldPositions[i * 3 + 1]!;
+    if (wy < minWorldY) minWorldY = wy;
+    if (wy > maxWorldY) maxWorldY = wy;
 
-    // Shrubs/grass tufts anchor solidly at base (0.0 -> 0.55); tree canopies sway organically (0.28 -> 1.0)
-    const windWeight =
-      species === 3 ? hNorm * hNorm * 0.52 : 0.28 + 0.72 * hNorm;
+    const cid = componentOf[i]!;
+    sumX[cid] = sumX[cid]! + posAttr.getX(i);
+    sumY[cid] = sumY[cid]! + posAttr.getY(i);
+    sumZ[cid] = sumZ[cid]! + posAttr.getZ(i);
+    if (wy < compMinY[cid]!) compMinY[cid] = wy;
+    if (wy > compMaxY[cid]!) compMaxY[cid] = wy;
+    counts[cid] = counts[cid]! + 1;
+  }
+
+  const spanWorldY = Math.max(maxWorldY - minWorldY, 0.25);
+  const clusterCenters = new Float32Array(componentCount * 3);
+  for (let c = 0; c < componentCount; c++) {
+    const inv = 1 / Math.max(1, counts[c]!);
+    clusterCenters[c * 3] = sumX[c]! * inv;
+    clusterCenters[c * 3 + 1] = sumY[c]! * inv;
+    clusterCenters[c * 3 + 2] = sumZ[c]! * inv;
+  }
+
+  const meta = new Float32Array(vCount * 4);
+  const isGroundPlant = species === 3 || species === 4;
+
+  for (let i = 0; i < vCount; i++) {
+    const wy = worldPositions[i * 3 + 1]!;
+    const cid = componentOf[i]!;
+    const hGlobal = clamp01((wy - minWorldY) / spanWorldY);
+
+    let windWeight: number;
+    if (isGroundPlant) {
+      // Anchor every fern frond, reed plume, shrub & spring bloom at its own soil/planter root
+      const cSpan = Math.max(compMaxY[cid]! - compMinY[cid]!, 0.08);
+      const hLocal = clamp01((wy - compMinY[cid]!) / cSpan);
+      windWeight = hLocal * hLocal * (0.36 + 0.34 * hGlobal);
+    } else {
+      // Tree canopies sway smoothly with elevation (0.28 lower boughs -> 1.0 crown apex)
+      windWeight = 0.28 + 0.72 * hGlobal;
+    }
 
     const base = i * 4;
-    if (clusterCenters && componentOf) {
-      const cid = componentOf[i]!;
-      meta[base] = clusterCenters[cid * 3]!;
-      meta[base + 1] = clusterCenters[cid * 3 + 1]!;
-      meta[base + 2] = clusterCenters[cid * 3 + 2]!;
-    } else {
-      meta[base] = x;
-      meta[base + 1] = y;
-      meta[base + 2] = z;
-    }
+    meta[base] = clusterCenters[cid * 3]!;
+    meta[base + 1] = clusterCenters[cid * 3 + 1]!;
+    meta[base + 2] = clusterCenters[cid * 3 + 2]!;
     meta[base + 3] = windWeight;
   }
 
@@ -455,22 +656,28 @@ function attachFoliageMetaAttribute(
 }
 
 /**
- * Attaches `aSnowBaseY` (float) to each `Snow_Overlay` mesh so vertical winter growth
- * (`scaleY: 0.001 -> 1.0`) happens in place from every roof slope, terrace ledge,
- * chimney rim, boulder cap, and yard contour without ever detaching or sinking inside the cabin.
+ * Attaches `aSnowBaseY` (float, in local vertex space) to each `Snow_Overlay` mesh so
+ * vertical winter growth (`scaleY: 0.001 -> 1.0`) happens in place from every roof slope,
+ * terrace ledge, chimney rim, boulder cap, and yard contour without ever detaching.
  */
-function attachSnowBaseYAttribute(geometry: THREE.BufferGeometry): void {
+function attachSnowBaseYAttribute(
+  mesh: THREE.Mesh,
+  geometry: THREE.BufferGeometry,
+): void {
   if (geometry.hasAttribute('aSnowBaseY')) return;
   const posAttr = geometry.getAttribute('position');
   if (!posAttr) return;
 
   const vCount = posAttr.count;
   const baseY = new Float32Array(vCount);
-  const { componentOf, componentCount } = computeConnectedComponents(geometry);
+  const { componentOf, componentCount, worldPositions } = computeConnectedComponents(
+    geometry,
+    mesh.matrixWorld,
+  );
 
   if (componentCount > 1) {
     // Multi-cushion mesh (terrace drifts, chimney rims, boulders & pine pads):
-    // pin each snow cushion to its own lowest contact Y.
+    // pin each snow cushion to its own lowest local contact Y.
     const compMinY = new Float32Array(componentCount);
     compMinY.fill(Infinity);
     for (let i = 0; i < vCount; i++) {
@@ -482,12 +689,14 @@ function attachSnowBaseYAttribute(geometry: THREE.BufferGeometry): void {
       baseY[i] = compMinY[componentOf[i]!]!;
     }
   } else {
-    // Single volumetric sheet (sloped main roof, wellness canopy, contoured yard mounds):
-    // pin each (x, z) column to its exact bottom surface Y so sloped roofs stay flush!
+    // Single volumetric sheet (sloped main roof, wellness canopy):
+    // pin each world (x, z) 5mm column to its exact local bottom surface Y so sloped roofs stay flush!
     const colMinY = new Map<string, number>();
     const keys = new Array<string>(vCount);
     for (let i = 0; i < vCount; i++) {
-      const key = `${Math.round(posAttr.getX(i) * 500)},${Math.round(posAttr.getZ(i) * 500)}`;
+      const wx = worldPositions[i * 3]!;
+      const wz = worldPositions[i * 3 + 2]!;
+      const key = `${Math.round(wx * 200)},${Math.round(wz * 200)}`;
       keys[i] = key;
       const y = posAttr.getY(i);
       const prev = colMinY.get(key);
@@ -503,8 +712,114 @@ function attachSnowBaseYAttribute(geometry: THREE.BufferGeometry): void {
   geometry.setAttribute('aSnowBaseY', new THREE.BufferAttribute(baseY, 1));
 }
 
+/**
+ * Computes clean per-pane normalized coordinates `aPaneMetrics` (`vec4(localU, localV, paneWidth, paneHeight)`)
+ * on `Glass_Exterior_Panes` by clustering connected pane boxes in world space, with graceful
+ * fallback to world-space bounds if any pane component is degenerate.
+ */
+function attachExteriorGlassPaneMetrics(
+  mesh: THREE.Mesh,
+  geometry: THREE.BufferGeometry,
+): void {
+  if (geometry.hasAttribute('aPaneMetrics')) return;
+  const posAttr = geometry.getAttribute('position');
+  if (!posAttr) return;
+
+  const vCount = posAttr.count;
+  const { componentOf, componentCount, worldPositions } = computeConnectedComponents(
+    geometry,
+    mesh.matrixWorld,
+  );
+
+  // Global mesh world AABB fallback
+  let gMinX = Infinity;
+  let gMaxX = -Infinity;
+  let gMinY = Infinity;
+  let gMaxY = -Infinity;
+  let gMinZ = Infinity;
+  let gMaxZ = -Infinity;
+
+  const minX = new Float32Array(componentCount);
+  const maxX = new Float32Array(componentCount);
+  const minY = new Float32Array(componentCount);
+  const maxY = new Float32Array(componentCount);
+  const minZ = new Float32Array(componentCount);
+  const maxZ = new Float32Array(componentCount);
+  minX.fill(Infinity);
+  maxX.fill(-Infinity);
+  minY.fill(Infinity);
+  maxY.fill(-Infinity);
+  minZ.fill(Infinity);
+  maxZ.fill(-Infinity);
+
+  for (let i = 0; i < vCount; i++) {
+    const wx = worldPositions[i * 3]!;
+    const wy = worldPositions[i * 3 + 1]!;
+    const wz = worldPositions[i * 3 + 2]!;
+    const cid = componentOf[i]!;
+
+    if (wx < minX[cid]!) minX[cid] = wx;
+    if (wx > maxX[cid]!) maxX[cid] = wx;
+    if (wy < minY[cid]!) minY[cid] = wy;
+    if (wy > maxY[cid]!) maxY[cid] = wy;
+    if (wz < minZ[cid]!) minZ[cid] = wz;
+    if (wz > maxZ[cid]!) maxZ[cid] = wz;
+
+    if (wx < gMinX) gMinX = wx;
+    if (wx > gMaxX) gMaxX = wx;
+    if (wy < gMinY) gMinY = wy;
+    if (wy > gMaxY) gMaxY = wy;
+    if (wz < gMinZ) gMinZ = wz;
+    if (wz > gMaxZ) gMaxZ = wz;
+  }
+
+  const gSpanX = Math.max(gMaxX - gMinX, 0.25);
+  const gSpanY = Math.max(gMaxY - gMinY, 0.25);
+  const gSpanZ = Math.max(gMaxZ - gMinZ, 0.25);
+
+  const metrics = new Float32Array(vCount * 4);
+  for (let i = 0; i < vCount; i++) {
+    const wx = worldPositions[i * 3]!;
+    const wy = worldPositions[i * 3 + 1]!;
+    const wz = worldPositions[i * 3 + 2]!;
+    const cid = componentOf[i]!;
+
+    const spanX = maxX[cid]! - minX[cid]!;
+    const spanY = maxY[cid]! - minY[cid]!;
+    const spanZ = maxZ[cid]! - minZ[cid]!;
+
+    let localU: number;
+    let localV: number;
+    let paneW: number;
+    let paneH: number;
+
+    if (spanY >= 0.08 && Math.max(spanX, spanZ) >= 0.08) {
+      const useX = spanX >= spanZ;
+      paneW = useX ? spanX : spanZ;
+      paneH = spanY;
+      localU = clamp01(((useX ? wx : wz) - (useX ? minX[cid]! : minZ[cid]!)) / paneW);
+      localV = clamp01((wy - minY[cid]!) / paneH);
+    } else {
+      // Graceful world-bounds fallback
+      const useX = gSpanX >= gSpanZ;
+      paneW = useX ? gSpanX : gSpanZ;
+      paneH = gSpanY;
+      localU = clamp01(((useX ? wx : wz) - (useX ? gMinX : gMinZ)) / paneW);
+      localV = clamp01((wy - gMinY) / paneH);
+    }
+
+    const base = i * 4;
+    metrics[base] = localU;
+    metrics[base + 1] = localV;
+    metrics[base + 2] = paneW;
+    metrics[base + 3] = paneH;
+  }
+
+  geometry.setAttribute('aPaneMetrics', new THREE.BufferAttribute(metrics, 4));
+}
+
 // ---------------------------------------------------------------------------
-// Shader Patchers (Verified Against Three.js 0.187.0 ShaderLib.standard)
+// Shader Patchers (Verified Against Three.js 0.187.0 ShaderLib)
 // ---------------------------------------------------------------------------
 
 function injectSafe(source: string, anchor: string, replacement: string): string {
@@ -520,11 +835,12 @@ function injectSafe(source: string, anchor: string, replacement: string): string
  *      declares `USE_UV1`, `attribute vec2 uv1`, and `vLightMapUv` safely with ZERO duplicates.
  *    - Neutralizes Three's default raw RGB lightmap addition (`lightMapIntensity = 0.0`) and
  *      replaces it with Cycles 3-channel RGB blending:
- *        R = crevice AO (`mix(1.0, ao, 0.78)`)
+ *        R = crevice AO (`mix(1.0, ao, 0.84)`)
  *        G = dynamic cool-twilight / seasonal-daylight sky bounce
- *        B = dynamic 2550K warm interior / fireplace / blinds / garden light spill
+ *        B = dynamic 2500K warm interior / fireplace / blinds / garden / Edison string-lights spill
  *    - Adds exterior-only world-normal winter snow accumulation + micro-glints with strict
- *      enclosed interior room exclusion (`CABIN_ARCHITECTURE`).
+ *      enclosed interior room exclusion (`CABIN_ARCHITECTURE`), plus subtle exterior wet sheen
+ *      when raining (`uRainIntensity > 0`).
  */
 function patchStaticMaterial(
   mat: THREE.MeshStandardMaterial,
@@ -539,7 +855,7 @@ function patchStaticMaterial(
   mat.lightMapIntensity = 0.0;
 
   const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
-  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-season-static-v1`;
+  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-season-static-v2`;
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -549,6 +865,8 @@ function patchStaticMaterial(
 
     shader.uniforms.uDayFactor = uniforms.uDayFactor;
     shader.uniforms.uWinterWeight = uniforms.uWinterWeight;
+    shader.uniforms.uRainIntensity = uniforms.uRainIntensity;
+    shader.uniforms.uStringLightsGlow = uniforms.uStringLightsGlow;
     shader.uniforms.uInteriorWarmth = uniforms.uInteriorWarmth;
     shader.uniforms.uFireplaceGlow = uniforms.uFireplaceGlow;
     shader.uniforms.uGardenGlow = uniforms.uGardenGlow;
@@ -604,6 +922,8 @@ vSeasonWorldNormal = length( seasonWorldNormRaw ) > 1e-5 ? normalize( seasonWorl
 #include <common>
 uniform float uDayFactor;
 uniform float uWinterWeight;
+uniform float uRainIntensity;
+uniform float uStringLightsGlow;
 uniform float uInteriorWarmth;
 uniform float uFireplaceGlow;
 uniform float uGardenGlow;
@@ -637,43 +957,50 @@ if ( !gl_FrontFacing ) {
   seasonEffNormal = -seasonEffNormal;
 }
 
+float seasonExtMask = seasonExteriorMask( vSeasonWorldPos );
 float seasonSnowMask = 0.0;
-if ( uWinterWeight > 0.005 ) {
-  float seasonExtMask = seasonExteriorMask( vSeasonWorldPos );
-  if ( seasonExtMask > 0.001 ) {
-    float snowNoise = seasonSnowFbm( vSeasonWorldPos * 1.35 );
-    float upDot = dot( seasonEffNormal, vec3( 0.0, 1.0, 0.0 ) );
-    float rawSnow = smoothstep( 0.52, 0.78, upDot + snowNoise * 0.16 );
-    seasonSnowMask = rawSnow * seasonExtMask * uWinterWeight;
+if ( uWinterWeight > 0.005 && seasonExtMask > 0.001 ) {
+  float snowNoise = seasonSnowFbm( vSeasonWorldPos * 1.35 );
+  float upDot = dot( seasonEffNormal, vec3( 0.0, 1.0, 0.0 ) );
+  float rawSnow = smoothstep( 0.52, 0.78, upDot + snowNoise * 0.16 );
+  seasonSnowMask = rawSnow * seasonExtMask * uWinterWeight;
 
-    // Warm radiant micro-melt right outside south floor-to-ceiling windows (Z: 2.0..3.6, X: -4.2..4.2)
-    // so dark cedar deck seams peek subtly through snow in the warm window light pool.
-    float winZoneX = smoothstep( -4.35, -3.75, vSeasonWorldPos.x ) * smoothstep( 4.35, 3.75, vSeasonWorldPos.x );
-    float winZoneZ = smoothstep( 1.95, 2.20, vSeasonWorldPos.z ) * smoothstep( 3.70, 2.40, vSeasonWorldPos.z );
-    float winZoneY = 1.0 - smoothstep( 0.75, 1.45, vSeasonWorldPos.y );
-    float warmWindowZone = winZoneX * winZoneZ * winZoneY;
-    if ( warmWindowZone > 0.001 ) {
-      float meltFbm = seasonSnowFbm( vSeasonWorldPos * 2.35 + vec3( 4.1, 0.0, 2.7 ) );
-      float meltPattern = smoothstep( 0.24, 0.80, meltFbm );
-      float meltDrive = warmWindowZone * ( 0.45 + 0.55 * clamp( uInteriorWarmth * 0.65 + uFireplaceGlow * 0.35, 0.0, 1.0 ) );
-      seasonSnowMask *= mix( 1.0, mix( 0.64, 1.0, meltPattern ), meltDrive );
-    }
-
-    // Linear crisp cool snow (#eaf2fa -> linear ~0.828, 0.891, 0.956)
-    vec3 snowLinearAlbedo = vec3( 0.828, 0.891, 0.956 );
-    diffuseColor.rgb = mix( diffuseColor.rgb, snowLinearAlbedo, seasonSnowMask );
+  // Warm radiant micro-melt right outside south floor-to-ceiling windows (Z: 2.0..3.6, X: -4.2..4.2)
+  // so dark cedar deck seams peek subtly through snow in the warm window light pool.
+  float winZoneX = smoothstep( -4.35, -3.75, vSeasonWorldPos.x ) * smoothstep( 4.35, 3.75, vSeasonWorldPos.x );
+  float winZoneZ = smoothstep( 1.95, 2.20, vSeasonWorldPos.z ) * smoothstep( 3.70, 2.40, vSeasonWorldPos.z );
+  float winZoneY = 1.0 - smoothstep( 0.75, 1.45, vSeasonWorldPos.y );
+  float warmWindowZone = winZoneX * winZoneZ * winZoneY;
+  if ( warmWindowZone > 0.001 ) {
+    float meltFbm = seasonSnowFbm( vSeasonWorldPos * 2.35 + vec3( 4.1, 0.0, 2.7 ) );
+    float meltPattern = smoothstep( 0.24, 0.80, meltFbm );
+    float meltDrive = warmWindowZone * ( 0.45 + 0.55 * clamp( uInteriorWarmth * 0.65 + uFireplaceGlow * 0.35, 0.0, 1.0 ) );
+    seasonSnowMask *= mix( 1.0, mix( 0.64, 1.0, meltPattern ), meltDrive );
   }
+
+  // Linear crisp cool snow (#eaf2fa -> linear ~0.828, 0.891, 0.956)
+  vec3 snowLinearAlbedo = vec3( 0.828, 0.891, 0.956 );
+  diffuseColor.rgb = mix( diffuseColor.rgb, snowLinearAlbedo, seasonSnowMask );
+}
+
+// Subtle exterior wet darkening only when raining on unfrozen surfaces
+float seasonWetMask = 0.0;
+if ( uRainIntensity > 0.01 && seasonExtMask > 0.001 ) {
+  float wetUp = smoothstep( 0.12, 0.80, dot( seasonEffNormal, vec3( 0.0, 1.0, 0.0 ) ) );
+  seasonWetMask = uRainIntensity * seasonExtMask * wetUp * ( 1.0 - seasonSnowMask ) * ( 1.0 - smoothstep( 0.35, 0.85, uWinterWeight ) );
+  diffuseColor.rgb *= mix( 1.0, 0.86, seasonWetMask );
 }
 `,
     );
 
-    // Raise roughness on snow-covered surfaces (~0.86)
+    // Raise roughness on snow-covered surfaces (~0.86), gently polish wet exterior surfaces in rain
     shader.fragmentShader = injectSafe(
       shader.fragmentShader,
       '#include <roughnessmap_fragment>',
       /* glsl */ `
 #include <roughnessmap_fragment>
 roughnessFactor = mix( roughnessFactor, 0.86, seasonSnowMask );
+roughnessFactor = mix( roughnessFactor, max( 0.16, roughnessFactor * 0.52 ), seasonWetMask * 0.65 );
 `,
     );
 
@@ -699,7 +1026,7 @@ metalnessFactor = mix( metalnessFactor, 0.0, seasonSnowMask );
 `,
     );
 
-    // Channel R (AO), Channel B (dynamic warm interior/hearth/blinds/garden spill), & snow glints
+    // Channel R (AO), Channel B (dynamic warm interior/hearth/blinds/garden/string-lights spill), & snow glints
     shader.fragmentShader = injectSafe(
       shader.fragmentShader,
       '#include <aomap_fragment>',
@@ -717,14 +1044,13 @@ metalnessFactor = mix( metalnessFactor, 0.0, seasonSnowMask );
     reflectedLight.indirectSpecular *= mix( 1.0, seasonAo, 0.55 );
   #endif
 
-  // Channel B: Dynamic Cycles 2500K molten-gold interior, fireplace, blinds & garden bollard light spill
+  // Channel B: Dynamic Cycles 2500K molten-gold interior, fireplace, blinds, garden & string-lights spill
   float daySpillDamp = mix( 1.0, 0.50, uDayFactor );
-  float extSpillZone = seasonExteriorMask( vSeasonWorldPos );
   float hearthDist = length( vSeasonWorldPos - vec3( -3.72, 1.05, 0.50 ) );
   float hearthProximity = smoothstep( 6.4, 0.6, hearthDist );
 
   // Loft panoramic window spill (upper east exterior + wellness canopy) gated by blinds
-  float loftWindowMask = smoothstep( 2.85, 3.25, vSeasonWorldPos.y ) * smoothstep( 0.0, 0.75, vSeasonWorldPos.x ) * extSpillZone;
+  float loftWindowMask = smoothstep( 2.85, 3.25, vSeasonWorldPos.y ) * smoothstep( 0.0, 0.75, vSeasonWorldPos.x ) * seasonExtMask;
   float blindsGate = mix( 0.78 + 0.22 * uBlindsOpen, 0.22 + 0.78 * uBlindsOpen, loftWindowMask );
 
   // Garden bollard / stone step / outer yard zone
@@ -733,10 +1059,17 @@ metalnessFactor = mix( metalnessFactor, 0.0, seasonSnowMask );
     max( smoothstep( 4.35, 5.6, abs( vSeasonWorldPos.x ) ), smoothstep( -3.15, -4.4, vSeasonWorldPos.z ) )
   );
 
+  // Edison string lights warm spill across front/east decks & upper terrace rails
+  float deckStringZone = seasonExtMask
+    * smoothstep( -5.2, -3.8, vSeasonWorldPos.x ) * smoothstep( 6.0, 4.4, vSeasonWorldPos.x )
+    * smoothstep( -3.4, 1.4, vSeasonWorldPos.z ) * smoothstep( 5.6, 2.6, vSeasonWorldPos.z )
+    * ( 1.0 - smoothstep( 3.8, 5.0, vSeasonWorldPos.y ) );
+
   float interiorTerm = uInteriorWarmth * 2.95 * blindsGate;
   float fireplaceTerm = uFireplaceGlow * ( 0.45 + 2.05 * hearthProximity );
-  float gardenTerm = uGardenGlow * ( 0.18 + 1.55 * max( yardDist, extSpillZone * 0.55 ) );
-  float totalSpillEnergy = ( interiorTerm + fireplaceTerm + gardenTerm ) * daySpillDamp;
+  float gardenTerm = uGardenGlow * ( 0.18 + 1.55 * max( yardDist, seasonExtMask * 0.55 ) );
+  float stringLightsTerm = uStringLightsGlow * deckStringZone * 0.42;
+  float totalSpillEnergy = ( interiorTerm + fireplaceTerm + gardenTerm + stringLightsTerm ) * daySpillDamp;
 
   float hearthColorMix = clamp( uFireplaceGlow * hearthProximity * 0.62, 0.0, 0.65 );
   vec3 spillTint = mix( uWarmSpillColor, uHearthSpillColor, hearthColorMix );
@@ -766,28 +1099,41 @@ if ( seasonSnowMask > 0.01 ) {
 }
 
 /**
- * 2. Seasonal Foliage Shader Patcher (`Foliage_Crowns`):
- *    - Cyclic `uSeason` (0..4) blended in Oklab perceptual color space (`srgbToOklab` / `oklabToSrgb`)
- *      so mid-transitions stay vibrant and never turn muddy grey.
- *    - Species-aware palettes (Pine, Maple, Birch, Shrub) preserving baked per-tuft `COLOR_0` shading.
- *    - Winter frost/snow-dusted tops on Pines & Shrubs; deciduous cluster shrink (`scale ~ 0.18`)
- *      around each leaf cluster's twig-tip centroid on Maples & Birches.
- *    - Smooth height/root-weighted vertex wind sway driven by `uTime` + world phase.
+ * 2A. Feathery Alpha-Card Botanical Foliage Shader Patcher (`Foliage_Crowns`):
+ *    - Preserves `Foliage_Botanical_Atlas` monochrome leaf-vein/stem-AO texture + `COLOR_0`
+ *      depth vertex colors by MULTIPLYING against Oklab 4-season species palettes (normalizing
+ *      `mat.color` to white so glTF Cycles tint never darkens seasonal hue transitions!).
+ *    - Preserves `DoubleSide`, `alphaTest = 0.45`, `transparent = false`, and enables
+ *      `alphaToCoverage = !isMobile` for silky desktop MSAA leaf edges.
+ *    - Fixes `DoubleSide` backface normal inversion so backfaces receive smooth outward/upward
+ *      skylight instead of harsh inverted dark faces, plus subtle backlit sun & window-edge SSS.
+ *    - Organic deciduous Winter leaf-drop (`Mat_Foliage_Maple`, `Mat_Foliage_Birch`) smoothly
+ *      raising cutoff `0.45 -> 0.84` + per-card thinning into airy frost-dusted winter twigs.
+ *    - Spring micro-blooms (`Mat_Foliage_Blooms`): pastel sakura/cream blossoms with green sepal
+ *      stems in Spring, smoothly clipping out (`cutoff -> 1.05`) when `wSpring < 0.12`.
  */
 function patchFoliageMaterial(
   mat: THREE.MeshStandardMaterial,
   species: FoliageSpeciesCode,
   uniforms: SharedSeasonUniforms,
+  isMobile: boolean,
 ): void {
   if (mat.userData.__seasonFoliagePatched) return;
   mat.userData.__seasonFoliagePatched = true;
+
+  // Normalize baked Cycles baseColorFactor to white so atlas luminance * Oklab palette is pure
+  mat.color.setRGB(1, 1, 1);
+  mat.side = THREE.DoubleSide;
+  mat.alphaTest = 0.45;
+  mat.transparent = false;
+  mat.alphaToCoverage = !isMobile;
 
   const isDeciduous = species === 1 || species === 2 ? 1.0 : 0.0;
   const speciesUniform = { value: species };
   const deciduousUniform = { value: isDeciduous };
 
   const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
-  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-season-foliage-v1`;
+  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-season-foliage-v2`;
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -798,9 +1144,12 @@ function patchFoliageMaterial(
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uSeason = uniforms.uSeason;
     shader.uniforms.uDayFactor = uniforms.uDayFactor;
+    shader.uniforms.uSpringWeight = uniforms.uSpringWeight;
     shader.uniforms.uWinterWeight = uniforms.uWinterWeight;
     shader.uniforms.uDeciduousShrink = uniforms.uDeciduousShrink;
     shader.uniforms.uWindStrength = uniforms.uWindStrength;
+    shader.uniforms.uInteriorWarmth = uniforms.uInteriorWarmth;
+    shader.uniforms.uFireplaceGlow = uniforms.uFireplaceGlow;
     shader.uniforms.uSpecies = speciesUniform;
     shader.uniforms.uIsDeciduous = deciduousUniform;
 
@@ -813,13 +1162,18 @@ function patchFoliageMaterial(
 attribute vec4 aFoliageMeta;
 
 uniform float uTime;
+uniform float uSpringWeight;
 uniform float uDeciduousShrink;
 uniform float uWindStrength;
+uniform float uSpecies;
 uniform float uIsDeciduous;
 
 varying vec3 vSeasonWorldPos;
 varying vec3 vSeasonWorldNormal;
 varying float vSeasonTipFactor;
+varying float vFoliageCardRand;
+
+${GLSL_HASH31_HELPER}
 `,
     );
 
@@ -828,25 +1182,8 @@ varying float vSeasonTipFactor;
       '#include <begin_vertex>',
       /* glsl */ `
 #include <begin_vertex>
-vec3 foliageClusterCenter = aFoliageMeta.xyz;
-float foliageWindWeight = aFoliageMeta.w;
-vSeasonTipFactor = foliageWindWeight;
-
-// Deciduous Maples & Birches shrink each leaf cluster around its own twig-tip center in Winter
-if ( uIsDeciduous > 0.5 && uDeciduousShrink > 0.001 ) {
-  float winterClusterScale = mix( 1.0, 0.18, uDeciduousShrink );
-  transformed = foliageClusterCenter + ( transformed - foliageClusterCenter ) * winterClusterScale;
-}
-
-// Smooth root/height-weighted organic wind sway driven by uTime + world position phase
-vec3 foliageWorldSeed = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
-float windAmp = mix( 0.075, 0.04, uDeciduousShrink * uIsDeciduous ) * uWindStrength * foliageWindWeight;
-float windPhase = uTime * ( 1.35 + 0.35 * uWindStrength ) + foliageWorldSeed.x * 0.72 + foliageWorldSeed.z * 0.61;
-float windGust = sin( windPhase ) + 0.42 * sin( windPhase * 2.13 + foliageWorldSeed.y * 0.85 );
-float windCross = cos( windPhase * 0.83 + foliageWorldSeed.z * 0.91 ) * 0.65;
-transformed.x += windGust * windAmp;
-transformed.z += windCross * windAmp;
-transformed.y += sin( windPhase * 1.67 + foliageWorldSeed.x ) * windAmp * 0.22;
+vSeasonTipFactor = aFoliageMeta.w;
+${GLSL_FOLIAGE_VERTEX_MOTION}
 `,
     );
 
@@ -870,13 +1207,17 @@ vSeasonWorldNormal = length( seasonFolNormRaw ) > 1e-5 ? normalize( seasonFolNor
 #include <common>
 uniform float uSeason;
 uniform float uDayFactor;
+uniform float uSpringWeight;
 uniform float uWinterWeight;
+uniform float uInteriorWarmth;
+uniform float uFireplaceGlow;
 uniform float uSpecies;
 uniform float uIsDeciduous;
 
 varying vec3 vSeasonWorldPos;
 varying vec3 vSeasonWorldNormal;
 varying float vSeasonTipFactor;
+varying float vFoliageCardRand;
 
 ${GLSL_NOISE_HELPERS}
 ${GLSL_OKLAB_HELPERS}
@@ -884,28 +1225,35 @@ ${GLSL_OKLAB_HELPERS}
 void seasonGetSpeciesPalette( float species, float tipMix, out vec3 cSpring, out vec3 cSummer, out vec3 cAutumn, out vec3 cWinter ) {
   if ( species < 0.5 ) {
     // 0: Nordic Pine (rich spring green -> deep emerald -> dark evergreen -> frosty winter pine)
-    cSpring = mix( vec3( 0.13, 0.31, 0.19 ), vec3( 0.24, 0.47, 0.28 ), tipMix );
-    cSummer = mix( vec3( 0.09, 0.23, 0.16 ), vec3( 0.17, 0.36, 0.23 ), tipMix );
-    cAutumn = mix( vec3( 0.08, 0.19, 0.14 ), vec3( 0.15, 0.29, 0.20 ), tipMix );
-    cWinter = mix( vec3( 0.09, 0.18, 0.16 ), vec3( 0.17, 0.29, 0.26 ), tipMix );
+    cSpring = mix( vec3( 0.14, 0.33, 0.20 ), vec3( 0.26, 0.49, 0.29 ), tipMix );
+    cSummer = mix( vec3( 0.10, 0.25, 0.17 ), vec3( 0.18, 0.38, 0.24 ), tipMix );
+    cAutumn = mix( vec3( 0.09, 0.21, 0.15 ), vec3( 0.16, 0.31, 0.21 ), tipMix );
+    cWinter = mix( vec3( 0.10, 0.20, 0.18 ), vec3( 0.19, 0.31, 0.28 ), tipMix );
   } else if ( species < 1.5 ) {
-    // 1: Accent Maple (rich sakura pink -> lush green -> crimson-amber #c84a1e/#d97724 -> frosted twig bud)
-    cSpring = mix( vec3( 0.95, 0.55, 0.72 ), vec3( 0.99, 0.78, 0.86 ), tipMix );
-    cSummer = mix( vec3( 0.18, 0.40, 0.21 ), vec3( 0.31, 0.55, 0.29 ), tipMix );
+    // 1: Accent Maple (lacy sakura pink -> lush green -> crimson-amber #c84a1e/#d97724 -> frosted twig bud)
+    cSpring = mix( vec3( 0.95, 0.56, 0.73 ), vec3( 0.99, 0.80, 0.88 ), tipMix );
+    cSummer = mix( vec3( 0.19, 0.42, 0.22 ), vec3( 0.33, 0.57, 0.30 ), tipMix );
     cAutumn = mix( vec3( 0.784, 0.290, 0.118 ), vec3( 0.851, 0.467, 0.141 ), tipMix );
-    cWinter = mix( vec3( 0.36, 0.32, 0.30 ), vec3( 0.76, 0.82, 0.88 ), tipMix );
+    cWinter = mix( vec3( 0.42, 0.38, 0.36 ), vec3( 0.78, 0.84, 0.90 ), tipMix );
   } else if ( species < 2.5 ) {
     // 2: Silver Birch (fresh Nordic spring green -> sunlit emerald -> glowing gold #d6a332 -> frosted twig bud)
-    cSpring = mix( vec3( 0.43, 0.69, 0.28 ), vec3( 0.61, 0.83, 0.40 ), tipMix );
-    cSummer = mix( vec3( 0.24, 0.48, 0.22 ), vec3( 0.40, 0.62, 0.30 ), tipMix );
-    cAutumn = mix( vec3( 0.76, 0.52, 0.14 ), vec3( 0.89, 0.72, 0.26 ), tipMix );
-    cWinter = mix( vec3( 0.42, 0.40, 0.38 ), vec3( 0.79, 0.85, 0.91 ), tipMix );
+    cSpring = mix( vec3( 0.44, 0.70, 0.29 ), vec3( 0.62, 0.84, 0.41 ), tipMix );
+    cSummer = mix( vec3( 0.25, 0.49, 0.23 ), vec3( 0.42, 0.64, 0.31 ), tipMix );
+    cAutumn = mix( vec3( 0.77, 0.53, 0.15 ), vec3( 0.90, 0.73, 0.27 ), tipMix );
+    cWinter = mix( vec3( 0.46, 0.44, 0.42 ), vec3( 0.80, 0.86, 0.92 ), tipMix );
+  } else if ( species < 3.5 ) {
+    // 3: Evergreen Shrubs, Ferns & Reeds (fresh spring green -> lush emerald -> rich bronze-olive -> frosted evergreen)
+    cSpring = mix( vec3( 0.27, 0.52, 0.24 ), vec3( 0.46, 0.69, 0.32 ), tipMix );
+    cSummer = mix( vec3( 0.15, 0.33, 0.19 ), vec3( 0.27, 0.48, 0.27 ), tipMix );
+    cAutumn = mix( vec3( 0.36, 0.35, 0.17 ), vec3( 0.56, 0.45, 0.22 ), tipMix );
+    cWinter = mix( vec3( 0.15, 0.27, 0.22 ), vec3( 0.26, 0.37, 0.32 ), tipMix );
   } else {
-    // 3: Evergreen Shrubs & Grasses (fresh spring green -> lush emerald -> rich bronze-olive -> frosted evergreen)
-    cSpring = mix( vec3( 0.26, 0.50, 0.23 ), vec3( 0.44, 0.67, 0.31 ), tipMix );
-    cSummer = mix( vec3( 0.14, 0.31, 0.18 ), vec3( 0.25, 0.46, 0.26 ), tipMix );
-    cAutumn = mix( vec3( 0.35, 0.34, 0.16 ), vec3( 0.54, 0.43, 0.21 ), tipMix );
-    cWinter = mix( vec3( 0.14, 0.25, 0.20 ), vec3( 0.24, 0.35, 0.30 ), tipMix );
+    // 4: Spring Wildflower Micro-Blooms (soft pastel sakura blush & warm cream petals)
+    vec3 pastelBloom = mix( vec3( 0.98, 0.78, 0.86 ), vec3( 1.00, 0.95, 0.86 ), tipMix );
+    cSpring = pastelBloom;
+    cSummer = pastelBloom;
+    cAutumn = pastelBloom;
+    cWinter = pastelBloom;
   }
 }
 
@@ -928,47 +1276,86 @@ vec3 seasonEvalFoliageLinearColor( float seasonWrapped, float species, float tip
 `,
     );
 
-    // Replace diffuse with Oklab seasonal palette modulated by baked vertex AO (`vColor`),
-    // then apply crisp winter frost/snow-dusted tops on upward-facing needles & shrubs.
+    // MULTIPLY atlas leaf-vein/stem-AO (`diffuseColor.rgb`) by Oklab seasonal palette & `COLOR_0` depth!
     shader.fragmentShader = injectSafe(
       shader.fragmentShader,
       '#include <color_fragment>',
       /* glsl */ `
 float seasonWrapped = mod( mod( uSeason, 4.0 ) + 4.0, 4.0 );
 float canopyNoise = seasonNoise3D( vSeasonWorldPos * 1.85 );
-float tipVariation = clamp( vSeasonTipFactor * 0.65 + canopyNoise * 0.35, 0.0, 1.0 );
+float tipVariation = clamp( vSeasonTipFactor * 0.58 + canopyNoise * 0.28 + vFoliageCardRand * 0.14, 0.0, 1.0 );
 
 vec3 seasonalLinear = seasonEvalFoliageLinearColor( seasonWrapped, uSpecies, tipVariation );
 
-// Preserve per-tuft botanical AO and sunlit variation encoded in COLOR_0 (vColor)
+// Preserve Foliage_Botanical_Atlas monochrome leaf-vein/stem-AO already sampled in #include <map_fragment>
+vec3 atlasDetail = clamp( diffuseColor.rgb, vec3( 0.22 ), vec3( 1.05 ) );
+float foliageAtlasLum = clamp( dot( atlasDetail, vec3( 0.299, 0.587, 0.114 ) ), 0.22, 1.0 );
+
+// For Spring micro-blooms, keep basal stems & sepal leaflets fresh spring green while petals glow pastel sakura/cream
+if ( uSpecies > 3.5 ) {
+  float petalMask = smoothstep( 0.52, 0.74, foliageAtlasLum );
+  vec3 stemGreenLinear = seasonSrgbToLinear( vec3( 0.32, 0.54, 0.26 ) );
+  seasonalLinear = mix( stemGreenLinear, seasonalLinear, petalMask );
+}
+
+// Multiply atlas veining * Oklab seasonal color * baked per-card COLOR_0 depth (with gentle 1.14 linear balance)
+float atlasBalance = 1.14;
 #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
-  float vColLum = clamp( dot( vColor.rgb, vec3( 0.299, 0.587, 0.114 ) ), 0.48, 1.25 );
-  // Subtle natural tuft-to-tuft tonal modulation without distorting Oklab sakura/gold hues
-  vec3 vColNeutral = mix( vec3( vColLum ), vColor.rgb, 0.22 );
-  diffuseColor.rgb = seasonalLinear * vColNeutral;
+  float vColLum = clamp( dot( vColor.rgb, vec3( 0.299, 0.587, 0.114 ) ), 0.50, 1.22 );
+  vec3 vColDepth = mix( vec3( vColLum ), vColor.rgb, 0.20 );
+  diffuseColor.rgb = atlasDetail * seasonalLinear * vColDepth * atlasBalance;
   #ifdef USE_COLOR_ALPHA
     diffuseColor.a *= vColor.a;
   #endif
 #else
-  diffuseColor.rgb = seasonalLinear;
+  diffuseColor.rgb = atlasDetail * seasonalLinear * atlasBalance;
 #endif
 
+// Smooth outward/upward spherical world normal (keep upward bias on backfaces so snow & lighting never invert dark)
 vec3 seasonFolNormal = length( vSeasonWorldNormal ) > 1e-5 ? normalize( vSeasonWorldNormal ) : vec3( 0.0, 1.0, 0.0 );
 if ( !gl_FrontFacing ) {
-  seasonFolNormal = -seasonFolNormal;
+  seasonFolNormal = normalize( mix( seasonFolNormal, vec3( 0.0, 1.0, 0.0 ), 0.24 ) );
 }
 
 float foliageFrostMask = 0.0;
-if ( uWinterWeight > 0.005 ) {
+if ( uWinterWeight > 0.005 && uSpecies < 3.5 ) {
   float upDot = dot( seasonFolNormal, vec3( 0.0, 1.0, 0.0 ) );
   float frostNoise = seasonSnowFbm( vSeasonWorldPos * 2.2 );
-  // Evergreens (pines & shrubs) catch rich crisp snow-dusted tops; shrunken deciduous buds take light frost
-  float frostLo = mix( 0.32, 0.18, uIsDeciduous );
-  float frostHi = mix( 0.76, 0.68, uIsDeciduous );
-  float frostStrength = mix( 0.92, 0.62, uIsDeciduous );
+  // Evergreens (pines & shrubs) catch crisp snow-dusted tops; surviving deciduous winter twigs take frosty rime
+  float frostLo = mix( 0.30, 0.14, uIsDeciduous );
+  float frostHi = mix( 0.74, 0.64, uIsDeciduous );
+  float frostStrength = mix( 0.92, 0.74, uIsDeciduous );
   foliageFrostMask = smoothstep( frostLo, frostHi, upDot + frostNoise * 0.22 ) * uWinterWeight * frostStrength;
   vec3 frostLinear = vec3( 0.828, 0.891, 0.956 );
   diffuseColor.rgb = mix( diffuseColor.rgb, frostLinear, foliageFrostMask );
+}
+`,
+    );
+
+    // Dynamic Winter leaf-drop & Spring micro-bloom visibility alpha clipping (identical to customDepthMaterial!)
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <alphatest_fragment>',
+      GLSL_FOLIAGE_ALPHA_CLIP,
+    );
+
+    // Clean DoubleSide lighting: prevent harsh inverted dark backfaces on spherical custom-normal cards
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <normal_fragment_begin>',
+      /* glsl */ `
+#include <normal_fragment_begin>
+if ( !gl_FrontFacing ) {
+  #ifndef FLAT_SHADED
+    vec3 rawSphericalViewNorm = length( vNormal ) > 1e-5 ? normalize( vNormal ) : normal;
+  #else
+    vec3 rawSphericalViewNorm = normal;
+  #endif
+  vec3 viewUpRaw = ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz;
+  vec3 viewUpDir = length( viewUpRaw ) > 1e-5 ? normalize( viewUpRaw ) : vec3( 0.0, 1.0, 0.0 );
+  vec3 softBackNorm = normalize( mix( rawSphericalViewNorm, viewUpDir, 0.28 ) );
+  normal = normalize( mix( softBackNorm, normal, 0.18 ) );
+  nonPerturbedNormal = normal;
 }
 `,
     );
@@ -982,13 +1369,37 @@ roughnessFactor = mix( roughnessFactor, 0.86, foliageFrostMask );
 `,
     );
 
+    // Subtle sunlit & warm-window backlit subsurface leaf translucency + winter frost micro-glints
     shader.fragmentShader = injectSafe(
       shader.fragmentShader,
       '#include <aomap_fragment>',
       /* glsl */ `
 #include <aomap_fragment>
+vec3 folViewRaw = cameraPosition - vSeasonWorldPos;
+vec3 folViewDirW = length( folViewRaw ) > 1e-5 ? normalize( folViewRaw ) : vec3( 0.0, 0.0, 1.0 );
+float leafTranslucency = ( 1.0 - foliageFrostMask * 0.75 ) * smoothstep( 0.34, 0.96, foliageAtlasLum );
+
+// 1) Subtle sunlit / moonlit backlit leaf-edge subsurface glow
+vec3 keyLightDirW = normalize( vec3( -0.56, 0.65, 0.49 ) );
+float backKeyAlign = pow( clamp( dot( -folViewDirW, keyLightDirW ), 0.0, 1.0 ), 2.6 );
+float wrapKey = clamp( dot( seasonFolNormal, keyLightDirW ) * 0.5 + 0.5, 0.0, 1.0 );
+float backfaceLift = gl_FrontFacing ? 0.0 : 0.14;
+vec3 sssSkyTint = mix( vec3( 0.44, 0.64, 0.96 ), vec3( 1.15, 0.96, 0.62 ), uDayFactor );
+reflectedLight.indirectDiffuse += diffuseColor.rgb * sssSkyTint
+  * ( backKeyAlign * 0.38 + wrapKey * 0.12 + backfaceLift )
+  * mix( 0.20, 0.54, uDayFactor ) * leafTranslucency;
+
+// 2) Warm golden backlit edge translucency on foliage catching glowing cabin windows at dusk/night
+vec3 fromCabinCenter = vSeasonWorldPos - vec3( 0.0, 1.8, 0.5 );
+float cabinDist = max( length( fromCabinCenter ), 0.5 );
+float winBackAlign = pow( clamp( dot( fromCabinCenter / cabinDist, folViewDirW ), 0.0, 1.0 ), 2.1 );
+float winProximity = smoothstep( 8.6, 2.2, cabinDist );
+float warmCabinDrive = clamp( uInteriorWarmth * 0.72 + uFireplaceGlow * 0.28, 0.0, 1.0 ) * ( 1.0 - 0.65 * uDayFactor );
+reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3( 1.0, 0.62, 0.26 )
+  * ( winBackAlign * 0.42 + 0.10 ) * winProximity * warmCabinDrive * leafTranslucency;
+
+// 3) Winter frost crystal micro-glints & cool moonlight rim
 if ( foliageFrostMask > 0.02 ) {
-  vec3 folViewDirW = normalize( cameraPosition - vSeasonWorldPos );
   reflectedLight.directSpecular += seasonComputeSnowGlints(
     vSeasonWorldPos,
     seasonFolNormal,
@@ -1004,6 +1415,102 @@ if ( foliageFrostMask > 0.02 ) {
   };
 
   mat.needsUpdate = true;
+}
+
+/**
+ * 2B. Synchronized `customDepthMaterial` for Dappled Leaf Shadows:
+ *    - Shares the EXACT same `Foliage_Botanical_Atlas` alpha mask, wind vertex sway,
+ *      winter cluster contraction, deciduous winter leaf-drop cutoff, and spring micro-bloom
+ *      visibility cutoff so directional sunlight casts realistic feathery dappled shadows!
+ */
+function createFoliageDepthMaterial(
+  sourceMap: THREE.Texture | null,
+  species: FoliageSpeciesCode,
+  uniforms: SharedSeasonUniforms,
+): THREE.MeshDepthMaterial {
+  const depthMat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map: sourceMap,
+    alphaTest: 0.45,
+    side: THREE.DoubleSide,
+  });
+  depthMat.name = `Mat_Foliage_Depth_S${species}`;
+
+  const isDeciduous = species === 1 || species === 2 ? 1.0 : 0.0;
+  const speciesUniform = { value: species };
+  const deciduousUniform = { value: isDeciduous };
+
+  depthMat.customProgramCacheKey = () => 'nordic-season-foliage-depth-v2';
+  depthMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uSeason = uniforms.uSeason;
+    shader.uniforms.uSpringWeight = uniforms.uSpringWeight;
+    shader.uniforms.uWinterWeight = uniforms.uWinterWeight;
+    shader.uniforms.uDeciduousShrink = uniforms.uDeciduousShrink;
+    shader.uniforms.uWindStrength = uniforms.uWindStrength;
+    shader.uniforms.uSpecies = speciesUniform;
+    shader.uniforms.uIsDeciduous = deciduousUniform;
+
+    // --- Depth Vertex Shader (ShaderLib.depth has #include <begin_vertex>, NO <worldpos_vertex>) ---
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+attribute vec4 aFoliageMeta;
+
+uniform float uTime;
+uniform float uSpringWeight;
+uniform float uDeciduousShrink;
+uniform float uWindStrength;
+uniform float uSpecies;
+uniform float uIsDeciduous;
+
+varying vec3 vSeasonWorldPos;
+varying float vFoliageCardRand;
+
+${GLSL_HASH31_HELPER}
+`,
+    );
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <begin_vertex>',
+      /* glsl */ `
+#include <begin_vertex>
+${GLSL_FOLIAGE_VERTEX_MOTION}
+vSeasonWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+`,
+    );
+
+    // --- Depth Fragment Shader ---
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uSeason;
+uniform float uSpringWeight;
+uniform float uWinterWeight;
+uniform float uSpecies;
+uniform float uIsDeciduous;
+
+varying vec3 vSeasonWorldPos;
+varying float vFoliageCardRand;
+
+${GLSL_NOISE_HELPERS}
+`,
+    );
+
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <alphatest_fragment>',
+      GLSL_FOLIAGE_ALPHA_CLIP,
+    );
+  };
+
+  depthMat.needsUpdate = true;
+  return depthMat;
 }
 
 /**
@@ -1127,9 +1634,9 @@ reflectedLight.indirectDiffuse += vec3( 1.0, 0.62, 0.30 ) * warmBounce * 0.24 * 
 }
 
 /**
- * 4. Ultra-Transparent Low-Iron Architectural Dark Glass (`Window_Glass` / `Mat_Glass_Arch`)
- *    with Fresnel view-angle opacity so straight-on views remain 95% crystal-clear while
- *    grazing angles catch crisp luxury clearcoat edge highlights.
+ * 4A. Clean Ultra-Transparent Low-Iron Architectural Dark Glass
+ *    (`Glass_Mezzanine_Balustrade`, `Glass_Terrace_Balustrade`, `Espresso_Glass_Carafe`,
+ *    and door `Mat_Glass_Arch` panes — STRICTLY NO frost or rain!).
  */
 function createRefinedGlassMaterial(
   uniforms: SharedSeasonUniforms,
@@ -1150,7 +1657,7 @@ function createRefinedGlassMaterial(
     side: THREE.DoubleSide,
   });
 
-  mat.customProgramCacheKey = () => 'nordic-glass-fresnel-v1';
+  mat.customProgramCacheKey = () => 'nordic-glass-fresnel-v2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGlassBaseOpacity = uniforms.uGlassBaseOpacity;
     shader.uniforms.uGlassFresnelBoost = uniforms.uGlassFresnelBoost;
@@ -1173,6 +1680,214 @@ vec3 glassNormal = length( geometryNormal ) > 1e-5 ? normalize( geometryNormal )
 vec3 glassViewDir = length( geometryViewDir ) > 1e-5 ? normalize( geometryViewDir ) : vec3( 0.0, 0.0, 1.0 );
 float glassFresnel = pow( clamp( 1.0 - abs( dot( glassNormal, glassViewDir ) ), 1e-4, 1.0 ), 3.6 );
 diffuseColor.a = clamp( uGlassBaseOpacity + glassFresnel * uGlassFresnelBoost, 0.03, 0.34 );
+#include <opaque_fragment>
+`,
+    );
+  };
+  mat.needsUpdate = true;
+  return mat;
+}
+
+/**
+ * 4B. Exterior Window Glass Frost-Rim & Rain-Streak Shader (`Glass_Exterior_Panes` ONLY!):
+ *    - Preserves crisp `#182433` low-iron dark glass transparency & Fresnel sheen so the
+ *      warm golden interior always shines cleanly through the central 70%+ of every window!
+ *    - Winter Frost Rim (`uWinterWeight`): delicate crystalline frost creeping along each
+ *      pane's bottom sill (`localV < 0.22`) and outer corners/edges with icy micro-glints.
+ *    - Rain Streaks (`uRainIntensity`): subtle animated gravity-drifting rain streaks &
+ *      condensation micro-beads catching warm interior amber & cool moonlit rim light.
+ */
+function createExteriorWindowGlassMaterial(
+  uniforms: SharedSeasonUniforms,
+): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
+    name: 'Mat_Glass_Exterior_Weather',
+    color: new THREE.Color('#182433'),
+    transparent: true,
+    opacity: 0.045,
+    roughness: 0.035,
+    metalness: 0.08,
+    reflectivity: 0.9,
+    ior: 1.5,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.025,
+    envMapIntensity: 0.36,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  mat.customProgramCacheKey = () => 'nordic-glass-exterior-weather-v2';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uDayFactor = uniforms.uDayFactor;
+    shader.uniforms.uWinterWeight = uniforms.uWinterWeight;
+    shader.uniforms.uRainIntensity = uniforms.uRainIntensity;
+    shader.uniforms.uCutawayFactor = uniforms.uCutawayFactor;
+    shader.uniforms.uInteriorWarmth = uniforms.uInteriorWarmth;
+    shader.uniforms.uFireplaceGlow = uniforms.uFireplaceGlow;
+    shader.uniforms.uGlassBaseOpacity = uniforms.uGlassBaseOpacity;
+    shader.uniforms.uGlassFresnelBoost = uniforms.uGlassFresnelBoost;
+
+    // --- Vertex Shader ---
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+attribute vec4 aPaneMetrics;
+
+varying vec4 vPaneMetrics;
+varying vec3 vSeasonWorldPos;
+varying vec3 vSeasonWorldNormal;
+`,
+    );
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <worldpos_vertex>',
+      /* glsl */ `
+#include <worldpos_vertex>
+vPaneMetrics = aPaneMetrics;
+vec4 glassWp = modelMatrix * vec4( transformed, 1.0 );
+vSeasonWorldPos = glassWp.xyz;
+vec3 glassNormRaw = mat3( modelMatrix ) * objectNormal;
+vSeasonWorldNormal = length( glassNormRaw ) > 1e-5 ? normalize( glassNormRaw ) : vec3( 0.0, 0.0, 1.0 );
+`,
+    );
+
+    // --- Fragment Shader ---
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uTime;
+uniform float uDayFactor;
+uniform float uWinterWeight;
+uniform float uRainIntensity;
+uniform float uCutawayFactor;
+uniform float uInteriorWarmth;
+uniform float uFireplaceGlow;
+uniform float uGlassBaseOpacity;
+uniform float uGlassFresnelBoost;
+
+varying vec4 vPaneMetrics;
+varying vec3 vSeasonWorldPos;
+varying vec3 vSeasonWorldNormal;
+
+${GLSL_NOISE_HELPERS}
+${GLSL_GLASS_RAIN_HELPERS}
+`,
+    );
+
+    // Precompute per-pane Winter frost rim & Rain streak masks before roughness evaluation
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <color_fragment>',
+      /* glsl */ `
+#include <color_fragment>
+float paneU = clamp( vPaneMetrics.x, 0.0, 1.0 );
+float paneV = clamp( vPaneMetrics.y, 0.0, 1.0 );
+float paneW = max( vPaneMetrics.z, 0.25 );
+float paneH = max( vPaneMetrics.w, 0.25 );
+vec2 paneXY = vec2( paneU * paneW, paneV * paneH );
+float cutawayGlassAtten = mix( 1.0, 0.65, uCutawayFactor );
+
+// --- A. Winter Frost Rim (bottom sill localV < 0.22 & outer corners/edges; central 70%+ crystal clear!) ---
+float glassFrostMask = 0.0;
+if ( uWinterWeight > 0.005 ) {
+  float edgeU = min( paneU, 1.0 - paneU );
+  float edgeVBot = paneV;
+  float edgeVTop = 1.0 - paneV;
+
+  float frostFbm = seasonSnowFbm( vec3( paneXY * 3.8, ( vSeasonWorldPos.x + vSeasonWorldPos.z ) * 0.45 ) );
+  float frostFine = seasonNoise3D( vec3( paneXY * 15.5, 4.7 ) );
+  float frostCrystal = frostFbm * 0.64 + frostFine * 0.36;
+
+  // Bottom sill crystalline band strictly capped under localV < 0.22
+  float sillReach = 0.195 + ( frostCrystal - 0.5 ) * 0.05;
+  float sillMask = 1.0 - smoothstep( 0.015, sillReach, edgeVBot );
+
+  // Delicate outer corner frost (stronger in bottom sill corners, whisper at top corners)
+  float botCornerMask = ( 1.0 - smoothstep( 0.0, 0.17, edgeU ) ) * ( 1.0 - smoothstep( 0.0, 0.26, edgeVBot ) );
+  float topCornerMask = ( 1.0 - smoothstep( 0.0, 0.14, edgeU ) ) * ( 1.0 - smoothstep( 0.0, 0.11, edgeVTop ) );
+
+  // Hairline perimeter frame frost along outer jambs (< 6% width) & top header (< 5.5% height)
+  float jambMask = ( 1.0 - smoothstep( 0.0, 0.062, edgeU + ( 0.52 - frostCrystal ) * 0.028 ) ) * 0.62;
+  float headerMask = ( 1.0 - smoothstep( 0.0, 0.055, edgeVTop + ( 0.52 - frostCrystal ) * 0.024 ) ) * 0.48;
+
+  float rawFrost = max( max( sillMask * 0.94, botCornerMask * 0.92 ), max( max( topCornerMask * 0.68, jambMask ), headerMask ) );
+  float laceMask = smoothstep( 0.26, 0.80, frostCrystal + rawFrost * 0.44 );
+  glassFrostMask = clamp( rawFrost * laceMask, 0.0, 1.0 ) * smoothstep( 0.08, 0.92, uWinterWeight ) * cutawayGlassAtten;
+}
+
+// --- B. Animated Gravity-Drifting Rain Streaks & Condensation Micro-Beads ---
+float glassRainMask = 0.0;
+float glassRainCoolRim = 0.0;
+float glassRainWarmGlint = 0.0;
+if ( uRainIntensity > 0.005 ) {
+  float rainDrive = uRainIntensity * mix( 1.0, 0.38, smoothstep( 0.45, 0.92, uWinterWeight ) ) * cutawayGlassAtten;
+  vec4 rainA = seasonGlassRainLayer( paneXY, uTime, 12.0, 0.42, 1.0 );
+  vec4 rainB = seasonGlassRainLayer( paneXY + vec2( 0.037, 0.11 ), uTime * 1.14, 21.0, 0.28, 4.3 );
+  float microBeads = seasonGlassRainMicroBeads( paneXY, uTime );
+
+  float edgeCondense = 0.58 + 0.42 * ( 1.0 - smoothstep( 0.0, 0.28, min( paneV, min( paneU, 1.0 - paneU ) ) ) );
+  float heads = max( rainA.x, rainB.x * 0.82 );
+  float trails = max( rainA.y, rainB.y * 0.78 );
+  glassRainMask = clamp( heads * 0.95 + trails * 0.48 + microBeads * 0.36 * edgeCondense, 0.0, 1.0 ) * rainDrive;
+  glassRainCoolRim = clamp( rainA.z + rainB.z * 0.75 + microBeads * 0.32 * edgeCondense, 0.0, 1.0 ) * rainDrive;
+  glassRainWarmGlint = clamp( rainA.w + rainB.w * 0.75 + microBeads * 0.28 * edgeCondense, 0.0, 1.0 ) * rainDrive;
+}
+`,
+    );
+
+    // Matte icy roughness along frosted edges; glossy wet sheen on raindrops
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <roughnessmap_fragment>',
+      /* glsl */ `
+#include <roughnessmap_fragment>
+roughnessFactor = mix( roughnessFactor, 0.62, glassFrostMask );
+roughnessFactor = mix( roughnessFactor, 0.018, clamp( glassRainMask, 0.0, 1.0 ) );
+`,
+    );
+
+    // Composite Fresnel low-iron transparency + crystalline frost rim + backlit rain streaks cleanly
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <opaque_fragment>',
+      /* glsl */ `
+vec3 glassNormal = length( geometryNormal ) > 1e-5 ? normalize( geometryNormal ) : vec3( 0.0, 0.0, 1.0 );
+vec3 glassViewDir = length( geometryViewDir ) > 1e-5 ? normalize( geometryViewDir ) : vec3( 0.0, 0.0, 1.0 );
+float glassFresnel = pow( clamp( 1.0 - abs( dot( glassNormal, glassViewDir ) ), 1e-4, 1.0 ), 3.6 );
+float baseGlassAlpha = clamp( uGlassBaseOpacity + glassFresnel * uGlassFresnelBoost, 0.03, 0.34 ) * cutawayGlassAtten;
+
+float warmInteriorDrive = clamp( uInteriorWarmth * 0.72 + uFireplaceGlow * 0.28, 0.0, 1.0 ) * ( 1.0 - 0.62 * uDayFactor );
+vec3 glassViewRaw = cameraPosition - vSeasonWorldPos;
+vec3 glassViewDirW = length( glassViewRaw ) > 1e-5 ? normalize( glassViewRaw ) : vec3( 0.0, 0.0, 1.0 );
+
+// Winter Frost Rim radiance & crystalline micro-glints
+float frostAlphaAdd = 0.0;
+if ( glassFrostMask > 0.004 ) {
+  vec3 frostCell = floor( vec3( paneXY * 42.0, 0.0 ) + glassViewDirW * 1.65 );
+  float frostGlint = smoothstep( 0.89, 0.995, seasonHash31( frostCell ) ) * glassFrostMask;
+  vec3 frostBaseTint = mix( vec3( 0.56, 0.74, 0.94 ), vec3( 0.90, 0.95, 1.0 ), uDayFactor );
+  vec3 frostWarmGlow = vec3( 1.0, 0.72, 0.42 ) * warmInteriorDrive * 0.38;
+  vec3 frostRadiance = frostBaseTint * mix( 0.46, 0.92, uDayFactor ) + frostWarmGlow + vec3( 0.88, 0.96, 1.0 ) * frostGlint * 0.52;
+  outgoingLight = mix( outgoingLight, frostRadiance, clamp( glassFrostMask * 0.78, 0.0, 0.85 ) );
+  frostAlphaAdd = glassFrostMask * 0.52;
+}
+
+// Rain streaks & condensation beads catching warm interior amber & cool moonlit rim
+float rainAlphaAdd = 0.0;
+if ( glassRainMask > 0.004 ) {
+  vec3 coolMoonRim = vec3( 0.68, 0.85, 1.0 ) * mix( 0.42, 0.78, uDayFactor ) * glassRainCoolRim;
+  vec3 warmAmberBead = vec3( 1.0, 0.64, 0.28 ) * ( 0.22 + 0.78 * warmInteriorDrive ) * glassRainWarmGlint * 0.72;
+  outgoingLight += coolMoonRim * 0.65 + warmAmberBead;
+  rainAlphaAdd = glassRainMask * 0.24;
+}
+
+diffuseColor.a = clamp( baseGlassAlpha + frostAlphaAdd + rainAlphaAdd, 0.03, 0.72 );
 #include <opaque_fragment>
 `,
     );
@@ -1207,8 +1922,20 @@ function resolveTopGroupName(obj: THREE.Object3D, root: THREE.Object3D): string 
   return lastName;
 }
 
+/**
+ * Classifies botanical foliage species strictly by material name first so
+ * multi-primitive meshes like `Foliage_Crowns_Shrub` (`Mat_Foliage_Shrub` + `Mat_Foliage_Blooms`)
+ * route Spring micro-blooms exclusively to species code `4`.
+ */
 function resolveFoliageSpecies(matName: string, meshName: string): FoliageSpeciesCode {
+  if (matName === 'Mat_Foliage_Blooms') return 4;
+  if (matName === 'Mat_Foliage_Maple') return 1;
+  if (matName === 'Mat_Foliage_Birch') return 2;
+  if (matName === 'Mat_Foliage_Shrub') return 3;
+  if (matName === 'Mat_Foliage_Pine') return 0;
+
   const combined = `${matName} ${meshName}`.toLowerCase();
+  if (combined.includes('bloom')) return 4;
   if (combined.includes('maple')) return 1;
   if (combined.includes('birch')) return 2;
   if (combined.includes('shrub') || combined.includes('grass') || combined.includes('planter')) {
@@ -1217,12 +1944,38 @@ function resolveFoliageSpecies(matName: string, meshName: string): FoliageSpecie
   return 0; // pine default
 }
 
+function isExteriorWindowPanesMesh(obj: THREE.Mesh): boolean {
+  return (
+    obj.name === 'Glass_Exterior_Panes' ||
+    obj.parent?.name === 'Glass_Exterior_Panes'
+  );
+}
+
+function isCleanCarafeGlassMesh(obj: THREE.Mesh, mat?: THREE.Material): boolean {
+  if (
+    obj.name === 'Espresso_Glass_Carafe' ||
+    obj.parent?.name === 'Espresso_Glass_Carafe'
+  ) {
+    return true;
+  }
+  return mat !== undefined && mat.name === 'Mat_Int_Glass_Carafe';
+}
+
 function isGlassMaterial(mat: THREE.Material): boolean {
-  return mat.name === 'Mat_Glass_Arch' || mat.name === 'Mat_Glass_Arch_Refined';
+  return (
+    mat.name === 'Mat_Glass_Arch' ||
+    mat.name === 'Mat_Glass_Arch_Refined' ||
+    mat.name === 'Mat_Glass_Exterior_Weather' ||
+    mat.name === 'Mat_Int_Glass_Carafe'
+  );
 }
 
 function isEmissiveOrSkippedMaterial(mat: THREE.Material): boolean {
-  if (mat.name.startsWith('Mat_Emissive_') || mat.name === 'Mat_Collider') {
+  if (
+    mat.name.startsWith('Mat_Emissive_') ||
+    mat.name === 'Mat_Collider' ||
+    mat.name === 'Mat_Terrace_Tub_Water'
+  ) {
     return true;
   }
   if (mat instanceof THREE.MeshStandardMaterial) {
@@ -1239,16 +1992,26 @@ function isEmissiveOrSkippedMaterial(mat: THREE.Material): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Applies the complete 4-season material suite to a loaded `nordic_cabin.glb` scene graph:
+ * Applies the complete v2 4-season material suite to a loaded `nordic_cabin.glb` scene graph:
  *  1. Cycles RGB UV1 (`TEXCOORD_1`) lightmap + exterior-only winter snow on static meshes.
- *  2. Oklab 4-season foliage palettes, deciduous winter shrink, frost tops & vertex wind sway.
+ *  2. Feathery alpha-card Oklab botanical foliage with atlas multiplication, smooth DoubleSide
+ *     lighting, backlit translucency, organic deciduous winter leaf-drop, Spring micro-blooms,
+ *     and synchronized `customDepthMaterial` dappled leaf shadows.
  *  3. Smooth per-cap `Snow_Overlay` winter emergence with sparkles & moonlight SSS rim.
- *  4. Crystal-clear `MeshPhysicalMaterial` architectural glass upgrade.
+ *  4. Clean low-iron architectural dark glass (`Glass_Mezzanine_Balustrade`, `Glass_Terrace_Balustrade`,
+ *     `Espresso_Glass_Carafe`, doors) + exterior window frost-rim & rain-streak shader strictly
+ *     on `Glass_Exterior_Panes`.
  */
 export function applySeasonMaterials(
   root: THREE.Object3D,
   lightmapTex: THREE.Texture,
+  opts?: ApplySeasonMaterialsOptions,
 ): SeasonMaterialsController {
+  const isMobile = opts?.isMobile ?? false;
+
+  // Ensure exact world matrices (including KHR_mesh_quantization node scales) before geometry analysis
+  root.updateWorldMatrix(true, true);
+
   // Enforce exact glTF TEXCOORD_1 (`uv1`) linear non-flipped lightmap configuration for Three.js 0.187.0
   lightmapTex.channel = 1;
   lightmapTex.colorSpace = THREE.NoColorSpace;
@@ -1261,10 +2024,14 @@ export function applySeasonMaterials(
     uTime: { value: 0 },
     uSeason: { value: 2.0 },
     uDayFactor: { value: 0.0 },
+    uSpringWeight: { value: 0.0 },
     uWinterWeight: { value: 0.0 },
     uDeciduousShrink: { value: 0.0 },
     uSnowScaleY: { value: 0.001 },
     uWindStrength: { value: 1.0 },
+    uRainIntensity: { value: 0.0 },
+    uCutawayFactor: { value: 0.0 },
+    uStringLightsGlow: { value: 1.0 },
     uInteriorWarmth: { value: 1.0 },
     uFireplaceGlow: { value: 1.0 },
     uGardenGlow: { value: 1.0 },
@@ -1278,15 +2045,34 @@ export function applySeasonMaterials(
   };
 
   const glassMat = createRefinedGlassMaterial(sharedUniforms);
-  const createdMaterials: THREE.Material[] = [glassMat];
+  const exteriorGlassMat = createExteriorWindowGlassMaterial(sharedUniforms);
+  const createdMaterials: THREE.Material[] = [glassMat, exteriorGlassMat];
+  const foliageDepthCache = new Map<string, THREE.MeshDepthMaterial>();
+  const foliageDepthMeshes: THREE.Mesh[] = [];
   const snowOverlayMaterials = new Set<THREE.MeshStandardMaterial>();
   const snowOverlayMeshes: THREE.Mesh[] = [];
   let snowOverlayGroup: THREE.Object3D | null = null;
 
   let patchedStatic = 0;
   let patchedFoliage = 0;
+  let patchedFoliageDepth = 0;
+  let patchedBlooms = 0;
   let patchedSnow = 0;
   let patchedGlass = 0;
+  let patchedExteriorGlass = 0;
+
+  const getOrCreateFoliageDepthMat = (
+    species: FoliageSpeciesCode,
+    map: THREE.Texture | null,
+  ): THREE.MeshDepthMaterial => {
+    const cacheKey = `${species}::${map?.uuid ?? 'none'}`;
+    const existing = foliageDepthCache.get(cacheKey);
+    if (existing) return existing;
+    const depthMat = createFoliageDepthMaterial(map, species, sharedUniforms);
+    foliageDepthCache.set(cacheKey, depthMat);
+    createdMaterials.push(depthMat);
+    return depthMat;
+  };
 
   root.traverse((obj) => {
     if (obj.name === 'Snow_Overlay') {
@@ -1300,9 +2086,18 @@ export function applySeasonMaterials(
     const geometry = obj.geometry as THREE.BufferGeometry | undefined;
     if (!geometry) return;
 
-    // 4. Crystal-Clear Architectural Glass (`Window_Glass` + door `Mat_Glass_Arch` panes)
+    // 4. Architectural Glass:
+    //    - `Glass_Exterior_Panes` ONLY gets frost-rim & rain-streak weather shader + per-pane metrics.
+    //    - `Glass_Mezzanine_Balustrade`, `Glass_Terrace_Balustrade`, `Espresso_Glass_Carafe`, and
+    //      door glass panes stay crisp, clean dark low-iron architectural glass (NO frost/rain!).
     if (topGroup === 'Window_Glass') {
-      obj.material = glassMat;
+      if (isExteriorWindowPanesMesh(obj)) {
+        attachExteriorGlassPaneMetrics(obj, geometry);
+        obj.material = exteriorGlassMat;
+        patchedExteriorGlass++;
+      } else {
+        obj.material = glassMat;
+      }
       obj.castShadow = false;
       obj.receiveShadow = false;
       obj.renderOrder = 2;
@@ -1310,22 +2105,25 @@ export function applySeasonMaterials(
       return;
     }
 
-    // Replace `Mat_Glass_Arch` inside movable door props (Front Door / Sliding Patio Door)
-    // before static material checks so glass panes never receive opaque snow/lightmap shaders.
+    // Replace clean glass inside props (Front Door / Sliding Patio Door / Espresso Glass Carafe)
+    // before static material checks so glass never receives opaque snow/lightmap shaders.
     if (Array.isArray(obj.material)) {
-      let replacedDoorGlass = false;
+      let replacedPropGlass = false;
       const nextMats = obj.material.map((m) => {
-        if (isGlassMaterial(m)) {
-          replacedDoorGlass = true;
+        if (isGlassMaterial(m) || isCleanCarafeGlassMesh(obj, m)) {
+          replacedPropGlass = true;
           return glassMat;
         }
         return m;
       });
-      if (replacedDoorGlass) {
+      if (replacedPropGlass) {
         obj.material = nextMats;
         patchedGlass++;
       }
-    } else if (obj.material && isGlassMaterial(obj.material)) {
+    } else if (
+      obj.material &&
+      (isGlassMaterial(obj.material) || isCleanCarafeGlassMesh(obj, obj.material))
+    ) {
       obj.material = glassMat;
       obj.castShadow = false;
       obj.receiveShadow = false;
@@ -1334,25 +2132,41 @@ export function applySeasonMaterials(
       return;
     }
 
-    // 2. Seasonal Foliage (`Foliage_Crowns`)
+    // 2. Feathery Botanical Alpha-Card Foliage (`Foliage_Crowns`) + Dappled Depth Shadows
     if (topGroup === 'Foliage_Crowns') {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       let patchedAny = false;
+      let primarySpecies: FoliageSpeciesCode | null = null;
+      let primaryMap: THREE.Texture | null = null;
+
       for (const m of mats) {
         if (m instanceof THREE.MeshStandardMaterial) {
           const species = resolveFoliageSpecies(m.name, obj.name);
-          attachFoliageMetaAttribute(geometry, species);
-          patchFoliageMaterial(m, species, sharedUniforms);
+          attachFoliageMetaAttribute(obj, geometry, species);
+          patchFoliageMaterial(m, species, sharedUniforms, isMobile);
+          if (primarySpecies === null) {
+            primarySpecies = species;
+            primaryMap = m.map;
+          }
+          if (species === 4) {
+            patchedBlooms++;
+          }
           patchedAny = true;
         }
       }
-      if (patchedAny) patchedFoliage++;
+
+      if (patchedAny && primarySpecies !== null) {
+        obj.customDepthMaterial = getOrCreateFoliageDepthMat(primarySpecies, primaryMap);
+        foliageDepthMeshes.push(obj);
+        patchedFoliage++;
+        patchedFoliageDepth++;
+      }
       return;
     }
 
     // 3. Winter Sculpted Snow Caps (`Snow_Overlay`)
     if (topGroup === 'Snow_Overlay') {
-      attachSnowBaseYAttribute(geometry);
+      attachSnowBaseYAttribute(obj, geometry);
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       let patchedAny = false;
       for (const m of mats) {
@@ -1394,22 +2208,30 @@ export function applySeasonMaterials(
 
   let disposed = false;
 
-  const update = (params: SeasonShaderParams): void => {
+  const update = (params: SeasonMaterialsUpdateParams): void => {
     if (disposed) return;
 
     const seasonWrapped = wrapSeason(params.seasonValue);
     const dayFactor = clamp01(params.dayFactor);
+    const springWeight = computeSpringWeight(seasonWrapped);
     const winterWeight = computeWinterWeight(seasonWrapped);
     const deciduousShrink = computeDeciduousShrink(seasonWrapped);
     const windStrength = params.windStrength ?? 1.0;
+    const rainIntensity = clamp01(params.rainIntensity ?? 0.0);
+    const cutawayFactor = clamp01(params.cutawayFactor ?? 0.0);
+    const stringLightsGlow = clamp01(params.stringLightsGlow ?? 1.0);
 
     sharedUniforms.uTime.value = params.time;
     sharedUniforms.uSeason.value = seasonWrapped;
     sharedUniforms.uDayFactor.value = dayFactor;
+    sharedUniforms.uSpringWeight.value = springWeight;
     sharedUniforms.uWinterWeight.value = winterWeight;
     sharedUniforms.uDeciduousShrink.value = deciduousShrink;
     sharedUniforms.uSnowScaleY.value = smoothstep(0.015, 0.85, winterWeight);
     sharedUniforms.uWindStrength.value = Math.max(0, windStrength);
+    sharedUniforms.uRainIntensity.value = rainIntensity;
+    sharedUniforms.uCutawayFactor.value = cutawayFactor;
+    sharedUniforms.uStringLightsGlow.value = stringLightsGlow;
 
     sharedUniforms.uInteriorWarmth.value = Math.max(0, params.interiorWarmth);
     sharedUniforms.uFireplaceGlow.value = Math.max(0, params.fireplaceGlow);
@@ -1455,10 +2277,13 @@ export function applySeasonMaterials(
     // Ultra-transparent low-iron glass: 95% clear head-on at night, crisp Fresnel clearcoat at grazing angles
     const glassBaseOpacity = 0.045 + 0.045 * dayFactor; // 0.045 night -> 0.09 day
     const glassFresnelBoost = 0.24 + 0.10 * dayFactor; // 0.24 night -> 0.34 day
+    const glassEnvIntensity = 0.36 + 0.42 * dayFactor; // 0.36 night -> 0.78 day
     sharedUniforms.uGlassBaseOpacity.value = glassBaseOpacity;
     sharedUniforms.uGlassFresnelBoost.value = glassFresnelBoost;
     glassMat.opacity = glassBaseOpacity;
-    glassMat.envMapIntensity = 0.36 + 0.42 * dayFactor; // 0.36 night -> 0.78 day
+    glassMat.envMapIntensity = glassEnvIntensity;
+    exteriorGlassMat.opacity = glassBaseOpacity;
+    exteriorGlassMat.envMapIntensity = glassEnvIntensity;
   };
 
   // Initialize cleanly at default Autumn dusk state until caller pushes first frame
@@ -1471,18 +2296,29 @@ export function applySeasonMaterials(
     gardenGlow: 1.0,
     blindsOpen: 1.0,
     windStrength: 1.0,
+    rainIntensity: 0.0,
+    cutawayFactor: 0.0,
+    stringLightsGlow: 1.0,
   });
 
   const getDebugStats = (): SeasonDebugStats => ({
     patchedStatic,
     patchedFoliage,
+    patchedFoliageDepth,
+    patchedBlooms,
     patchedSnow,
     patchedGlass,
+    patchedExteriorGlass,
   });
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    for (const mesh of foliageDepthMeshes) {
+      mesh.customDepthMaterial = undefined;
+    }
+    foliageDepthMeshes.length = 0;
+    foliageDepthCache.clear();
     for (const mat of createdMaterials) {
       mat.dispose();
     }

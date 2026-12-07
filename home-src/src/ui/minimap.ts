@@ -15,6 +15,50 @@ export interface GtaMinimapController {
   dispose(): void;
 }
 
+interface V2MinimapExtras {
+  readonly hearthStage?: 0 | 1 | 2;
+  readonly atriumPendantOn?: boolean;
+  readonly espressoBrewing?: boolean;
+  readonly espressoCupReady?: boolean;
+  readonly terraceTubOn?: boolean;
+  readonly wellnessMirrorMode?: 0 | 1 | 2;
+  readonly stringLightsOn?: boolean;
+}
+
+interface ResolvedV2MinimapState {
+  readonly hearthStage: 0 | 1 | 2;
+  readonly atriumPendantOn: boolean;
+  readonly espressoBrewing: boolean;
+  readonly espressoCupReady: boolean;
+  readonly terraceTubOn: boolean;
+  readonly wellnessMirrorMode: 0 | 1 | 2;
+  readonly stringLightsOn: boolean;
+}
+
+function readV2MinimapState(state: CabinState): ResolvedV2MinimapState {
+  const ext = state as CabinState & V2MinimapExtras;
+  const rawStage = ext.hearthStage;
+  const hearthStage: 0 | 1 | 2 =
+    rawStage === 0 || rawStage === 1 || rawStage === 2
+      ? rawStage
+      : state.fireplaceOn
+        ? 2
+        : 0;
+  const rawMirror = ext.wellnessMirrorMode;
+  const wellnessMirrorMode: 0 | 1 | 2 =
+    rawMirror === 0 || rawMirror === 1 || rawMirror === 2 ? rawMirror : 1;
+
+  return {
+    hearthStage,
+    atriumPendantOn: ext.atriumPendantOn ?? true,
+    espressoBrewing: Boolean(ext.espressoBrewing),
+    espressoCupReady: Boolean(ext.espressoCupReady),
+    terraceTubOn: ext.terraceTubOn ?? true,
+    wellnessMirrorMode,
+    stringLightsOn: ext.stringLightsOn ?? true,
+  };
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAP_W = 160;
 const MAP_H = 150;
@@ -425,6 +469,11 @@ function injectScopedStyles(): void {
   animation: minimapHearthPulse 2.2s ease-in-out infinite;
 }
 
+.minimap-hearth-halo.is-embers {
+  opacity: 0.56;
+  animation: minimapHearthPulse 3.4s ease-in-out infinite;
+}
+
 .minimap-hearth-dot {
   fill: rgba(148, 163, 184, 0.28);
   pointer-events: none;
@@ -435,6 +484,158 @@ function injectScopedStyles(): void {
   fill: var(--color-amber-400);
   stroke: #fffbeb;
   stroke-width: 0.7;
+}
+
+.minimap-hearth-dot.is-embers {
+  fill: #ea580c;
+  stroke: rgba(253, 230, 138, 0.65);
+  stroke-width: 0.55;
+}
+
+.minimap-pendant-halo,
+.minimap-espresso-halo {
+  fill: url(#minimap-bollard-glow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-base) var(--ease-glass);
+}
+
+.minimap-pendant-halo.is-on {
+  opacity: 0.88;
+}
+
+.minimap-espresso-halo.is-ready {
+  opacity: 0.72;
+}
+
+.minimap-espresso-halo.is-brewing {
+  opacity: 0.96;
+  animation: minimapHearthPulse 1.4s ease-in-out infinite;
+}
+
+.minimap-pendant-dot,
+.minimap-espresso-dot {
+  fill: rgba(148, 163, 184, 0.26);
+  pointer-events: none;
+  transition: fill var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-pendant-dot.is-on {
+  fill: var(--color-amber-200);
+  stroke: rgba(255, 251, 235, 0.75);
+  stroke-width: 0.45;
+}
+
+.minimap-espresso-dot.is-ready {
+  fill: #f59e0b;
+}
+
+.minimap-espresso-dot.is-brewing {
+  fill: #fde68a;
+  stroke: #f59e0b;
+  stroke-width: 0.55;
+}
+
+.minimap-clock-dot {
+  fill: rgba(251, 191, 36, 0.68);
+  pointer-events: none;
+}
+
+.minimap-mirror-halo {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 4.2;
+  stroke-linecap: round;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-glass),
+    stroke var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-mirror-halo.is-warm {
+  stroke: rgba(251, 191, 36, 0.42);
+  opacity: 1;
+}
+
+.minimap-mirror-halo.is-daylight {
+  stroke: rgba(125, 211, 252, 0.46);
+  opacity: 1;
+}
+
+.minimap-mirror-bar {
+  stroke: rgba(148, 163, 184, 0.32);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  pointer-events: none;
+  transition: stroke var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-mirror-bar.is-warm {
+  stroke: #fde68a;
+}
+
+.minimap-mirror-bar.is-daylight {
+  stroke: #bae6fd;
+}
+
+.minimap-string-arc {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.16);
+  stroke-width: 0.75;
+  stroke-dasharray: 1.8 1.8;
+  pointer-events: none;
+  transition: stroke var(--duration-base) var(--ease-glass);
+}
+
+.minimap-string-arc.is-on {
+  stroke: rgba(251, 191, 36, 0.56);
+}
+
+.minimap-string-bulb {
+  fill: rgba(148, 163, 184, 0.26);
+  pointer-events: none;
+  transition: fill var(--duration-base) var(--ease-glass);
+}
+
+.minimap-string-bulb.is-on {
+  fill: #fde68a;
+}
+
+.minimap-tub-halo {
+  fill: url(#minimap-cyan-glow);
+  opacity: 0;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity var(--duration-base) var(--ease-glass);
+}
+
+.minimap-tub-halo.is-on {
+  opacity: 0.92;
+  animation: minimapHearthPulse 2.8s ease-in-out infinite;
+}
+
+.minimap-tub-ring {
+  fill: rgba(120, 82, 48, 0.45);
+  stroke: rgba(217, 160, 102, 0.52);
+  stroke-width: 1;
+  pointer-events: none;
+  transition: stroke var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-tub-ring.is-on {
+  stroke: rgba(251, 191, 36, 0.85);
+}
+
+.minimap-tub-water {
+  fill: rgba(100, 116, 139, 0.35);
+  pointer-events: none;
+  transition: fill var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-tub-water.is-on {
+  fill: rgba(94, 234, 212, 0.85);
 }
 
 .minimap-hub-halo {
@@ -533,6 +734,9 @@ function injectScopedStyles(): void {
 }
 
 .minimap-shell[data-reduced-motion="true"] .minimap-hearth-halo.is-on,
+.minimap-shell[data-reduced-motion="true"] .minimap-hearth-halo.is-embers,
+.minimap-shell[data-reduced-motion="true"] .minimap-espresso-halo.is-brewing,
+.minimap-shell[data-reduced-motion="true"] .minimap-tub-halo.is-on,
 .minimap-shell[data-reduced-motion="true"] .minimap-player-pulse {
   animation: none;
 }
@@ -592,6 +796,9 @@ function injectScopedStyles(): void {
 
 @media (prefers-reduced-motion: reduce) {
   .minimap-hearth-halo.is-on,
+  .minimap-hearth-halo.is-embers,
+  .minimap-espresso-halo.is-brewing,
+  .minimap-tub-halo.is-on,
   .minimap-player-pulse {
     animation: none !important;
   }
@@ -1252,7 +1459,38 @@ export function createGtaMinimap(
     r: 1.5,
   });
 
-  // Study: crisp cyan PC hub + amber desk lamp
+  // Living v2: Atrium Pendant glow + Espresso Bar brew/warm dot
+  const pendantPos = CABIN_PROPS_BY_NAME.Prop_Atrium_Pendant.position;
+  const [pendantX, pendantY] = toSvgPt(pendantPos[0], pendantPos[2]);
+  const pendantHalo = createSvgEl('circle', {
+    class: 'minimap-pendant-halo',
+    cx: pendantX,
+    cy: pendantY,
+    r: 5.8,
+  });
+  const pendantDot = createSvgEl('circle', {
+    class: 'minimap-pendant-dot',
+    cx: pendantX,
+    cy: pendantY,
+    r: 1.65,
+  });
+
+  const espressoPos = CABIN_PROPS_BY_NAME.Prop_Espresso_Bar.position;
+  const [espressoX, espressoY] = toSvgPt(espressoPos[0], espressoPos[2]);
+  const espressoHalo = createSvgEl('circle', {
+    class: 'minimap-espresso-halo',
+    cx: espressoX,
+    cy: espressoY,
+    r: 4.8,
+  });
+  const espressoDot = createSvgEl('circle', {
+    class: 'minimap-espresso-dot',
+    cx: espressoX,
+    cy: espressoY,
+    r: 1.55,
+  });
+
+  // Study: crisp cyan PC hub + amber desk lamp + HK wall clock dot
   const studyPcPos = CABIN_PROPS_BY_NAME.Prop_Study_PC.position;
   const [studyHubX, studyHubY] = toSvgPt(studyPcPos[0], studyPcPos[2]);
   const studyHubHalo = createSvgEl('circle', {
@@ -1277,7 +1515,16 @@ export function createGtaMinimap(
     r: 1.5,
   });
 
-  // Wellness: crisp cyan workout hub (positioned clear of WLN / 訓練 label)
+  const clockPos = CABIN_PROPS_BY_NAME.Prop_Wall_Clock.position;
+  const [clockX, clockY] = toSvgPt(clockPos[0], clockPos[2]);
+  const wallClockDot = createSvgEl('circle', {
+    class: 'minimap-clock-dot',
+    cx: clockX,
+    cy: clockY,
+    r: 1.2,
+  });
+
+  // Wellness: crisp cyan workout hub + Backlit Halo Mirror bar along north wall
   const [wellHubX, wellHubY] = toSvgPt(3.55, 1.35);
   const wellnessHubHalo = createSvgEl('circle', {
     class: 'minimap-hub-halo',
@@ -1292,7 +1539,25 @@ export function createGtaMinimap(
     r: 1.75,
   });
 
-  // Deck: weather station cyan pip
+  const mirrorPos = CABIN_PROPS_BY_NAME.Prop_Wellness_Mirror.position;
+  const [mirrorX1, mirrorY] = toSvgPt(mirrorPos[0] - 0.55, mirrorPos[2] + 0.08);
+  const [mirrorX2] = toSvgPt(mirrorPos[0] + 0.55, mirrorPos[2] + 0.08);
+  const mirrorHalo = createSvgEl('line', {
+    class: 'minimap-mirror-halo',
+    x1: mirrorX1,
+    y1: mirrorY,
+    x2: mirrorX2,
+    y2: mirrorY,
+  });
+  const mirrorBar = createSvgEl('line', {
+    class: 'minimap-mirror-bar',
+    x1: mirrorX1,
+    y1: mirrorY,
+    x2: mirrorX2,
+    y2: mirrorY,
+  });
+
+  // Deck: weather station cyan pip + Edison String Lights festoon bulbs along deck overhang
   const weatherPos = CABIN_PROPS_BY_NAME.Prop_Weather_Station.position;
   const [wxX, wxY] = toSvgPt(weatherPos[0], weatherPos[2]);
   const weatherDot = createSvgEl('circle', {
@@ -1302,16 +1567,50 @@ export function createGtaMinimap(
     r: 1.6,
   });
 
+  const stringWaypoints: readonly Vec2Tuple[] = [
+    [-4.3, 2.55],
+    [-2.4, 2.68],
+    [-0.4, 2.72],
+    [1.6, 2.68],
+    [3.6, 2.62],
+    [5.05, 3.15],
+    [5.15, 4.35],
+  ];
+  const stringArc = createSvgEl('polyline', {
+    class: 'minimap-string-arc',
+    points: pointsAttr(stringWaypoints),
+  });
+  const stringBulbEls: SVGCircleElement[] = [];
+  for (const [bx, bz] of stringWaypoints) {
+    const [sx, sy] = toSvgPt(bx, bz);
+    const bulb = createSvgEl('circle', {
+      class: 'minimap-string-bulb',
+      cx: sx,
+      cy: sy,
+      r: 1.15,
+    });
+    stringBulbEls.push(bulb);
+  }
+
   gfPips.append(
     hearthHalo,
     hearthDot,
     vinylDot,
+    pendantHalo,
+    pendantDot,
+    espressoHalo,
+    espressoDot,
     studyHubHalo,
     studyHubDot,
     deskLampDot,
+    wallClockDot,
+    mirrorHalo,
+    mirrorBar,
     wellnessHubHalo,
     wellnessHubDot,
     weatherDot,
+    stringArc,
+    ...stringBulbEls,
   );
   gfGroup.appendChild(gfPips);
 
@@ -1451,7 +1750,36 @@ export function createGtaMinimap(
     r: 1.6,
   });
 
-  l2Pips.append(loftHubHalo, loftHubDot, bedsideLampDot);
+  // L2 NW Roof Terrace: Steaming Hinoki Soaking Tub indicator
+  const tubPos = CABIN_PROPS_BY_NAME.Prop_Terrace_Tub.position;
+  const [tubX, tubY] = toSvgPt(tubPos[0], tubPos[2]);
+  const terraceTubHalo = createSvgEl('circle', {
+    class: 'minimap-tub-halo',
+    cx: tubX,
+    cy: tubY,
+    r: 7.4,
+  });
+  const terraceTubRing = createSvgEl('circle', {
+    class: 'minimap-tub-ring',
+    cx: tubX,
+    cy: tubY,
+    r: 3.6,
+  });
+  const terraceTubWater = createSvgEl('circle', {
+    class: 'minimap-tub-water',
+    cx: tubX,
+    cy: tubY,
+    r: 2.3,
+  });
+
+  l2Pips.append(
+    loftHubHalo,
+    loftHubDot,
+    bedsideLampDot,
+    terraceTubHalo,
+    terraceTubRing,
+    terraceTubWater,
+  );
   l2Group.appendChild(l2Pips);
 
   // Layer 4: Live GTA Player Marker & Directional FOV Cone (Topmost)
@@ -1640,8 +1968,9 @@ export function createGtaMinimap(
       );
     }
 
-    // 5. Room status glows, active highlights, doors & bollards (only when discrete flags change)
+    // 5. Room status glows, active highlights, doors, bollards & v2 device pips
     const activeArea = state.openCardAreaId ?? state.activeAreaId;
+    const v2 = readV2MinimapState(state);
     const visualKey = [
       activeArea ?? '',
       state.areas.living.lightOn ? 1 : 0,
@@ -1650,10 +1979,17 @@ export function createGtaMinimap(
       state.areas.loft.lightOn ? 1 : 0,
       state.areas.deck.lightOn ? 1 : 0,
       state.fireplaceOn ? 1 : 0,
+      v2.hearthStage,
       state.vinylPlaying ? 1 : 0,
+      v2.atriumPendantOn ? 1 : 0,
+      v2.espressoBrewing ? 1 : 0,
+      v2.espressoCupReady ? 1 : 0,
       state.deskLampOn ? 1 : 0,
       state.bedsideLampOn ? 1 : 0,
+      v2.terraceTubOn ? 1 : 0,
+      v2.wellnessMirrorMode,
       state.gardenLightsOn ? 1 : 0,
+      v2.stringLightsOn ? 1 : 0,
       state.frontDoorOpen ? 1 : 0,
       state.patioDoorOpen ? 1 : 0,
       state.workoutSessionLogged ? 1 : 0,
@@ -1668,24 +2004,45 @@ export function createGtaMinimap(
 
       for (const areaId of ALL_AREA_IDS) {
         const isActive = activeArea === areaId;
-        const isLit = state.areas[areaId].lightOn;
+        const isLit =
+          state.areas[areaId].lightOn ||
+          (areaId === 'living' && (v2.atriumPendantOn || v2.hearthStage > 0)) ||
+          (areaId === 'wellness' && v2.wellnessMirrorMode > 0) ||
+          (areaId === 'deck' && v2.stringLightsOn) ||
+          (areaId === 'loft' && v2.terraceTubOn);
         const poly = roomPolygons[areaId];
         poly.classList.toggle('is-active', isActive);
         poly.classList.toggle('is-lit', isLit);
         roomLabels[areaId].classList.toggle('is-highlighted', isActive || isLit);
       }
 
-      stepsPolygon.classList.toggle('is-lit', state.gardenLightsOn);
-      terracePolygon.classList.toggle('is-lit', state.areas.loft.lightOn);
+      stepsPolygon.classList.toggle('is-lit', state.gardenLightsOn || v2.stringLightsOn);
+      terracePolygon.classList.toggle('is-lit', state.areas.loft.lightOn || v2.terraceTubOn);
       terracePolygon.classList.toggle('is-active', activeArea === 'loft');
       terraceLabel.classList.toggle(
         'is-highlighted',
-        activeArea === 'loft' || state.areas.loft.lightOn,
+        activeArea === 'loft' || state.areas.loft.lightOn || v2.terraceTubOn,
       );
 
-      hearthHalo.classList.toggle('is-on', state.fireplaceOn);
-      hearthDot.classList.toggle('is-on', state.fireplaceOn);
+      // Living: 3-stage hearth + vinyl + atrium pendant + espresso bar
+      hearthHalo.classList.toggle('is-on', v2.hearthStage === 2);
+      hearthHalo.classList.toggle('is-embers', v2.hearthStage === 1);
+      hearthDot.classList.toggle('is-on', v2.hearthStage === 2);
+      hearthDot.classList.toggle('is-embers', v2.hearthStage === 1);
       vinylDot.classList.toggle('is-on', state.vinylPlaying);
+
+      pendantHalo.classList.toggle('is-on', v2.atriumPendantOn);
+      pendantDot.classList.toggle('is-on', v2.atriumPendantOn);
+      espressoHalo.classList.toggle('is-brewing', v2.espressoBrewing);
+      espressoHalo.classList.toggle(
+        'is-ready',
+        !v2.espressoBrewing && v2.espressoCupReady,
+      );
+      espressoDot.classList.toggle('is-brewing', v2.espressoBrewing);
+      espressoDot.classList.toggle(
+        'is-ready',
+        !v2.espressoBrewing && v2.espressoCupReady,
+      );
 
       deskLampDot.classList.toggle('is-on', state.deskLampOn);
       studyHubHalo.classList.toggle(
@@ -1693,14 +2050,24 @@ export function createGtaMinimap(
         state.portalModalProp === 'Prop_Study_PC' || activeArea === 'study',
       );
 
+      // Wellness: Backlit Mirror Halo (0=Off, 1=Warm 3000K, 2=Daylight 5200K) + workout hub
+      mirrorHalo.classList.toggle('is-warm', v2.wellnessMirrorMode === 1);
+      mirrorHalo.classList.toggle('is-daylight', v2.wellnessMirrorMode === 2);
+      mirrorBar.classList.toggle('is-warm', v2.wellnessMirrorMode === 1);
+      mirrorBar.classList.toggle('is-daylight', v2.wellnessMirrorMode === 2);
       wellnessHubHalo.classList.toggle(
         'is-boosted',
         state.workoutSessionLogged ||
+          v2.wellnessMirrorMode > 0 ||
           state.portalModalProp === 'Prop_Dumbbells' ||
           activeArea === 'wellness',
       );
 
+      // Loft & NW Roof Terrace: bedside lamp + Hinoki soaking tub + pill box hub
       bedsideLampDot.classList.toggle('is-on', state.bedsideLampOn);
+      terraceTubHalo.classList.toggle('is-on', v2.terraceTubOn);
+      terraceTubRing.classList.toggle('is-on', v2.terraceTubOn);
+      terraceTubWater.classList.toggle('is-on', v2.terraceTubOn);
       loftHubHalo.classList.toggle(
         'is-boosted',
         state.pillTakenToday ||
@@ -1708,9 +2075,14 @@ export function createGtaMinimap(
           activeArea === 'loft',
       );
 
+      // Deck: garden bollards + Edison string lights festoon
       for (const { ring, dot } of bollardEls) {
         ring.classList.toggle('is-on', state.gardenLightsOn);
         dot.classList.toggle('is-on', state.gardenLightsOn);
+      }
+      stringArc.classList.toggle('is-on', v2.stringLightsOn);
+      for (const bulb of stringBulbEls) {
+        bulb.classList.toggle('is-on', v2.stringLightsOn);
       }
 
       frontDoorLine?.classList.toggle('is-open', state.frontDoorOpen);

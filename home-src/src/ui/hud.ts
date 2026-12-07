@@ -1,5 +1,6 @@
 import {
   CABIN_AREAS_BY_ID,
+  CABIN_PROPS,
   CABIN_PROPS_BY_NAME,
   type AreaId,
   type CabinAreaSpec,
@@ -14,7 +15,19 @@ import {
   type SeasonName,
   type ViewMode,
 } from '../state/cabinStore';
+import {
+  getClockSweepLabel,
+  getHearthStageLabel,
+  getMirrorHaloLabel,
+  getPropActionLabel,
+  getPropDisplayName,
+  getVinylMoodLabel,
+} from '../i18n/strings';
 import { mapWmoWeatherCode, type WeatherIconKey } from '../state/weatherSync';
+
+export type HearthStage = 0 | 1 | 2;
+export type VinylMood = 'hearth' | 'rain' | 'lofi';
+export type MirrorHaloMode = 0 | 1 | 2;
 
 export interface HudCallbacks {
   onViewModeChange: (mode: ViewMode) => void;
@@ -27,7 +40,14 @@ export interface HudCallbacks {
   onSyncLiveWeather: () => void;
   onTriggerProp: (propName: PropNodeName) => void;
   onSetPropValue: (propName: PropNodeName, value: number | boolean) => void;
+  readonly onInspectProp?: (propName: PropNodeName | null) => void;
+  readonly onSetHearthStage?: (stage: HearthStage) => void;
+  readonly onSetVinylMood?: (mood: VinylMood) => void;
+  readonly onToggleCinemaTour?: () => void;
+  readonly onCapturePostcard?: () => void;
 }
+
+export type CabinHudCallbacks = HudCallbacks;
 
 export interface CabinHud {
   update(): void;
@@ -38,11 +58,49 @@ export interface CabinHudOptions {
   t?: (key: string, lang: Lang) => string;
 }
 
+interface V2StateExtras {
+  readonly hearthStage?: HearthStage;
+  readonly vinylMood?: VinylMood;
+  readonly atriumPendantOn?: boolean;
+  readonly espressoBrewing?: boolean;
+  readonly espressoBrewProgress?: number;
+  readonly espressoCupReady?: boolean;
+  readonly espressoSteamLevel?: number;
+  readonly clockSmoothSweep?: boolean;
+  readonly terraceTubOn?: boolean;
+  readonly wellnessMirrorMode?: MirrorHaloMode;
+  readonly stringLightsOn?: boolean;
+  readonly inspectingProp?: PropNodeName | null;
+  readonly cinemaTourActive?: boolean;
+  readonly discoveredProps?: readonly PropNodeName[];
+}
+
+interface ResolvedV2State {
+  readonly hearthStage: HearthStage;
+  readonly vinylMood: VinylMood;
+  readonly atriumPendantOn: boolean;
+  readonly espressoBrewing: boolean;
+  readonly espressoBrewProgress: number;
+  readonly espressoCupReady: boolean;
+  readonly clockSmoothSweep: boolean;
+  readonly terraceTubOn: boolean;
+  readonly wellnessMirrorMode: MirrorHaloMode;
+  readonly stringLightsOn: boolean;
+  readonly inspectingProp: PropNodeName | null;
+  readonly cinemaTourActive: boolean;
+  readonly discoveredProps: readonly PropNodeName[];
+}
+
 type MoodKind = 'happy' | 'neutral' | 'alert';
 
 const METER_DOT_COUNT = 14;
 const TEMP_METER_MIN = 8;
 const TEMP_METER_MAX = 34;
+const TOTAL_DISCOVERABLE_PROPS = CABIN_PROPS.length;
+
+const HEARTH_STAGES: readonly HearthStage[] = [0, 1, 2] as const;
+const VINYL_MOODS: readonly VinylMood[] = ['hearth', 'rain', 'lofi'] as const;
+const MIRROR_MODES: readonly MirrorHaloMode[] = [0, 1, 2] as const;
 
 const ROOM_PILL_ORDER: readonly AreaId[] = [
   'living',
@@ -57,6 +115,14 @@ const VIEW_MODE_ORDER: readonly ViewMode[] = [
   'cutaway',
   'interior',
 ] as const;
+
+const PROPS_BY_AREA: Readonly<Record<AreaId, readonly PropNodeName[]>> = {
+  living: CABIN_PROPS.filter((p) => p.areaId === 'living').map((p) => p.nodeName),
+  study: CABIN_PROPS.filter((p) => p.areaId === 'study').map((p) => p.nodeName),
+  loft: CABIN_PROPS.filter((p) => p.areaId === 'loft').map((p) => p.nodeName),
+  wellness: CABIN_PROPS.filter((p) => p.areaId === 'wellness').map((p) => p.nodeName),
+  deck: CABIN_PROPS.filter((p) => p.areaId === 'deck').map((p) => p.nodeName),
+};
 
 const PORTAL_META: Readonly<
   Record<
@@ -93,6 +159,41 @@ const PORTAL_META: Readonly<
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
+}
+
+function readV2State(state: CabinState): ResolvedV2State {
+  const ext = state as CabinState & V2StateExtras;
+  const rawStage = ext.hearthStage;
+  const hearthStage: HearthStage =
+    rawStage === 0 || rawStage === 1 || rawStage === 2
+      ? rawStage
+      : state.fireplaceOn
+        ? 2
+        : 0;
+  const rawMood = ext.vinylMood;
+  const vinylMood: VinylMood =
+    rawMood === 'hearth' || rawMood === 'rain' || rawMood === 'lofi'
+      ? rawMood
+      : 'hearth';
+  const rawMirror = ext.wellnessMirrorMode;
+  const wellnessMirrorMode: MirrorHaloMode =
+    rawMirror === 0 || rawMirror === 1 || rawMirror === 2 ? rawMirror : 1;
+
+  return {
+    hearthStage,
+    vinylMood,
+    atriumPendantOn: ext.atriumPendantOn ?? true,
+    espressoBrewing: Boolean(ext.espressoBrewing),
+    espressoBrewProgress: clamp(ext.espressoBrewProgress ?? 0, 0, 1),
+    espressoCupReady: Boolean(ext.espressoCupReady),
+    clockSmoothSweep: ext.clockSmoothSweep ?? true,
+    terraceTubOn: ext.terraceTubOn ?? true,
+    wellnessMirrorMode,
+    stringLightsOn: ext.stringLightsOn ?? true,
+    inspectingProp: ext.inspectingProp ?? null,
+    cinemaTourActive: Boolean(ext.cinemaTourActive),
+    discoveredProps: Array.isArray(ext.discoveredProps) ? ext.discoveredProps : [],
+  };
 }
 
 function isTouchDevice(): boolean {
@@ -144,18 +245,21 @@ function formatHKDate(now: Date): string {
   return `${now.getDate()} ${months[now.getMonth()] ?? 'Dec'} ${now.getFullYear()}`;
 }
 
-function formatHKClock(now: Date): string {
+function formatHKClock(now: Date, includeSeconds = false): string {
   try {
     return new Intl.DateTimeFormat('en-GB', {
       hour: '2-digit',
       minute: '2-digit',
+      ...(includeSeconds ? { second: '2-digit' } : {}),
       hour12: false,
       timeZone: 'Asia/Hong_Kong',
     }).format(now);
   } catch {
     const h = String(now.getHours()).padStart(2, '0');
     const m = String(now.getMinutes()).padStart(2, '0');
-    return `${h}:${m}`;
+    if (!includeSeconds) return `${h}:${m}`;
+    const s = String(now.getSeconds()).padStart(2, '0');
+    return `${h}:${m}:${s}`;
   }
 }
 
@@ -180,7 +284,7 @@ function computeMeterActiveCount(
 }
 
 // ---------------------------------------------------------------------------
-// Minimalist Inline SVG Icons (crisp 1.75 stroke, zero external asset deps)
+// Minimalist Inline SVG Icons (crisp 1.75-1.95 stroke, zero external deps)
 // ---------------------------------------------------------------------------
 
 function svgWeatherIcon(iconKey: WeatherIconKey): string {
@@ -249,6 +353,9 @@ const SVG_CLOSE =
 const SVG_ARROW_UP_RIGHT =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>';
 
+const SVG_ARROW_LEFT =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>';
+
 const SVG_ENTER_ROOM =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l5-5-5-5M15 12H3"/></svg>';
 
@@ -260,6 +367,24 @@ const SVG_DISC =
 
 const SVG_LAMP =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.2 1.4 1.3 2.4h5c.1-1 .6-1.8 1.3-2.4A6 6 0 0 0 12 3Z"/></svg>';
+
+const SVG_PENDANT =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5v5.5"/><path d="M5.5 15.5a6.5 6.5 0 0 1 13 0H5.5Z"/><path d="M9.5 15.5a2.5 2.5 0 0 0 5 0"/></svg>';
+
+const SVG_COFFEE =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h11v5.5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 15.5V10Z"/><path d="M16 11h2a2 2 0 0 1 0 4h-2"/><path d="M8.5 6.5c0-1 .8-1.4.8-2.5M12.5 6.5c0-1 .8-1.4.8-2.5"/></svg>';
+
+const SVG_CLOCK =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>';
+
+const SVG_MIRROR =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="7"/><path d="m9.5 9.5 5-3M9.5 14l4.5-2.7"/></svg>';
+
+const SVG_TUB =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5h16v2.2a4.8 4.8 0 0 1-4.8 4.8H8.8A4.8 4.8 0 0 1 4 14.7v-2.2Z"/><path d="M8.5 8.5c0-1.1.9-1.5.9-2.8M12 8.5c0-1.1.9-1.5.9-2.8M15.5 8.5c0-1.1.9-1.5.9-2.8"/></svg>';
+
+const SVG_STRING_LIGHTS =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5c4.5 4.2 13.5 4.2 18 0"/><circle cx="7" cy="11.5" r="1.5"/><circle cx="12" cy="13.2" r="1.5"/><circle cx="17" cy="11.5" r="1.5"/></svg>';
 
 const SVG_PILL =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg>';
@@ -275,6 +400,21 @@ const SVG_REFRESH =
 
 const SVG_SPARKLES =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 13.9 8.6 19.5 10.5 13.9 12.4 12 18 10.1 12.4 4.5 10.5 10.1 8.6 12 3Z"/><path d="M19 3v3M17.5 4.5h3"/></svg>';
+
+const SVG_INSPECT =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>';
+
+const SVG_TOUR_PLAY =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="10.2,8.6 16,12 10.2,15.4" fill="currentColor" stroke="none"/></svg>';
+
+const SVG_TOUR_STOP =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/></svg>';
+
+const SVG_CAMERA =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.6-2h4.8L16 6h1.5A2.5 2.5 0 0 1 20 8.5v9A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5v-9Z"/><circle cx="12" cy="13" r="3.4"/></svg>';
+
+const SVG_CHECK =
+  '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
 // ---------------------------------------------------------------------------
 // Bilingual Helpers (with optional external `t` resolver override)
@@ -382,85 +522,28 @@ function getRoomShortLabel(
 }
 
 function getPropPromptLabel(propName: PropNodeName, state: CabinState): string {
-  const zh = state.lang === 'zh';
-  switch (propName) {
-    case 'Prop_Front_Door':
-      return state.frontDoorOpen
-        ? zh
-          ? '關上正門'
-          : 'Close Front Door'
-        : zh
-          ? '推開正門'
-          : 'Open Front Door';
-    case 'Prop_Patio_Door':
-      return state.patioDoorOpen
-        ? zh
-          ? '關上露台玻璃門'
-          : 'Close Patio Door'
-        : zh
-          ? '拉開露台玻璃門'
-          : 'Open Patio Door';
-    case 'Prop_Fireplace':
-      return state.fireplaceOn
-        ? zh
-          ? '熄滅壁爐'
-          : 'Extinguish Fireplace'
-        : zh
-          ? '點燃壁爐'
-          : 'Ignite Fireplace';
-    case 'Prop_Main_Dimmer': {
-      const pct = Math.round(state.mainLightDimmer * 100);
-      return zh ? `切換暖光亮度（${pct}%）` : `Cycle Main Dimmer (${pct}%)`;
-    }
-    case 'Prop_Vinyl_Player':
-      return state.vinylPlaying
-        ? zh
-          ? '暫停黑膠音效'
-          : 'Pause Vinyl Soundscape'
-        : zh
-          ? '播放黑膠音效'
-          : 'Play Vinyl Soundscape';
-    case 'Prop_Study_PC':
-      return zh ? '打開書房工作站' : 'Open Study Portals';
-    case 'Prop_Desk_Lamp':
-      return state.deskLampOn
-        ? zh
-          ? '關上書檯燈'
-          : 'Turn Off Desk Lamp'
-        : zh
-          ? '開啟書檯燈'
-          : 'Turn On Desk Lamp';
-    case 'Prop_Loft_Blinds':
-      return state.loftBlindsOpen > 0.2
-        ? zh
-          ? '拉下閣樓百葉簾'
-          : 'Close Loft Blinds'
-        : zh
-          ? '展開閣樓百葉簾'
-          : 'Open Loft Blinds';
-    case 'Prop_Bedside_Lamp':
-      return state.bedsideLampOn
-        ? zh
-          ? '關上床頭燈'
-          : 'Turn Off Bedside Lamp'
-        : zh
-          ? '開啟床頭燈'
-          : 'Turn On Bedside Lamp';
-    case 'Prop_Pill_Box':
-      return zh ? '打開食藥提醒' : 'Open PillsReminder';
-    case 'Prop_Dumbbells':
-      return zh ? '打開健身訓練' : 'Open Workout Tracker';
-    case 'Prop_Garden_Lights':
-      return state.gardenLightsOn
-        ? zh
-          ? '關上庭園矮燈'
-          : 'Turn Off Garden Uplights'
-        : zh
-          ? '點亮庭園矮燈'
-          : 'Turn On Garden Uplights';
-    case 'Prop_Weather_Station':
-      return zh ? '查看香港即時天氣' : 'Inspect Live HK Weather';
+  const v2 = readV2State(state);
+  if (propName === 'Prop_Main_Dimmer') {
+    const pct = Math.round(state.mainLightDimmer * 100);
+    return state.lang === 'zh'
+      ? `切換暖光亮度（${pct}%）`
+      : `Cycle Main Dimmer (${pct}%)`;
   }
+  return getPropActionLabel(
+    propName,
+    {
+      ...state,
+      hearthStage: v2.hearthStage,
+      atriumPendantOn: v2.atriumPendantOn,
+      espressoBrewing: v2.espressoBrewing,
+      espressoCupReady: v2.espressoCupReady,
+      clockSmoothSweep: v2.clockSmoothSweep,
+      terraceTubOn: v2.terraceTubOn,
+      wellnessMirrorMode: v2.wellnessMirrorMode,
+      stringLightsOn: v2.stringLightsOn,
+    },
+    state.lang,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -487,13 +570,63 @@ interface MountedCardRefs {
   sliderProp: 'Prop_Main_Dimmer' | 'Prop_Loft_Blinds' | null;
   isDraggingSlider: boolean;
   toggleButtons: Map<string, HTMLButtonElement>;
-  portalLinks: Array<{ el: HTMLAnchorElement; labelSpan: HTMLSpanElement; portal: PortalLinkSpec }>;
+  inspectButtons: Array<{ propName: PropNodeName; btn: HTMLButtonElement }>;
+  portalLinks: Array<{
+    el: HTMLAnchorElement;
+    labelSpan: HTMLSpanElement;
+    portal: PortalLinkSpec;
+  }>;
+  // v2 Living controls
+  hearthHeadingEl: HTMLSpanElement | null;
+  hearthStageBtns: Map<HearthStage, HTMLButtonElement>;
+  vinylMoodRowEl: HTMLDivElement | null;
+  vinylMoodBtns: Map<VinylMood, HTMLButtonElement>;
+  espressoProgressTrackEl: HTMLDivElement | null;
+  espressoProgressFillEl: HTMLDivElement | null;
+  // v2 Study clock widget
+  studyClockHeadingEl: HTMLSpanElement | null;
+  studyClockBadgeEl: HTMLSpanElement | null;
+  // v2 Wellness backlit mirror 3-mode selector
+  mirrorHeadingEl: HTMLSpanElement | null;
+  mirrorModeBtns: Map<MirrorHaloMode, HTMLButtonElement>;
   ctaBtn: HTMLButtonElement;
   ctaLabelSpan: HTMLSpanElement;
   lastTempMood: MoodKind | null;
   lastHumMood: MoodKind | null;
   lastTempCount: number;
   lastHumCount: number;
+  lastCardLang: Lang | null;
+}
+
+// ---------------------------------------------------------------------------
+// Close-Up Prop Inspector Sub-Controller
+// ---------------------------------------------------------------------------
+
+interface MountedInspectorRefs {
+  propName: PropNodeName;
+  rootEl: HTMLDivElement;
+  zoneBadgeEl: HTMLSpanElement;
+  titleEl: HTMLSpanElement;
+  closeBtn: HTMLButtonElement;
+  closeLabelEl: HTMLSpanElement;
+  hearthBtns: Map<HearthStage, HTMLButtonElement>;
+  vinylMoodBtns: Map<VinylMood, HTMLButtonElement>;
+  mirrorBtns: Map<MirrorHaloMode, HTMLButtonElement>;
+  clockSweepBtns: Map<'sweep' | 'tick', HTMLButtonElement>;
+  clockReadoutEl: HTMLSpanElement | null;
+  primaryActionBtn: HTMLButtonElement | null;
+  espressoProgressTrackEl: HTMLDivElement | null;
+  espressoProgressFillEl: HTMLDivElement | null;
+  sliderInput: HTMLInputElement | null;
+  sliderPctEl: HTMLSpanElement | null;
+  isDraggingSlider: boolean;
+  weatherReadoutEl: HTMLSpanElement | null;
+  portalLinks: Array<{
+    el: HTMLAnchorElement;
+    labelSpan: HTMLSpanElement;
+    portal: PortalLinkSpec;
+  }>;
+  lastLang: Lang | null;
 }
 
 export function createCabinHud(
@@ -519,16 +652,134 @@ export function createCabinHud(
       ? document.getElementById('portal-modal-root')
       : null;
 
+  const overlayHost =
+    typeof document !== 'undefined'
+      ? (document.getElementById('hud-root') ??
+        document.getElementById('cabin-main') ??
+        document.body)
+      : null;
+
   let disposed = false;
   let drawerOpen = false;
+  let discoveryOpen = false;
   let isDraggingSeasonSlider = false;
   let weatherSyncFeedbackUntil = 0;
   let weatherSyncTimer: number | null = null;
+  let toastTimer: number | null = null;
   let clockInterval: number | null = null;
   let lastWeatherIconKey: WeatherIconKey | null = null;
   let lastHudLang: Lang | null = null;
   let lastTimeOfDayRendered: CabinState['timeOfDay'] | null = null;
   let lastAudioRendered: boolean | null = null;
+  let lastTourActiveRendered: boolean | null = null;
+  let lastDiscoveryKey = '';
+  let lastClockSecondKey = '';
+
+  // Safe v2 callback dispatchers (gracefully fallback when optional callbacks aren't wired)
+  const triggerInspectProp = (propName: PropNodeName | null): void => {
+    setDiscoveryOpen(false);
+    if (callbacks.onInspectProp) {
+      callbacks.onInspectProp(propName);
+      return;
+    }
+    const storeSetState = store.setState as (patch: Record<string, unknown>) => void;
+    storeSetState({ inspectingProp: propName });
+  };
+
+  const triggerHearthStage = (stage: HearthStage): void => {
+    if (callbacks.onSetHearthStage) {
+      callbacks.onSetHearthStage(stage);
+      return;
+    }
+    callbacks.onSetPropValue('Prop_Fireplace', stage);
+  };
+
+  const triggerVinylMood = (mood: VinylMood): void => {
+    if (callbacks.onSetVinylMood) {
+      callbacks.onSetVinylMood(mood);
+      return;
+    }
+    const storeWithV2 = store as CabinStore & {
+      setVinylMood?: (next: VinylMood) => void;
+    };
+    if (typeof storeWithV2.setVinylMood === 'function') {
+      storeWithV2.setVinylMood(mood);
+      return;
+    }
+    const storeSetState = store.setState as (patch: Record<string, unknown>) => void;
+    storeSetState({ vinylMood: mood });
+  };
+
+  const triggerCinemaTour = (): void => {
+    setDiscoveryOpen(false);
+    if (callbacks.onToggleCinemaTour) {
+      callbacks.onToggleCinemaTour();
+      return;
+    }
+    const next = !readV2State(store.getState()).cinemaTourActive;
+    const storeSetState = store.setState as (patch: Record<string, unknown>) => void;
+    storeSetState({ cinemaTourActive: next });
+  };
+
+  const triggerPostcardSnapshot = (): void => {
+    callbacks.onCapturePostcard?.();
+    const lang = store.getState().lang;
+    showToast(
+      labelWithResolver(
+        t,
+        'delight.postcardSaved',
+        lang,
+        '已儲存明信片 PNG',
+        'Postcard PNG saved',
+      ),
+    );
+  };
+
+  // =========================================================================
+  // 0. NON-BLOCKING GLASS TOAST (#hud-toast)
+  // =========================================================================
+
+  let toastEl: HTMLDivElement | null = null;
+  let toastTextEl: HTMLSpanElement | null = null;
+
+  if (overlayHost && typeof document !== 'undefined') {
+    toastEl = document.createElement('div');
+    toastEl.id = 'hud-toast';
+    toastEl.className = 'hud-toast';
+    toastEl.setAttribute('role', 'status');
+    toastEl.setAttribute('aria-live', 'polite');
+    toastEl.setAttribute('aria-hidden', 'true');
+
+    const toastIcon = document.createElement('span');
+    toastIcon.className = 'hud-toast__icon';
+    toastIcon.setAttribute('aria-hidden', 'true');
+    toastIcon.innerHTML = SVG_CHECK;
+
+    toastTextEl = document.createElement('span');
+    toastTextEl.className = 'hud-toast__text';
+
+    toastEl.append(toastIcon, toastTextEl);
+    overlayHost.appendChild(toastEl);
+  }
+
+  const showToast = (message: string, durationMs = 2400): void => {
+    if (!toastEl || !toastTextEl || disposed) return;
+    toastTextEl.textContent = message;
+    toastEl.classList.add('is-visible');
+    toastEl.setAttribute('aria-hidden', 'false');
+    if (toastTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(toastTimer);
+    }
+    if (typeof window !== 'undefined') {
+      toastTimer = window.setTimeout(() => {
+        toastTimer = null;
+        if (!disposed && toastEl) {
+          toastEl.classList.remove('is-visible');
+          toastEl.setAttribute('aria-hidden', 'true');
+        }
+      }, durationMs);
+    }
+  };
 
   // =========================================================================
   // 1. TOP FLOATING TELEMETRY BAR (#hud-top)
@@ -718,6 +969,230 @@ export function createCabinHud(
   }
 
   // =========================================================================
+  // 1B. COMPACT DELIGHT CONTROLS & DISCOVERY TRACKER (#hud-delight)
+  // =========================================================================
+
+  let delightRootEl: HTMLDivElement | null = null;
+  let tourBtn: HTMLButtonElement | null = null;
+  let tourIconEl: HTMLSpanElement | null = null;
+  let tourLabelEl: HTMLSpanElement | null = null;
+  let postcardBtn: HTMLButtonElement | null = null;
+  let discoveryBtn: HTMLButtonElement | null = null;
+  let discoveryCountEl: HTMLSpanElement | null = null;
+  let discoveryDotEl: HTMLSpanElement | null = null;
+  let discoveryPopoverEl: HTMLDivElement | null = null;
+  let discoveryTitleEl: HTMLSpanElement | null = null;
+  let discoveryRatioEl: HTMLSpanElement | null = null;
+  let discoveryHintEl: HTMLParagraphElement | null = null;
+  let discoveryProgressFillEl: HTMLDivElement | null = null;
+  let discoveryCloseBtn: HTMLButtonElement | null = null;
+  const discoveryGroupTitles = new Map<AreaId, HTMLSpanElement>();
+  const discoveryGroupCounts = new Map<AreaId, HTMLSpanElement>();
+  const discoveryItems = new Map<
+    PropNodeName,
+    { btn: HTMLButtonElement; checkEl: HTMLSpanElement; nameEl: HTMLSpanElement }
+  >();
+
+  const setDiscoveryOpen = (next: boolean): void => {
+    if (discoveryOpen === next) return;
+    discoveryOpen = next;
+    if (discoveryPopoverEl) {
+      discoveryPopoverEl.classList.toggle('is-open', discoveryOpen);
+      discoveryPopoverEl.setAttribute('aria-hidden', discoveryOpen ? 'false' : 'true');
+    }
+    if (discoveryBtn) {
+      discoveryBtn.setAttribute('aria-expanded', discoveryOpen ? 'true' : 'false');
+      discoveryBtn.classList.toggle('is-active', discoveryOpen);
+    }
+  };
+
+  const handleDiscoveryOutsidePointer = (event: PointerEvent): void => {
+    if (!discoveryOpen || !delightRootEl) return;
+    const target = event.target as Node | null;
+    if (target && delightRootEl.contains(target)) return;
+    setDiscoveryOpen(false);
+  };
+
+  const handleDiscoveryKeydown = (event: KeyboardEvent): void => {
+    if (!discoveryOpen) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setDiscoveryOpen(false);
+      discoveryBtn?.focus();
+    }
+  };
+
+  if (overlayHost && typeof document !== 'undefined') {
+    delightRootEl = document.createElement('div');
+    delightRootEl.id = 'hud-delight';
+    delightRootEl.className = 'hud-delight';
+
+    const delightBar = document.createElement('div');
+    delightBar.className = 'hud-delight-bar';
+
+    // Cinema Tour toggle
+    tourBtn = document.createElement('button');
+    tourBtn.type = 'button';
+    tourBtn.className = 'hud-delight-btn hud-delight-btn--tour';
+    tourBtn.dataset.action = 'cinema-tour';
+    tourBtn.setAttribute('aria-pressed', 'false');
+
+    tourIconEl = document.createElement('span');
+    tourIconEl.className = 'hud-delight-btn__icon';
+    tourIconEl.setAttribute('aria-hidden', 'true');
+    tourIconEl.innerHTML = SVG_TOUR_PLAY;
+
+    tourLabelEl = document.createElement('span');
+    tourLabelEl.className = 'hud-delight-btn__label';
+
+    tourBtn.append(tourIconEl, tourLabelEl);
+    tourBtn.addEventListener('click', () => {
+      triggerCinemaTour();
+    });
+
+    // Postcard Snapshot button
+    postcardBtn = document.createElement('button');
+    postcardBtn.type = 'button';
+    postcardBtn.className = 'hud-delight-btn hud-delight-btn--icon';
+    postcardBtn.dataset.action = 'postcard';
+    postcardBtn.innerHTML = SVG_CAMERA;
+    postcardBtn.addEventListener('click', () => {
+      triggerPostcardSnapshot();
+    });
+
+    // Discovery Tracker pill (X / 19)
+    discoveryBtn = document.createElement('button');
+    discoveryBtn.type = 'button';
+    discoveryBtn.className = 'hud-delight-btn hud-delight-btn--discovery';
+    discoveryBtn.dataset.action = 'discovery-popover';
+    discoveryBtn.setAttribute('aria-expanded', 'false');
+    discoveryBtn.setAttribute('aria-controls', 'discovery-popover');
+
+    discoveryDotEl = document.createElement('span');
+    discoveryDotEl.className = 'discovery-micro-dot';
+    discoveryDotEl.setAttribute('aria-hidden', 'true');
+
+    discoveryCountEl = document.createElement('span');
+    discoveryCountEl.className = 'tabular-nums';
+    discoveryCountEl.textContent = `0 / ${TOTAL_DISCOVERABLE_PROPS}`;
+
+    discoveryBtn.append(discoveryDotEl, discoveryCountEl);
+    discoveryBtn.addEventListener('click', () => {
+      setDiscoveryOpen(!discoveryOpen);
+    });
+
+    delightBar.append(tourBtn, postcardBtn, discoveryBtn);
+
+    // Compact Frosted Discovery Checklist Popover (19 props grouped by 5 areas)
+    discoveryPopoverEl = document.createElement('div');
+    discoveryPopoverEl.id = 'discovery-popover';
+    discoveryPopoverEl.className = 'discovery-popover';
+    discoveryPopoverEl.setAttribute('role', 'dialog');
+    discoveryPopoverEl.setAttribute('aria-hidden', 'true');
+    discoveryPopoverEl.setAttribute('aria-labelledby', 'discovery-popover-title');
+
+    const popHeader = document.createElement('div');
+    popHeader.className = 'discovery-popover__header';
+
+    const popTitleGroup = document.createElement('div');
+    popTitleGroup.className = 'discovery-popover__titles';
+
+    discoveryTitleEl = document.createElement('span');
+    discoveryTitleEl.id = 'discovery-popover-title';
+    discoveryTitleEl.className = 'discovery-popover__title';
+
+    discoveryRatioEl = document.createElement('span');
+    discoveryRatioEl.className = 'discovery-popover__ratio tabular-nums';
+
+    popTitleGroup.append(discoveryTitleEl, discoveryRatioEl);
+
+    discoveryCloseBtn = document.createElement('button');
+    discoveryCloseBtn.type = 'button';
+    discoveryCloseBtn.className = 'telemetry-card__close';
+    discoveryCloseBtn.innerHTML = SVG_CLOSE;
+    discoveryCloseBtn.addEventListener('click', () => {
+      setDiscoveryOpen(false);
+    });
+
+    popHeader.append(popTitleGroup, discoveryCloseBtn);
+
+    const progressTrack = document.createElement('div');
+    progressTrack.className = 'discovery-popover__progress';
+    discoveryProgressFillEl = document.createElement('div');
+    discoveryProgressFillEl.className = 'discovery-popover__progress-fill';
+    discoveryProgressFillEl.style.width = '0%';
+    progressTrack.appendChild(discoveryProgressFillEl);
+
+    discoveryHintEl = document.createElement('p');
+    discoveryHintEl.className = 'discovery-popover__hint';
+
+    const listBody = document.createElement('div');
+    listBody.className = 'discovery-popover__body';
+
+    for (const areaId of ROOM_PILL_ORDER) {
+      const groupEl = document.createElement('section');
+      groupEl.className = 'discovery-group';
+      groupEl.dataset.area = areaId;
+
+      const groupHead = document.createElement('div');
+      groupHead.className = 'discovery-group__head';
+
+      const groupTitle = document.createElement('span');
+      groupTitle.className = 'discovery-group__title';
+      discoveryGroupTitles.set(areaId, groupTitle);
+
+      const groupCount = document.createElement('span');
+      groupCount.className = 'discovery-group__count tabular-nums';
+      discoveryGroupCounts.set(areaId, groupCount);
+
+      groupHead.append(groupTitle, groupCount);
+      groupEl.appendChild(groupHead);
+
+      const itemList = document.createElement('div');
+      itemList.className = 'discovery-group__list';
+
+      for (const propName of PROPS_BY_AREA[areaId]) {
+        const itemBtn = document.createElement('button');
+        itemBtn.type = 'button';
+        itemBtn.className = 'discovery-item';
+        itemBtn.dataset.prop = propName;
+
+        const checkEl = document.createElement('span');
+        checkEl.className = 'discovery-item__check';
+        checkEl.setAttribute('aria-hidden', 'true');
+        checkEl.innerHTML = SVG_CHECK;
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'discovery-item__name';
+
+        const inspectCue = document.createElement('span');
+        inspectCue.className = 'discovery-item__inspect';
+        inspectCue.setAttribute('aria-hidden', 'true');
+        inspectCue.innerHTML = SVG_INSPECT;
+
+        itemBtn.append(checkEl, nameEl, inspectCue);
+        itemBtn.addEventListener('click', () => {
+          triggerInspectProp(propName);
+        });
+
+        itemList.appendChild(itemBtn);
+        discoveryItems.set(propName, { btn: itemBtn, checkEl, nameEl });
+      }
+
+      groupEl.appendChild(itemList);
+      listBody.appendChild(groupEl);
+    }
+
+    discoveryPopoverEl.append(popHeader, progressTrack, discoveryHintEl, listBody);
+    delightRootEl.append(delightBar, discoveryPopoverEl);
+    overlayHost.appendChild(delightRootEl);
+
+    document.addEventListener('pointerdown', handleDiscoveryOutsidePointer, true);
+    window.addEventListener('keydown', handleDiscoveryKeydown, true);
+  }
+
+  // =========================================================================
   // 2. SEASON & ROOM CONTROL DOCK (#hud-controls) + DESKTOP WASD HINT
   // =========================================================================
 
@@ -844,7 +1319,6 @@ export function createCabinHud(
     hudControlsRoot.appendChild(seasonBarEl);
 
     // Mount desktop GTA keyboard hint on #cabin-main (not inside transformed #hud-controls)
-    // so `position: fixed; left: 16px; bottom: 16px` anchors to the viewport bottom-left.
     wasdHintEl = document.createElement('div');
     wasdHintEl.className = 'wasd-hint';
     wasdHintEl.setAttribute('aria-hidden', 'true');
@@ -894,6 +1368,38 @@ export function createCabinHud(
     return btn;
   };
 
+  const createInspectBtn = (
+    propName: PropNodeName,
+    inspectList: Array<{ propName: PropNodeName; btn: HTMLButtonElement }>,
+  ): HTMLButtonElement => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'telemetry-inspect-btn';
+    btn.dataset.inspectProp = propName;
+    btn.innerHTML = SVG_INSPECT;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerInspectProp(propName);
+    });
+    inspectList.push({ propName, btn });
+    return btn;
+  };
+
+  const createSplitToggle = (
+    key: string,
+    propName: PropNodeName,
+    iconSvg: string,
+    onClick: () => void,
+    refs: MountedCardRefs,
+  ): HTMLDivElement => {
+    const wrap = document.createElement('div');
+    wrap.className = 'telemetry-action-split';
+    const mainBtn = createToggleBtn(key, iconSvg, onClick, refs.toggleButtons);
+    const inspBtn = createInspectBtn(propName, refs.inspectButtons);
+    wrap.append(mainBtn, inspBtn);
+    return wrap;
+  };
+
   const createPortalLink = (
     portal: PortalLinkSpec,
   ): { el: HTMLAnchorElement; labelSpan: HTMLSpanElement; portal: PortalLinkSpec } => {
@@ -915,7 +1421,6 @@ export function createCabinHud(
     section.setAttribute('role', 'region');
     section.setAttribute('aria-label', spec.labelEn);
 
-    // Prevent frame-0 (0, 0) flash on desktop before hotspots.ts anchors it
     if (typeof window !== 'undefined' && window.innerWidth >= 768) {
       section.style.left = `${Math.max(20, window.innerWidth - 360)}px`;
       section.style.top = '88px';
@@ -1056,13 +1561,6 @@ export function createCabinHud(
 
     metrics.append(tempRow.row, humRow.row);
 
-    // Optional range control row (Living: Dimmer; Loft: Motorized Blinds)
-    let sliderInput: HTMLInputElement | null = null;
-    let sliderLabelEl: HTMLSpanElement | null = null;
-    let sliderPctEl: HTMLSpanElement | null = null;
-    let sliderProp: 'Prop_Main_Dimmer' | 'Prop_Loft_Blinds' | null = null;
-    let sliderRowEl: HTMLDivElement | null = null;
-
     const refs: MountedCardRefs = {
       areaId,
       rootEl: section,
@@ -1083,41 +1581,57 @@ export function createCabinHud(
       sliderProp: null,
       isDraggingSlider: false,
       toggleButtons: new Map(),
+      inspectButtons: [],
       portalLinks: [],
+      hearthHeadingEl: null,
+      hearthStageBtns: new Map(),
+      vinylMoodRowEl: null,
+      vinylMoodBtns: new Map(),
+      espressoProgressTrackEl: null,
+      espressoProgressFillEl: null,
+      studyClockHeadingEl: null,
+      studyClockBadgeEl: null,
+      mirrorHeadingEl: null,
+      mirrorModeBtns: new Map(),
       ctaBtn: document.createElement('button'),
       ctaLabelSpan: document.createElement('span'),
       lastTempMood: null,
       lastHumMood: null,
       lastTempCount: -1,
       lastHumCount: -1,
+      lastCardLang: null,
     };
 
+    // Optional range control row (Living: Dimmer; Loft: Motorized Blinds)
+    let sliderRowEl: HTMLDivElement | null = null;
     if (areaId === 'living' || areaId === 'loft') {
-      sliderProp = areaId === 'living' ? 'Prop_Main_Dimmer' : 'Prop_Loft_Blinds';
+      const sliderProp: 'Prop_Main_Dimmer' | 'Prop_Loft_Blinds' =
+        areaId === 'living' ? 'Prop_Main_Dimmer' : 'Prop_Loft_Blinds';
       sliderRowEl = document.createElement('div');
       sliderRowEl.className = 'telemetry-row telemetry-row--slider';
 
       const sliderHead = document.createElement('div');
-      sliderHead.style.display = 'flex';
-      sliderHead.style.alignItems = 'center';
-      sliderHead.style.justifyContent = 'space-between';
-      sliderHead.style.gap = '8px';
-      sliderHead.style.marginBottom = '6px';
-      sliderHead.style.fontSize = 'var(--text-xs)';
+      sliderHead.className = 'telemetry-block-head';
 
-      sliderLabelEl = document.createElement('span');
-      sliderLabelEl.style.color = 'var(--text-secondary)';
-      sliderLabelEl.style.fontWeight = '500';
+      const sliderLabelEl = document.createElement('span');
+      sliderLabelEl.className = 'telemetry-block-head__label';
 
-      sliderPctEl = document.createElement('span');
+      const sliderMetaRight = document.createElement('div');
+      sliderMetaRight.className = 'telemetry-block-head__right';
+
+      const sliderPctEl = document.createElement('span');
       sliderPctEl.className = 'tabular-nums';
       sliderPctEl.style.fontWeight = '600';
       sliderPctEl.style.color =
         areaId === 'living' ? 'var(--color-amber-300)' : 'var(--color-cyan-300)';
 
-      sliderHead.append(sliderLabelEl, sliderPctEl);
+      sliderMetaRight.append(
+        sliderPctEl,
+        createInspectBtn(sliderProp, refs.inspectButtons),
+      );
+      sliderHead.append(sliderLabelEl, sliderMetaRight);
 
-      sliderInput = document.createElement('input');
+      const sliderInput = document.createElement('input');
       sliderInput.type = 'range';
       sliderInput.className = 'season-slider';
       sliderInput.min = '0';
@@ -1129,7 +1643,6 @@ export function createCabinHud(
           ? 'linear-gradient(90deg, rgba(255,255,255,0.12), rgba(245,158,11,0.88))'
           : 'linear-gradient(90deg, rgba(255,255,255,0.12), rgba(45,212,191,0.85))';
 
-      const propTarget = sliderProp;
       sliderInput.addEventListener('pointerdown', () => {
         refs.isDraggingSlider = true;
       });
@@ -1143,16 +1656,14 @@ export function createCabinHud(
         refs.isDraggingSlider = false;
       });
       sliderInput.addEventListener('input', () => {
-        if (!sliderInput) return;
         const pct = clamp(Number(sliderInput.value), 0, 100);
-        if (sliderPctEl) sliderPctEl.textContent = `${Math.round(pct)}%`;
-        callbacks.onSetPropValue(propTarget, pct / 100);
+        sliderPctEl.textContent = `${Math.round(pct)}%`;
+        callbacks.onSetPropValue(sliderProp, pct / 100);
       });
       sliderInput.addEventListener('change', () => {
         refs.isDraggingSlider = false;
-        if (!sliderInput) return;
         const pct = clamp(Number(sliderInput.value), 0, 100);
-        callbacks.onSetPropValue(propTarget, pct / 100);
+        callbacks.onSetPropValue(sliderProp, pct / 100);
       });
 
       sliderRowEl.append(sliderHead, sliderInput);
@@ -1162,56 +1673,210 @@ export function createCabinHud(
       refs.sliderProp = sliderProp;
     }
 
-    // Area-specific Interactive Controls + Ecosystem Portal Links + Primary CTA
+    // Area-specific Enriched v2 Controls + Portal Links + Primary CTA
     const actions = document.createElement('div');
     actions.className = 'telemetry-card__actions';
 
     if (areaId === 'living') {
-      actions.append(
-        createToggleBtn(
-          'fireplace',
-          SVG_FLAME,
-          () => callbacks.onTriggerProp('Prop_Fireplace'),
-          refs.toggleButtons,
-        ),
-        createToggleBtn(
+      // 3-Stage Hearth Segmented Pill (Off | Embers | Roaring)
+      const hearthBlock = document.createElement('div');
+      hearthBlock.className = 'telemetry-segment-block';
+
+      const hearthHead = document.createElement('div');
+      hearthHead.className = 'telemetry-block-head';
+
+      const hearthTitle = document.createElement('span');
+      hearthTitle.className = 'telemetry-block-head__label';
+      hearthTitle.innerHTML = SVG_FLAME;
+      const hearthHeadingEl = document.createElement('span');
+      hearthTitle.appendChild(hearthHeadingEl);
+      refs.hearthHeadingEl = hearthHeadingEl;
+
+      hearthHead.append(
+        hearthTitle,
+        createInspectBtn('Prop_Fireplace', refs.inspectButtons),
+      );
+
+      const hearthSeg = document.createElement('div');
+      hearthSeg.className = 'telemetry-segmented';
+      hearthSeg.setAttribute('role', 'group');
+
+      for (const stage of HEARTH_STAGES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'telemetry-seg-btn';
+        btn.dataset.hearthStage = String(stage);
+        btn.setAttribute('aria-pressed', 'false');
+        btn.addEventListener('click', () => {
+          triggerHearthStage(stage);
+        });
+        hearthSeg.appendChild(btn);
+        refs.hearthStageBtns.set(stage, btn);
+      }
+
+      hearthBlock.append(hearthHead, hearthSeg);
+      actions.appendChild(hearthBlock);
+
+      // Vinyl Soundscape Toggle + Conditional Vinyl Mood Chips
+      const vinylBlock = document.createElement('div');
+      vinylBlock.className = 'telemetry-vinyl-block';
+
+      vinylBlock.appendChild(
+        createSplitToggle(
           'vinyl',
+          'Prop_Vinyl_Player',
           SVG_DISC,
           () => callbacks.onTriggerProp('Prop_Vinyl_Player'),
-          refs.toggleButtons,
+          refs,
         ),
       );
+
+      const moodRow = document.createElement('div');
+      moodRow.className = 'telemetry-mood-chips';
+      moodRow.setAttribute('role', 'group');
+
+      for (const mood of VINYL_MOODS) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'telemetry-chip-btn';
+        chip.dataset.vinylMood = mood;
+        chip.setAttribute('aria-pressed', 'false');
+        chip.addEventListener('click', () => {
+          triggerVinylMood(mood);
+        });
+        moodRow.appendChild(chip);
+        refs.vinylMoodBtns.set(mood, chip);
+      }
+
+      refs.vinylMoodRowEl = moodRow;
+      vinylBlock.appendChild(moodRow);
+      actions.appendChild(vinylBlock);
+
+      // Atrium Pendant Toggle
+      actions.appendChild(
+        createSplitToggle(
+          'atrium-pendant',
+          'Prop_Atrium_Pendant',
+          SVG_PENDANT,
+          () => callbacks.onTriggerProp('Prop_Atrium_Pendant'),
+          refs,
+        ),
+      );
+
+      // Espresso Bar Brew Button + Live Progress Bar
+      const espressoWrap = document.createElement('div');
+      espressoWrap.className = 'telemetry-espresso-block';
+
+      const espressoSplit = createSplitToggle(
+        'espresso',
+        'Prop_Espresso_Bar',
+        SVG_COFFEE,
+        () => callbacks.onTriggerProp('Prop_Espresso_Bar'),
+        refs,
+      );
+
+      const espTrack = document.createElement('div');
+      espTrack.className = 'espresso-progress-track';
+      espTrack.setAttribute('role', 'progressbar');
+      espTrack.setAttribute('aria-valuemin', '0');
+      espTrack.setAttribute('aria-valuemax', '100');
+      espTrack.setAttribute('aria-valuenow', '0');
+
+      const espFill = document.createElement('div');
+      espFill.className = 'espresso-progress-fill';
+      espTrack.appendChild(espFill);
+
+      refs.espressoProgressTrackEl = espTrack;
+      refs.espressoProgressFillEl = espFill;
+      espressoWrap.append(espressoSplit, espTrack);
+      actions.appendChild(espressoWrap);
     } else if (areaId === 'study') {
-      actions.append(
-        createToggleBtn(
+      // HK Wall Clock Live HH:MM Badge + Sweep/Tick Toggle
+      const clockBlock = document.createElement('div');
+      clockBlock.className = 'telemetry-clock-block';
+
+      const clockHead = document.createElement('div');
+      clockHead.className = 'telemetry-block-head';
+
+      const clockTitle = document.createElement('span');
+      clockTitle.className = 'telemetry-block-head__label';
+      clockTitle.innerHTML = SVG_CLOCK;
+      const clockHeadingEl = document.createElement('span');
+      clockTitle.appendChild(clockHeadingEl);
+      refs.studyClockHeadingEl = clockHeadingEl;
+
+      const clockRight = document.createElement('div');
+      clockRight.className = 'telemetry-block-head__right';
+
+      const clockBadge = document.createElement('span');
+      clockBadge.className = 'telemetry-clock-badge tabular-nums';
+      clockBadge.textContent = formatHKClock(new Date());
+      refs.studyClockBadgeEl = clockBadge;
+
+      clockRight.append(
+        clockBadge,
+        createInspectBtn('Prop_Wall_Clock', refs.inspectButtons),
+      );
+      clockHead.append(clockTitle, clockRight);
+
+      const clockToggle = createToggleBtn(
+        'clock-sweep',
+        SVG_CLOCK,
+        () => callbacks.onTriggerProp('Prop_Wall_Clock'),
+        refs.toggleButtons,
+      );
+      clockToggle.classList.add('telemetry-btn--compact');
+
+      clockBlock.append(clockHead, clockToggle);
+      actions.appendChild(clockBlock);
+
+      // Desk Lamp Toggle
+      actions.appendChild(
+        createSplitToggle(
           'desk-lamp',
+          'Prop_Desk_Lamp',
           SVG_LAMP,
           () => callbacks.onTriggerProp('Prop_Desk_Lamp'),
-          refs.toggleButtons,
+          refs,
         ),
       );
+
+      // Study PC Portals + subtle inspect button
+      const portalRow = document.createElement('div');
+      portalRow.className = 'telemetry-portal-row';
       for (const portal of CABIN_PROPS_BY_NAME.Prop_Study_PC.portals) {
         const link = createPortalLink(portal);
         refs.portalLinks.push(link);
-        actions.appendChild(link.el);
+        portalRow.appendChild(link.el);
       }
+      portalRow.appendChild(createInspectBtn('Prop_Study_PC', refs.inspectButtons));
+      actions.appendChild(portalRow);
     } else if (areaId === 'loft') {
       actions.append(
-        createToggleBtn(
+        createSplitToggle(
           'bedside-lamp',
+          'Prop_Bedside_Lamp',
           SVG_LAMP,
           () => callbacks.onTriggerProp('Prop_Bedside_Lamp'),
-          refs.toggleButtons,
+          refs,
         ),
-        createToggleBtn(
+        createSplitToggle(
           'pill-status',
+          'Prop_Pill_Box',
           SVG_PILL,
           () =>
             callbacks.onSetPropValue(
               'Prop_Pill_Box',
               !store.getState().pillTakenToday,
             ),
-          refs.toggleButtons,
+          refs,
+        ),
+        createSplitToggle(
+          'terrace-tub-loft',
+          'Prop_Terrace_Tub',
+          SVG_TUB,
+          () => callbacks.onTriggerProp('Prop_Terrace_Tub'),
+          refs,
         ),
       );
       for (const portal of CABIN_PROPS_BY_NAME.Prop_Pill_Box.portals) {
@@ -1220,16 +1885,57 @@ export function createCabinHud(
         actions.appendChild(link.el);
       }
     } else if (areaId === 'wellness') {
-      actions.append(
-        createToggleBtn(
+      // Backlit Mirror Halo 3-Mode Selector (Off | 3000K | 5200K)
+      const mirrorBlock = document.createElement('div');
+      mirrorBlock.className = 'telemetry-segment-block';
+
+      const mirrorHead = document.createElement('div');
+      mirrorHead.className = 'telemetry-block-head';
+
+      const mirrorTitle = document.createElement('span');
+      mirrorTitle.className = 'telemetry-block-head__label';
+      mirrorTitle.innerHTML = SVG_MIRROR;
+      const mirrorHeadingEl = document.createElement('span');
+      mirrorTitle.appendChild(mirrorHeadingEl);
+      refs.mirrorHeadingEl = mirrorHeadingEl;
+
+      mirrorHead.append(
+        mirrorTitle,
+        createInspectBtn('Prop_Wellness_Mirror', refs.inspectButtons),
+      );
+
+      const mirrorSeg = document.createElement('div');
+      mirrorSeg.className = 'telemetry-segmented';
+      mirrorSeg.setAttribute('role', 'group');
+
+      for (const mode of MIRROR_MODES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'telemetry-seg-btn';
+        btn.dataset.mirrorMode = String(mode);
+        btn.setAttribute('aria-pressed', 'false');
+        btn.addEventListener('click', () => {
+          callbacks.onSetPropValue('Prop_Wellness_Mirror', mode);
+        });
+        mirrorSeg.appendChild(btn);
+        refs.mirrorModeBtns.set(mode, btn);
+      }
+
+      mirrorBlock.append(mirrorHead, mirrorSeg);
+      actions.appendChild(mirrorBlock);
+
+      // Dumbbells Workout Log + Portal
+      actions.appendChild(
+        createSplitToggle(
           'workout-log',
+          'Prop_Dumbbells',
           SVG_DUMBBELL,
           () =>
             callbacks.onSetPropValue(
               'Prop_Dumbbells',
               !store.getState().workoutSessionLogged,
             ),
-          refs.toggleButtons,
+          refs,
         ),
       );
       for (const portal of CABIN_PROPS_BY_NAME.Prop_Dumbbells.portals) {
@@ -1239,20 +1945,37 @@ export function createCabinHud(
       }
     } else if (areaId === 'deck') {
       actions.append(
-        createToggleBtn(
+        createSplitToggle(
+          'terrace-tub',
+          'Prop_Terrace_Tub',
+          SVG_TUB,
+          () => callbacks.onTriggerProp('Prop_Terrace_Tub'),
+          refs,
+        ),
+        createSplitToggle(
+          'string-lights',
+          'Prop_String_Lights',
+          SVG_STRING_LIGHTS,
+          () => callbacks.onTriggerProp('Prop_String_Lights'),
+          refs,
+        ),
+        createSplitToggle(
           'patio-door',
+          'Prop_Patio_Door',
           SVG_DOOR,
           () => callbacks.onTriggerProp('Prop_Patio_Door'),
-          refs.toggleButtons,
+          refs,
         ),
-        createToggleBtn(
+        createSplitToggle(
           'garden-lights',
+          'Prop_Garden_Lights',
           SVG_SPARKLES,
           () => callbacks.onTriggerProp('Prop_Garden_Lights'),
-          refs.toggleButtons,
+          refs,
         ),
-        createToggleBtn(
+        createSplitToggle(
           'sync-weather',
+          'Prop_Weather_Station',
           SVG_REFRESH,
           () => {
             weatherSyncFeedbackUntil = Date.now() + 2600;
@@ -1268,7 +1991,7 @@ export function createCabinHud(
               }, 2650);
             }
           },
-          refs.toggleButtons,
+          refs,
         ),
       );
     }
@@ -1315,7 +2038,9 @@ export function createCabinHud(
     const { areaId } = card;
     const spec = CABIN_AREAS_BY_ID[areaId];
     const live = state.areas[areaId];
+    const v2 = readV2State(state);
     const zh = state.lang === 'zh';
+    const langChanged = card.lastCardLang !== state.lang;
 
     // Header subtitle + live status badge
     const floorTag =
@@ -1344,9 +2069,12 @@ export function createCabinHud(
     }
 
     const warmHighlight =
-      (areaId === 'living' && state.fireplaceOn) ||
-      (areaId === 'deck' && state.gardenLightsOn) ||
-      (areaId === 'loft' && state.bedsideLampOn) ||
+      (areaId === 'living' &&
+        (v2.hearthStage > 0 || v2.atriumPendantOn || v2.espressoBrewing)) ||
+      (areaId === 'deck' &&
+        (state.gardenLightsOn || v2.stringLightsOn || v2.terraceTubOn)) ||
+      (areaId === 'loft' && (state.bedsideLampOn || v2.terraceTubOn)) ||
+      (areaId === 'wellness' && v2.wellnessMirrorMode === 1) ||
       (areaId === 'study' && state.deskLampOn);
     card.statusBadgeEl.style.background = warmHighlight
       ? 'rgba(245, 158, 11, 0.14)'
@@ -1358,7 +2086,22 @@ export function createCabinHud(
       ? 'var(--color-amber-300)'
       : 'var(--color-cyan-300)';
 
-    card.closeBtn.setAttribute('aria-label', zh ? '關閉資訊卡' : 'Close card');
+    if (langChanged) {
+      card.closeBtn.setAttribute('aria-label', zh ? '關閉資訊卡' : 'Close card');
+      const inspectPrefix = labelWithResolver(
+        t,
+        'delight.inspect',
+        state.lang,
+        '近距檢視',
+        'Inspect',
+      );
+      for (const item of card.inspectButtons) {
+        const propLabel = getPropDisplayName(item.propName, state.lang);
+        const aria = `${inspectPrefix} · ${propLabel}`;
+        item.btn.setAttribute('aria-label', aria);
+        item.btn.title = aria;
+      }
+    }
 
     // Temperature reading, mood face & 14 amber dots
     if (card.tempValEl.textContent !== tempFormatted) {
@@ -1433,31 +2176,125 @@ export function createCabinHud(
       }
     }
 
-    // Area-specific toggles
+    // Area-specific v2 controls
     if (areaId === 'living') {
-      setBtnState(
-        card.toggleButtons.get('fireplace'),
-        state.fireplaceOn
-          ? zh
-            ? '熄滅壁爐'
-            : 'Extinguish Hearth'
-          : zh
-            ? '點燃壁爐'
-            : 'Ignite Hearth',
-        state.fireplaceOn,
-      );
+      if (langChanged && card.hearthHeadingEl) {
+        card.hearthHeadingEl.textContent = getPropDisplayName(
+          'Prop_Fireplace',
+          state.lang,
+        );
+      }
+      for (const [stage, btn] of card.hearthStageBtns) {
+        const active = v2.hearthStage === stage;
+        btn.classList.toggle('is-active', active);
+        btn.classList.toggle('is-amber', active && stage > 0);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          btn.textContent = getHearthStageLabel(stage, state.lang);
+        }
+      }
+
+      const vinylActive = Boolean(state.vinylPlaying || state.audioEnabled);
       setBtnState(
         card.toggleButtons.get('vinyl'),
-        state.vinylPlaying
+        vinylActive
           ? zh
             ? '黑膠播放中'
             : 'Vinyl Playing'
           : zh
             ? '黑膠音效'
             : 'Vinyl Soundscape',
-        state.vinylPlaying,
+        vinylActive,
       );
+      if (card.vinylMoodRowEl) {
+        card.vinylMoodRowEl.classList.toggle('is-visible', vinylActive);
+        card.vinylMoodRowEl.hidden = !vinylActive;
+      }
+      for (const [mood, chip] of card.vinylMoodBtns) {
+        const active = v2.vinylMood === mood;
+        chip.classList.toggle('is-active', active);
+        chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          const fullLabel = getVinylMoodLabel(mood, state.lang);
+          const compactLabel =
+            !zh && mood === 'rain'
+              ? 'Rain'
+              : !zh && mood === 'lofi'
+                ? 'Lo-Fi'
+                : fullLabel;
+          chip.textContent = compactLabel;
+          chip.title = fullLabel;
+        }
+      }
+
+      setBtnState(
+        card.toggleButtons.get('atrium-pendant'),
+        v2.atriumPendantOn
+          ? zh
+            ? '中庭吊燈：亮起'
+            : 'Pendant On'
+          : zh
+            ? '中庭麻布吊燈'
+            : 'Pendant Off',
+        v2.atriumPendantOn,
+      );
+
+      const brewPct = Math.round(v2.espressoBrewProgress * 100);
+      const espressoText = v2.espressoBrewing
+        ? `${labelWithResolver(t, 'espresso.brewing', state.lang, '沖煮中...', 'Brewing...')} ${brewPct}%`
+        : v2.espressoCupReady
+          ? labelWithResolver(
+              t,
+              'espresso.ready',
+              state.lang,
+              '熱咖啡已備好',
+              'Fresh Cup Ready',
+            )
+          : labelWithResolver(
+              t,
+              'espresso.brew',
+              state.lang,
+              '沖煮特濃咖啡',
+              'Brew Espresso',
+            );
+      setBtnState(
+        card.toggleButtons.get('espresso'),
+        espressoText,
+        v2.espressoBrewing || v2.espressoCupReady,
+      );
+
+      if (card.espressoProgressTrackEl && card.espressoProgressFillEl) {
+        const showBar = v2.espressoBrewing || v2.espressoCupReady;
+        card.espressoProgressTrackEl.classList.toggle('is-visible', showBar);
+        card.espressoProgressTrackEl.classList.toggle(
+          'is-ready',
+          v2.espressoCupReady && !v2.espressoBrewing,
+        );
+        const targetPct = v2.espressoBrewing ? brewPct : v2.espressoCupReady ? 100 : 0;
+        const pctStr = `${targetPct}%`;
+        if (card.espressoProgressFillEl.style.width !== pctStr) {
+          card.espressoProgressFillEl.style.width = pctStr;
+          card.espressoProgressTrackEl.setAttribute('aria-valuenow', String(targetPct));
+        }
+      }
     } else if (areaId === 'study') {
+      if (langChanged && card.studyClockHeadingEl) {
+        card.studyClockHeadingEl.textContent = getPropDisplayName(
+          'Prop_Wall_Clock',
+          state.lang,
+        );
+      }
+      if (card.studyClockBadgeEl) {
+        const nowStr = formatHKClock(new Date());
+        if (card.studyClockBadgeEl.textContent !== nowStr) {
+          card.studyClockBadgeEl.textContent = nowStr;
+        }
+      }
+      setBtnState(
+        card.toggleButtons.get('clock-sweep'),
+        getClockSweepLabel(v2.clockSmoothSweep, state.lang),
+        v2.clockSmoothSweep,
+      );
       setBtnState(
         card.toggleButtons.get('desk-lamp'),
         state.deskLampOn
@@ -1492,7 +2329,42 @@ export function createCabinHud(
             : 'Mark Dose Taken',
         state.pillTakenToday,
       );
+      setBtnState(
+        card.toggleButtons.get('terrace-tub-loft'),
+        v2.terraceTubOn
+          ? zh
+            ? '檜木湯池：暖蒸氣'
+            : 'Hinoki Tub · Warm'
+          : zh
+            ? '開啟檜木湯池'
+            : 'Hinoki Tub · Off',
+        v2.terraceTubOn,
+      );
     } else if (areaId === 'wellness') {
+      if (langChanged && card.mirrorHeadingEl) {
+        card.mirrorHeadingEl.textContent = getPropDisplayName(
+          'Prop_Wellness_Mirror',
+          state.lang,
+        );
+      }
+      for (const [mode, btn] of card.mirrorModeBtns) {
+        const active = v2.wellnessMirrorMode === mode;
+        btn.classList.toggle('is-active', active);
+        btn.classList.toggle('is-amber', active && mode === 1);
+        btn.classList.toggle('is-cyan', active && mode === 2);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          const full = getMirrorHaloLabel(mode, state.lang);
+          const compact =
+            !zh && mode === 1
+              ? '3000K'
+              : !zh && mode === 2
+                ? '5200K'
+                : full;
+          btn.textContent = compact;
+          btn.title = full;
+        }
+      }
       setBtnState(
         card.toggleButtons.get('workout-log'),
         state.workoutSessionLogged
@@ -1505,6 +2377,28 @@ export function createCabinHud(
         state.workoutSessionLogged,
       );
     } else if (areaId === 'deck') {
+      setBtnState(
+        card.toggleButtons.get('terrace-tub'),
+        v2.terraceTubOn
+          ? zh
+            ? '檜木湯池：蒸氣開'
+            : 'Hinoki Tub · Steam'
+          : zh
+            ? '檜木溫泉湯池'
+            : 'Hinoki Tub · Off',
+        v2.terraceTubOn,
+      );
+      setBtnState(
+        card.toggleButtons.get('string-lights'),
+        v2.stringLightsOn
+          ? zh
+            ? '愛迪生燈串：亮起'
+            : 'String Lights On'
+          : zh
+            ? '點亮露台燈串'
+            : 'String Lights Off',
+        v2.stringLightsOn,
+      );
       setBtnState(
         card.toggleButtons.get('patio-door'),
         state.patioDoorOpen
@@ -1562,6 +2456,547 @@ export function createCabinHud(
     if (card.ctaLabelSpan.textContent !== ctaText) {
       card.ctaLabelSpan.textContent = ctaText;
     }
+
+    card.lastCardLang = state.lang;
+  };
+
+  // =========================================================================
+  // 3B. CLOSE-UP PROP INSPECTOR PILL (#prop-inspector-root)
+  // =========================================================================
+
+  let inspectorRootEl: HTMLDivElement | null = null;
+  let createdInspectorRoot = false;
+  let mountedInspector: MountedInspectorRefs | null = null;
+
+  if (typeof document !== 'undefined') {
+    const existing = document.getElementById('prop-inspector-root');
+    if (existing instanceof HTMLDivElement) {
+      inspectorRootEl = existing;
+    } else if (overlayHost) {
+      inspectorRootEl = document.createElement('div');
+      inspectorRootEl.id = 'prop-inspector-root';
+      inspectorRootEl.className = 'prop-inspector-root';
+      inspectorRootEl.setAttribute('aria-live', 'polite');
+      overlayHost.appendChild(inspectorRootEl);
+      createdInspectorRoot = true;
+    }
+  }
+
+  const buildPropInspector = (
+    propName: PropNodeName,
+    state: CabinState,
+  ): MountedInspectorRefs => {
+    const propSpec = CABIN_PROPS_BY_NAME[propName];
+    const rootEl = document.createElement('div');
+    rootEl.className = 'prop-inspector';
+    rootEl.dataset.prop = propName;
+    rootEl.setAttribute('role', 'region');
+
+    const header = document.createElement('div');
+    header.className = 'prop-inspector__header';
+
+    const titleCluster = document.createElement('div');
+    titleCluster.className = 'prop-inspector__title-group';
+
+    const zoneBadgeEl = document.createElement('span');
+    zoneBadgeEl.className = 'prop-inspector__zone';
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'prop-inspector__title';
+
+    titleCluster.append(zoneBadgeEl, titleEl);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'prop-inspector__close';
+    closeBtn.dataset.action = 'close-inspector';
+    closeBtn.innerHTML = SVG_ARROW_LEFT;
+
+    const closeLabelEl = document.createElement('span');
+    const escKbd = document.createElement('kbd');
+    escKbd.className = 'keycap prop-inspector__esc';
+    escKbd.textContent = 'Esc';
+
+    closeBtn.append(closeLabelEl, escKbd);
+    closeBtn.addEventListener('click', () => {
+      triggerInspectProp(null);
+    });
+
+    header.append(titleCluster, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'prop-inspector__controls';
+
+    const refs: MountedInspectorRefs = {
+      propName,
+      rootEl,
+      zoneBadgeEl,
+      titleEl,
+      closeBtn,
+      closeLabelEl,
+      hearthBtns: new Map(),
+      vinylMoodBtns: new Map(),
+      mirrorBtns: new Map(),
+      clockSweepBtns: new Map(),
+      clockReadoutEl: null,
+      primaryActionBtn: null,
+      espressoProgressTrackEl: null,
+      espressoProgressFillEl: null,
+      sliderInput: null,
+      sliderPctEl: null,
+      isDraggingSlider: false,
+      weatherReadoutEl: null,
+      portalLinks: [],
+      lastLang: null,
+    };
+
+    const makePrimaryBtn = (iconSvg: string, onClick: () => void): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'telemetry-btn prop-inspector__btn';
+      btn.innerHTML = `${iconSvg}<span data-role="btn-text"></span>`;
+      btn.addEventListener('click', onClick);
+      refs.primaryActionBtn = btn;
+      return btn;
+    };
+
+    if (propName === 'Prop_Fireplace') {
+      const seg = document.createElement('div');
+      seg.className = 'telemetry-segmented prop-inspector__segmented';
+      seg.setAttribute('role', 'group');
+      for (const stage of HEARTH_STAGES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'telemetry-seg-btn';
+        btn.dataset.hearthStage = String(stage);
+        btn.addEventListener('click', () => triggerHearthStage(stage));
+        seg.appendChild(btn);
+        refs.hearthBtns.set(stage, btn);
+      }
+      body.appendChild(seg);
+    } else if (propName === 'Prop_Vinyl_Player') {
+      body.appendChild(
+        makePrimaryBtn(SVG_DISC, () => callbacks.onTriggerProp('Prop_Vinyl_Player')),
+      );
+      const chips = document.createElement('div');
+      chips.className = 'telemetry-mood-chips is-visible prop-inspector__chips';
+      chips.setAttribute('role', 'group');
+      for (const mood of VINYL_MOODS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'telemetry-chip-btn';
+        btn.dataset.vinylMood = mood;
+        btn.addEventListener('click', () => triggerVinylMood(mood));
+        chips.appendChild(btn);
+        refs.vinylMoodBtns.set(mood, btn);
+      }
+      body.appendChild(chips);
+    } else if (propName === 'Prop_Espresso_Bar') {
+      body.appendChild(
+        makePrimaryBtn(SVG_COFFEE, () => callbacks.onTriggerProp('Prop_Espresso_Bar')),
+      );
+      const track = document.createElement('div');
+      track.className = 'espresso-progress-track prop-inspector__progress';
+      track.setAttribute('role', 'progressbar');
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', '100');
+      const fill = document.createElement('div');
+      fill.className = 'espresso-progress-fill';
+      track.appendChild(fill);
+      refs.espressoProgressTrackEl = track;
+      refs.espressoProgressFillEl = fill;
+      body.appendChild(track);
+    } else if (propName === 'Prop_Wellness_Mirror') {
+      const seg = document.createElement('div');
+      seg.className = 'telemetry-segmented prop-inspector__segmented';
+      seg.setAttribute('role', 'group');
+      for (const mode of MIRROR_MODES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'telemetry-seg-btn';
+        btn.dataset.mirrorMode = String(mode);
+        btn.addEventListener('click', () =>
+          callbacks.onSetPropValue('Prop_Wellness_Mirror', mode),
+        );
+        seg.appendChild(btn);
+        refs.mirrorBtns.set(mode, btn);
+      }
+      body.appendChild(seg);
+    } else if (propName === 'Prop_Wall_Clock') {
+      const readout = document.createElement('span');
+      readout.className = 'prop-inspector__clock-readout tabular-nums';
+      readout.textContent = formatHKClock(new Date(), true);
+      refs.clockReadoutEl = readout;
+
+      const seg = document.createElement('div');
+      seg.className = 'telemetry-segmented prop-inspector__segmented';
+      seg.setAttribute('role', 'group');
+
+      const sweepBtn = document.createElement('button');
+      sweepBtn.type = 'button';
+      sweepBtn.className = 'telemetry-seg-btn';
+      sweepBtn.addEventListener('click', () =>
+        callbacks.onSetPropValue('Prop_Wall_Clock', true),
+      );
+
+      const tickBtn = document.createElement('button');
+      tickBtn.type = 'button';
+      tickBtn.className = 'telemetry-seg-btn';
+      tickBtn.addEventListener('click', () =>
+        callbacks.onSetPropValue('Prop_Wall_Clock', false),
+      );
+
+      seg.append(sweepBtn, tickBtn);
+      refs.clockSweepBtns.set('sweep', sweepBtn);
+      refs.clockSweepBtns.set('tick', tickBtn);
+      body.append(readout, seg);
+    } else if (propName === 'Prop_Main_Dimmer' || propName === 'Prop_Loft_Blinds') {
+      const sliderWrap = document.createElement('div');
+      sliderWrap.className = 'prop-inspector__slider-wrap';
+
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.className = 'season-slider';
+      input.min = '0';
+      input.max = '100';
+      input.step = '1';
+      input.style.flex = '1';
+      input.style.background =
+        propName === 'Prop_Main_Dimmer'
+          ? 'linear-gradient(90deg, rgba(255,255,255,0.12), rgba(245,158,11,0.88))'
+          : 'linear-gradient(90deg, rgba(255,255,255,0.12), rgba(45,212,191,0.85))';
+
+      const pctEl = document.createElement('span');
+      pctEl.className = 'prop-inspector__slider-pct tabular-nums';
+
+      input.addEventListener('pointerdown', () => {
+        refs.isDraggingSlider = true;
+      });
+      input.addEventListener('pointerup', () => {
+        refs.isDraggingSlider = false;
+      });
+      input.addEventListener('pointercancel', () => {
+        refs.isDraggingSlider = false;
+      });
+      input.addEventListener('blur', () => {
+        refs.isDraggingSlider = false;
+      });
+      input.addEventListener('input', () => {
+        const pct = clamp(Number(input.value), 0, 100);
+        pctEl.textContent = `${Math.round(pct)}%`;
+        callbacks.onSetPropValue(propName, pct / 100);
+      });
+      input.addEventListener('change', () => {
+        refs.isDraggingSlider = false;
+        const pct = clamp(Number(input.value), 0, 100);
+        callbacks.onSetPropValue(propName, pct / 100);
+      });
+
+      refs.sliderInput = input;
+      refs.sliderPctEl = pctEl;
+      sliderWrap.append(input, pctEl);
+      body.appendChild(sliderWrap);
+    } else if (propName === 'Prop_Weather_Station') {
+      const readout = document.createElement('span');
+      readout.className = 'prop-inspector__weather tabular-nums';
+      refs.weatherReadoutEl = readout;
+      body.append(
+        readout,
+        makePrimaryBtn(SVG_REFRESH, () => {
+          weatherSyncFeedbackUntil = Date.now() + 2600;
+          callbacks.onSyncLiveWeather();
+          renderFromStore();
+        }),
+      );
+    } else if (propSpec.portals.length > 0) {
+      if (propName === 'Prop_Pill_Box') {
+        body.appendChild(
+          makePrimaryBtn(SVG_PILL, () =>
+            callbacks.onSetPropValue('Prop_Pill_Box', !store.getState().pillTakenToday),
+          ),
+        );
+      } else if (propName === 'Prop_Dumbbells') {
+        body.appendChild(
+          makePrimaryBtn(SVG_DUMBBELL, () =>
+            callbacks.onSetPropValue(
+              'Prop_Dumbbells',
+              !store.getState().workoutSessionLogged,
+            ),
+          ),
+        );
+      }
+      for (const portal of propSpec.portals) {
+        const link = createPortalLink(portal);
+        link.el.classList.add('telemetry-portal-link--primary', 'prop-inspector__portal');
+        refs.portalLinks.push(link);
+        body.appendChild(link.el);
+      }
+    } else {
+      const iconByProp: Partial<Record<PropNodeName, string>> = {
+        Prop_Front_Door: SVG_DOOR,
+        Prop_Patio_Door: SVG_DOOR,
+        Prop_Desk_Lamp: SVG_LAMP,
+        Prop_Bedside_Lamp: SVG_LAMP,
+        Prop_Garden_Lights: SVG_SPARKLES,
+        Prop_Atrium_Pendant: SVG_PENDANT,
+        Prop_Terrace_Tub: SVG_TUB,
+        Prop_String_Lights: SVG_STRING_LIGHTS,
+      };
+      body.appendChild(
+        makePrimaryBtn(iconByProp[propName] ?? SVG_SPARKLES, () =>
+          callbacks.onTriggerProp(propName),
+        ),
+      );
+    }
+
+    rootEl.append(header, body);
+    patchPropInspector(refs, state);
+    return refs;
+  };
+
+  const patchPropInspector = (
+    insp: MountedInspectorRefs,
+    state: CabinState,
+  ): void => {
+    const { propName } = insp;
+    const spec = CABIN_PROPS_BY_NAME[propName];
+    const v2 = readV2State(state);
+    const zh = state.lang === 'zh';
+    const langChanged = insp.lastLang !== state.lang;
+
+    if (langChanged) {
+      const propLabel = getPropDisplayName(propName, state.lang);
+      insp.zoneBadgeEl.textContent = getRoomFullLabel(spec.areaId, state.lang, t);
+      insp.titleEl.textContent = propLabel;
+      insp.rootEl.setAttribute(
+        'aria-label',
+        `${labelWithResolver(t, 'delight.inspect', state.lang, '近距檢視', 'Inspect')}: ${propLabel}`,
+      );
+      insp.closeLabelEl.textContent = labelWithResolver(
+        t,
+        'delight.return',
+        state.lang,
+        '返回',
+        'Return',
+      );
+      insp.closeBtn.setAttribute(
+        'aria-label',
+        zh ? '結束近距檢視並返回 (Esc)' : 'Exit prop inspector (Esc)',
+      );
+    }
+
+    if (propName === 'Prop_Fireplace') {
+      for (const [stage, btn] of insp.hearthBtns) {
+        const active = v2.hearthStage === stage;
+        btn.classList.toggle('is-active', active);
+        btn.classList.toggle('is-amber', active && stage > 0);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          btn.textContent = getHearthStageLabel(stage, state.lang);
+        }
+      }
+    } else if (propName === 'Prop_Vinyl_Player') {
+      const playing = Boolean(state.vinylPlaying || state.audioEnabled);
+      setBtnState(
+        insp.primaryActionBtn ?? undefined,
+        playing
+          ? zh
+            ? '暫停黑膠'
+            : 'Pause Vinyl'
+          : zh
+            ? '播放黑膠'
+            : 'Play Vinyl',
+        playing,
+      );
+      for (const [mood, btn] of insp.vinylMoodBtns) {
+        const active = v2.vinylMood === mood;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          btn.textContent = getVinylMoodLabel(mood, state.lang);
+        }
+      }
+    } else if (propName === 'Prop_Espresso_Bar') {
+      const brewPct = Math.round(v2.espressoBrewProgress * 100);
+      const label = v2.espressoBrewing
+        ? `${labelWithResolver(t, 'espresso.brewing', state.lang, '沖煮中...', 'Brewing...')} ${brewPct}%`
+        : v2.espressoCupReady
+          ? labelWithResolver(
+              t,
+              'espresso.ready',
+              state.lang,
+              '熱咖啡已備好',
+              'Fresh Cup Ready',
+            )
+          : labelWithResolver(
+              t,
+              'espresso.brew',
+              state.lang,
+              '沖煮特濃咖啡',
+              'Brew Espresso',
+            );
+      setBtnState(
+        insp.primaryActionBtn ?? undefined,
+        label,
+        v2.espressoBrewing || v2.espressoCupReady,
+      );
+      if (insp.espressoProgressTrackEl && insp.espressoProgressFillEl) {
+        const show = v2.espressoBrewing || v2.espressoCupReady;
+        insp.espressoProgressTrackEl.classList.toggle('is-visible', show);
+        insp.espressoProgressTrackEl.classList.toggle(
+          'is-ready',
+          v2.espressoCupReady && !v2.espressoBrewing,
+        );
+        const pct = v2.espressoBrewing ? brewPct : v2.espressoCupReady ? 100 : 0;
+        const pctStr = `${pct}%`;
+        if (insp.espressoProgressFillEl.style.width !== pctStr) {
+          insp.espressoProgressFillEl.style.width = pctStr;
+          insp.espressoProgressTrackEl.setAttribute('aria-valuenow', String(pct));
+        }
+      }
+    } else if (propName === 'Prop_Wellness_Mirror') {
+      for (const [mode, btn] of insp.mirrorBtns) {
+        const active = v2.wellnessMirrorMode === mode;
+        btn.classList.toggle('is-active', active);
+        btn.classList.toggle('is-amber', active && mode === 1);
+        btn.classList.toggle('is-cyan', active && mode === 2);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          btn.textContent = getMirrorHaloLabel(mode, state.lang);
+        }
+      }
+    } else if (propName === 'Prop_Wall_Clock') {
+      if (insp.clockReadoutEl) {
+        const secKey = String(Math.floor(Date.now() / 1000));
+        if (secKey !== lastClockSecondKey || langChanged) {
+          lastClockSecondKey = secKey;
+          insp.clockReadoutEl.textContent = `HK ${formatHKClock(new Date(), true)}`;
+        }
+      }
+      const sweepBtn = insp.clockSweepBtns.get('sweep');
+      const tickBtn = insp.clockSweepBtns.get('tick');
+      if (sweepBtn && tickBtn) {
+        sweepBtn.classList.toggle('is-active', v2.clockSmoothSweep);
+        sweepBtn.classList.toggle('is-cyan', v2.clockSmoothSweep);
+        sweepBtn.setAttribute('aria-pressed', v2.clockSmoothSweep ? 'true' : 'false');
+        tickBtn.classList.toggle('is-active', !v2.clockSmoothSweep);
+        tickBtn.classList.toggle('is-amber', !v2.clockSmoothSweep);
+        tickBtn.setAttribute('aria-pressed', !v2.clockSmoothSweep ? 'true' : 'false');
+        if (langChanged) {
+          sweepBtn.textContent = getClockSweepLabel(true, state.lang);
+          tickBtn.textContent = getClockSweepLabel(false, state.lang);
+        }
+      }
+    } else if (propName === 'Prop_Main_Dimmer' || propName === 'Prop_Loft_Blinds') {
+      if (insp.sliderInput && insp.sliderPctEl && !insp.isDraggingSlider) {
+        const pct = Math.round(
+          (propName === 'Prop_Main_Dimmer'
+            ? state.mainLightDimmer
+            : state.loftBlindsOpen) * 100,
+        );
+        if (insp.sliderInput.value !== String(pct)) {
+          insp.sliderInput.value = String(pct);
+        }
+        insp.sliderPctEl.textContent = `${pct}%`;
+      }
+    } else if (propName === 'Prop_Weather_Station') {
+      if (insp.weatherReadoutEl) {
+        const loc = zh ? state.weather.locationZh : state.weather.locationEn;
+        const summary = `${loc} · ${Math.round(state.weather.tempC)}°C · ${Math.round(state.weather.humidityPct)}%`;
+        if (insp.weatherReadoutEl.textContent !== summary) {
+          insp.weatherReadoutEl.textContent = summary;
+        }
+      }
+      const recentlySynced = Date.now() < weatherSyncFeedbackUntil;
+      setBtnState(
+        insp.primaryActionBtn ?? undefined,
+        recentlySynced
+          ? zh
+            ? '已同步 ✓'
+            : 'Synced ✓'
+          : zh
+            ? '同步香港即時天氣'
+            : 'Sync Live HK Weather',
+        recentlySynced || state.weather.source === 'open-meteo',
+      );
+    } else if (spec.portals.length > 0) {
+      if (propName === 'Prop_Pill_Box') {
+        setBtnState(
+          insp.primaryActionBtn ?? undefined,
+          state.pillTakenToday
+            ? zh
+              ? '今日已服藥 ✓'
+              : 'Dose Taken ✓'
+            : zh
+              ? '標記今日服藥'
+              : 'Mark Dose Taken',
+          state.pillTakenToday,
+        );
+      } else if (propName === 'Prop_Dumbbells') {
+        setBtnState(
+          insp.primaryActionBtn ?? undefined,
+          state.workoutSessionLogged
+            ? zh
+              ? '今日已訓練 ✓'
+              : 'Workout Logged ✓'
+            : zh
+              ? '記錄今日訓練'
+              : 'Log Workout',
+          state.workoutSessionLogged,
+        );
+      }
+      for (const item of insp.portalLinks) {
+        const label = zh ? item.portal.labelZh : item.portal.labelEn;
+        if (item.labelSpan.textContent !== label) {
+          item.labelSpan.textContent = label;
+        }
+      }
+    } else if (insp.primaryActionBtn) {
+      const activeByProp: Partial<Record<PropNodeName, boolean>> = {
+        Prop_Front_Door: state.frontDoorOpen,
+        Prop_Patio_Door: state.patioDoorOpen,
+        Prop_Desk_Lamp: state.deskLampOn,
+        Prop_Bedside_Lamp: state.bedsideLampOn,
+        Prop_Garden_Lights: state.gardenLightsOn,
+        Prop_Atrium_Pendant: v2.atriumPendantOn,
+        Prop_Terrace_Tub: v2.terraceTubOn,
+        Prop_String_Lights: v2.stringLightsOn,
+      };
+      setBtnState(
+        insp.primaryActionBtn,
+        getPropPromptLabel(propName, state),
+        Boolean(activeByProp[propName]),
+      );
+    }
+
+    insp.lastLang = state.lang;
+  };
+
+  const renderPropInspector = (state: CabinState): void => {
+    if (!inspectorRootEl || typeof document === 'undefined') return;
+    const targetProp = readV2State(state).inspectingProp;
+
+    document.body.classList.toggle('has-prop-inspector', targetProp !== null);
+
+    if (!targetProp) {
+      if (mountedInspector) {
+        mountedInspector.rootEl.remove();
+        mountedInspector = null;
+      }
+      inspectorRootEl.classList.remove('is-open');
+      return;
+    }
+
+    inspectorRootEl.classList.add('is-open');
+    if (!mountedInspector || mountedInspector.propName !== targetProp) {
+      if (mountedInspector) {
+        mountedInspector.rootEl.remove();
+      }
+      mountedInspector = buildPropInspector(targetProp, state);
+      inspectorRootEl.appendChild(mountedInspector.rootEl);
+    } else {
+      patchPropInspector(mountedInspector, state);
+    }
   };
 
   // =========================================================================
@@ -1576,10 +3011,13 @@ export function createCabinHud(
   const renderPrompt = (state: CabinState): void => {
     if (!promptRoot || typeof document === 'undefined') return;
 
+    const v2 = readV2State(state);
     const shouldHideForMobileSheet =
       state.openCardAreaId !== null && isMobileViewport();
     const targetProp =
-      state.portalModalProp === null && !shouldHideForMobileSheet
+      state.portalModalProp === null &&
+      v2.inspectingProp === null &&
+      !shouldHideForMobileSheet
         ? state.nearbyProp
         : null;
 
@@ -1736,7 +3174,6 @@ export function createCabinHud(
       return;
     }
 
-    // If already mounted for same prop & language, patch dynamic toggle state only
     if (openModalProp === targetProp && openModalLang === state.lang) {
       updateModalStatusToggle(state);
       return;
@@ -1799,7 +3236,7 @@ export function createCabinHud(
     const title = document.createElement('h2');
     title.id = 'portal-modal-title';
     title.className = 'portal-modal__title';
-    title.textContent = zh ? propSpec.labelZh : propSpec.labelEn;
+    title.textContent = getPropDisplayName(targetProp, state.lang);
 
     headText.append(eyebrow, title);
 
@@ -1926,10 +3363,133 @@ export function createCabinHud(
         dateTextEl.textContent = nextDate;
       }
     }
-    if (clockTextEl) {
-      const nextClock = formatHKClock(now);
-      if (clockTextEl.textContent !== nextClock) {
-        clockTextEl.textContent = nextClock;
+    const nextClock = formatHKClock(now);
+    if (clockTextEl && clockTextEl.textContent !== nextClock) {
+      clockTextEl.textContent = nextClock;
+    }
+    if (mountedCard?.studyClockBadgeEl && mountedCard.studyClockBadgeEl.textContent !== nextClock) {
+      mountedCard.studyClockBadgeEl.textContent = nextClock;
+    }
+  };
+
+  const syncDelightAndDiscovery = (state: CabinState, langChanged: boolean): void => {
+    const v2 = readV2State(state);
+    const zh = state.lang === 'zh';
+
+    // Cinema Tour button
+    if (tourBtn && tourIconEl && tourLabelEl && (lastTourActiveRendered !== v2.cinemaTourActive || langChanged)) {
+      if (lastTourActiveRendered !== v2.cinemaTourActive) {
+        tourIconEl.innerHTML = v2.cinemaTourActive ? SVG_TOUR_STOP : SVG_TOUR_PLAY;
+        lastTourActiveRendered = v2.cinemaTourActive;
+      }
+      tourBtn.classList.toggle('is-active', v2.cinemaTourActive);
+      tourBtn.setAttribute('aria-pressed', v2.cinemaTourActive ? 'true' : 'false');
+      const shortText = v2.cinemaTourActive
+        ? labelWithResolver(t, 'delight.stopTour', state.lang, '停止巡遊', 'Stop Tour')
+        : labelWithResolver(t, 'delight.cinemaTour', state.lang, '四季巡遊', 'Cinema Tour');
+      const tipText = v2.cinemaTourActive
+        ? labelWithResolver(
+            t,
+            'delight.stopTourTooltip',
+            state.lang,
+            '停止四季巡遊 (T / Esc)',
+            'Stop Cinema Tour (T / Esc)',
+          )
+        : labelWithResolver(
+            t,
+            'delight.cinemaTourTooltip',
+            state.lang,
+            '啟動四季建築巡遊 (T)',
+            'Start 4-Season Cinema Tour (T)',
+          );
+      tourLabelEl.textContent = shortText;
+      tourBtn.setAttribute('aria-label', tipText);
+      tourBtn.title = tipText;
+    }
+
+    // Postcard Snapshot button
+    if (postcardBtn && langChanged) {
+      const tip = labelWithResolver(
+        t,
+        'delight.postcardTooltip',
+        state.lang,
+        '擷取純淨 3D 明信片 PNG',
+        'Capture clean 3D postcard PNG',
+      );
+      postcardBtn.setAttribute('aria-label', tip);
+      postcardBtn.title = tip;
+    }
+
+    // Discovery Tracker pill & checklist popover (strict cache so 60fps loop is a fast string check)
+    const discoveredSet = new Set<PropNodeName>(v2.discoveredProps);
+    const discoveryKey = `${state.lang}:${discoveredSet.size}:${v2.discoveredProps.join(',')}`;
+    if (discoveryKey !== lastDiscoveryKey) {
+      lastDiscoveryKey = discoveryKey;
+
+      const count = discoveredSet.size;
+      const ratioStr = `${count} / ${TOTAL_DISCOVERABLE_PROPS}`;
+      const pct = clamp(Math.round((count / TOTAL_DISCOVERABLE_PROPS) * 100), 0, 100);
+
+      if (discoveryCountEl) {
+        discoveryCountEl.textContent = ratioStr;
+      }
+      if (discoveryDotEl) {
+        discoveryDotEl.classList.toggle('is-complete', count >= TOTAL_DISCOVERABLE_PROPS);
+        discoveryDotEl.classList.toggle('has-progress', count > 0);
+      }
+      if (discoveryBtn) {
+        const label = `${labelWithResolver(t, 'delight.discovered', state.lang, '已探索互動', 'Discovered')} ${ratioStr}`;
+        discoveryBtn.setAttribute('aria-label', label);
+        discoveryBtn.title = label;
+      }
+      if (discoveryTitleEl) {
+        discoveryTitleEl.textContent = labelWithResolver(
+          t,
+          'delight.discovered',
+          state.lang,
+          '已探索互動',
+          'Discovered',
+        );
+      }
+      if (discoveryRatioEl) {
+        discoveryRatioEl.textContent = ratioStr;
+      }
+      if (discoveryProgressFillEl) {
+        discoveryProgressFillEl.style.width = `${pct}%`;
+      }
+      if (discoveryHintEl) {
+        discoveryHintEl.textContent = labelWithResolver(
+          t,
+          'delight.discoveryHint',
+          state.lang,
+          '點擊任何項目即可近距檢視',
+          'Select any prop to inspect up close',
+        );
+      }
+      if (discoveryCloseBtn) {
+        discoveryCloseBtn.setAttribute('aria-label', zh ? '關閉探索清單' : 'Close discovery list');
+      }
+
+      for (const areaId of ROOM_PILL_ORDER) {
+        const titleEl = discoveryGroupTitles.get(areaId);
+        if (titleEl) {
+          titleEl.textContent = getRoomFullLabel(areaId, state.lang, t);
+        }
+        const areaProps = PROPS_BY_AREA[areaId];
+        let areaDiscovered = 0;
+        for (const propName of areaProps) {
+          const isFound = discoveredSet.has(propName);
+          if (isFound) areaDiscovered += 1;
+          const entry = discoveryItems.get(propName);
+          if (entry) {
+            entry.btn.classList.toggle('is-discovered', isFound);
+            entry.nameEl.textContent = getPropDisplayName(propName, state.lang);
+          }
+        }
+        const countEl = discoveryGroupCounts.get(areaId);
+        if (countEl) {
+          countEl.textContent = `${areaDiscovered}/${areaProps.length}`;
+        }
       }
     }
   };
@@ -2071,6 +3631,9 @@ export function createCabinHud(
       drawerToggleBtn.title = label;
     }
 
+    // v2 Delight Controls & Discovery Tracker
+    syncDelightAndDiscovery(state, langChanged);
+
     // Season & Room Control Dock
     for (const [season, entry] of seasonBtns) {
       const active = state.season === season;
@@ -2152,6 +3715,9 @@ export function createCabinHud(
       }
     }
 
+    // Close-up Prop Inspector Pill
+    renderPropInspector(state);
+
     // Proximity prompt pill
     renderPrompt(state);
 
@@ -2159,7 +3725,6 @@ export function createCabinHud(
     renderPortalModal(state);
   };
 
-  // Start lightweight 15s clock updater
   if (typeof window !== 'undefined') {
     clockInterval = window.setInterval(updateClockAndDate, 15_000);
   }
@@ -2185,17 +3750,41 @@ export function createCabinHud(
       window.clearTimeout(weatherSyncTimer);
       weatherSyncTimer = null;
     }
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('keydown', handleModalKeydown, true);
+    if (toastTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(toastTimer);
+      toastTimer = null;
     }
     if (typeof document !== 'undefined') {
-      document.body.classList.remove('has-open-card');
+      document.removeEventListener('pointerdown', handleDiscoveryOutsidePointer, true);
+      document.body.classList.remove('has-open-card', 'has-prop-inspector');
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleModalKeydown, true);
+      window.removeEventListener('keydown', handleDiscoveryKeydown, true);
     }
 
     if (hudTopRoot) hudTopRoot.textContent = '';
     if (hudControlsRoot) {
       hudControlsRoot.classList.remove('is-open');
       hudControlsRoot.textContent = '';
+    }
+    if (delightRootEl) {
+      delightRootEl.remove();
+      delightRootEl = null;
+    }
+    if (toastEl) {
+      toastEl.remove();
+      toastEl = null;
+      toastTextEl = null;
+    }
+    if (inspectorRootEl) {
+      inspectorRootEl.classList.remove('is-open');
+      if (createdInspectorRoot) {
+        inspectorRootEl.remove();
+      } else {
+        inspectorRootEl.textContent = '';
+      }
+      inspectorRootEl = null;
     }
     if (wasdHintEl) {
       wasdHintEl.remove();
@@ -2209,6 +3798,7 @@ export function createCabinHud(
     }
 
     mountedCard = null;
+    mountedInspector = null;
     openModalProp = null;
     previousFocusEl = null;
   };

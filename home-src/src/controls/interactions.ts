@@ -7,7 +7,21 @@ import {
   type PropNodeName,
 } from '../scene/cabinContract';
 import type { LoadedCabin } from '../scene/cabinLoader';
-import type { CabinStore, ViewMode } from '../state/cabinStore';
+import type { CabinState, CabinStore, ViewMode } from '../state/cabinStore';
+
+export type InteractionSfxKind =
+  | 'click'
+  | 'wood_door'
+  | 'glass_slide'
+  | 'hearth_ignite'
+  | 'hearth_damp'
+  | 'vinyl_drop'
+  | 'espresso_brew'
+  | 'water_ripple'
+  | 'chime'
+  | 'shutter'
+  | 'blinds'
+  | 'mirror_touch';
 
 export interface InteractionCallbacks {
   onEnterArea?: (areaId: AreaId) => void;
@@ -15,6 +29,37 @@ export interface InteractionCallbacks {
   onFocusProp?: (propName: PropNodeName) => void;
   onToggleAudio?: (enabled: boolean) => void;
   onTapFloor?: (worldPoint: THREE.Vector3) => void;
+  readonly onPlaySfx?: (kind: InteractionSfxKind) => void;
+  readonly onInspectProp?: (propName: PropNodeName) => void;
+}
+
+interface V2InteractStateExtras {
+  readonly hearthStage?: 0 | 1 | 2;
+  readonly atriumPendantOn?: boolean;
+  readonly clockSmoothSweep?: boolean;
+  readonly inspectingProp?: PropNodeName | null;
+}
+
+interface V2InteractStoreExtras {
+  markPropDiscovered?: (prop: PropNodeName) => void;
+}
+
+interface V2PropAnimNodesCompat {
+  readonly vinylTonearm?: THREE.Object3D | null;
+  readonly clockHandHour?: THREE.Object3D | null;
+  readonly clockHandMinute?: THREE.Object3D | null;
+  readonly clockHandSecond?: THREE.Object3D | null;
+}
+
+function readV2InteractState(state: CabinState): CabinState & V2InteractStateExtras {
+  return state as CabinState & V2InteractStateExtras;
+}
+
+function markPropDiscoveredCompat(store: CabinStore, propName: PropNodeName): void {
+  const compat = store as CabinStore & V2InteractStoreExtras;
+  if (typeof compat.markPropDiscovered === 'function') {
+    compat.markPropDiscovered(propName);
+  }
 }
 
 export interface CabinInteractions {
@@ -52,7 +97,23 @@ interface BlindSlatRecord {
   openProgress: number;
 }
 
+interface StringBulbRecord {
+  readonly node: THREE.Object3D;
+  readonly baseRotX: number;
+  readonly baseRotZ: number;
+  readonly phase: number;
+  readonly freq: number;
+}
+
+interface HkClockSample {
+  hour: number;
+  minute: number;
+  second: number;
+  subSecond: number;
+}
+
 const CLICK_DRAG_THRESHOLD_PX = 6;
+const DOUBLE_CLICK_WINDOW_MS = 340;
 const HOVER_THROTTLE_MS = 32;
 const INTERIOR_CLICK_MAX_DIST = 9.0;
 const INTERIOR_FLOOR_MAX_DIST = 18.0;
@@ -63,6 +124,31 @@ const PROXIMITY_FACING_BONUS = 0.85;
 const WALKABLE_MIN_NORMAL_Y = 0.45;
 const BLIND_LIFT_RATIO = 0.18;
 const BLIND_OPEN_TILT_RAD = 0.08;
+
+// Prop_Vinyl_Tonearm exact Blender gimbal pivot contract (#161)
+const VINYL_TONEARM_REST_RAD = 0;
+const VINYL_TONEARM_GROOVE_RAD = -0.384; // -22 deg onto outer LP groove
+const VINYL_TONEARM_ENGAGE_THRESHOLD_RAD = -0.28;
+const VINYL_PLATTER_BRAKE_THRESHOLD = 0.08;
+
+// Atrium Pendant gentle pendulum sway + damped toggle impulse limits
+const PENDANT_MAX_IMPULSE_RAD = 0.022;
+const PENDANT_SPRING_STIFFNESS = 11.0;
+const PENDANT_SPRING_DAMPING = 2.6;
+
+// Reusable Asia/Hong_Kong Intl formatter (cached 1Hz -> zero per-frame allocations)
+let hkTimeFormatter: Intl.DateTimeFormat | null = null;
+try {
+  hkTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Hong_Kong',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+} catch {
+  hkTimeFormatter = null;
+}
 
 const PORTAL_PROPS = new Set<PropNodeName>([
   'Prop_Study_PC',
@@ -75,6 +161,7 @@ const CYAN_HIGHLIGHT_PROPS = new Set<PropNodeName>([
   'Prop_Pill_Box',
   'Prop_Dumbbells',
   'Prop_Weather_Station',
+  'Prop_Wellness_Mirror',
 ]);
 
 const DOORWAY_PROPS = new Set<PropNodeName>([
@@ -200,9 +287,11 @@ export function createCabinInteractions(
         if (!(child instanceof THREE.Mesh)) return;
         registerRaycastMesh(child, propName);
 
-        // NEVER overwrite HDR Emissive_* fixtures managed every frame by lighting.ts.
+        // NEVER overwrite HDR Emissive_* fixtures managed every frame by lighting.ts
+        // or the custom Hinoki tub water ShaderMaterial managed by particles.ts.
         if (
           emissiveMeshSet.has(child) ||
+          child.name === 'Terrace_Tub_Water' ||
           child.name.startsWith('Emissive_') ||
           (child.parent && child.parent.name.startsWith('Emissive_'))
         ) {
@@ -312,7 +401,7 @@ export function createCabinInteractions(
     });
   }
 
-  // Cached world anchor positions for proximity detection (all 13 props, plus all 8 garden bollards).
+  // Cached world anchor positions for proximity detection (all 19 props, plus all 8 garden bollards).
   const propWorldAnchors = new Map<PropNodeName, THREE.Vector3[]>();
   const frontDoorAnchor = new THREE.Vector3(...CABIN_PROPS_BY_NAME.Prop_Front_Door.position);
   const patioDoorAnchor = new THREE.Vector3(...CABIN_PROPS_BY_NAME.Prop_Patio_Door.position);
@@ -352,8 +441,51 @@ export function createCabinInteractions(
   const frontDoorObj = loadedCabin.props.Prop_Front_Door ?? null;
   const patioDoorObj = loadedCabin.props.Prop_Patio_Door ?? null;
   const mainDimmerObj = loadedCabin.props.Prop_Main_Dimmer ?? null;
+  const atriumPendantObj = loadedCabin.props.Prop_Atrium_Pendant ?? null;
+  const stringLightsObj = loadedCabin.props.Prop_String_Lights ?? null;
+
+  const animNodesCompat = loadedCabin.propAnimNodes as LoadedCabin['propAnimNodes'] &
+    V2PropAnimNodesCompat;
   const { vinylPlatter, pillBoxLid, weatherAnemometer, blindSlats } =
     loadedCabin.propAnimNodes;
+  const vinylTonearm =
+    animNodesCompat.vinylTonearm ??
+    loadedCabin.root.getObjectByName('Prop_Vinyl_Tonearm') ??
+    null;
+  const clockHandHour =
+    animNodesCompat.clockHandHour ??
+    loadedCabin.root.getObjectByName('Clock_Hand_Hour') ??
+    null;
+  const clockHandMinute =
+    animNodesCompat.clockHandMinute ??
+    loadedCabin.root.getObjectByName('Clock_Hand_Minute') ??
+    null;
+  const clockHandSecond =
+    animNodesCompat.clockHandSecond ??
+    loadedCabin.root.getObjectByName('Clock_Hand_Second') ??
+    null;
+
+  // Individual Edison festoon bulbs ONLY (never move String_Lights_Hardware posts!).
+  const stringBulbRecords: StringBulbRecord[] = [];
+  if (stringLightsObj) {
+    const bulbNodes: THREE.Object3D[] = [];
+    stringLightsObj.traverse((child) => {
+      if (child.name.startsWith('Emissive_String_Bulb_')) {
+        bulbNodes.push(child);
+      }
+    });
+    bulbNodes.sort((a, b) => a.name.localeCompare(b.name));
+    for (let i = 0; i < bulbNodes.length; i += 1) {
+      const node = bulbNodes[i]!;
+      stringBulbRecords.push({
+        node,
+        baseRotX: node.rotation.x,
+        baseRotZ: node.rotation.z,
+        phase: i * 0.93 + (i % 3) * 0.45,
+        freq: 1.55 + (i % 5) * 0.14,
+      });
+    }
+  }
 
   const frontDoorSpec = CABIN_PROPS_BY_NAME.Prop_Front_Door;
   const frontDoorPivot = frontDoorSpec.animation.pivot;
@@ -381,7 +513,13 @@ export function createCabinInteractions(
 
   const vinylTargetRpmRadPerSec = CABIN_PROPS_BY_NAME.Prop_Vinyl_Player.animation.range[1]; // 3.49 rad/s (33⅓ RPM)
 
+  const atriumPendantBaseRotX = atriumPendantObj ? atriumPendantObj.rotation.x : 0;
+  const atriumPendantBaseRotZ = atriumPendantObj ? atriumPendantObj.rotation.z : 0;
+
   const initialState = store.getState();
+  const initialV2State = readV2InteractState(initialState);
+  const initialVinylActive = initialState.vinylPlaying || initialState.audioEnabled;
+
   let frontDoorAngle = initialState.frontDoorOpen
     ? frontDoorOpenAngle
     : frontDoorClosedAngle;
@@ -389,14 +527,120 @@ export function createCabinInteractions(
     ? patioOpenOffset
     : patioClosedOffset;
   let dimmerKnobAngle = clamp01(initialState.mainLightDimmer) * dimmerRangeMax;
-  let vinylSpinSpeed =
-    initialState.vinylPlaying || initialState.audioEnabled
-      ? vinylTargetRpmRadPerSec
-      : 0;
+  let vinylTonearmAngle = initialVinylActive
+    ? VINYL_TONEARM_GROOVE_RAD
+    : VINYL_TONEARM_REST_RAD;
+  let vinylSpinSpeed = initialVinylActive
+    ? initialState.reducedMotion
+      ? 1.0
+      : vinylTargetRpmRadPerSec
+    : 0;
   let pillLidAngle =
     initialState.pillTakenToday || initialState.portalModalProp === 'Prop_Pill_Box'
       ? pillLidOpenRad
       : pillLidClosedRad;
+
+  // Atrium Pendant damped spring impulse state
+  let prevAtriumPendantOn = initialV2State.atriumPendantOn ?? true;
+  let pendantImpulseSign = 1;
+  let pendantImpulseZ = 0;
+  let pendantImpulseVelZ = 0;
+  let pendantImpulseX = 0;
+  let pendantImpulseVelX = 0;
+
+  const triggerPendantImpulse = (): void => {
+    if (store.getState().reducedMotion) return;
+    pendantImpulseSign = -pendantImpulseSign;
+    pendantImpulseVelZ += 0.044 * pendantImpulseSign;
+    pendantImpulseVelX -= 0.022 * pendantImpulseSign;
+  };
+
+  // Cached 1Hz Hong Kong time reader (Asia/Hong_Kong with UTC+8 fallback, zero per-frame alloc)
+  let cachedHkEpochSec = -1;
+  const hkClockSample: HkClockSample = {
+    hour: 0,
+    minute: 0,
+    second: 0,
+    subSecond: 0,
+  };
+
+  const sampleHongKongTime = (): HkClockSample => {
+    const nowMs = Date.now();
+    const epochSec = Math.floor(nowMs / 1000);
+    hkClockSample.subSecond = (nowMs - epochSec * 1000) / 1000;
+
+    if (epochSec !== cachedHkEpochSec) {
+      cachedHkEpochSec = epochSec;
+      let parsed = false;
+      if (hkTimeFormatter) {
+        try {
+          const formatted = hkTimeFormatter.format(nowMs);
+          const parts = formatted.split(':');
+          if (parts.length === 3) {
+            const h = Number.parseInt(parts[0]!, 10);
+            const m = Number.parseInt(parts[1]!, 10);
+            const s = Number.parseInt(parts[2]!, 10);
+            if (Number.isFinite(h) && Number.isFinite(m) && Number.isFinite(s)) {
+              hkClockSample.hour = h % 24;
+              hkClockSample.minute = m % 60;
+              hkClockSample.second = s % 60;
+              parsed = true;
+            }
+          }
+        } catch {
+          parsed = false;
+        }
+      }
+      if (!parsed) {
+        const hkSecOfDay = (((epochSec + 8 * 3600) % 86400) + 86400) % 86400;
+        hkClockSample.hour = Math.floor(hkSecOfDay / 3600);
+        hkClockSample.minute = Math.floor((hkSecOfDay % 3600) / 60);
+        hkClockSample.second = hkSecOfDay % 60;
+      }
+    }
+
+    return hkClockSample;
+  };
+
+  const updateWallClockHands = (smoothSweep: boolean, reducedMotion: boolean): void => {
+    if (!clockHandHour && !clockHandMinute && !clockHandSecond) return;
+
+    const sample = sampleHongKongTime();
+    const continuousSec = sample.second + sample.subSecond;
+
+    let effectiveSec: number;
+    if (smoothSweep) {
+      effectiveSec = continuousSec;
+    } else if (reducedMotion) {
+      effectiveSec = sample.second;
+    } else {
+      // Crisp 1Hz mechanical tick with subtle damped overshoot (~7.8% peak, settled by 220ms)
+      const t = sample.subSecond;
+      const tickProgress =
+        t >= 0.22
+          ? 1
+          : 1 - Math.exp(-34 * t) * (Math.cos(42 * t) + 0.35 * Math.sin(42 * t));
+      effectiveSec = sample.second + (tickProgress - 1);
+    }
+
+    const twoPi = Math.PI * 2;
+    const secondCwRad = (effectiveSec / 60) * twoPi;
+    const minuteCwRad = ((sample.minute + continuousSec / 60) / 60) * twoPi;
+    const hourCwRad =
+      (((sample.hour % 12) + (sample.minute + continuousSec / 60) / 60) / 12) * twoPi;
+
+    // Exact Blender pivot contract (#161): all 3 hands point straight UP to 12:00 at 0 rad
+    // and rotate clockwise around local +X via hand.rotation.x = -clockwiseRadians.
+    if (clockHandHour) {
+      clockHandHour.rotation.set(-hourCwRad, 0, 0);
+    }
+    if (clockHandMinute) {
+      clockHandMinute.rotation.set(-minuteCwRad, 0, 0);
+    }
+    if (clockHandSecond) {
+      clockHandSecond.rotation.set(-secondCwRad, 0, 0);
+    }
+  };
 
   const initialBlindsOpen = clamp01(initialState.loftBlindsOpen);
   const slatRecords: BlindSlatRecord[] = blindSlats.map((node) => ({
@@ -429,6 +673,10 @@ export function createCabinInteractions(
       mainDimmerObj.rotation.x = dimmerBaseRotX + dimmerKnobAngle;
     }
 
+    if (vinylTonearm) {
+      vinylTonearm.rotation.y = vinylTonearmAngle;
+    }
+
     if (pillBoxLid) {
       pillBoxLid.rotation.x = pillLidBaseRotX + pillLidAngle;
     }
@@ -442,6 +690,11 @@ export function createCabinInteractions(
       );
       rec.node.position.y = rec.baseY * (1 - BLIND_LIFT_RATIO * rec.openProgress);
     }
+
+    updateWallClockHands(
+      initialV2State.clockSmoothSweep ?? true,
+      initialState.reducedMotion,
+    );
   };
 
   // Apply initial transforms immediately before frame 0 renders.
@@ -468,6 +721,9 @@ export function createCabinInteractions(
   let maxDragDist = 0;
   let multiTouchGesture = false;
   let lastHoverRaycastMs = 0;
+  let lastPropClickName: PropNodeName | null = null;
+  let lastPropClickMs = 0;
+  let lastInspectTriggerMs = 0;
 
   const setHoveredProp = (next: PropNodeName | null): void => {
     if (hoveredProp === next) return;
@@ -583,16 +839,26 @@ export function createCabinInteractions(
   };
 
   // -------------------------------------------------------------------------
-  // 4. Complete 3D Prop Action Dispatch (`triggerProp`)
+  // 4. Complete 3D Prop Action Dispatch (`triggerProp` for ALL 19 Props + SFX)
   // -------------------------------------------------------------------------
+  const invokeInspectProp = (propName: PropNodeName): void => {
+    if (!callbacks?.onInspectProp) return;
+    lastInspectTriggerMs = performance.now();
+    markPropDiscoveredCompat(store, propName);
+    callbacks.onPlaySfx?.('click');
+    callbacks.onInspectProp(propName);
+  };
+
   const triggerProp = (propName: PropNodeName): void => {
     if (disposed) return;
 
     if (PORTAL_PROPS.has(propName)) {
+      markPropDiscoveredCompat(store, propName);
       store.setState({
         portalModalProp: propName,
         focusedProp: propName,
       });
+      callbacks?.onPlaySfx?.('click');
       callbacks?.onOpenPortal?.(propName);
       callbacks?.onFocusProp?.(propName);
       return;
@@ -600,35 +866,112 @@ export function createCabinInteractions(
 
     switch (propName) {
       case 'Prop_Front_Door':
-      case 'Prop_Patio_Door':
-      case 'Prop_Fireplace':
-      case 'Prop_Main_Dimmer':
-      case 'Prop_Desk_Lamp':
-      case 'Prop_Loft_Blinds':
-      case 'Prop_Bedside_Lamp':
-      case 'Prop_Garden_Lights':
         store.toggleProp(propName);
+        callbacks?.onPlaySfx?.('wood_door');
         callbacks?.onFocusProp?.(propName);
         return;
+
+      case 'Prop_Patio_Door':
+        store.toggleProp(propName);
+        callbacks?.onPlaySfx?.('glass_slide');
+        callbacks?.onFocusProp?.(propName);
+        return;
+
+      case 'Prop_Fireplace': {
+        store.toggleProp(propName);
+        const nextV2 = readV2InteractState(store.getState());
+        const nextStage =
+          nextV2.hearthStage !== undefined
+            ? nextV2.hearthStage
+            : nextV2.fireplaceOn
+              ? 2
+              : 0;
+        callbacks?.onPlaySfx?.(nextStage > 0 ? 'hearth_ignite' : 'hearth_damp');
+        callbacks?.onFocusProp?.(propName);
+        return;
+      }
 
       case 'Prop_Vinyl_Player': {
         store.toggleProp(propName);
         const nextEnabled = store.getState().audioEnabled;
         callbacks?.onToggleAudio?.(nextEnabled);
+        callbacks?.onPlaySfx?.('vinyl_drop');
         callbacks?.onFocusProp?.(propName);
         return;
       }
 
+      case 'Prop_Espresso_Bar':
+        store.toggleProp(propName);
+        callbacks?.onPlaySfx?.('espresso_brew');
+        callbacks?.onFocusProp?.(propName);
+        return;
+
+      case 'Prop_Terrace_Tub':
+        store.toggleProp(propName);
+        callbacks?.onPlaySfx?.('water_ripple');
+        callbacks?.onFocusProp?.(propName);
+        return;
+
+      case 'Prop_Wellness_Mirror':
+        store.toggleProp(propName);
+        callbacks?.onPlaySfx?.('mirror_touch');
+        callbacks?.onFocusProp?.(propName);
+        return;
+
+      case 'Prop_Loft_Blinds':
+        store.toggleProp(propName);
+        callbacks?.onPlaySfx?.('blinds');
+        callbacks?.onFocusProp?.(propName);
+        return;
+
+      case 'Prop_Wall_Clock':
+        store.toggleProp(propName);
+        callbacks?.onPlaySfx?.('chime');
+        callbacks?.onFocusProp?.(propName);
+        return;
+
+      case 'Prop_Atrium_Pendant': {
+        store.toggleProp(propName);
+        const nextPendantOn = readV2InteractState(store.getState()).atriumPendantOn;
+        if (nextPendantOn !== undefined) {
+          prevAtriumPendantOn = nextPendantOn;
+        }
+        triggerPendantImpulse();
+        callbacks?.onPlaySfx?.('click');
+        callbacks?.onFocusProp?.(propName);
+        return;
+      }
+
+      case 'Prop_String_Lights':
+      case 'Prop_Main_Dimmer':
+      case 'Prop_Desk_Lamp':
+      case 'Prop_Bedside_Lamp':
+      case 'Prop_Garden_Lights':
+        store.toggleProp(propName);
+        callbacks?.onPlaySfx?.('click');
+        callbacks?.onFocusProp?.(propName);
+        return;
+
       case 'Prop_Weather_Station':
+        markPropDiscoveredCompat(store, propName);
         store.setState({
           openCardAreaId: 'deck',
           focusedProp: propName,
         });
+        callbacks?.onPlaySfx?.('click');
         callbacks?.onFocusProp?.(propName);
         return;
 
-      default:
+      case 'Prop_Study_PC':
+      case 'Prop_Pill_Box':
+      case 'Prop_Dumbbells':
+        // Handled above via PORTAL_PROPS
         return;
+
+      default: {
+        const exhaustive: never = propName;
+        return exhaustive;
+      }
     }
   };
 
@@ -731,27 +1074,58 @@ export function createCabinInteractions(
 
     const state = store.getState();
     if (state.portalModalProp !== null) return;
+    const v2State = readV2InteractState(state);
+    const inspectingProp = v2State.inspectingProp ?? null;
 
     const isInterior = state.viewMode === 'interior';
-    const maxPropDist = isInterior ? INTERIOR_CLICK_MAX_DIST : Infinity;
+    const maxPropDist =
+      isInterior && inspectingProp === null ? INTERIOR_CLICK_MAX_DIST : Infinity;
     const hitProp = raycastPropsAtPointer(
       event.clientX,
       event.clientY,
       maxPropDist,
-      isInterior,
+      isInterior && inspectingProp === null,
     );
 
     if (hitProp) {
+      const now = performance.now();
+
+      // Shift+Click OR rapid Double-Click/Double-Tap on a 3D prop launches Close-Up Prop Inspector!
+      if (event.shiftKey && callbacks?.onInspectProp) {
+        lastPropClickName = null;
+        lastPropClickMs = 0;
+        invokeInspectProp(hitProp);
+        return;
+      }
+
+      if (
+        callbacks?.onInspectProp &&
+        lastPropClickName === hitProp &&
+        now - lastPropClickMs <= DOUBLE_CLICK_WINDOW_MS
+      ) {
+        lastPropClickName = null;
+        lastPropClickMs = 0;
+        invokeInspectProp(hitProp);
+        return;
+      }
+
+      lastPropClickName = hitProp;
+      lastPropClickMs = now;
+
       // Special delight: clicking Front Door from overview/cutaway opens it & flies inside!
+      // (Skipped if already inspecting Prop_Front_Door so the user can test-swing it up close.)
       if (
         hitProp === 'Prop_Front_Door' &&
+        inspectingProp !== 'Prop_Front_Door' &&
         (state.viewMode === 'isometric' || state.viewMode === 'cutaway')
       ) {
+        markPropDiscoveredCompat(store, 'Prop_Front_Door');
         if (!state.frontDoorOpen) {
           store.toggleProp('Prop_Front_Door');
         } else {
           store.setState({ focusedProp: 'Prop_Front_Door' });
         }
+        callbacks?.onPlaySfx?.('wood_door');
         callbacks?.onFocusProp?.('Prop_Front_Door');
         callbacks?.onEnterArea?.('living');
         return;
@@ -761,8 +1135,15 @@ export function createCabinInteractions(
       return;
     }
 
+    lastPropClickName = null;
+    lastPropClickMs = 0;
+
     // Mobile & desktop effortless tap-to-walk on walkable floors in interior mode.
-    if (state.viewMode === 'interior' && callbacks?.onTapFloor) {
+    if (
+      state.viewMode === 'interior' &&
+      inspectingProp === null &&
+      callbacks?.onTapFloor
+    ) {
       const floorPoint = raycastWalkableFloorAtPointer(
         event.clientX,
         event.clientY,
@@ -771,6 +1152,29 @@ export function createCabinInteractions(
         callbacks.onTapFloor(floorPoint);
       }
     }
+  };
+
+  const onDoubleClick = (event: MouseEvent): void => {
+    if (disposed || event.target !== domElement || !callbacks?.onInspectProp) return;
+    if (performance.now() - lastInspectTriggerMs < DOUBLE_CLICK_WINDOW_MS + 60) return;
+
+    const state = store.getState();
+    if (state.portalModalProp !== null) return;
+    const v2State = readV2InteractState(state);
+    const inspectingProp = v2State.inspectingProp ?? null;
+    const isInterior = state.viewMode === 'interior';
+    const maxPropDist =
+      isInterior && inspectingProp === null ? INTERIOR_CLICK_MAX_DIST : Infinity;
+    const hitProp = raycastPropsAtPointer(
+      event.clientX,
+      event.clientY,
+      maxPropDist,
+      isInterior && inspectingProp === null,
+    );
+    if (!hitProp) return;
+
+    event.preventDefault();
+    invokeInspectProp(hitProp);
   };
 
   const onPointerCancel = (event: PointerEvent): void => {
@@ -805,22 +1209,28 @@ export function createCabinInteractions(
 
     const state = store.getState();
     if (state.portalModalProp !== null) return;
+    const v2State = readV2InteractState(state);
+    const inspectingProp = v2State.inspectingProp ?? null;
 
     const targetProp =
-      state.viewMode === 'interior' ? nearbyProp : hoveredProp;
+      inspectingProp ??
+      (state.viewMode === 'interior' ? nearbyProp : hoveredProp);
     if (!targetProp) return;
 
     event.preventDefault();
 
     if (
       targetProp === 'Prop_Front_Door' &&
+      inspectingProp !== 'Prop_Front_Door' &&
       (state.viewMode === 'isometric' || state.viewMode === 'cutaway')
     ) {
+      markPropDiscoveredCompat(store, 'Prop_Front_Door');
       if (!state.frontDoorOpen) {
         store.toggleProp('Prop_Front_Door');
       } else {
         store.setState({ focusedProp: 'Prop_Front_Door' });
       }
+      callbacks?.onPlaySfx?.('wood_door');
       callbacks?.onFocusProp?.('Prop_Front_Door');
       callbacks?.onEnterArea?.('living');
       return;
@@ -832,6 +1242,7 @@ export function createCabinInteractions(
   domElement.addEventListener('pointerdown', onPointerDown);
   domElement.addEventListener('pointermove', onPointerMove);
   domElement.addEventListener('pointerup', onPointerUp);
+  domElement.addEventListener('dblclick', onDoubleClick);
   domElement.addEventListener('pointercancel', onPointerCancel);
   domElement.addEventListener('pointerleave', onPointerLeave);
   window.addEventListener('keydown', onKeyDown);
@@ -839,8 +1250,11 @@ export function createCabinInteractions(
   // -------------------------------------------------------------------------
   // 6. Per-Frame GTA Proximity, Emissive Highlights & Damped Prop Animations
   // -------------------------------------------------------------------------
-  const updateProximity = (viewMode: ViewMode): void => {
-    if (viewMode !== 'interior') {
+  const updateProximity = (
+    viewMode: ViewMode,
+    inspectingProp: PropNodeName | null,
+  ): void => {
+    if (viewMode !== 'interior' || inspectingProp !== null) {
       if (nearbyProp !== null) {
         nearbyProp = null;
       }
@@ -953,7 +1367,9 @@ export function createCabinInteractions(
 
   const updateAnimations = (dt: number, elapsedTime: number): void => {
     const state = store.getState();
+    const v2State = readV2InteractState(state);
     const rm = state.reducedMotion;
+    const seasonWeights = store.getSeasonWeights();
 
     // 1. Prop_Front_Door: smooth damped inward swing around Y hinge pivot.
     const targetFrontAngle = state.frontDoorOpen
@@ -1026,19 +1442,59 @@ export function createCabinInteractions(
       rec.node.position.y = rec.baseY * (1 - BLIND_LIFT_RATIO * rec.openProgress);
     }
 
-    // 5. Prop_Vinyl_Player: heavy turntable platter spinning at 33⅓ RPM (3.49 rad/s) with inertia.
-    if (vinylPlatter) {
-      const spinning = state.vinylPlaying || state.audioEnabled;
-      const targetVinylSpeed = spinning
+    // 5. Prop_Vinyl_Player: choreographed tonearm drop (-22° / -0.384 rad) + 33⅓ RPM platter.
+    // Platter spins ONLY once tonearm.rotation.y < -0.28; on stop, platter brakes cleanly to rest
+    // BEFORE tonearm lifts back to 0 rad!
+    const vinylWantPlay = state.vinylPlaying || state.audioEnabled;
+    if (vinylWantPlay) {
+      if (vinylTonearmAngle !== VINYL_TONEARM_GROOVE_RAD) {
+        vinylTonearmAngle = dampValue(
+          vinylTonearmAngle,
+          VINYL_TONEARM_GROOVE_RAD,
+          5.4,
+          dt,
+          rm,
+        );
+        if (vinylTonearm) {
+          vinylTonearm.rotation.y = vinylTonearmAngle;
+        }
+      }
+      const stylusEngaged =
+        vinylTonearm === null || vinylTonearmAngle < VINYL_TONEARM_ENGAGE_THRESHOLD_RAD;
+      const targetVinylSpeed = stylusEngaged
         ? rm
           ? 1.0
           : vinylTargetRpmRadPerSec
         : 0;
       vinylSpinSpeed = dampValue(vinylSpinSpeed, targetVinylSpeed, 3.8, dt, rm);
-      if (vinylSpinSpeed > 1e-4) {
-        vinylPlatter.rotation.y =
-          (vinylPlatter.rotation.y - vinylSpinSpeed * dt) % (Math.PI * 2);
+    } else {
+      // Brake platter smoothly to rest first
+      if (vinylSpinSpeed > 0) {
+        vinylSpinSpeed = dampValue(vinylSpinSpeed, 0, 5.2, dt, rm);
+        if (vinylSpinSpeed < 0.015) {
+          vinylSpinSpeed = 0;
+        }
       }
+      // Lift tonearm cleanly back to rest once platter has stopped
+      const platterStopped =
+        vinylPlatter === null || vinylSpinSpeed <= VINYL_PLATTER_BRAKE_THRESHOLD;
+      if (platterStopped && vinylTonearmAngle !== VINYL_TONEARM_REST_RAD) {
+        vinylTonearmAngle = dampValue(
+          vinylTonearmAngle,
+          VINYL_TONEARM_REST_RAD,
+          5.0,
+          dt,
+          rm,
+        );
+        if (vinylTonearm) {
+          vinylTonearm.rotation.y = vinylTonearmAngle;
+        }
+      }
+    }
+
+    if (vinylPlatter && vinylSpinSpeed > 1e-4) {
+      vinylPlatter.rotation.y =
+        (vinylPlatter.rotation.y - vinylSpinSpeed * dt) % (Math.PI * 2);
     }
 
     // 6. Prop_Pill_Box: smart smoked-acrylic lid hinging upward around rear X axis.
@@ -1054,12 +1510,11 @@ export function createCabinInteractions(
 
     // 7. Prop_Weather_Station: anemometer wind-cups spinning scaled by seasonal wind speed.
     if (weatherAnemometer) {
-      const weights = store.getSeasonWeights();
       const seasonalWind =
-        2.15 * weights.spring +
-        1.35 * weights.summer +
-        3.35 * weights.autumn +
-        4.65 * weights.winter;
+        2.15 * seasonWeights.spring +
+        1.35 * seasonWeights.summer +
+        3.35 * seasonWeights.autumn +
+        4.65 * seasonWeights.winter;
       const gustWave = rm
         ? 1.0
         : 1.0 +
@@ -1070,6 +1525,104 @@ export function createCabinInteractions(
       weatherAnemometer.rotation.y =
         (weatherAnemometer.rotation.y + anemSpeed * dt) % (Math.PI * 2);
     }
+
+    // 8. Prop_Wall_Clock: live Hong Kong time (Asia/Hong_Kong) honoring clockSmoothSweep.
+    updateWallClockHands(v2State.clockSmoothSweep ?? true, rm);
+
+    // 9. Prop_Atrium_Pendant: subtle organic pendulum sway (±0.009 rad) + brief toggle impulse.
+    if (atriumPendantObj) {
+      const curPendantOn = v2State.atriumPendantOn;
+      if (curPendantOn !== undefined && curPendantOn !== prevAtriumPendantOn) {
+        prevAtriumPendantOn = curPendantOn;
+        triggerPendantImpulse();
+      }
+
+      if (rm) {
+        pendantImpulseZ = 0;
+        pendantImpulseVelZ = 0;
+        pendantImpulseX = 0;
+        pendantImpulseVelX = 0;
+        atriumPendantObj.rotation.z = atriumPendantBaseRotZ;
+        atriumPendantObj.rotation.x = atriumPendantBaseRotX;
+      } else {
+        // Integrate damped harmonic toggle impulse
+        if (
+          Math.abs(pendantImpulseZ) > 1e-5 ||
+          Math.abs(pendantImpulseVelZ) > 1e-5 ||
+          Math.abs(pendantImpulseX) > 1e-5 ||
+          Math.abs(pendantImpulseVelX) > 1e-5
+        ) {
+          const accZ =
+            -PENDANT_SPRING_STIFFNESS * pendantImpulseZ -
+            PENDANT_SPRING_DAMPING * pendantImpulseVelZ;
+          const accX =
+            -PENDANT_SPRING_STIFFNESS * pendantImpulseX -
+            PENDANT_SPRING_DAMPING * pendantImpulseVelX;
+          pendantImpulseVelZ += accZ * dt;
+          pendantImpulseVelX += accX * dt;
+          pendantImpulseZ = Math.max(
+            -PENDANT_MAX_IMPULSE_RAD,
+            Math.min(PENDANT_MAX_IMPULSE_RAD, pendantImpulseZ + pendantImpulseVelZ * dt),
+          );
+          pendantImpulseX = Math.max(
+            -PENDANT_MAX_IMPULSE_RAD,
+            Math.min(PENDANT_MAX_IMPULSE_RAD, pendantImpulseX + pendantImpulseVelX * dt),
+          );
+          if (
+            Math.abs(pendantImpulseZ) < 1e-5 &&
+            Math.abs(pendantImpulseVelZ) < 1e-5
+          ) {
+            pendantImpulseZ = 0;
+            pendantImpulseVelZ = 0;
+          }
+          if (
+            Math.abs(pendantImpulseX) < 1e-5 &&
+            Math.abs(pendantImpulseVelX) < 1e-5
+          ) {
+            pendantImpulseX = 0;
+            pendantImpulseVelX = 0;
+          }
+        }
+
+        const swayZ =
+          0.0065 * Math.sin(elapsedTime * 0.78) +
+          0.0025 * Math.sin(elapsedTime * 1.43 + 1.1);
+        const swayX =
+          0.0045 * Math.sin(elapsedTime * 0.61 + 2.0) +
+          0.002 * Math.sin(elapsedTime * 1.17 + 0.4);
+        atriumPendantObj.rotation.z = atriumPendantBaseRotZ + swayZ + pendantImpulseZ;
+        atriumPendantObj.rotation.x = atriumPendantBaseRotX + swayX + pendantImpulseX;
+      }
+    }
+
+    // 10. Prop_String_Lights: very subtle wind-breeze micro-motion on Edison bulbs ONLY
+    // (pivoted at socket collar neck; String_Lights_Hardware posts remain 100% locked to deck!).
+    const bulbCount = stringBulbRecords.length;
+    if (bulbCount > 0) {
+      if (rm) {
+        for (let i = 0; i < bulbCount; i += 1) {
+          const rec = stringBulbRecords[i]!;
+          rec.node.rotation.x = rec.baseRotX;
+          rec.node.rotation.z = rec.baseRotZ;
+        }
+      } else {
+        const breezeScale =
+          0.78 * seasonWeights.spring +
+          0.55 * seasonWeights.summer +
+          1.0 * seasonWeights.autumn +
+          1.25 * seasonWeights.winter;
+        for (let i = 0; i < bulbCount; i += 1) {
+          const rec = stringBulbRecords[i]!;
+          const gust = 0.72 + 0.28 * Math.sin(elapsedTime * 0.65 + rec.phase * 0.4);
+          const amp = 0.036 * breezeScale * gust;
+          rec.node.rotation.z =
+            rec.baseRotZ + Math.sin(elapsedTime * rec.freq + rec.phase) * amp;
+          rec.node.rotation.x =
+            rec.baseRotX +
+            Math.cos(elapsedTime * (rec.freq * 0.81) + rec.phase * 1.3) * (amp * 0.65);
+        }
+      }
+    }
   };
 
   const update = (dt: number, elapsedTime: number): void => {
@@ -1078,12 +1631,13 @@ export function createCabinInteractions(
     const safeTime = Number.isFinite(elapsedTime) ? elapsedTime : 0;
 
     const state = store.getState();
+    const v2State = readV2InteractState(state);
     if (state.portalModalProp !== null && hoveredProp !== null) {
       setHoveredProp(null);
     }
 
     updateAnimations(safeDt, safeTime);
-    updateProximity(state.viewMode);
+    updateProximity(state.viewMode, v2State.inspectingProp ?? null);
     updateHighlights(safeDt, safeTime, state.reducedMotion);
   };
 
@@ -1094,6 +1648,7 @@ export function createCabinInteractions(
     domElement.removeEventListener('pointerdown', onPointerDown);
     domElement.removeEventListener('pointermove', onPointerMove);
     domElement.removeEventListener('pointerup', onPointerUp);
+    domElement.removeEventListener('dblclick', onDoubleClick);
     domElement.removeEventListener('pointercancel', onPointerCancel);
     domElement.removeEventListener('pointerleave', onPointerLeave);
     window.removeEventListener('keydown', onKeyDown);

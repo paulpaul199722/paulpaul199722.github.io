@@ -1,5 +1,6 @@
 import {
   CABIN_AREAS_BY_ID,
+  CABIN_PROPS_BY_NAME,
   CAMERA_PRESETS,
   resolveAreaAtPoint,
   type AreaId,
@@ -10,6 +11,9 @@ export type SeasonName = 'spring' | 'summer' | 'autumn' | 'winter';
 export type ViewMode = 'isometric' | 'cutaway' | 'interior';
 export type TimeOfDay = 'night' | 'day';
 export type Lang = 'zh' | 'en';
+export type HearthStage = 0 | 1 | 2;
+export type VinylMood = 'hearth' | 'rain' | 'lofi';
+export type MirrorHaloMode = 0 | 1 | 2;
 
 export interface AreaLiveState {
   id: AreaId;
@@ -54,6 +58,16 @@ export interface LightingParams {
   blindsOpen: number;
   cutawayFactor: number;
   isMobile: boolean;
+  hearthStage?: HearthStage;
+  atriumPendantOn?: boolean;
+  espressoBrewing?: boolean;
+  espressoCupReady?: boolean;
+  terraceTubOn?: boolean;
+  wellnessMirrorMode?: MirrorHaloMode;
+  stringLightsOn?: boolean;
+  vinylPlaying?: boolean;
+  pillTakenToday?: boolean;
+  weatherCode?: number;
 }
 
 export interface CabinState {
@@ -76,21 +90,35 @@ export interface CabinState {
   audioEnabled: boolean;
   reducedMotion: boolean;
   portalModalProp: PropNodeName | null;
+  inspectingProp: PropNodeName | null;
+  cinemaTourActive: boolean;
+  discoveredProps: PropNodeName[];
 
-  // Interactive cabin devices (13 props)
+  // Interactive cabin devices (19 props)
   frontDoorOpen: boolean;
   patioDoorOpen: boolean;
   fireplaceOn: boolean;
+  hearthStage: HearthStage;
   hearthIntensity: number;
   chimneySmokeIntensity: number;
   mainLightDimmer: number;
   vinylPlaying: boolean;
+  vinylMood: VinylMood;
   deskLampOn: boolean;
   loftBlindsOpen: number;
   bedsideLampOn: boolean;
   gardenLightsOn: boolean;
   pillTakenToday: boolean;
   workoutSessionLogged: boolean;
+  atriumPendantOn: boolean;
+  espressoBrewing: boolean;
+  espressoBrewProgress: number;
+  espressoCupReady: boolean;
+  espressoSteamLevel: number;
+  clockSmoothSweep: boolean;
+  terraceTubOn: boolean;
+  wellnessMirrorMode: MirrorHaloMode;
+  stringLightsOn: boolean;
 
   // Per-area live telemetry
   areas: Record<AreaId, AreaLiveState>;
@@ -113,6 +141,12 @@ export interface CabinStore {
   setSeasonContinuous(value: number): void;
   setTimeOfDay(timeOfDay: TimeOfDay): void;
   setViewMode(viewMode: ViewMode, areaId?: AreaId | null): void;
+  setHearthStage(stage: HearthStage): void;
+  setVinylMood(mood: VinylMood): void;
+  setInspectingProp(prop: PropNodeName | null): void;
+  setCinemaTourActive(active: boolean): void;
+  markPropDiscovered(prop: PropNodeName): void;
+  resetDiscoveredProps(): void;
   toggleProp(prop: PropNodeName): void;
   setPropValue(prop: PropNodeName, value: boolean | number): void;
   stepSimulation(dt: number): void;
@@ -135,6 +169,81 @@ export const SEASON_INDEX_BY_NAME: Readonly<Record<SeasonName, number>> = {
 };
 
 const DIMMER_CYCLE_STEPS = [0.88, 0.52, 0.2, 0] as const;
+const DISCOVERED_PROPS_STORAGE_KEY = 'nordic_cabin_discovered_v2';
+const ESPRESSO_BREW_DURATION_S = 5.5;
+const ESPRESSO_WARM_STEAM_FLOOR = 0.25;
+const ESPRESSO_STEAM_DECAY_TAU_S = 15.0; // ~45s to settle gently near warm floor
+
+function isValidPropNodeName(value: unknown): value is PropNodeName {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(CABIN_PROPS_BY_NAME, value)
+  );
+}
+
+function sanitizeDiscoveredProps(items: readonly unknown[]): PropNodeName[] {
+  const seen = new Set<PropNodeName>();
+  const result: PropNodeName[] = [];
+  for (const item of items) {
+    if (isValidPropNodeName(item) && !seen.has(item)) {
+      seen.add(item);
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+function loadDiscoveredProps(): PropNodeName[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = window.localStorage?.getItem(DISCOVERED_PROPS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sanitizeDiscoveredProps(parsed);
+  } catch {
+    return [];
+  }
+}
+
+function saveDiscoveredProps(props: readonly PropNodeName[]): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage?.setItem(
+      DISCOVERED_PROPS_STORAGE_KEY,
+      JSON.stringify(props),
+    );
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+function normalizeHearthStage(value: number): HearthStage {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (value >= 1.5) return 2;
+  return 1;
+}
+
+function getHearthTargetIntensity(stage: HearthStage): number {
+  if (stage === 2) return 1.0;
+  if (stage === 1) return 0.46;
+  return 0.0;
+}
+
+function normalizeMirrorHaloMode(value: number): MirrorHaloMode {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (value >= 1.5) return 2;
+  return 1;
+}
+
+function normalizeVinylMood(value: unknown): VinylMood {
+  if (value === 'rain' || value === 'lofi') return value;
+  return 'hearth';
+}
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -242,11 +351,15 @@ function dampScalar(
   return current + diff * factor;
 }
 
-function computeSmokeTarget(fireplaceOn: boolean, weights: SeasonWeights): number {
-  if (!fireplaceOn) return 0;
-  // Always visibly active when hearth is lit; reaches full 1.0 in Autumn & Winter.
+function computeSmokeTarget(
+  hearthStage: HearthStage,
+  weights: SeasonWeights,
+): number {
+  if (hearthStage === 0) return 0;
+  // Always visibly active when hearth is lit; scales with hearthStage and reaches full 1.0 in Autumn & Winter.
   const crispSeasonFactor = clamp(weights.autumn + weights.winter, 0, 1);
-  return clamp(0.68 + 0.32 * crispSeasonFactor, 0, 1);
+  const stageScale = hearthStage === 1 ? 0.56 : 1.0;
+  return clamp((0.68 + 0.32 * crispSeasonFactor) * stageScale, 0, 1);
 }
 
 function computeOutdoorBaseline(
@@ -278,14 +391,37 @@ function computeStatusBadges(state: CabinState): Record<
   const living = state.areas.living;
   let livingEn = 'Hearth Idle · Ambient';
   let livingZh = '壁爐待機 · 恆溫舒適';
-  if (state.fireplaceOn) {
+  if (state.espressoBrewing) {
+    livingEn = 'Espresso Brewing · Living';
+    livingZh = '正在沖煮特濃咖啡';
+  } else if (state.hearthStage === 2) {
     if (state.frontDoorOpen) {
-      livingEn = 'Hearth Lit · Entry Open';
-      livingZh = '壁爐燃亮 · 正門開啟';
+      livingEn = 'Hearth Roaring · Entry Open';
+      livingZh = '壁爐旺火 · 正門開啟';
+    } else if (state.espressoCupReady) {
+      livingEn = 'Hearth Roaring · Cup Ready';
+      livingZh = '壁爐旺火 · 熱咖啡備好';
     } else {
-      livingEn = 'Hearth Lit · Cozy Warmth';
-      livingZh = '壁爐燃亮 · 溫暖舒適';
+      livingEn = 'Hearth Roaring · Cozy Warmth';
+      livingZh = '壁爐旺火 · 溫暖舒適';
     }
+  } else if (state.hearthStage === 1) {
+    if (state.espressoCupReady) {
+      livingEn = 'Low Embers · Cup Ready';
+      livingZh = '壁爐微炭 · 熱咖啡備好';
+    } else if (state.atriumPendantOn) {
+      livingEn = 'Low Embers · Pendant Warm';
+      livingZh = '壁爐微炭 · 吊燈柔亮';
+    } else {
+      livingEn = 'Low Embers · Gentle Glow';
+      livingZh = '壁爐微炭 · 柔和餘溫';
+    }
+  } else if (state.espressoCupReady) {
+    livingEn = 'Hearth Off · Cup Ready';
+    livingZh = '壁爐已熄 · 熱咖啡備好';
+  } else if (state.atriumPendantOn) {
+    livingEn = 'Hearth Off · Pendant Lit';
+    livingZh = '壁爐已熄 · 吊燈亮著';
   } else if (living.tempC < 18.2) {
     livingEn = 'Hearth Off · Cooling';
     livingZh = '壁爐已熄 · 室內微涼';
@@ -298,7 +434,7 @@ function computeStatusBadges(state: CabinState): Record<
     studyZh = '書檯燈亮 · 專注工作';
   }
 
-  let wellnessEn = 'Ready for Training';
+  let wellnessEn = 'Mirror Off · Training Ready';
   let wellnessZh = '訓練空間 · 準備就緒';
   if (state.patioDoorOpen && state.workoutSessionLogged) {
     wellnessEn = 'Fresh Breeze · Session Logged';
@@ -309,6 +445,12 @@ function computeStatusBadges(state: CabinState): Record<
   } else if (state.workoutSessionLogged) {
     wellnessEn = 'Training Complete · Cool';
     wellnessZh = '今日已訓練 · 舒爽恆溫';
+  } else if (state.wellnessMirrorMode === 2) {
+    wellnessEn = 'Mirror Daylight 5200K · Ready';
+    wellnessZh = '感應鏡日光 5200K · 就緒';
+  } else if (state.wellnessMirrorMode === 1) {
+    wellnessEn = 'Mirror Warm 3000K · Ready';
+    wellnessZh = '感應鏡暖光 3000K · 就緒';
   }
 
   let loftEn = 'Dark Rest · Quiet';
@@ -324,13 +466,34 @@ function computeStatusBadges(state: CabinState): Record<
     loftZh = '全景採光 · 舒眠恆溫';
   }
 
-  let deckEn = state.gardenLightsOn ? 'Bollard Uplights On' : 'Quiet Night Deck';
-  let deckZh = state.gardenLightsOn ? '庭園矮燈亮 · 戶外露台' : '露台靜謐 · 矮燈已關';
+  let deckFeatureEn = 'Quiet Night Deck';
+  let deckFeatureZh = '露台靜謐 · 燈光已關';
+  if (state.terraceTubOn && state.stringLightsOn) {
+    deckFeatureEn = 'Hinoki Tub · String Lights';
+    deckFeatureZh = '檜木湯池 · 串燈暖亮';
+  } else if (state.terraceTubOn) {
+    deckFeatureEn = 'Hinoki Tub Steaming';
+    deckFeatureZh = '檜木湯池 · 暖霧繚繞';
+  } else if (state.stringLightsOn) {
+    deckFeatureEn = 'Edison String Lights On';
+    deckFeatureZh = '露台愛迪生燈串亮';
+  } else if (state.gardenLightsOn) {
+    deckFeatureEn = 'Bollard Uplights On';
+    deckFeatureZh = '庭園矮燈亮 · 戶外露台';
+  }
+
+  let deckEn = deckFeatureEn;
+  let deckZh = deckFeatureZh;
   if (state.weather.source === 'open-meteo') {
     const condEn = state.weather.conditionEn ?? 'Live HK';
     const condZh = state.weather.conditionZh ?? '香港即時';
-    deckEn = state.gardenLightsOn ? `${condEn} · Bollards On` : `${condEn} · Outdoor`;
-    deckZh = state.gardenLightsOn ? `${condZh} · 庭園亮燈` : `${condZh} · 戶外露台`;
+    if (state.terraceTubOn || state.stringLightsOn || state.gardenLightsOn) {
+      deckEn = `${condEn} · ${deckFeatureEn}`;
+      deckZh = `${condZh} · ${deckFeatureZh}`;
+    } else {
+      deckEn = `${condEn} · Outdoor`;
+      deckZh = `${condZh} · 戶外露台`;
+    }
   }
 
   return {
@@ -349,8 +512,8 @@ function createInitialAreas(): Record<AreaId, AreaLiveState> {
       tempC: 22.4,
       humidityPct: CABIN_AREAS_BY_ID.living.defaultHumidityPct,
       lightOn: true,
-      statusTextEn: 'Hearth Lit · Cozy Warmth',
-      statusTextZh: '壁爐燃亮 · 溫暖舒適',
+      statusTextEn: 'Hearth Roaring · Cozy Warmth',
+      statusTextZh: '壁爐旺火 · 溫暖舒適',
     },
     study: {
       id: 'study',
@@ -365,8 +528,8 @@ function createInitialAreas(): Record<AreaId, AreaLiveState> {
       tempC: CABIN_AREAS_BY_ID.wellness.defaultTempC,
       humidityPct: CABIN_AREAS_BY_ID.wellness.defaultHumidityPct,
       lightOn: true,
-      statusTextEn: 'Ready for Training',
-      statusTextZh: '訓練空間 · 準備就緒',
+      statusTextEn: 'Mirror Warm 3000K · Ready',
+      statusTextZh: '感應鏡暖光 3000K · 就緒',
     },
     loft: {
       id: 'loft',
@@ -381,8 +544,8 @@ function createInitialAreas(): Record<AreaId, AreaLiveState> {
       tempC: 18.0,
       humidityPct: 58,
       lightOn: true,
-      statusTextEn: 'Bollard Uplights On',
-      statusTextZh: '庭園矮燈亮 · 戶外露台',
+      statusTextEn: 'Hinoki Tub · String Lights',
+      statusTextZh: '檜木湯池 · 串燈暖亮',
     },
   };
 }
@@ -425,20 +588,34 @@ function createInitialState(): CabinState {
     audioEnabled: false,
     reducedMotion: detectReducedMotion(),
     portalModalProp: null,
+    inspectingProp: null,
+    cinemaTourActive: false,
+    discoveredProps: loadDiscoveredProps(),
 
     frontDoorOpen: false,
     patioDoorOpen: false,
     fireplaceOn: true,
+    hearthStage: 2,
     hearthIntensity: 1,
     chimneySmokeIntensity: 1,
     mainLightDimmer: 0.88,
     vinylPlaying: false,
+    vinylMood: 'hearth',
     deskLampOn: true,
     loftBlindsOpen: 0.78,
     bedsideLampOn: true,
     gardenLightsOn: true,
     pillTakenToday: false,
     workoutSessionLogged: false,
+    atriumPendantOn: true,
+    espressoBrewing: false,
+    espressoBrewProgress: 0,
+    espressoCupReady: false,
+    espressoSteamLevel: 0,
+    clockSmoothSweep: true,
+    terraceTubOn: true,
+    wellnessMirrorMode: 1,
+    stringLightsOn: true,
 
     areas: createInitialAreas(),
     playerPos: [spawnPos[0], spawnPos[1], spawnPos[2]],
@@ -463,42 +640,52 @@ function toBoolean(value: boolean | number): boolean {
   return typeof value === 'boolean' ? value : value > 0.5;
 }
 
-export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinStore {
-  let state: CabinState = {
-    ...createInitialState(),
-    ...initialOverrides,
-  };
-  const listeners = new Set<CabinListener>();
+function normalizeInitialState(overrides?: Partial<CabinState>): CabinState {
+  const base = createInitialState();
+  if (!overrides) return base;
 
-  // Internal simulation timing & unrounded accumulators (prevents 60fps rounding stall).
-  let elapsedSimTime = 0;
-  let cutawayFactor = state.viewMode === 'cutaway' ? 1 : 0;
-  let seasonManuallyOverridden = false;
-  let lastNotifiedSnapshot = state;
-  let notifyAccumulator = 0;
-  const simAreas: Record<AreaId, { tempC: number; humidityPct: number }> = {
-    living: { tempC: state.areas.living.tempC, humidityPct: state.areas.living.humidityPct },
-    study: { tempC: state.areas.study.tempC, humidityPct: state.areas.study.humidityPct },
-    wellness: { tempC: state.areas.wellness.tempC, humidityPct: state.areas.wellness.humidityPct },
-    loft: { tempC: state.areas.loft.tempC, humidityPct: state.areas.loft.humidityPct },
-    deck: { tempC: state.areas.deck.tempC, humidityPct: state.areas.deck.humidityPct },
+  const merged: CabinState = {
+    ...base,
+    ...overrides,
+    areas: overrides.areas ? { ...base.areas, ...overrides.areas } : base.areas,
+    weather: overrides.weather ? { ...base.weather, ...overrides.weather } : base.weather,
   };
 
-  const emitImmediate = (): void => {
-    lastNotifiedSnapshot = state;
-    notifyAccumulator = 0;
-    for (const listener of Array.from(listeners)) {
-      listener(state);
+  if (overrides.hearthStage !== undefined) {
+    merged.hearthStage = normalizeHearthStage(overrides.hearthStage);
+    merged.fireplaceOn = merged.hearthStage > 0;
+    if (overrides.hearthIntensity === undefined) {
+      merged.hearthIntensity = getHearthTargetIntensity(merged.hearthStage);
     }
-  };
+  } else if (overrides.fireplaceOn !== undefined) {
+    merged.fireplaceOn = Boolean(overrides.fireplaceOn);
+    merged.hearthStage = merged.fireplaceOn ? 2 : 0;
+    if (overrides.hearthIntensity === undefined) {
+      merged.hearthIntensity = getHearthTargetIntensity(merged.hearthStage);
+    }
+  }
+
+  merged.vinylMood = normalizeVinylMood(merged.vinylMood);
+  merged.wellnessMirrorMode = normalizeMirrorHaloMode(merged.wellnessMirrorMode);
+  merged.espressoBrewProgress = clamp(merged.espressoBrewProgress, 0, 1);
+  merged.espressoSteamLevel = clamp(merged.espressoSteamLevel, 0, 1);
+  merged.discoveredProps = sanitizeDiscoveredProps(merged.discoveredProps);
+  return merged;
+}
+
+export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinStore {
+  const listeners = new Set<CabinListener>();
 
   const applyLightFlagsAndStatuses = (base: CabinState): CabinState => {
     const statuses = computeStatusBadges(base);
-    const livingLight = base.fireplaceOn || base.mainLightDimmer > 0.05;
+    const livingLight =
+      base.fireplaceOn || base.mainLightDimmer > 0.05 || base.atriumPendantOn;
     const studyLight = base.deskLampOn || base.mainLightDimmer > 0.1;
-    const wellnessLight = base.mainLightDimmer > 0.08;
+    const wellnessLight =
+      base.wellnessMirrorMode > 0 || base.mainLightDimmer > 0.08;
     const loftLight = base.bedsideLampOn || base.mainLightDimmer > 0.15;
-    const deckLight = base.gardenLightsOn;
+    const deckLight =
+      base.gardenLightsOn || base.stringLightsOn || base.terraceTubOn;
 
     return {
       ...base,
@@ -532,6 +719,32 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     };
   };
 
+  let state: CabinState = applyLightFlagsAndStatuses(
+    normalizeInitialState(initialOverrides),
+  );
+
+  // Internal simulation timing & unrounded accumulators (prevents 60fps rounding stall).
+  let elapsedSimTime = 0;
+  let cutawayFactor = state.viewMode === 'cutaway' ? 1 : 0;
+  let seasonManuallyOverridden = false;
+  let lastNotifiedSnapshot = state;
+  let notifyAccumulator = 0;
+  const simAreas: Record<AreaId, { tempC: number; humidityPct: number }> = {
+    living: { tempC: state.areas.living.tempC, humidityPct: state.areas.living.humidityPct },
+    study: { tempC: state.areas.study.tempC, humidityPct: state.areas.study.humidityPct },
+    wellness: { tempC: state.areas.wellness.tempC, humidityPct: state.areas.wellness.humidityPct },
+    loft: { tempC: state.areas.loft.tempC, humidityPct: state.areas.loft.humidityPct },
+    deck: { tempC: state.areas.deck.tempC, humidityPct: state.areas.deck.humidityPct },
+  };
+
+  const emitImmediate = (): void => {
+    lastNotifiedSnapshot = state;
+    notifyAccumulator = 0;
+    for (const listener of Array.from(listeners)) {
+      listener(state);
+    }
+  };
+
   const setState = (updater: CabinStateUpdater): void => {
     const patch = typeof updater === 'function' ? updater(state) : updater;
     if (!patch || Object.keys(patch).length === 0) return;
@@ -550,6 +763,35 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       merged.vinylPlaying = merged.audioEnabled;
     } else if (hasVinyl && !hasAudio) {
       merged.audioEnabled = merged.vinylPlaying;
+    }
+
+    // Keep hearthStage and fireplaceOn strictly synchronized (fireplaceOn === hearthStage > 0).
+    const hasHearthStage = Object.prototype.hasOwnProperty.call(patch, 'hearthStage');
+    const hasFireplaceOn = Object.prototype.hasOwnProperty.call(patch, 'fireplaceOn');
+    if (hasHearthStage) {
+      const normalizedStage = normalizeHearthStage(merged.hearthStage);
+      merged.hearthStage = normalizedStage;
+      merged.fireplaceOn = normalizedStage > 0;
+    } else if (hasFireplaceOn) {
+      const nextOn = Boolean(merged.fireplaceOn);
+      merged.fireplaceOn = nextOn;
+      merged.hearthStage = nextOn ? (state.hearthStage > 0 ? state.hearthStage : 2) : 0;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(patch, 'vinylMood')) {
+      merged.vinylMood = normalizeVinylMood(merged.vinylMood);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'wellnessMirrorMode')) {
+      merged.wellnessMirrorMode = normalizeMirrorHaloMode(merged.wellnessMirrorMode);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'espressoBrewProgress')) {
+      merged.espressoBrewProgress = clamp(merged.espressoBrewProgress, 0, 1);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'espressoSteamLevel')) {
+      merged.espressoSteamLevel = clamp(merged.espressoSteamLevel, 0, 1);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'discoveredProps')) {
+      merged.discoveredProps = sanitizeDiscoveredProps(merged.discoveredProps);
     }
 
     // Keep targetSeasonValue synced if season is overwritten via generic setState.
@@ -635,22 +877,69 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     });
   };
 
+  const markPropDiscovered = (prop: PropNodeName): void => {
+    if (!isValidPropNodeName(prop)) return;
+    if (state.discoveredProps.includes(prop)) return;
+    const nextDiscovered: PropNodeName[] = [...state.discoveredProps, prop];
+    saveDiscoveredProps(nextDiscovered);
+    setState({ discoveredProps: nextDiscovered });
+  };
+
+  const resetDiscoveredProps = (): void => {
+    saveDiscoveredProps([]);
+    setState({ discoveredProps: [] });
+  };
+
+  const setHearthStage = (stage: HearthStage): void => {
+    const normalized = normalizeHearthStage(stage);
+    setState({
+      hearthStage: normalized,
+      fireplaceOn: normalized > 0,
+    });
+    markPropDiscovered('Prop_Fireplace');
+  };
+
+  const setVinylMood = (mood: VinylMood): void => {
+    setState({ vinylMood: normalizeVinylMood(mood) });
+    markPropDiscovered('Prop_Vinyl_Player');
+  };
+
+  const setInspectingProp = (prop: PropNodeName | null): void => {
+    const nextProp = prop !== null && isValidPropNodeName(prop) ? prop : null;
+    setState({ inspectingProp: nextProp });
+  };
+
+  const setCinemaTourActive = (active: boolean): void => {
+    setState({ cinemaTourActive: Boolean(active) });
+  };
+
   const toggleProp = (prop: PropNodeName): void => {
     switch (prop) {
       case 'Prop_Front_Door':
         setState({ frontDoorOpen: !state.frontDoorOpen, focusedProp: prop });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Patio_Door':
         setState({ patioDoorOpen: !state.patioDoorOpen, focusedProp: prop });
+        markPropDiscovered(prop);
         return;
-      case 'Prop_Fireplace':
-        setState({ fireplaceOn: !state.fireplaceOn, focusedProp: prop });
+      case 'Prop_Fireplace': {
+        const nextStage: HearthStage =
+          state.hearthStage === 2 ? 1 : state.hearthStage === 1 ? 0 : 2;
+        setState({
+          hearthStage: nextStage,
+          fireplaceOn: nextStage > 0,
+          focusedProp: prop,
+        });
+        markPropDiscovered(prop);
         return;
+      }
       case 'Prop_Main_Dimmer':
         setState({
           mainLightDimmer: nextDimmerStep(state.mainLightDimmer),
           focusedProp: prop,
         });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Vinyl_Player': {
         const nextAudio = !state.vinylPlaying;
@@ -659,6 +948,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
           audioEnabled: nextAudio,
           focusedProp: prop,
         });
+        markPropDiscovered(prop);
         return;
       }
       case 'Prop_Study_PC':
@@ -666,39 +956,84 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
           portalModalProp: state.portalModalProp === prop ? null : prop,
           focusedProp: prop,
         });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Desk_Lamp':
         setState({ deskLampOn: !state.deskLampOn, focusedProp: prop });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Loft_Blinds':
         setState({
           loftBlindsOpen: state.loftBlindsOpen > 0.2 ? 0 : 1,
           focusedProp: prop,
         });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Bedside_Lamp':
         setState({ bedsideLampOn: !state.bedsideLampOn, focusedProp: prop });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Pill_Box':
         setState({
           portalModalProp: state.portalModalProp === prop ? null : prop,
           focusedProp: prop,
         });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Dumbbells':
         setState({
           portalModalProp: state.portalModalProp === prop ? null : prop,
           focusedProp: prop,
         });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Garden_Lights':
         setState({ gardenLightsOn: !state.gardenLightsOn, focusedProp: prop });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Weather_Station':
         setState({
           openCardAreaId: state.openCardAreaId === 'deck' ? null : 'deck',
           focusedProp: prop,
         });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Atrium_Pendant':
+        setState({ atriumPendantOn: !state.atriumPendantOn, focusedProp: prop });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Espresso_Bar':
+        setState({
+          espressoBrewing: true,
+          espressoBrewProgress: 0,
+          espressoCupReady: false,
+          espressoSteamLevel: 0.4,
+          focusedProp: prop,
+        });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Wall_Clock':
+        setState({ clockSmoothSweep: !state.clockSmoothSweep, focusedProp: prop });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Terrace_Tub':
+        setState({ terraceTubOn: !state.terraceTubOn, focusedProp: prop });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Wellness_Mirror': {
+        const nextMode: MirrorHaloMode =
+          state.wellnessMirrorMode === 1
+            ? 2
+            : state.wellnessMirrorMode === 2
+              ? 0
+              : 1;
+        setState({ wellnessMirrorMode: nextMode, focusedProp: prop });
+        markPropDiscovered(prop);
+        return;
+      }
+      case 'Prop_String_Lights':
+        setState({ stringLightsOn: !state.stringLightsOn, focusedProp: prop });
+        markPropDiscovered(prop);
         return;
       default: {
         const exhaustive: never = prop;
@@ -711,47 +1046,66 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     switch (prop) {
       case 'Prop_Front_Door':
         setState({ frontDoorOpen: toBoolean(value) });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Patio_Door':
         setState({ patioDoorOpen: toBoolean(value) });
+        markPropDiscovered(prop);
         return;
-      case 'Prop_Fireplace':
-        setState({ fireplaceOn: toBoolean(value) });
+      case 'Prop_Fireplace': {
+        const nextStage: HearthStage =
+          typeof value === 'boolean'
+            ? value
+              ? 2
+              : 0
+            : normalizeHearthStage(value);
+        setState({ hearthStage: nextStage, fireplaceOn: nextStage > 0 });
+        markPropDiscovered(prop);
         return;
+      }
       case 'Prop_Main_Dimmer': {
         const nextDimmer =
           typeof value === 'boolean' ? (value ? 0.88 : 0) : clamp(value, 0, 1);
         setState({ mainLightDimmer: nextDimmer });
+        markPropDiscovered(prop);
         return;
       }
       case 'Prop_Vinyl_Player': {
         const nextAudio = toBoolean(value);
         setState({ vinylPlaying: nextAudio, audioEnabled: nextAudio });
+        markPropDiscovered(prop);
         return;
       }
       case 'Prop_Study_PC':
         setState({ portalModalProp: toBoolean(value) ? prop : null });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Desk_Lamp':
         setState({ deskLampOn: toBoolean(value) });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Loft_Blinds': {
         const nextBlinds =
           typeof value === 'boolean' ? (value ? 1 : 0) : clamp(value, 0, 1);
         setState({ loftBlindsOpen: nextBlinds });
+        markPropDiscovered(prop);
         return;
       }
       case 'Prop_Bedside_Lamp':
         setState({ bedsideLampOn: toBoolean(value) });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Pill_Box':
         setState({ pillTakenToday: toBoolean(value) });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Dumbbells':
         setState({ workoutSessionLogged: toBoolean(value) });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Garden_Lights':
         setState({ gardenLightsOn: toBoolean(value) });
+        markPropDiscovered(prop);
         return;
       case 'Prop_Weather_Station':
         setState({
@@ -761,6 +1115,52 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
               ? null
               : state.openCardAreaId,
         });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Atrium_Pendant':
+        setState({ atriumPendantOn: toBoolean(value) });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Espresso_Bar':
+        if (toBoolean(value)) {
+          setState({
+            espressoBrewing: true,
+            espressoBrewProgress: 0,
+            espressoCupReady: false,
+            espressoSteamLevel: 0.4,
+          });
+        } else {
+          setState({
+            espressoBrewing: false,
+            espressoBrewProgress: 0,
+            espressoCupReady: false,
+            espressoSteamLevel: 0,
+          });
+        }
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Wall_Clock':
+        setState({ clockSmoothSweep: toBoolean(value) });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Terrace_Tub':
+        setState({ terraceTubOn: toBoolean(value) });
+        markPropDiscovered(prop);
+        return;
+      case 'Prop_Wellness_Mirror': {
+        const nextMode: MirrorHaloMode =
+          typeof value === 'boolean'
+            ? value
+              ? 1
+              : 0
+            : normalizeMirrorHaloMode(value);
+        setState({ wellnessMirrorMode: nextMode });
+        markPropDiscovered(prop);
+        return;
+      }
+      case 'Prop_String_Lights':
+        setState({ stringLightsOn: toBoolean(value) });
+        markPropDiscovered(prop);
         return;
       default: {
         const exhaustive: never = prop;
@@ -807,7 +1207,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       state.reducedMotion,
     );
 
-    const targetHearth = state.fireplaceOn ? 1 : 0;
+    const targetHearth = getHearthTargetIntensity(state.hearthStage);
     const nextHearth = dampScalar(
       state.hearthIntensity,
       targetHearth,
@@ -816,7 +1216,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       state.reducedMotion,
     );
 
-    const targetSmoke = computeSmokeTarget(state.fireplaceOn, weights);
+    const targetSmoke = computeSmokeTarget(state.hearthStage, weights);
     const nextSmoke = dampScalar(
       state.chimneySmokeIntensity,
       targetSmoke,
@@ -833,6 +1233,40 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       safeDt,
       state.reducedMotion,
     );
+
+    // 2b. Espresso brewing progression (~5.5s brew) & gentle 45s cup steam decay toward 0.25
+    let nextEspressoBrewing = state.espressoBrewing;
+    let nextEspressoBrewProgress = clamp(state.espressoBrewProgress, 0, 1);
+    let nextEspressoCupReady = state.espressoCupReady;
+    let nextEspressoSteamLevel = clamp(state.espressoSteamLevel, 0, 1);
+
+    if (nextEspressoBrewing) {
+      nextEspressoBrewProgress = clamp(
+        nextEspressoBrewProgress + safeDt / ESPRESSO_BREW_DURATION_S,
+        0,
+        1,
+      );
+      if (nextEspressoBrewProgress >= 1) {
+        nextEspressoBrewing = false;
+        nextEspressoBrewProgress = 1;
+        nextEspressoCupReady = true;
+        nextEspressoSteamLevel = 1.0;
+      } else {
+        nextEspressoSteamLevel = clamp(
+          Math.max(nextEspressoSteamLevel, 0.4 + nextEspressoBrewProgress * 0.55),
+          0,
+          1,
+        );
+      }
+    } else if (nextEspressoCupReady) {
+      nextEspressoSteamLevel = dampScalar(
+        nextEspressoSteamLevel,
+        ESPRESSO_WARM_STEAM_FLOOR,
+        1 / ESPRESSO_STEAM_DECAY_TAU_S,
+        safeDt,
+        false,
+      );
+    }
 
     // 3. Outdoor ambient temp & humidity (seasonal baseline blended with HK Open-Meteo)
     const seasonalOutdoor = computeOutdoorBaseline(weights, nextDayFactor);
@@ -853,6 +1287,11 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       targetDeckHumidity =
         seasonalOutdoor.humidityPct +
         (state.weather.humidityPct - seasonalOutdoor.humidityPct) * liveBlend;
+    }
+
+    if (state.terraceTubOn) {
+      targetDeckTemp += 0.5;
+      targetDeckHumidity = clamp(targetDeckHumidity + 2.0, 30, 96);
     }
 
     simAreas.deck.tempC = dampScalar(
@@ -1023,6 +1462,10 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       dayFactor: nextDayFactor,
       hearthIntensity: nextHearth,
       chimneySmokeIntensity: nextSmoke,
+      espressoBrewing: nextEspressoBrewing,
+      espressoBrewProgress: nextEspressoBrewProgress,
+      espressoCupReady: nextEspressoCupReady,
+      espressoSteamLevel: nextEspressoSteamLevel,
       areas: {
         living: {
           ...state.areas.living,
@@ -1067,8 +1510,12 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       prev.areas.study.humidityPct !== state.areas.study.humidityPct ||
       prev.areas.wellness.tempC !== state.areas.wellness.tempC ||
       prev.areas.wellness.humidityPct !== state.areas.wellness.humidityPct ||
+      prev.areas.wellness.statusTextEn !== state.areas.wellness.statusTextEn ||
       prev.areas.deck.tempC !== state.areas.deck.tempC ||
-      prev.areas.deck.humidityPct !== state.areas.deck.humidityPct;
+      prev.areas.deck.humidityPct !== state.areas.deck.humidityPct ||
+      prev.areas.deck.statusTextEn !== state.areas.deck.statusTextEn ||
+      prev.espressoBrewing !== state.espressoBrewing ||
+      prev.espressoCupReady !== state.espressoCupReady;
 
     const scalarsSettled =
       (prev.seasonValue !== state.seasonValue &&
@@ -1076,15 +1523,18 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       (prev.dayFactor !== state.dayFactor &&
         (state.dayFactor === 0 || state.dayFactor === 1)) ||
       (prev.hearthIntensity !== state.hearthIntensity &&
-        (state.hearthIntensity === 0 || state.hearthIntensity === 1)) ||
+        state.hearthIntensity === targetHearth) ||
       (prev.chimneySmokeIntensity !== state.chimneySmokeIntensity &&
-        state.chimneySmokeIntensity === 0);
+        state.chimneySmokeIntensity === 0) ||
+      (prev.espressoSteamLevel !== state.espressoSteamLevel &&
+        state.espressoSteamLevel === ESPRESSO_WARM_STEAM_FLOOR);
 
     const scalarsMoving =
       Math.abs(prev.seasonValue - state.seasonValue) >= 0.005 ||
       Math.abs(prev.dayFactor - state.dayFactor) >= 0.005 ||
       Math.abs(prev.hearthIntensity - state.hearthIntensity) >= 0.005 ||
-      Math.abs(prev.chimneySmokeIntensity - state.chimneySmokeIntensity) >= 0.005;
+      Math.abs(prev.chimneySmokeIntensity - state.chimneySmokeIntensity) >= 0.005 ||
+      Math.abs(prev.espressoBrewProgress - state.espressoBrewProgress) >= 0.01;
 
     if (
       telemetryChanged ||
@@ -1108,6 +1558,16 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     blindsOpen: state.loftBlindsOpen,
     cutawayFactor,
     isMobile: opts?.isMobile ?? detectInitialIsMobile(),
+    hearthStage: state.hearthStage,
+    atriumPendantOn: state.atriumPendantOn,
+    espressoBrewing: state.espressoBrewing,
+    espressoCupReady: state.espressoCupReady,
+    terraceTubOn: state.terraceTubOn,
+    wellnessMirrorMode: state.wellnessMirrorMode,
+    stringLightsOn: state.stringLightsOn,
+    vinylPlaying: state.vinylPlaying,
+    pillTakenToday: state.pillTakenToday,
+    weatherCode: state.weather.weatherCode,
   });
 
   const getSeasonWeights = (): SeasonWeights =>
@@ -1128,6 +1588,12 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     setSeasonContinuous,
     setTimeOfDay,
     setViewMode,
+    setHearthStage,
+    setVinylMood,
+    setInspectingProp,
+    setCinemaTourActive,
+    markPropDiscovered,
+    resetDiscoveredProps,
     toggleProp,
     setPropValue,
     stepSimulation,

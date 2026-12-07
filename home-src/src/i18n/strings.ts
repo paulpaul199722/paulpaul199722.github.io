@@ -323,8 +323,112 @@ export const STRINGS = {
     en: 'Overview',
   },
   'controls.wasdSummary': {
-    zh: 'WASD 移動 · Drag 環視 · E 互動 · 1-5 房間 · V 視角 · M 音效 · Esc 返回',
-    en: 'WASD Move · Drag Look · E Interact · 1-5 Rooms · V View · M Audio · Esc Exit',
+    zh: 'WASD 移動 · Drag 環視 · E 互動 · 1-5 房間 · V 視角 · T 巡遊 · M 音效 · Esc 返回',
+    en: 'WASD Move · Drag Look · E Interact · 1-5 Rooms · V View · T Tour · M Audio · Esc Exit',
+  },
+
+  // v2 Delight Controls, Prop Inspector & Discovery Tracker
+  'delight.cinemaTour': {
+    zh: '四季巡遊',
+    en: 'Cinema Tour',
+  },
+  'delight.stopTour': {
+    zh: '停止巡遊',
+    en: 'Stop Tour',
+  },
+  'delight.cinemaTourTooltip': {
+    zh: '啟動四季建築巡遊 (T)',
+    en: 'Start 4-Season Cinema Tour (T)',
+  },
+  'delight.stopTourTooltip': {
+    zh: '停止四季巡遊 (T / Esc)',
+    en: 'Stop Cinema Tour (T / Esc)',
+  },
+  'delight.postcard': {
+    zh: '明信片',
+    en: 'Postcard',
+  },
+  'delight.postcardTooltip': {
+    zh: '擷取純淨 3D 明信片 PNG',
+    en: 'Capture clean 3D postcard PNG',
+  },
+  'delight.postcardSaved': {
+    zh: '已儲存明信片 PNG',
+    en: 'Postcard PNG saved',
+  },
+  'delight.discovered': {
+    zh: '已探索互動',
+    en: 'Discovered',
+  },
+  'delight.discoveryHint': {
+    zh: '點擊任何項目即可近距檢視',
+    en: 'Select any prop to inspect up close',
+  },
+  'delight.inspect': {
+    zh: '近距檢視',
+    en: 'Inspect',
+  },
+  'delight.return': {
+    zh: '返回',
+    en: 'Return',
+  },
+
+  // v2 Hearth 3-Stage, Vinyl Moods, Espresso, Mirror Halo & Clock Sweep
+  'hearth.stage.0': {
+    zh: '熄滅',
+    en: 'Off',
+  },
+  'hearth.stage.1': {
+    zh: '微炭',
+    en: 'Embers',
+  },
+  'hearth.stage.2': {
+    zh: '旺火',
+    en: 'Roaring',
+  },
+  'vinyl.mood.hearth': {
+    zh: '壁爐柴火',
+    en: 'Hearth',
+  },
+  'vinyl.mood.rain': {
+    zh: '北歐細雨',
+    en: 'Nordic Rain',
+  },
+  'vinyl.mood.lofi': {
+    zh: '深夜 Lo-Fi',
+    en: 'Midnight Lo-Fi',
+  },
+  'espresso.brew': {
+    zh: '沖煮特濃咖啡',
+    en: 'Brew Espresso',
+  },
+  'espresso.brewing': {
+    zh: '沖煮中...',
+    en: 'Brewing...',
+  },
+  'espresso.ready': {
+    zh: '熱咖啡已備好',
+    en: 'Fresh Cup Ready',
+  },
+  'mirror.mode.0': {
+    zh: '關閉',
+    en: 'Off',
+  },
+  'mirror.mode.1': {
+    zh: '暖光 3000K',
+    en: 'Warm 3000K',
+  },
+  'mirror.mode.2': {
+    zh: '日光 5200K',
+    en: 'Daylight 5200K',
+  },
+  'clock.mode.sweep': {
+    zh: '滑順掃秒',
+    en: 'Smooth Sweep',
+  },
+  'clock.mode.tick': {
+    zh: '機械跳秒',
+    en: 'Quartz Tick',
   },
 
   // GTA Mini-Floorplan Radar
@@ -345,7 +449,7 @@ export const STRINGS = {
     en: 'Switch Floor Level (GF / L2)',
   },
 
-  // 13 Interactive Props (Names & State-Aware Action Prompts)
+  // 19 Interactive Props (Names & State-Aware Action Prompts)
   'prop.frontDoor.name': {
     zh: '正門玄關木門',
     en: 'Front Entry Door',
@@ -506,6 +610,78 @@ export const STRINGS = {
     zh: '查看香港即時天氣',
     en: 'Inspect Live HK Weather',
   },
+  'prop.atriumPendant.name': {
+    zh: '中庭麻布吊燈',
+    en: 'Atrium Pendant',
+  },
+  'prop.atriumPendant.on': {
+    zh: '開啟中庭麻布吊燈',
+    en: 'Turn On Atrium Pendant',
+  },
+  'prop.atriumPendant.off': {
+    zh: '關掉中庭麻布吊燈',
+    en: 'Turn Off Atrium Pendant',
+  },
+  'prop.espressoBar.name': {
+    zh: '特濃咖啡吧',
+    en: 'Espresso Bar',
+  },
+  'prop.espressoBar.brew': {
+    zh: '沖煮特濃咖啡',
+    en: 'Brew Espresso',
+  },
+  'prop.espressoBar.brewing': {
+    zh: '沖煮中...',
+    en: 'Brewing...',
+  },
+  'prop.espressoBar.ready': {
+    zh: '熱咖啡已備好',
+    en: 'Fresh Cup Ready',
+  },
+  'prop.wallClock.name': {
+    zh: '香港掛鐘',
+    en: 'HK Wall Clock',
+  },
+  'prop.wallClock.toTick': {
+    zh: '切換為機械跳秒',
+    en: 'Switch to Quartz Tick',
+  },
+  'prop.wallClock.toSweep': {
+    zh: '切換為滑順掃秒',
+    en: 'Switch to Smooth Sweep',
+  },
+  'prop.terraceTub.name': {
+    zh: '檜木溫泉湯池',
+    en: 'Hinoki Soaking Tub',
+  },
+  'prop.terraceTub.on': {
+    zh: '開啟檜木溫泉湯池',
+    en: 'Warm Hinoki Soaking Tub',
+  },
+  'prop.terraceTub.off': {
+    zh: '關閉檜木溫泉湯池',
+    en: 'Pause Hinoki Soaking Tub',
+  },
+  'prop.wellnessMirror.name': {
+    zh: '背光感應鏡',
+    en: 'Backlit Halo Mirror',
+  },
+  'prop.wellnessMirror.cycle': {
+    zh: '切換背光感應鏡光色',
+    en: 'Cycle Mirror Halo Light',
+  },
+  'prop.stringLights.name': {
+    zh: '露台愛迪生燈串',
+    en: 'Edison String Lights',
+  },
+  'prop.stringLights.on': {
+    zh: '點亮露台愛迪生燈串',
+    en: 'Turn On Edison String Lights',
+  },
+  'prop.stringLights.off': {
+    zh: '關掉露台愛迪生燈串',
+    en: 'Turn Off Edison String Lights',
+  },
 
   // Sub-App Portal Modal Copy
   'portal.eyebrow': {
@@ -659,19 +835,77 @@ export function formatOptimalRange(
   return `Optimally: ${range[0]}–${range[1]} ${unit}`;
 }
 
+export type HearthStageLevel = 0 | 1 | 2;
+export type VinylMoodKind = 'hearth' | 'rain' | 'lofi';
+export type MirrorHaloLevel = 0 | 1 | 2;
+
+interface V2PropPromptStateExtras {
+  readonly hearthStage?: HearthStageLevel;
+  readonly atriumPendantOn?: boolean;
+  readonly espressoBrewing?: boolean;
+  readonly espressoCupReady?: boolean;
+  readonly clockSmoothSweep?: boolean;
+  readonly terraceTubOn?: boolean;
+  readonly wellnessMirrorMode?: MirrorHaloLevel;
+  readonly stringLightsOn?: boolean;
+}
+
+/** Returns the localized 3-stage hearth label (`熄滅 / 微炭 / 旺火` | `Off / Embers / Roaring`). */
+export function getHearthStageLabel(stage: HearthStageLevel, lang: Lang): string {
+  switch (stage) {
+    case 0:
+      return t('hearth.stage.0', lang);
+    case 1:
+      return t('hearth.stage.1', lang);
+    case 2:
+      return t('hearth.stage.2', lang);
+  }
+}
+
+/** Returns the localized vinyl soundscape mood label. */
+export function getVinylMoodLabel(mood: VinylMoodKind, lang: Lang): string {
+  switch (mood) {
+    case 'hearth':
+      return t('vinyl.mood.hearth', lang);
+    case 'rain':
+      return t('vinyl.mood.rain', lang);
+    case 'lofi':
+      return t('vinyl.mood.lofi', lang);
+  }
+}
+
+/** Returns the localized backlit mirror halo mode label. */
+export function getMirrorHaloLabel(mode: MirrorHaloLevel, lang: Lang): string {
+  switch (mode) {
+    case 0:
+      return t('mirror.mode.0', lang);
+    case 1:
+      return t('mirror.mode.1', lang);
+    case 2:
+      return t('mirror.mode.2', lang);
+  }
+}
+
+/** Returns the localized wall clock sweep mode label (`滑順掃秒` / `機械跳秒`). */
+export function getClockSweepLabel(smoothSweep: boolean, lang: Lang): string {
+  return t(smoothSweep ? 'clock.mode.sweep' : 'clock.mode.tick', lang);
+}
+
 /**
- * Resolves a state-aware interactive prompt label for any of the 13 `Prop_*` objects.
+ * Resolves a state-aware interactive prompt label for any of the 19 `Prop_*` objects.
  * Example (`lang === 'zh'`):
- * - `Prop_Fireplace`: `熄滅壁爐` (when lit) / `點燃壁爐` (when off)
+ * - `Prop_Fireplace`: `熄滅壁爐` / `壁爐：微炭` / `點燃壁爐`
+ * - `Prop_Espresso_Bar`: `沖煮特濃咖啡` / `沖煮中...` / `熱咖啡已備好`
  * - `Prop_Loft_Blinds`: `展開百葉窗` (when closed) / `合上百葉窗` (when open)
  * - `Prop_Vinyl_Player`: `暫停四季音效` / `切換四季音效`
  * - `Prop_Study_PC`: `打開書房工作站`
  */
 export function getPropActionLabel(
   propName: PropNodeName,
-  state: Partial<CabinState>,
+  state: Partial<CabinState> & V2PropPromptStateExtras,
   lang: Lang,
 ): string {
+  const v2 = state as Partial<CabinState> & V2PropPromptStateExtras;
   switch (propName) {
     case 'Prop_Front_Door':
       return t(
@@ -683,13 +917,15 @@ export function getPropActionLabel(
         state.patioDoorOpen ? 'prop.patioDoor.close' : 'prop.patioDoor.open',
         lang,
       );
-    case 'Prop_Fireplace':
-      return t(
-        (state.fireplaceOn ?? true)
-          ? 'prop.fireplace.extinguish'
-          : 'prop.fireplace.ignite',
-        lang,
-      );
+    case 'Prop_Fireplace': {
+      const stage: HearthStageLevel =
+        v2.hearthStage ?? ((state.fireplaceOn ?? true) ? 2 : 0);
+      if (stage === 0) return t('prop.fireplace.ignite', lang);
+      if (stage === 1) {
+        return `${t('prop.fireplace.name', lang)} · ${t('hearth.stage.1', lang)}`;
+      }
+      return t('prop.fireplace.extinguish', lang);
+    }
     case 'Prop_Main_Dimmer':
       return t(
         (state.mainLightDimmer ?? 0.88) <= 0.1
@@ -738,6 +974,42 @@ export function getPropActionLabel(
       );
     case 'Prop_Weather_Station':
       return t('prop.weatherStation.inspect', lang);
+    case 'Prop_Atrium_Pendant':
+      return t(
+        (v2.atriumPendantOn ?? true)
+          ? 'prop.atriumPendant.off'
+          : 'prop.atriumPendant.on',
+        lang,
+      );
+    case 'Prop_Espresso_Bar':
+      if (v2.espressoBrewing) return t('prop.espressoBar.brewing', lang);
+      if (v2.espressoCupReady) return t('prop.espressoBar.ready', lang);
+      return t('prop.espressoBar.brew', lang);
+    case 'Prop_Wall_Clock':
+      return t(
+        (v2.clockSmoothSweep ?? true)
+          ? 'prop.wallClock.toTick'
+          : 'prop.wallClock.toSweep',
+        lang,
+      );
+    case 'Prop_Terrace_Tub':
+      return t(
+        (v2.terraceTubOn ?? true)
+          ? 'prop.terraceTub.off'
+          : 'prop.terraceTub.on',
+        lang,
+      );
+    case 'Prop_Wellness_Mirror': {
+      const mode: MirrorHaloLevel = v2.wellnessMirrorMode ?? 1;
+      return `${t('prop.wellnessMirror.name', lang)} · ${getMirrorHaloLabel(mode, lang)}`;
+    }
+    case 'Prop_String_Lights':
+      return t(
+        (v2.stringLightsOn ?? true)
+          ? 'prop.stringLights.off'
+          : 'prop.stringLights.on',
+        lang,
+      );
     default: {
       const exhaustive: never = propName;
       return String(exhaustive);
@@ -774,6 +1046,18 @@ export function getPropDisplayName(propName: PropNodeName, lang: Lang): string {
       return t('prop.gardenLights.name', lang);
     case 'Prop_Weather_Station':
       return t('prop.weatherStation.name', lang);
+    case 'Prop_Atrium_Pendant':
+      return t('prop.atriumPendant.name', lang);
+    case 'Prop_Espresso_Bar':
+      return t('prop.espressoBar.name', lang);
+    case 'Prop_Wall_Clock':
+      return t('prop.wallClock.name', lang);
+    case 'Prop_Terrace_Tub':
+      return t('prop.terraceTub.name', lang);
+    case 'Prop_Wellness_Mirror':
+      return t('prop.wellnessMirror.name', lang);
+    case 'Prop_String_Lights':
+      return t('prop.stringLights.name', lang);
     default: {
       const exhaustive: never = propName;
       return String(exhaustive);

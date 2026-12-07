@@ -6,6 +6,22 @@
  * a user gesture (vinyl turntable or HUD audio toggle).
  */
 
+import type { VinylMood } from '../state/cabinStore';
+
+export type SfxKind =
+  | 'click'
+  | 'wood_door'
+  | 'glass_slide'
+  | 'hearth_ignite'
+  | 'hearth_damp'
+  | 'vinyl_drop'
+  | 'espresso_brew'
+  | 'water_ripple'
+  | 'chime'
+  | 'shutter'
+  | 'blinds'
+  | 'mirror_touch';
+
 export interface AudioFrameParams {
   enabled: boolean;
   seasonValue: number;
@@ -13,11 +29,17 @@ export interface AudioFrameParams {
   hearthIntensity: number;
   isInterior: boolean;
   dayFactor: number;
+  vinylMood?: VinylMood;
+  espressoBrewing?: boolean;
+  terraceTubOn?: boolean;
 }
+
+export type AudioUpdateParams = AudioFrameParams;
 
 export interface SeasonAudioEngine {
   setEnabled(enabled: boolean): Promise<void>;
   update(params: AudioFrameParams): void;
+  playSfx(kind: SfxKind): void;
   dispose(): void;
 }
 
@@ -69,6 +91,31 @@ interface AudioGraph {
   winterWhistleGain: GainNode;
   winterBedGain: GainNode;
 
+  // Vinyl Mood: Rain layer
+  rainBus: GainNode;
+  rainBodyFilter: BiquadFilterNode;
+  rainBodyGain: GainNode;
+  rainResonanceGain: GainNode;
+  rainDropBus: GainNode;
+
+  // Vinyl Mood: Lo-Fi Rhodes/FM chord layer & vinyl warmth
+  lofiBus: GainNode;
+  lofiWarmFilter: BiquadFilterNode;
+  lofiGain: GainNode;
+  vinylWarmthGain: GainNode;
+  vinylTickBus: GainNode;
+
+  // Espresso brewing pump & steam layer
+  espressoBus: GainNode;
+  espressoPumpGain: GainNode;
+  espressoSteamGain: GainNode;
+
+  // Terrace Hinoki soaking tub subtle spa circulation
+  terraceTubGain: GainNode;
+
+  // Tactile UI / prop micro-foley bus
+  sfxBus: GainNode;
+
   sources: AudioScheduledSourceNode[];
   nodes: AudioNode[];
 }
@@ -89,6 +136,22 @@ const PARAM_EPSILON = 0.0005;
 
 const NOISE_DURATION_S = 4.0;
 const CROSSFADE_SAMPLES = 4096;
+const LOFI_CHORD_INTERVAL_MS = 6800;
+
+// Warm Nordic D-minor / F-major pentatonic electric-piano chord progression (Hz)
+const LOFI_CHORDS_HZ: readonly (readonly number[])[] = [
+  [146.83, 220.0, 261.63, 329.63], // Dm9 (D3, A3, C4, E4)
+  [116.54, 174.61, 220.0, 293.66], // Bbmaj7 (Bb2, F3, A3, D4)
+  [174.61, 220.0, 261.63, 329.63], // Fmaj9 (F3, A3, C4, E4)
+  [130.81, 196.0, 220.0, 329.63], // C6/9 (C3, G3, A3, E4)
+];
+
+function normalizeVinylMood(value: unknown): VinylMood {
+  if (value === 'rain' || value === 'lofi') {
+    return value;
+  }
+  return 'hearth';
+}
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) {
@@ -283,7 +346,12 @@ export function createSeasonAudio(): SeasonAudioEngine {
   let suspendTimer: ReturnType<typeof setTimeout> | null = null;
   let crackleTimer: ReturnType<typeof setTimeout> | null = null;
   let raindropTimer: ReturnType<typeof setTimeout> | null = null;
+  let lofiTimer: ReturnType<typeof setTimeout> | null = null;
+  let vinylTickTimer: ReturnType<typeof setTimeout> | null = null;
   let lastAutomationTime = -Infinity;
+  let lofiChordIndex = 0;
+
+  const transientSources = new Set<AudioScheduledSourceNode>();
 
   let latestParams: AudioFrameParams = {
     enabled: false,
@@ -292,13 +360,20 @@ export function createSeasonAudio(): SeasonAudioEngine {
     hearthIntensity: 0.85,
     isInterior: false,
     dayFactor: 0,
+    vinylMood: 'hearth',
+    espressoBrewing: false,
+    terraceTubOn: true,
   };
 
   let lastEffectiveEnabled = false;
   let lastFireplaceOn = false;
   let lastIsInterior = false;
+  let lastVinylMood: VinylMood = 'hearth';
+  let lastEspressoBrewing = false;
+  let lastTerraceTubOn = true;
   let currentHearthLevel = 0;
   let currentSpringWeight = 0;
+  let currentVinylMood: VinylMood = 'hearth';
 
   const paramCache = new Map<AudioParam, number>();
 
@@ -309,7 +384,23 @@ export function createSeasonAudio(): SeasonAudioEngine {
     }
   }
 
-  function stopSchedulers(): void {
+  function stopTransientSources(): void {
+    for (const src of Array.from(transientSources)) {
+      try {
+        src.stop();
+      } catch {
+        // Ignore if already stopped
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+    transientSources.clear();
+  }
+
+  function stopSchedulers(stopVoices = false): void {
     if (crackleTimer !== null) {
       clearTimeout(crackleTimer);
       crackleTimer = null;
@@ -317,6 +408,17 @@ export function createSeasonAudio(): SeasonAudioEngine {
     if (raindropTimer !== null) {
       clearTimeout(raindropTimer);
       raindropTimer = null;
+    }
+    if (lofiTimer !== null) {
+      clearTimeout(lofiTimer);
+      lofiTimer = null;
+    }
+    if (vinylTickTimer !== null) {
+      clearTimeout(vinylTickTimer);
+      vinylTickTimer = null;
+    }
+    if (stopVoices) {
+      stopTransientSources();
     }
   }
 
@@ -644,6 +746,148 @@ export function createSeasonAudio(): SeasonAudioEngine {
     winterBedFilter.connect(winterBedGain);
     winterBedGain.connect(winterBus);
 
+    // ------------------------------------------------------------------
+    // 6. Vinyl Mood: Nordic Window Rain & Soft Indoor Resonance
+    // ------------------------------------------------------------------
+    const rainBus = trackNode(ctx.createGain());
+    rainBus.gain.value = 1.0;
+    rainBus.connect(preMasterBus);
+
+    const rainBodySource = createLoopSource(pinkBuffer, 1.03);
+    const rainBodyHP = trackNode(ctx.createBiquadFilter());
+    rainBodyHP.type = 'highpass';
+    rainBodyHP.frequency.value = 240;
+    rainBodyHP.Q.value = 0.65;
+    const rainBodyFilter = trackNode(ctx.createBiquadFilter());
+    rainBodyFilter.type = 'lowpass';
+    rainBodyFilter.frequency.value = 1650;
+    rainBodyFilter.Q.value = 0.7;
+    const rainBodySwell = trackNode(ctx.createGain());
+    rainBodySwell.gain.value = 0.85;
+    createLfo(0.09, 0.14, rainBodySwell.gain);
+    const rainBodyGain = trackNode(ctx.createGain());
+    rainBodyGain.gain.value = 0;
+    rainBodySource.connect(rainBodyHP);
+    rainBodyHP.connect(rainBodyFilter);
+    rainBodyFilter.connect(rainBodySwell);
+    rainBodySwell.connect(rainBodyGain);
+    rainBodyGain.connect(rainBus);
+
+    const rainResonanceSource = createLoopSource(brownBuffer, 0.91);
+    const rainResonanceFilter = trackNode(ctx.createBiquadFilter());
+    rainResonanceFilter.type = 'lowpass';
+    rainResonanceFilter.frequency.value = 135;
+    rainResonanceFilter.Q.value = 1.15;
+    const rainResonanceGain = trackNode(ctx.createGain());
+    rainResonanceGain.gain.value = 0;
+    rainResonanceSource.connect(rainResonanceFilter);
+    rainResonanceFilter.connect(rainResonanceGain);
+    rainResonanceGain.connect(rainBus);
+
+    const rainDropBus = trackNode(ctx.createGain());
+    rainDropBus.gain.value = 0;
+    rainDropBus.connect(rainBus);
+
+    // ------------------------------------------------------------------
+    // 7. Vinyl Mood: Nordic Lo-Fi Rhodes/FM Chord Bed + Vinyl Surface Warmth
+    // ------------------------------------------------------------------
+    const lofiBus = trackNode(ctx.createGain());
+    lofiBus.gain.value = 1.0;
+    lofiBus.connect(preMasterBus);
+
+    const lofiWarmFilter = trackNode(ctx.createBiquadFilter());
+    lofiWarmFilter.type = 'lowpass';
+    lofiWarmFilter.frequency.value = 920;
+    lofiWarmFilter.Q.value = 0.65;
+    const lofiGain = trackNode(ctx.createGain());
+    lofiGain.gain.value = 0;
+    lofiWarmFilter.connect(lofiGain);
+    lofiGain.connect(lofiBus);
+
+    const vinylWarmthSource = createLoopSource(pinkBuffer, 0.98);
+    const vinylWarmthFilter = trackNode(ctx.createBiquadFilter());
+    vinylWarmthFilter.type = 'bandpass';
+    vinylWarmthFilter.frequency.value = 1480;
+    vinylWarmthFilter.Q.value = 0.85;
+    const vinylWarmthGain = trackNode(ctx.createGain());
+    vinylWarmthGain.gain.value = 0;
+    vinylWarmthSource.connect(vinylWarmthFilter);
+    vinylWarmthFilter.connect(vinylWarmthGain);
+    vinylWarmthGain.connect(preMasterBus);
+
+    const vinylTickBus = trackNode(ctx.createGain());
+    vinylTickBus.gain.value = 0;
+    vinylTickBus.connect(preMasterBus);
+
+    // ------------------------------------------------------------------
+    // 8. Espresso Brewing Pump (240Hz hum) & Steam Hiss
+    // ------------------------------------------------------------------
+    const espressoBus = trackNode(ctx.createGain());
+    espressoBus.gain.value = 1.0;
+    espressoBus.connect(preMasterBus);
+
+    const pumpOsc = ctx.createOscillator();
+    pumpOsc.type = 'triangle';
+    pumpOsc.frequency.value = 240;
+    const pumpSubOsc = ctx.createOscillator();
+    pumpSubOsc.type = 'sine';
+    pumpSubOsc.frequency.value = 120;
+    sources.push(pumpOsc, pumpSubOsc);
+
+    const pumpSubGain = trackNode(ctx.createGain());
+    pumpSubGain.gain.value = 0.45;
+    const pumpFilter = trackNode(ctx.createBiquadFilter());
+    pumpFilter.type = 'lowpass';
+    pumpFilter.frequency.value = 480;
+    pumpFilter.Q.value = 0.8;
+
+    const pumpTremolo = trackNode(ctx.createGain());
+    pumpTremolo.gain.value = 0.84;
+    createLfo(6.5, 0.14, pumpTremolo.gain);
+
+    const espressoPumpGain = trackNode(ctx.createGain());
+    espressoPumpGain.gain.value = 0;
+
+    pumpOsc.connect(pumpFilter);
+    pumpSubOsc.connect(pumpSubGain);
+    pumpSubGain.connect(pumpFilter);
+    pumpFilter.connect(pumpTremolo);
+    pumpTremolo.connect(espressoPumpGain);
+    espressoPumpGain.connect(espressoBus);
+
+    const espressoSteamSource = createLoopSource(pinkBuffer, 1.12);
+    const espressoSteamFilter = trackNode(ctx.createBiquadFilter());
+    espressoSteamFilter.type = 'bandpass';
+    espressoSteamFilter.frequency.value = 2900;
+    espressoSteamFilter.Q.value = 1.1;
+    const espressoSteamGain = trackNode(ctx.createGain());
+    espressoSteamGain.gain.value = 0;
+    espressoSteamSource.connect(espressoSteamFilter);
+    espressoSteamFilter.connect(espressoSteamGain);
+    espressoSteamGain.connect(espressoBus);
+
+    // ------------------------------------------------------------------
+    // 9. Terrace Hinoki Soaking Tub Subtle Spa Water Presence
+    // ------------------------------------------------------------------
+    const tubSource = createLoopSource(pinkBuffer, 0.86);
+    const tubFilter = trackNode(ctx.createBiquadFilter());
+    tubFilter.type = 'lowpass';
+    tubFilter.frequency.value = 340;
+    tubFilter.Q.value = 0.7;
+    createLfo(0.14, 85, tubFilter.frequency);
+    const terraceTubGain = trackNode(ctx.createGain());
+    terraceTubGain.gain.value = 0;
+    tubSource.connect(tubFilter);
+    tubFilter.connect(terraceTubGain);
+    terraceTubGain.connect(preMasterBus);
+
+    // ------------------------------------------------------------------
+    // 10. Tactile Micro-Foley SFX Bus
+    // ------------------------------------------------------------------
+    const sfxBus = trackNode(ctx.createGain());
+    sfxBus.gain.value = 0.75;
+    sfxBus.connect(preMasterBus);
+
     // Start all continuous oscillators and loop sources once
     const startAt = ctx.currentTime;
     for (let i = 0; i < sources.length; i++) {
@@ -683,6 +927,21 @@ export function createSeasonAudio(): SeasonAudioEngine {
       winterWhistleFilter,
       winterWhistleGain,
       winterBedGain,
+      rainBus,
+      rainBodyFilter,
+      rainBodyGain,
+      rainResonanceGain,
+      rainDropBus,
+      lofiBus,
+      lofiWarmFilter,
+      lofiGain,
+      vinylWarmthGain,
+      vinylTickBus,
+      espressoBus,
+      espressoPumpGain,
+      espressoSteamGain,
+      terraceTubGain,
+      sfxBus,
       sources,
       nodes,
     };
@@ -834,28 +1093,304 @@ export function createSeasonAudio(): SeasonAudioEngine {
     }
   }
 
+  function trackTransient(
+    src: AudioScheduledSourceNode,
+    cleanup: () => void,
+  ): void {
+    transientSources.add(src);
+    src.onended = () => {
+      transientSources.delete(src);
+      cleanup();
+    };
+  }
+
+  function spawnWindowRaindropGrain(g: AudioGraph): void {
+    const { ctx } = g;
+    const now = ctx.currentTime + 0.006;
+    const inside = latestParams.isInterior;
+
+    const dur = 0.028 + Math.random() * 0.038;
+    const bufferOffset = Math.random() * Math.max(0.1, NOISE_DURATION_S - 0.15);
+
+    const src = ctx.createBufferSource();
+    src.buffer = g.pinkBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = inside
+      ? 520 + Math.random() * 780
+      : 820 + Math.random() * 1450;
+    bp.Q.value = 2.6 + Math.random() * 2.2;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = inside ? 1500 : 3200;
+
+    const env = ctx.createGain();
+    const peak = 0.018 + Math.random() * 0.028;
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(peak, now + 0.003);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    let tail: AudioNode = env;
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === 'function') {
+      panner = ctx.createStereoPanner();
+      panner.pan.value = (Math.random() - 0.5) * 0.92;
+      env.connect(panner);
+      tail = panner;
+    }
+
+    src.connect(bp);
+    bp.connect(lp);
+    lp.connect(env);
+    tail.connect(g.rainDropBus);
+
+    trackTransient(src, () => {
+      try {
+        src.disconnect();
+        bp.disconnect();
+        lp.disconnect();
+        env.disconnect();
+        panner?.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+    });
+
+    try {
+      src.start(now, bufferOffset, dur + 0.012);
+    } catch {
+      transientSources.delete(src);
+    }
+  }
+
+  function spawnVinylTickGrain(g: AudioGraph): void {
+    const { ctx } = g;
+    const now = ctx.currentTime + 0.005;
+    const dur = 0.009 + Math.random() * 0.014;
+    const bufferOffset = Math.random() * Math.max(0.1, NOISE_DURATION_S - 0.1);
+
+    const src = ctx.createBufferSource();
+    src.buffer = g.whiteBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1800 + Math.random() * 1900;
+    bp.Q.value = 2.4;
+
+    const env = ctx.createGain();
+    const peak = 0.008 + Math.random() * 0.012;
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(peak, now + 0.0015);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(g.vinylTickBus);
+
+    trackTransient(src, () => {
+      try {
+        src.disconnect();
+        bp.disconnect();
+        env.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+    });
+
+    try {
+      src.start(now, bufferOffset, dur + 0.008);
+    } catch {
+      transientSources.delete(src);
+    }
+  }
+
+  function spawnLofiChord(g: AudioGraph): void {
+    const { ctx } = g;
+    const chord = LOFI_CHORDS_HZ[lofiChordIndex % LOFI_CHORDS_HZ.length]!;
+    lofiChordIndex = (lofiChordIndex + 1) % LOFI_CHORDS_HZ.length;
+
+    const baseStart = ctx.currentTime + 0.03;
+    const noteDuration = 7.4;
+
+    for (let i = 0; i < chord.length; i++) {
+      const freq = chord[i]!;
+      const noteStart = baseStart + i * 0.045;
+      const pan = -0.28 + i * (0.56 / Math.max(1, chord.length - 1));
+
+      // Warm detuned Rhodes carrier pair (sine + mellow triangle)
+      const oscMain = ctx.createOscillator();
+      oscMain.type = 'sine';
+      oscMain.frequency.value = freq;
+      oscMain.detune.value = -3.5;
+
+      const oscWarm = ctx.createOscillator();
+      oscWarm.type = 'triangle';
+      oscWarm.frequency.value = freq;
+      oscWarm.detune.value = 3.5;
+
+      // Subtle electric-piano bell tine transient
+      const oscTine = ctx.createOscillator();
+      oscTine.type = 'sine';
+      oscTine.frequency.value = freq * 2;
+
+      const warmGain = ctx.createGain();
+      warmGain.gain.value = 0.34;
+
+      const tineEnv = ctx.createGain();
+      tineEnv.gain.setValueAtTime(0.0001, noteStart);
+      tineEnv.gain.linearRampToValueAtTime(0.011, noteStart + 0.012);
+      tineEnv.gain.exponentialRampToValueAtTime(0.0001, noteStart + 0.55);
+
+      const noteEnv = ctx.createGain();
+      noteEnv.gain.setValueAtTime(0.0001, noteStart);
+      noteEnv.gain.linearRampToValueAtTime(0.034, noteStart + 0.08);
+      noteEnv.gain.setTargetAtTime(0.014, noteStart + 0.35, 1.4);
+      noteEnv.gain.exponentialRampToValueAtTime(0.0001, noteStart + noteDuration);
+
+      let panner: StereoPannerNode | null = null;
+      if (typeof ctx.createStereoPanner === 'function') {
+        panner = ctx.createStereoPanner();
+        panner.pan.value = pan;
+        noteEnv.connect(panner);
+        tineEnv.connect(panner);
+        panner.connect(g.lofiWarmFilter);
+      } else {
+        noteEnv.connect(g.lofiWarmFilter);
+        tineEnv.connect(g.lofiWarmFilter);
+      }
+
+      oscMain.connect(noteEnv);
+      oscWarm.connect(warmGain);
+      warmGain.connect(noteEnv);
+      oscTine.connect(tineEnv);
+
+      const cleanupNote = (): void => {
+        try {
+          oscMain.disconnect();
+          oscWarm.disconnect();
+          oscTine.disconnect();
+          warmGain.disconnect();
+          tineEnv.disconnect();
+          noteEnv.disconnect();
+          panner?.disconnect();
+        } catch {
+          // Ignore cleanup errors
+        }
+      };
+
+      let remaining = 3;
+      const onSingleEnd = (src: AudioScheduledSourceNode): void => {
+        transientSources.delete(src);
+        remaining -= 1;
+        if (remaining <= 0) {
+          cleanupNote();
+        }
+      };
+
+      transientSources.add(oscMain);
+      transientSources.add(oscWarm);
+      transientSources.add(oscTine);
+      oscMain.onended = () => onSingleEnd(oscMain);
+      oscWarm.onended = () => onSingleEnd(oscWarm);
+      oscTine.onended = () => onSingleEnd(oscTine);
+
+      try {
+        oscMain.start(noteStart);
+        oscWarm.start(noteStart);
+        oscTine.start(noteStart);
+        oscMain.stop(noteStart + noteDuration + 0.04);
+        oscWarm.stop(noteStart + noteDuration + 0.04);
+        oscTine.stop(noteStart + 0.62);
+      } catch {
+        transientSources.delete(oscMain);
+        transientSources.delete(oscWarm);
+        transientSources.delete(oscTine);
+        cleanupNote();
+      }
+    }
+  }
+
   function scheduleNextRaindrop(): void {
     if (raindropTimer !== null || !graph) {
       return;
     }
-    if (!isAudioActivelyAudible() || currentSpringWeight <= 0.08) {
+    const rainActive = currentVinylMood === 'rain' || currentSpringWeight > 0.08;
+    if (!isAudioActivelyAudible() || !rainActive) {
       return;
     }
 
-    const delayMs = 150 + Math.random() * 340;
+    const isRainMood = currentVinylMood === 'rain';
+    const delayMs = isRainMood
+      ? 45 + Math.random() * 85
+      : 150 + Math.random() * 340;
+
     raindropTimer = setTimeout(() => {
       raindropTimer = null;
-      if (!graph || !isAudioActivelyAudible() || currentSpringWeight <= 0.08) {
+      if (!graph || !isAudioActivelyAudible()) {
         return;
       }
-      spawnRaindropGrain(graph);
+      if (currentVinylMood === 'rain') {
+        spawnWindowRaindropGrain(graph);
+        if (Math.random() < 0.35) {
+          spawnWindowRaindropGrain(graph);
+        }
+      }
+      if (currentSpringWeight > 0.08) {
+        spawnRaindropGrain(graph);
+      }
       scheduleNextRaindrop();
+    }, delayMs);
+  }
+
+  function scheduleNextLofiChord(immediate: boolean): void {
+    if (lofiTimer !== null || !graph) {
+      return;
+    }
+    if (!isAudioActivelyAudible() || currentVinylMood !== 'lofi') {
+      return;
+    }
+
+    if (immediate) {
+      spawnLofiChord(graph);
+    }
+
+    lofiTimer = setTimeout(() => {
+      lofiTimer = null;
+      if (!graph || !isAudioActivelyAudible() || currentVinylMood !== 'lofi') {
+        return;
+      }
+      spawnLofiChord(graph);
+      scheduleNextLofiChord(false);
+    }, LOFI_CHORD_INTERVAL_MS);
+  }
+
+  function scheduleNextVinylTick(): void {
+    if (vinylTickTimer !== null || !graph) {
+      return;
+    }
+    const vinylActive = currentVinylMood === 'rain' || currentVinylMood === 'lofi';
+    if (!isAudioActivelyAudible() || !vinylActive) {
+      return;
+    }
+
+    const delayMs = 360 + Math.random() * 880;
+    vinylTickTimer = setTimeout(() => {
+      vinylTickTimer = null;
+      if (!graph || !isAudioActivelyAudible()) {
+        return;
+      }
+      if (currentVinylMood === 'rain' || currentVinylMood === 'lofi') {
+        spawnVinylTickGrain(graph);
+        scheduleNextVinylTick();
+      }
     }, delayMs);
   }
 
   function syncSchedulers(): void {
     if (!isAudioActivelyAudible()) {
-      stopSchedulers();
+      stopSchedulers(true);
       return;
     }
 
@@ -866,11 +1401,447 @@ export function createSeasonAudio(): SeasonAudioEngine {
       crackleTimer = null;
     }
 
-    if (currentSpringWeight > 0.08) {
+    if (currentVinylMood === 'rain' || currentSpringWeight > 0.08) {
       scheduleNextRaindrop();
     } else if (raindropTimer !== null) {
       clearTimeout(raindropTimer);
       raindropTimer = null;
+    }
+
+    if (currentVinylMood === 'lofi') {
+      scheduleNextLofiChord(lofiTimer === null);
+    } else if (lofiTimer !== null) {
+      clearTimeout(lofiTimer);
+      lofiTimer = null;
+    }
+
+    if (currentVinylMood === 'rain' || currentVinylMood === 'lofi') {
+      scheduleNextVinylTick();
+    } else if (vinylTickTimer !== null) {
+      clearTimeout(vinylTickTimer);
+      vinylTickTimer = null;
+    }
+  }
+
+  function synthesizeSfx(g: AudioGraph, kind: SfxKind): void {
+    const { ctx } = g;
+    const baseNow = ctx.currentTime + 0.002;
+
+    const playTone = (opts: {
+      type?: OscillatorType;
+      freqStart: number;
+      freqEnd?: number;
+      delay?: number;
+      dur: number;
+      attack?: number;
+      peak: number;
+      pan?: number;
+    }): void => {
+      const startAt = baseNow + (opts.delay ?? 0);
+      const osc = ctx.createOscillator();
+      osc.type = opts.type ?? 'sine';
+      osc.frequency.setValueAtTime(opts.freqStart, startAt);
+      if (opts.freqEnd !== undefined && opts.freqEnd !== opts.freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(
+          Math.max(20, opts.freqEnd),
+          startAt + opts.dur,
+        );
+      }
+
+      const env = ctx.createGain();
+      const attack = opts.attack ?? 0.004;
+      env.gain.setValueAtTime(0.0001, startAt);
+      env.gain.linearRampToValueAtTime(opts.peak, startAt + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, startAt + opts.dur);
+
+      let tail: AudioNode = env;
+      let panner: StereoPannerNode | null = null;
+      if (opts.pan !== undefined && typeof ctx.createStereoPanner === 'function') {
+        panner = ctx.createStereoPanner();
+        panner.pan.value = clamp(opts.pan, -1, 1);
+        env.connect(panner);
+        tail = panner;
+      }
+
+      osc.connect(env);
+      tail.connect(g.sfxBus);
+
+      trackTransient(osc, () => {
+        try {
+          osc.disconnect();
+          env.disconnect();
+          panner?.disconnect();
+        } catch {
+          // Ignore cleanup errors
+        }
+      });
+
+      try {
+        osc.start(startAt);
+        osc.stop(startAt + opts.dur + 0.015);
+      } catch {
+        transientSources.delete(osc);
+      }
+    };
+
+    const playNoise = (opts: {
+      buffer: AudioBuffer;
+      filterType: BiquadFilterType;
+      freqStart: number;
+      freqEnd?: number;
+      q?: number;
+      delay?: number;
+      dur: number;
+      attack?: number;
+      peak: number;
+      pan?: number;
+    }): void => {
+      const startAt = baseNow + (opts.delay ?? 0);
+      const src = ctx.createBufferSource();
+      src.buffer = opts.buffer;
+      const offset = Math.random() * Math.max(0.1, NOISE_DURATION_S - opts.dur - 0.1);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = opts.filterType;
+      filter.Q.value = opts.q ?? 1.2;
+      filter.frequency.setValueAtTime(opts.freqStart, startAt);
+      if (opts.freqEnd !== undefined && opts.freqEnd !== opts.freqStart) {
+        filter.frequency.exponentialRampToValueAtTime(
+          Math.max(40, opts.freqEnd),
+          startAt + opts.dur,
+        );
+      }
+
+      const env = ctx.createGain();
+      const attack = opts.attack ?? 0.004;
+      env.gain.setValueAtTime(0.0001, startAt);
+      env.gain.linearRampToValueAtTime(opts.peak, startAt + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, startAt + opts.dur);
+
+      let tail: AudioNode = env;
+      let panner: StereoPannerNode | null = null;
+      if (opts.pan !== undefined && typeof ctx.createStereoPanner === 'function') {
+        panner = ctx.createStereoPanner();
+        panner.pan.value = clamp(opts.pan, -1, 1);
+        env.connect(panner);
+        tail = panner;
+      }
+
+      src.connect(filter);
+      filter.connect(env);
+      tail.connect(g.sfxBus);
+
+      trackTransient(src, () => {
+        try {
+          src.disconnect();
+          filter.disconnect();
+          env.disconnect();
+          panner?.disconnect();
+        } catch {
+          // Ignore cleanup errors
+        }
+      });
+
+      try {
+        src.start(startAt, offset, opts.dur + 0.015);
+      } catch {
+        transientSources.delete(src);
+      }
+    };
+
+    switch (kind) {
+      case 'click':
+        playTone({ freqStart: 195, freqEnd: 92, dur: 0.018, attack: 0.002, peak: 0.05 });
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 2400,
+          q: 2.2,
+          dur: 0.014,
+          attack: 0.001,
+          peak: 0.055,
+        });
+        return;
+
+      case 'wood_door':
+        playTone({
+          type: 'triangle',
+          freqStart: 145,
+          freqEnd: 58,
+          dur: 0.085,
+          attack: 0.004,
+          peak: 0.095,
+        });
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 920,
+          q: 2.0,
+          delay: 0.014,
+          dur: 0.028,
+          attack: 0.002,
+          peak: 0.06,
+        });
+        return;
+
+      case 'glass_slide':
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 640,
+          freqEnd: 1380,
+          q: 1.5,
+          dur: 0.24,
+          attack: 0.045,
+          peak: 0.048,
+        });
+        playTone({
+          freqStart: 165,
+          freqEnd: 88,
+          delay: 0.20,
+          dur: 0.032,
+          attack: 0.003,
+          peak: 0.045,
+        });
+        return;
+
+      case 'hearth_ignite':
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 220,
+          freqEnd: 580,
+          q: 0.9,
+          dur: 0.26,
+          attack: 0.035,
+          peak: 0.075,
+        });
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 2200,
+          q: 2.4,
+          delay: 0.045,
+          dur: 0.022,
+          peak: 0.065,
+          pan: -0.2,
+        });
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 3400,
+          q: 2.6,
+          delay: 0.11,
+          dur: 0.018,
+          peak: 0.055,
+          pan: 0.2,
+        });
+        return;
+
+      case 'hearth_damp':
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'lowpass',
+          freqStart: 760,
+          freqEnd: 150,
+          q: 0.8,
+          dur: 0.24,
+          attack: 0.012,
+          peak: 0.065,
+        });
+        playTone({
+          type: 'triangle',
+          freqStart: 112,
+          freqEnd: 56,
+          dur: 0.065,
+          attack: 0.003,
+          peak: 0.07,
+        });
+        return;
+
+      case 'vinyl_drop':
+        playTone({
+          freqStart: 120,
+          freqEnd: 68,
+          dur: 0.035,
+          attack: 0.003,
+          peak: 0.055,
+        });
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 1650,
+          q: 1.8,
+          delay: 0.018,
+          dur: 0.048,
+          attack: 0.002,
+          peak: 0.04,
+        });
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 3100,
+          q: 2.5,
+          delay: 0.055,
+          dur: 0.012,
+          peak: 0.035,
+        });
+        return;
+
+      case 'espresso_brew':
+        playTone({
+          type: 'triangle',
+          freqStart: 960,
+          freqEnd: 780,
+          dur: 0.038,
+          attack: 0.002,
+          peak: 0.05,
+        });
+        playTone({
+          freqStart: 1480,
+          freqEnd: 1320,
+          delay: 0.015,
+          dur: 0.035,
+          attack: 0.002,
+          peak: 0.035,
+        });
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 3100,
+          freqEnd: 2400,
+          q: 1.2,
+          delay: 0.05,
+          dur: 0.18,
+          attack: 0.018,
+          peak: 0.045,
+        });
+        return;
+
+      case 'water_ripple':
+        playTone({
+          freqStart: 520,
+          freqEnd: 880,
+          dur: 0.06,
+          attack: 0.004,
+          peak: 0.045,
+          pan: -0.15,
+        });
+        playTone({
+          freqStart: 690,
+          freqEnd: 1080,
+          delay: 0.075,
+          dur: 0.05,
+          attack: 0.004,
+          peak: 0.035,
+          pan: 0.18,
+        });
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 1180,
+          freqEnd: 780,
+          q: 1.4,
+          dur: 0.11,
+          attack: 0.012,
+          peak: 0.035,
+        });
+        return;
+
+      case 'chime':
+        playTone({
+          freqStart: 880,
+          dur: 0.42,
+          attack: 0.004,
+          peak: 0.045,
+        });
+        playTone({
+          freqStart: 1760,
+          dur: 0.24,
+          attack: 0.004,
+          peak: 0.014,
+        });
+        return;
+
+      case 'shutter':
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 2900,
+          q: 2.0,
+          dur: 0.016,
+          attack: 0.001,
+          peak: 0.07,
+        });
+        playTone({
+          freqStart: 195,
+          freqEnd: 95,
+          dur: 0.022,
+          attack: 0.002,
+          peak: 0.05,
+        });
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 2150,
+          q: 2.0,
+          delay: 0.034,
+          dur: 0.014,
+          attack: 0.001,
+          peak: 0.055,
+        });
+        return;
+
+      case 'blinds':
+        for (let step = 0; step < 3; step++) {
+          playNoise({
+            buffer: g.pinkBuffer,
+            filterType: 'bandpass',
+            freqStart: 1120 + step * 110,
+            q: 2.1,
+            delay: step * 0.045,
+            dur: 0.026,
+            attack: 0.003,
+            peak: 0.045,
+          });
+        }
+        playTone({
+          type: 'triangle',
+          freqStart: 110,
+          dur: 0.14,
+          attack: 0.02,
+          peak: 0.025,
+        });
+        return;
+
+      case 'mirror_touch':
+        playTone({
+          freqStart: 1320,
+          dur: 0.17,
+          attack: 0.003,
+          peak: 0.04,
+        });
+        playTone({
+          freqStart: 1980,
+          dur: 0.13,
+          attack: 0.003,
+          peak: 0.016,
+        });
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 3600,
+          q: 2.4,
+          dur: 0.009,
+          attack: 0.001,
+          peak: 0.025,
+        });
+        return;
+
+      default: {
+        const exhaustive: never = kind;
+        return exhaustive;
+      }
     }
   }
 
@@ -883,10 +1854,16 @@ export function createSeasonAudio(): SeasonAudioEngine {
     const effectiveEnabled = desiredEnabled && Boolean(latestParams.enabled) && !isDocumentHidden();
     const fireplaceOn = Boolean(latestParams.fireplaceOn);
     const isInterior = Boolean(latestParams.isInterior);
+    const vinylMood = normalizeVinylMood(latestParams.vinylMood);
+    const espressoBrewing = Boolean(latestParams.espressoBrewing);
+    const terraceTubOn = Boolean(latestParams.terraceTubOn);
     const booleanChanged =
       effectiveEnabled !== lastEffectiveEnabled ||
       fireplaceOn !== lastFireplaceOn ||
-      isInterior !== lastIsInterior;
+      isInterior !== lastIsInterior ||
+      vinylMood !== lastVinylMood ||
+      espressoBrewing !== lastEspressoBrewing ||
+      terraceTubOn !== lastTerraceTubOn;
 
     if (!forceImmediate && !booleanChanged && now - lastAutomationTime < UPDATE_MIN_INTERVAL_S) {
       return;
@@ -896,6 +1873,10 @@ export function createSeasonAudio(): SeasonAudioEngine {
     lastEffectiveEnabled = effectiveEnabled;
     lastFireplaceOn = fireplaceOn;
     lastIsInterior = isInterior;
+    lastVinylMood = vinylMood;
+    lastEspressoBrewing = espressoBrewing;
+    lastTerraceTubOn = terraceTubOn;
+    currentVinylMood = vinylMood;
 
     const hearthIntensity = clamp01(latestParams.hearthIntensity);
     const hearthLevel = fireplaceOn ? hearthIntensity : 0;
@@ -913,12 +1894,17 @@ export function createSeasonAudio(): SeasonAudioEngine {
       MASTER_FADE_TAU,
     );
 
+    const moodHearthScale =
+      vinylMood === 'hearth' ? 1.0 : vinylMood === 'rain' ? 0.62 : 0.48;
+    const moodSeasonScale =
+      vinylMood === 'hearth' ? 1.0 : vinylMood === 'rain' ? 0.42 : 0.36;
+
     // Fireplace layer (louder & warmer indoors; subtly muffled outdoors; 0 when OFF)
     const rumbleCutoff = isInterior ? 158 : 108;
     const crackleCutoff = isInterior ? 4200 : 1550;
-    const rumbleTarget = hearthLevel * (isInterior ? 0.42 : 0.11);
-    const emberTarget = hearthLevel * (isInterior ? 0.095 : 0.018);
-    const crackleTarget = hearthLevel * (isInterior ? 0.28 : 0.048);
+    const rumbleTarget = hearthLevel * moodHearthScale * (isInterior ? 0.42 : 0.11);
+    const emberTarget = hearthLevel * moodHearthScale * (isInterior ? 0.095 : 0.018);
+    const crackleTarget = hearthLevel * moodHearthScale * (isInterior ? 0.28 : 0.048);
 
     setSmoothParam(graph.rumbleFilter.frequency, rumbleCutoff, now, INTERIOR_FADE_TAU);
     setSmoothParam(graph.crackleWarmFilter.frequency, crackleCutoff, now, INTERIOR_FADE_TAU);
@@ -927,8 +1913,8 @@ export function createSeasonAudio(): SeasonAudioEngine {
     setSmoothParam(graph.crackleBus.gain, crackleTarget, now, HEARTH_FADE_TAU);
 
     // Acoustic attenuation when inside the insulated cabin
-    const exteriorBodyScale = isInterior ? 0.36 : 1.0;
-    const exteriorDetailScale = isInterior ? 0.22 : 1.0;
+    const exteriorBodyScale = (isInterior ? 0.36 : 1.0) * moodSeasonScale;
+    const exteriorDetailScale = (isInterior ? 0.22 : 1.0) * moodSeasonScale;
     const dayBreezeLift = 0.88 + 0.14 * dayFactor;
 
     // Spring: soft breeze + gentle raindrop/mist texture
@@ -952,7 +1938,7 @@ export function createSeasonAudio(): SeasonAudioEngine {
     );
     setSmoothParam(
       graph.springDropBus.gain,
-      weights.spring * 0.55 * (isInterior ? 0.30 : 1.0),
+      weights.spring * 0.55 * (isInterior ? 0.30 : 1.0) * moodSeasonScale,
       now,
       SEASON_FADE_TAU,
     );
@@ -967,7 +1953,7 @@ export function createSeasonAudio(): SeasonAudioEngine {
     );
     setSmoothParam(
       graph.summerCricketGain.gain,
-      weights.summer * 0.032 * nightCricketFactor * (isInterior ? 0.28 : 1.0),
+      weights.summer * 0.032 * nightCricketFactor * (isInterior ? 0.28 : 1.0) * moodSeasonScale,
       now,
       SEASON_FADE_TAU,
     );
@@ -996,13 +1982,92 @@ export function createSeasonAudio(): SeasonAudioEngine {
     );
     setSmoothParam(
       graph.winterWhistleGain.gain,
-      weights.winter * (isInterior ? 0.062 : 0.18) * winterDayMod,
+      weights.winter * (isInterior ? 0.062 : 0.18) * winterDayMod * moodSeasonScale,
       now,
       SEASON_FADE_TAU,
     );
     setSmoothParam(
       graph.winterBedGain.gain,
-      weights.winter * (isInterior ? 0.068 : 0.17) * winterDayMod,
+      weights.winter * (isInterior ? 0.068 : 0.17) * winterDayMod * moodSeasonScale,
+      now,
+      SEASON_FADE_TAU,
+    );
+
+    // Vinyl Mood: Nordic window rain patter + soft indoor resonance
+    const isRainMood = vinylMood === 'rain';
+    setSmoothParam(
+      graph.rainBodyFilter.frequency,
+      isInterior ? 880 : 1920,
+      now,
+      INTERIOR_FADE_TAU,
+    );
+    setSmoothParam(
+      graph.rainBodyGain.gain,
+      isRainMood ? (isInterior ? 0.075 : 0.115) : 0,
+      now,
+      SEASON_FADE_TAU,
+    );
+    setSmoothParam(
+      graph.rainResonanceGain.gain,
+      isRainMood ? (isInterior ? 0.095 : 0.024) : 0,
+      now,
+      SEASON_FADE_TAU,
+    );
+    setSmoothParam(
+      graph.rainDropBus.gain,
+      isRainMood ? (isInterior ? 0.44 : 0.75) : 0,
+      now,
+      SEASON_FADE_TAU,
+    );
+
+    // Vinyl Mood: Mellow Nordic pentatonic Rhodes/FM ambient chords
+    const isLofiMood = vinylMood === 'lofi';
+    setSmoothParam(
+      graph.lofiWarmFilter.frequency,
+      isInterior ? 960 : 720,
+      now,
+      INTERIOR_FADE_TAU,
+    );
+    setSmoothParam(
+      graph.lofiGain.gain,
+      isLofiMood ? (isInterior ? 0.46 : 0.25) : 0,
+      now,
+      SEASON_FADE_TAU,
+    );
+
+    // Subtle vinyl surface warmth (active in Rain & Lo-Fi vinyl moods)
+    const hasVinylWarmth = isRainMood || isLofiMood;
+    setSmoothParam(
+      graph.vinylWarmthGain.gain,
+      hasVinylWarmth ? (isInterior ? 0.011 : 0.006) : 0,
+      now,
+      SEASON_FADE_TAU,
+    );
+    setSmoothParam(
+      graph.vinylTickBus.gain,
+      hasVinylWarmth ? (isInterior ? 0.28 : 0.14) : 0,
+      now,
+      SEASON_FADE_TAU,
+    );
+
+    // Espresso brewing: soft quiet 240Hz pump hum + gentle steam hiss
+    setSmoothParam(
+      graph.espressoPumpGain.gain,
+      espressoBrewing ? (isInterior ? 0.036 : 0.013) : 0,
+      now,
+      0.16,
+    );
+    setSmoothParam(
+      graph.espressoSteamGain.gain,
+      espressoBrewing ? (isInterior ? 0.026 : 0.009) : 0,
+      now,
+      0.16,
+    );
+
+    // Terrace Hinoki soaking tub subtle spa water ripple bed
+    setSmoothParam(
+      graph.terraceTubGain.gain,
+      terraceTubOn ? (isInterior ? 0.006 : 0.028) : 0,
       now,
       SEASON_FADE_TAU,
     );
@@ -1016,7 +2081,7 @@ export function createSeasonAudio(): SeasonAudioEngine {
     }
 
     if (isDocumentHidden()) {
-      stopSchedulers();
+      stopSchedulers(true);
       clearSuspendTimer();
       if (graph.ctx.state === 'running') {
         graph.masterGain.gain.setTargetAtTime(0, graph.ctx.currentTime, 0.02);
@@ -1099,7 +2164,7 @@ export function createSeasonAudio(): SeasonAudioEngine {
       }
 
       // Disabled: smoothly fade out over ~0.6s, then suspend AudioContext
-      stopSchedulers();
+      stopSchedulers(true);
       if (!graph) {
         return;
       }
@@ -1125,12 +2190,26 @@ export function createSeasonAudio(): SeasonAudioEngine {
         hearthIntensity: params.hearthIntensity,
         isInterior: Boolean(params.isInterior),
         dayFactor: params.dayFactor,
+        vinylMood: normalizeVinylMood(params.vinylMood),
+        espressoBrewing: Boolean(params.espressoBrewing),
+        terraceTubOn: Boolean(params.terraceTubOn),
       };
       // Never initialize or resume AudioContext inside rAF update()
       if (!graph) {
         return;
       }
       applyTargets(false);
+    },
+
+    playSfx(kind: SfxKind): void {
+      if (!graph || !isAudioActivelyAudible()) {
+        return;
+      }
+      try {
+        synthesizeSfx(graph, kind);
+      } catch {
+        // Strictly safe: never throw if AudioContext is restricted or unavailable
+      }
     },
 
     dispose(): void {
@@ -1141,7 +2220,7 @@ export function createSeasonAudio(): SeasonAudioEngine {
       desiredEnabled = false;
 
       clearSuspendTimer();
-      stopSchedulers();
+      stopSchedulers(true);
 
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);

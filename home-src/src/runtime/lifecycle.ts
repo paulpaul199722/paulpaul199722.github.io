@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import type { AreaId } from '../scene/cabinContract';
 import type { LightingRig } from '../scene/lighting';
 import type { PostPipeline } from '../scene/postprocessing';
-import type { CabinStore, Lang, ViewMode } from '../state/cabinStore';
+import type { CabinState, CabinStore, Lang, ViewMode } from '../state/cabinStore';
 import { t } from '../i18n/strings';
 
 export interface RenderTargetsPatch {
@@ -26,6 +26,8 @@ export interface RuntimeLifecycleOptions {
   readonly onFocusArea?: (areaId: AreaId) => void;
   readonly onSetViewMode?: (mode: ViewMode) => void;
   readonly onToggleAudio?: (nextEnabled: boolean) => void;
+  readonly onEscapeInspect?: () => void;
+  readonly onToggleCinemaTour?: () => void;
   readonly mobileBreakpointPx?: number;
   readonly fpsThreshold?: number;
   readonly enablePostBypassFallback?: boolean;
@@ -255,7 +257,7 @@ function isTypingElement(target: EventTarget | null): boolean {
  * - `visibilitychange` battery-saving rAF pause & zero-spike `dt` reset
  * - Adaptive DPR cap (`1.5` mobile / `2.0` desktop) + rolling 60-frame GPU guard
  * - Live `prefers-reduced-motion` sync into `CabinStore`
- * - Global keyboard shortcuts (`Escape`, `1`–`5`, `V`, `M`) & `#skip-links-nav` A11y wiring
+ * - Global keyboard shortcuts (`Escape`, `1`–`5`, `V`, `T`, `M`) & `#skip-links-nav` A11y wiring
  */
 export function createRuntimeLifecycle(
   options: RuntimeLifecycleOptions,
@@ -728,6 +730,41 @@ export function createRuntimeLifecycle(
         return;
       }
 
+      // v2 priority: exit close-up prop inspector or stop cinema tour before card/interior fallback
+      const v2State = state as CabinState & {
+        readonly inspectingProp?: unknown;
+        readonly cinemaTourActive?: boolean;
+      };
+      const isInspecting =
+        v2State.inspectingProp !== null && v2State.inspectingProp !== undefined;
+      const isTourActive = Boolean(v2State.cinemaTourActive);
+
+      if (isInspecting) {
+        if (options.onEscapeInspect) {
+          options.onEscapeInspect();
+        } else {
+          (store.setState as (patch: Record<string, unknown>) => void)({
+            inspectingProp: null,
+          });
+        }
+        event.preventDefault();
+        return;
+      }
+
+      if (isTourActive) {
+        if (options.onToggleCinemaTour) {
+          options.onToggleCinemaTour();
+        } else if (options.onEscapeInspect) {
+          options.onEscapeInspect();
+        } else {
+          (store.setState as (patch: Record<string, unknown>) => void)({
+            cinemaTourActive: false,
+          });
+        }
+        event.preventDefault();
+        return;
+      }
+
       if (state.openCardAreaId !== null) {
         const closedArea = state.openCardAreaId;
         const activeInsideCard =
@@ -797,6 +834,22 @@ export function createRuntimeLifecycle(
         options.onSetViewMode(nextMode);
       } else {
         store.setViewMode(nextMode);
+      }
+      return;
+    }
+
+    // T -> Toggle 4-Season Cinema Tour
+    if (lower === 't') {
+      event.preventDefault();
+      if (options.onToggleCinemaTour) {
+        options.onToggleCinemaTour();
+      } else {
+        const v2State = state as CabinState & {
+          readonly cinemaTourActive?: boolean;
+        };
+        (store.setState as (patch: Record<string, unknown>) => void)({
+          cinemaTourActive: !v2State.cinemaTourActive,
+        });
       }
       return;
     }

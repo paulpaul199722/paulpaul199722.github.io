@@ -21,11 +21,17 @@ import {
 import {
   createCabinStore,
   type CabinStore,
+  type HearthStage,
   type Lang,
   type ViewMode,
+  type VinylMood,
 } from './state/cabinStore';
 import { fetchHKWeather, startWeatherSync } from './state/weatherSync';
-import { createSeasonAudio, type SeasonAudioEngine } from './audio/seasonAudio';
+import {
+  createSeasonAudio,
+  type SeasonAudioEngine,
+  type SfxKind,
+} from './audio/seasonAudio';
 import {
   createCabinNavigation,
   type CabinNavigation,
@@ -64,6 +70,7 @@ export interface CabinAppHandle {
   readonly hud: CabinHud;
   readonly minimap: GtaMinimapController;
   readonly lifecycle: RuntimeLifecycle;
+  capturePostcard(triggerDownload?: boolean): string;
   dispose(): void;
 }
 
@@ -166,6 +173,27 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     }
   };
 
+  const handleToggleCinemaTour = (): void => {
+    if (!navigation) return;
+    if (navigation.isCinemaTourActive()) {
+      navigation.stopCinemaTour();
+    } else {
+      store.setState({ openCardAreaId: null });
+      navigation.startCinemaTour();
+    }
+    audio.playSfx('click');
+  };
+
+  const handleEscapeInspect = (): void => {
+    if (store.getState().inspectingProp) {
+      navigation?.exitPropInspect();
+      return;
+    }
+    if (navigation?.isCinemaTourActive()) {
+      navigation.stopCinemaTour();
+    }
+  };
+
   const lifecycle = createRuntimeLifecycle({
     store,
     canvas,
@@ -173,6 +201,8 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     onFocusArea: handleFocusAreaShortcut,
     onSetViewMode: handleSetViewMode,
     onToggleAudio: setAudioFromGesture,
+    onEscapeInspect: handleEscapeInspect,
+    onToggleCinemaTour: handleToggleCinemaTour,
     onContextRestored: () => {
       lightingRig?.setQuality(lifecycle.isMobileViewport());
     },
@@ -244,20 +274,50 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   let hud: CabinHud | null = null;
   let minimap: GtaMinimapController | null = null;
 
+  let disposed = false;
+
+  const capturePostcard = (triggerDownload = true): string => {
+    if (disposed || !postPipeline) return '';
+    camera.updateMatrixWorld(true);
+    postPipeline.render(0);
+    const dataUrl = renderer.domElement.toDataURL('image/png');
+    audio.playSfx('shutter');
+    if (
+      triggerDownload &&
+      typeof document !== 'undefined' &&
+      dataUrl.startsWith('data:image/png')
+    ) {
+      const link = document.createElement('a');
+      link.download = `nordic-cabin-${store.getState().season}.png`;
+      link.href = dataUrl;
+      link.rel = 'noopener';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+    return dataUrl;
+  };
+
   try {
     scene.add(loadedCabin.root);
+
+    const initialIsMobile = lifecycle.isMobileViewport();
 
     lightingRig = createLightingRig(scene, renderer, loadedCabin);
     seasonMaterials = applySeasonMaterials(
       loadedCabin.root,
       loadedCabin.lightmapTexture,
+      { isMobile: initialIsMobile },
     );
 
-    particles = createSeasonParticles();
+    particles = createSeasonParticles({
+      terraceTubWater: loadedCabin.propAnimNodes.terraceTubWater,
+    });
     scene.add(particles.group);
 
     postPipeline = createPostPipeline(renderer, scene, camera, {
-      isMobile: lifecycle.isMobileViewport(),
+      isMobile: initialIsMobile,
     });
 
     // Attach render targets & resize hook after postPipeline and lightingRig exist
@@ -289,6 +349,13 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       },
       onTapFloor: (worldPoint) => {
         activeNav.moveToPoint(worldPoint);
+      },
+      onPlaySfx: (kind) => {
+        audio.playSfx(kind as SfxKind);
+      },
+      onInspectProp: (propName) => {
+        store.setState({ openCardAreaId: null });
+        activeNav.focusProp(propName);
       },
     });
     const activeInteractions = interactions;
@@ -348,7 +415,40 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
           store.setPropValue(propName, value);
           if (propName === 'Prop_Vinyl_Player') {
             void audio.setEnabled(store.getState().audioEnabled);
+          } else if (propName === 'Prop_Wellness_Mirror') {
+            audio.playSfx('mirror_touch');
+          } else if (propName === 'Prop_Fireplace') {
+            audio.playSfx(Number(value) > 0 ? 'hearth_ignite' : 'hearth_damp');
+          } else if (propName === 'Prop_Wall_Clock') {
+            audio.playSfx('click');
+          } else if (propName === 'Prop_Pill_Box' || propName === 'Prop_Dumbbells') {
+            audio.playSfx('chime');
           }
+        },
+        onInspectProp: (propName: PropNodeName | null) => {
+          if (propName) {
+            store.setState({ openCardAreaId: null });
+            store.markPropDiscovered(propName);
+            activeNav.focusProp(propName);
+          } else {
+            activeNav.exitPropInspect();
+          }
+          audio.playSfx('click');
+        },
+        onSetHearthStage: (stage: HearthStage) => {
+          store.setHearthStage(stage);
+          audio.playSfx(stage > 0 ? 'hearth_ignite' : 'hearth_damp');
+        },
+        onSetVinylMood: (mood: VinylMood) => {
+          store.setVinylMood(mood);
+          if (!store.getState().audioEnabled) {
+            setAudioFromGesture(true);
+          }
+          audio.playSfx('vinyl_drop');
+        },
+        onToggleCinemaTour: handleToggleCinemaTour,
+        onCapturePostcard: () => {
+          capturePostcard(true);
         },
       },
       { t: resolveOptionalString },
@@ -384,11 +484,13 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     t('preloader.ready', store.getState().lang),
   );
 
-  // Smoothly damped lightmap spill scalars (initialized on frame 0 with zero pop)
+  // Smoothly damped lightmap spill & weather scalars (initialized on frame 0 with zero pop)
   let hasInitializedShaderScalars = false;
   let smoothedInteriorWarmth = 1;
   let smoothedGardenGlow = 1;
+  let smoothedStringLightsGlow = store.getState().stringLightsOn ? 1 : 0;
   let smoothedBlindsOpen = store.getState().loftBlindsOpen;
+  let smoothedRainIntensity = 0;
   let hasRevealedFirstFrame = false;
 
   const activeLightingRig = lightingRig;
@@ -414,29 +516,53 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
     const state = store.getState();
     const isMobile = lifecycle.isMobileViewport();
+    const isInterior = state.viewMode === 'interior';
+    const seasonWeights = store.getSeasonWeights();
 
     const targetInteriorWarmth = clamp01(
-      state.mainLightDimmer * 0.86 +
-        (state.deskLampOn ? 0.12 : 0) +
-        (state.bedsideLampOn ? 0.14 : 0),
+      state.mainLightDimmer * 0.72 +
+        (state.atriumPendantOn ? 0.16 : 0) +
+        (state.deskLampOn ? 0.10 : 0) +
+        (state.bedsideLampOn ? 0.12 : 0) +
+        (state.wellnessMirrorMode > 0 ? 0.05 : 0),
     );
-    const targetGardenGlow = state.gardenLightsOn ? 1 : 0;
+    const targetGardenGlow = clamp01(
+      (state.gardenLightsOn ? 0.78 : 0) + (state.stringLightsOn ? 0.22 : 0),
+    );
+    const targetStringLightsGlow = state.stringLightsOn ? 1 : 0;
     const targetBlindsOpen = clamp01(state.loftBlindsOpen);
+
+    let targetRainIntensity = seasonWeights.spring * 0.45;
+    if (state.vinylMood === 'rain') {
+      targetRainIntensity = Math.max(targetRainIntensity, 0.78);
+    }
+    if (state.weather.weatherCode >= 51) {
+      targetRainIntensity = Math.max(targetRainIntensity, 0.85);
+    }
+    targetRainIntensity = clamp01(targetRainIntensity);
 
     if (!hasInitializedShaderScalars) {
       hasInitializedShaderScalars = true;
       smoothedInteriorWarmth = targetInteriorWarmth;
       smoothedGardenGlow = targetGardenGlow;
+      smoothedStringLightsGlow = targetStringLightsGlow;
       smoothedBlindsOpen = targetBlindsOpen;
+      smoothedRainIntensity = targetRainIntensity;
     } else {
       const rate = state.reducedMotion ? 40 : 10;
       const alpha = 1 - Math.exp(-rate * dt);
       const blindsRate = state.reducedMotion ? 40 : 6.4;
       const blindsAlpha = 1 - Math.exp(-blindsRate * dt);
+      const rainRate = state.reducedMotion ? 40 : 4.5;
+      const rainAlpha = 1 - Math.exp(-rainRate * dt);
       smoothedInteriorWarmth +=
         (targetInteriorWarmth - smoothedInteriorWarmth) * alpha;
       smoothedGardenGlow += (targetGardenGlow - smoothedGardenGlow) * alpha;
+      smoothedStringLightsGlow +=
+        (targetStringLightsGlow - smoothedStringLightsGlow) * alpha;
       smoothedBlindsOpen += (targetBlindsOpen - smoothedBlindsOpen) * blindsAlpha;
+      smoothedRainIntensity +=
+        (targetRainIntensity - smoothedRainIntensity) * rainAlpha;
     }
 
     const hearthFlicker = state.reducedMotion
@@ -446,7 +572,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
         0.03 * Math.sin(elapsed * 13.7 + 1.1);
     const fireplaceGlow = clamp01(state.hearthIntensity) * hearthFlicker;
 
-    // 4) Update backdrop, key/rim/hemi/interior point lights, bollard pools & HDR emissives
+    // 4) Update backdrop, key/rim/hemi/interior point lights, bollard pools, PC screens & HDR emissives
     activeLightingRig.update({
       ...store.getLightingParams({ isMobile }),
       time: elapsed,
@@ -454,7 +580,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       isMobile,
     });
 
-    // 5) Update 4-season Oklab foliage, Cycles RGB lightmap blending, winter snow & glass
+    // 5) Update 4-season Oklab foliage, Cycles RGB lightmap blending, winter snow & frost/rain glass
     activeSeasonMaterials.update({
       time: elapsed,
       seasonValue: state.seasonValue,
@@ -464,9 +590,12 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       gardenGlow: smoothedGardenGlow,
       blindsOpen: smoothedBlindsOpen,
       windStrength: state.reducedMotion ? 0.18 : 1.0,
+      rainIntensity: smoothedRainIntensity,
+      cutawayFactor,
+      stringLightsGlow: smoothedStringLightsGlow,
     });
 
-    // 6) Update GPU particle systems (petals, fireflies, leaves, snow, fire/embers, smoke)
+    // 6) Update GPU particle systems & Hinoki terrace tub water shader
     activeParticles.update({
       time: elapsed,
       dt,
@@ -476,6 +605,13 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       hearthIntensity: state.hearthIntensity,
       chimneySmokeIntensity: state.chimneySmokeIntensity,
       reducedMotion: state.reducedMotion,
+      hearthStage: state.hearthStage,
+      terraceTubOn: state.terraceTubOn,
+      espressoBrewing: state.espressoBrewing,
+      espressoSteamLevel: state.espressoSteamLevel,
+      cutawayFactor,
+      isInterior,
+      isMobile,
     });
 
     // 7) Update procedural Web Audio soundscape (strictly silent until user gesture)
@@ -484,8 +620,11 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       seasonValue: state.seasonValue,
       fireplaceOn: state.fireplaceOn,
       hearthIntensity: state.hearthIntensity,
-      isInterior: state.viewMode === 'interior',
+      isInterior,
       dayFactor: state.dayFactor,
+      vinylMood: state.vinylMood,
+      espressoBrewing: state.espressoBrewing,
+      terraceTubOn: state.terraceTubOn,
     });
 
     // 8) Lock camera world matrix right before rendering & projection
@@ -497,7 +636,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     // 10) Project 3D pins & SVG Bezier tethers STRICTLY AFTER updateMatrixWorld + render
     activeHotspots.update(camera, viewportWidth, viewportHeight);
 
-    // 11) Sync glassmorphism HUD, telemetry card, proximity prompt & portal modal
+    // 11) Sync glassmorphism HUD, telemetry card, prop inspector, proximity prompt & portal modal
     activeHud.update();
 
     // 12) Sync corner GTA 2-level mini-floorplan radar
@@ -512,7 +651,6 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     }
   };
 
-  let disposed = false;
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
@@ -559,6 +697,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     hud: activeHud,
     minimap: activeMinimap,
     lifecycle,
+    capturePostcard,
     dispose,
   };
   window.__cabinApp = appHandle;

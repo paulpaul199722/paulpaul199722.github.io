@@ -13,7 +13,7 @@ import {
   type Vec3Tuple,
 } from '../scene/cabinContract';
 import type { LoadedCabin } from '../scene/cabinLoader';
-import type { CabinStore, ViewMode } from '../state/cabinStore';
+import type { CabinState, CabinStore, ViewMode } from '../state/cabinStore';
 
 export interface CabinNavigation {
   update(dt: number): { cutawayFactor: number; isDragging: boolean };
@@ -22,10 +22,63 @@ export interface CabinNavigation {
   enterCabin(areaId?: AreaId): void;
   exitToExterior(): void;
   focusProp(propName: PropNodeName): void;
+  exitPropInspect(): void;
+  startCinemaTour(): void;
+  stopCinemaTour(): void;
+  isCinemaTourActive(): boolean;
   moveToPoint(worldPoint: THREE.Vector3): void;
   getPlayerPose(): { position: [number, number, number]; yaw: number; pitch: number };
   getCutawayFactor(): number;
   dispose(): void;
+}
+
+interface V2NavigationStateExtras {
+  readonly inspectingProp?: PropNodeName | null;
+  readonly cinemaTourActive?: boolean;
+}
+
+interface V2NavigationStoreExtras {
+  setInspectingProp?: (prop: PropNodeName | null) => void;
+  setCinemaTourActive?: (active: boolean) => void;
+}
+
+type V2NavigationStatePatch = Partial<CabinState> & V2NavigationStateExtras;
+
+function readV2NavState(state: CabinState): CabinState & V2NavigationStateExtras {
+  return state as CabinState & V2NavigationStateExtras;
+}
+
+function patchStoreV2(store: CabinStore, patch: V2NavigationStatePatch): void {
+  (store.setState as (updater: V2NavigationStatePatch) => void)(patch);
+}
+
+function setStoreInspectingProp(
+  store: CabinStore,
+  prop: PropNodeName | null,
+  alsoFocusProp: boolean,
+): void {
+  const compat = store as CabinStore & V2NavigationStoreExtras;
+  if (typeof compat.setInspectingProp === 'function') {
+    compat.setInspectingProp(prop);
+    if (alsoFocusProp && prop !== null && store.getState().focusedProp !== prop) {
+      store.setState({ focusedProp: prop });
+    }
+    return;
+  }
+  if (alsoFocusProp && prop !== null) {
+    patchStoreV2(store, { inspectingProp: prop, focusedProp: prop });
+  } else {
+    patchStoreV2(store, { inspectingProp: prop });
+  }
+}
+
+function setStoreCinemaTourActive(store: CabinStore, active: boolean): void {
+  const compat = store as CabinStore & V2NavigationStoreExtras;
+  if (typeof compat.setCinemaTourActive === 'function') {
+    compat.setCinemaTourActive(active);
+    return;
+  }
+  patchStoreV2(store, { cinemaTourActive: active });
 }
 
 interface InteriorViewpoint {
@@ -52,7 +105,19 @@ interface BVHBundle {
   readonly bvh: MeshBVH;
 }
 
-type TweenKind = 'exterior' | 'interior_fly' | 'interior_look';
+type TweenKind = 'exterior' | 'interior_fly' | 'interior_look' | 'prop_inspect';
+
+interface InspectSavedState {
+  readonly viewMode: ViewMode;
+  readonly position: THREE.Vector3;
+  readonly target: THREE.Vector3;
+  readonly fov: number;
+  readonly playerFootPos: THREE.Vector3;
+  readonly smoothedEyeY: number;
+  readonly yaw: number;
+  readonly pitch: number;
+  readonly activeAreaId: AreaId | null;
+}
 
 interface ActiveCameraTween {
   readonly kind: TweenKind;
@@ -79,6 +144,50 @@ const ISO_MAX_POLAR = 1.32;
 const ISO_MIN_DISTANCE = 8.5;
 const ISO_MAX_DISTANCE = 36.0;
 const ORBIT_DAMPING_FACTOR = 0.065;
+const ORBIT_ROTATE_SPEED = 0.72;
+const ORBIT_ZOOM_SPEED = 0.85;
+
+// Close-Up Prop Inspector Camera tuning
+const PROP_INSPECT_TWEEN_DURATION = 0.65;
+const PROP_INSPECT_EXIT_DURATION = 0.58;
+const PROP_INSPECT_ROTATE_SPEED = 0.42;
+const PROP_INSPECT_ZOOM_SPEED = 0.5;
+const PROP_INSPECT_AZIMUTH_DELTA = 0.42;
+const PROP_INSPECT_POLAR_DELTA = 0.28;
+const PROP_INSPECT_MIN_DIST_RATIO = 0.78;
+const PROP_INSPECT_MAX_DIST_RATIO = 1.28;
+const PROP_INSPECT_PORTRAIT_FOV_BOOST = 9.5;
+
+// 4-Season Architectural Cinema Tour (closed 32s Catmull-Rom orbit sweeping all 4 seasons)
+const CINEMA_TOUR_DURATION_SEC = 32;
+const CINEMA_TOUR_REDUCED_DURATION_SEC = 56;
+const CINEMA_TOUR_BLEND_IN_SEC = 1.15;
+const CINEMA_TOUR_REDUCED_BLEND_IN_SEC = 0.16;
+const CINEMA_TOUR_PORTRAIT_DISTANCE_SCALE = 1.15;
+
+// 8 tree-clear waypoints looping: Hero Front-Right (Autumn) -> East Garden & Edison String Lights (Winter)
+// -> NW Terrace Hinoki Tub & Birch Canopy (Spring) -> High Cutaway Sweep over Atrium/Study/Loft (Summer -> Autumn)
+const CINEMA_TOUR_CAMERA_WAYPOINTS: readonly Vec3Tuple[] = [
+  [17.2, 13.3, 17.8],   // 0.00 Hero Front-Right Isometric (Autumn dusk)
+  [13.8, 7.6, 14.5],    // 0.14 Low south-east glide toward front stone steps & deck glow
+  [15.2, 7.2, 4.2],     // 0.28 East Garden & Edison String Lights (Winter snow + glowing windows)
+  [10.5, 9.6, -12.8],   // 0.42 Northeast rim gliding clear above pine/birch crowns
+  [-11.8, 9.2, -10.8],  // 0.54 NW Terrace Steaming Hinoki Tub & Birch Canopy (Spring sakura dusk)
+  [-14.4, 12.2, 9.4],   // 0.68 West-SW sweep past chimney smoke & hearth bay
+  [4.2, 18.6, 14.8],    // 0.80 High Cutaway Sweep showing Atrium Pendant, Study PC & Loft (Summer night)
+  [14.8, 16.2, 16.4],   // 0.91 Smooth descent closing seamlessly back into Hero Front-Right (Autumn)
+];
+
+const CINEMA_TOUR_TARGET_WAYPOINTS: readonly Vec3Tuple[] = [
+  [0.0, 1.8, 0.2],
+  [0.6, 1.9, 1.4],
+  [2.2, 2.0, -0.2],
+  [-0.5, 3.0, -1.6],
+  [-3.1, 3.5, -2.0],
+  [-1.5, 2.3, 0.2],
+  [0.2, 1.8, -0.4],
+  [0.0, 1.8, 0.0],
+];
 
 // State 2 (Elevated 3/4 Roof Cutaway framing revealing all 5 furnished rooms & clearing top HUD)
 const CUTAWAY_POSITION: Vec3Tuple = [14.6, 18.8, 15.2];
@@ -433,14 +542,20 @@ export function createCabinNavigation(
   controls.enableDamping = true;
   controls.dampingFactor = ORBIT_DAMPING_FACTOR;
   controls.enablePan = false;
-  controls.rotateSpeed = 0.72;
-  controls.zoomSpeed = 0.85;
+  controls.rotateSpeed = ORBIT_ROTATE_SPEED;
+  controls.zoomSpeed = ORBIT_ZOOM_SPEED;
   controls.minPolarAngle = ISO_MIN_POLAR;
   controls.maxPolarAngle = ISO_MAX_POLAR;
   controls.minDistance = ISO_MIN_DISTANCE;
   controls.maxDistance = ISO_MAX_DISTANCE;
+  controls.minAzimuthAngle = -Infinity;
+  controls.maxAzimuthAngle = Infinity;
 
   const applyOrbitClampsForMode = (mode: ViewMode): void => {
+    controls.minAzimuthAngle = -Infinity;
+    controls.maxAzimuthAngle = Infinity;
+    controls.rotateSpeed = ORBIT_ROTATE_SPEED;
+    controls.zoomSpeed = ORBIT_ZOOM_SPEED;
     if (mode === 'cutaway') {
       controls.minPolarAngle = CUTAWAY_MIN_POLAR;
       controls.maxPolarAngle = CUTAWAY_MAX_POLAR;
@@ -452,6 +567,31 @@ export function createCabinNavigation(
       controls.minDistance = ISO_MIN_DISTANCE;
       controls.maxDistance = ISO_MAX_DISTANCE;
     }
+  };
+
+  const applyOrbitClampsForPropInspect = (
+    posePos: THREE.Vector3,
+    poseTarget: THREE.Vector3,
+  ): void => {
+    scratchTourOffset.subVectors(posePos, poseTarget);
+    scratchInspectSpherical.setFromVector3(scratchTourOffset);
+    const baseDist = Math.max(0.65, scratchInspectSpherical.radius);
+    controls.minDistance = Math.max(0.55, baseDist * PROP_INSPECT_MIN_DIST_RATIO);
+    controls.maxDistance = baseDist * PROP_INSPECT_MAX_DIST_RATIO;
+    controls.minPolarAngle = clamp(
+      scratchInspectSpherical.phi - PROP_INSPECT_POLAR_DELTA,
+      0.22,
+      Math.PI - 0.22,
+    );
+    controls.maxPolarAngle = clamp(
+      scratchInspectSpherical.phi + PROP_INSPECT_POLAR_DELTA,
+      0.22,
+      Math.PI - 0.22,
+    );
+    controls.minAzimuthAngle = scratchInspectSpherical.theta - PROP_INSPECT_AZIMUTH_DELTA;
+    controls.maxAzimuthAngle = scratchInspectSpherical.theta + PROP_INSPECT_AZIMUTH_DELTA;
+    controls.rotateSpeed = PROP_INSPECT_ROTATE_SPEED;
+    controls.zoomSpeed = PROP_INSPECT_ZOOM_SPEED;
   };
 
   /**
@@ -482,6 +622,22 @@ export function createCabinNavigation(
   const scratchSphereBox = new THREE.Box3();
   const scratchDownRay = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
   const scratchDir = new THREE.Vector3();
+  const scratchTourPos = new THREE.Vector3();
+  const scratchTourTarget = new THREE.Vector3();
+  const scratchTourOffset = new THREE.Vector3();
+  const scratchInspectSpherical = new THREE.Spherical();
+
+  // Closed centripetal Catmull-Rom splines for the 4-Season Architectural Cinema Tour
+  const cinemaTourCamCurve = new THREE.CatmullRomCurve3(
+    CINEMA_TOUR_CAMERA_WAYPOINTS.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+    true,
+    'centripetal',
+  );
+  const cinemaTourTargetCurve = new THREE.CatmullRomCurve3(
+    CINEMA_TOUR_TARGET_WAYPOINTS.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+    true,
+    'centripetal',
+  );
 
   // -------------------------------------------------------------------------
   // 5. Navigation State
@@ -489,6 +645,22 @@ export function createCabinNavigation(
   let currentMode: ViewMode = store.getState().viewMode;
   let cutawayFactor = currentMode === 'cutaway' ? 1 : 0;
   let lastAppliedCutaway = -1;
+
+  // Close-Up Prop Inspector state
+  let inspectedProp: PropNodeName | null = null;
+  let inspectSavedState: InspectSavedState | null = null;
+  let inspectedBaseFov = 42;
+
+  // 4-Season Architectural Cinema Tour state
+  let cinemaTourActive = false;
+  let tourElapsed = 0;
+  let tourStartSeason = store.getState().seasonValue;
+  let tourBlendElapsed = 0;
+  let tourBlendDuration = CINEMA_TOUR_BLEND_IN_SEC;
+  let tourCutawayTarget = 0;
+  const tourEntryPos = new THREE.Vector3();
+  const tourEntryTarget = new THREE.Vector3();
+  let tourEntryFov = ISO_HERO_FOV;
 
   // First-person player state
   const initSpawn = INTERIOR_VIEWPOINTS.living;
@@ -847,6 +1019,11 @@ export function createCabinNavigation(
     return baseFov + p * (ISO_PORTRAIT_FOV - ISO_HERO_FOV);
   };
 
+  const getPropInspectFov = (baseFov: number): number => {
+    const p = getPortraitFactor();
+    return clamp(baseFov + p * PROP_INSPECT_PORTRAIT_FOV_BOOST, 32, 66);
+  };
+
   const computeExteriorModePose = (
     mode: 'isometric' | 'cutaway',
   ): { pos: THREE.Vector3; target: THREE.Vector3; fov: number } => {
@@ -876,7 +1053,7 @@ export function createCabinNavigation(
   let lastObservedAspect = camera.aspect;
 
   const getCurrentLookTarget = (out: THREE.Vector3, distance = 4.0): THREE.Vector3 => {
-    if (currentMode !== 'interior') {
+    if (currentMode !== 'interior' || inspectedProp !== null || cinemaTourActive) {
       return out.copy(controls.target);
     }
     camera.getWorldDirection(scratchDir);
@@ -894,8 +1071,10 @@ export function createCabinNavigation(
     duration: number;
     controlPos?: THREE.Vector3 | null;
     destFloorY?: number;
+    destYaw?: number;
+    destPitch?: number;
   }): void => {
-    if (opts.kind === 'exterior') {
+    if (opts.kind === 'exterior' || opts.kind === 'prop_inspect') {
       flushOrbitMomentum();
     }
 
@@ -919,8 +1098,8 @@ export function createCabinNavigation(
       startFov: camera.fov,
       endFov: opts.endFov,
       destFloorY: opts.destFloorY ?? opts.endPos.y - EYE_HEIGHT,
-      destYaw: destLook.yaw,
-      destPitch: destLook.pitch,
+      destYaw: opts.destYaw ?? destLook.yaw,
+      destPitch: opts.destPitch ?? destLook.pitch,
     };
   };
 
@@ -952,6 +1131,21 @@ export function createCabinNavigation(
       targetPitch = pitch;
     } else if (tween.kind === 'exterior') {
       flushOrbitMomentum();
+    } else if (tween.kind === 'prop_inspect') {
+      if (fromManualInput && inspectedProp !== null) {
+        applyOrbitClampsForPropInspect(tween.endPos, tween.endTarget);
+        controls.enabled = true;
+        camera.position.copy(tween.endPos);
+        controls.target.copy(tween.endTarget);
+        setCameraFovIfChanged(tween.endFov);
+        camera.lookAt(tween.endTarget);
+        flushOrbitMomentum();
+      } else {
+        controls.enabled = currentMode !== 'interior';
+        if (controls.enabled) {
+          flushOrbitMomentum();
+        }
+      }
     }
   };
 
@@ -1007,10 +1201,101 @@ export function createCabinNavigation(
   };
 
   // -------------------------------------------------------------------------
-  // 8. Public Navigation Actions
+  // 8. Public Navigation Actions (Exterior / Interior / Prop Inspector / Cinema Tour)
   // -------------------------------------------------------------------------
+  const clearPropInspectStateOnly = (): void => {
+    const hadInspect = inspectedProp !== null || inspectSavedState !== null;
+    inspectedProp = null;
+    inspectSavedState = null;
+    if (hadInspect) {
+      applyOrbitClampsForMode(currentMode === 'cutaway' ? 'cutaway' : 'isometric');
+      const v2 = readV2NavState(store.getState());
+      if (v2.inspectingProp !== null && v2.inspectingProp !== undefined) {
+        syncingStore = true;
+        try {
+          setStoreInspectingProp(store, null, false);
+        } finally {
+          syncingStore = false;
+        }
+      }
+    }
+  };
+
+  const stopCinemaTour = (): void => {
+    if (disposed) return;
+    const wasActive = cinemaTourActive;
+    cinemaTourActive = false;
+    tourCutawayTarget = 0;
+
+    if (wasActive) {
+      applyOrbitClampsForMode(currentMode === 'cutaway' ? 'cutaway' : 'isometric');
+      controls.enabled = currentMode !== 'interior';
+      if (controls.enabled) {
+        flushOrbitMomentum();
+      }
+    }
+
+    const v2 = readV2NavState(store.getState());
+    if (wasActive || v2.cinemaTourActive === true) {
+      syncingStore = true;
+      try {
+        setStoreCinemaTourActive(store, false);
+      } finally {
+        syncingStore = false;
+      }
+    }
+  };
+
+  const startCinemaTour = (): void => {
+    if (disposed || cinemaTourActive) return;
+
+    clearPropInspectStateOnly();
+    cancelActiveTween(false);
+    cancelWalkTarget();
+    velocityXZ.set(0, 0);
+    keysDown.clear();
+    setDraggingState(false);
+
+    // Capture smooth entry pose before updating controls/mode so blend-in never pops
+    tourEntryPos.copy(camera.position);
+    getCurrentLookTarget(tourEntryTarget, 4.5);
+    tourEntryFov = camera.fov;
+
+    currentMode = 'isometric';
+    applyOrbitClampsForMode('isometric');
+    controls.enabled = true;
+    controls.target.copy(tourEntryTarget);
+
+    tourElapsed = 0;
+    tourBlendElapsed = 0;
+    tourBlendDuration = store.getState().reducedMotion
+      ? CINEMA_TOUR_REDUCED_BLEND_IN_SEC
+      : CINEMA_TOUR_BLEND_IN_SEC;
+    tourStartSeason = store.getState().seasonValue;
+    tourCutawayTarget = 0;
+    cinemaTourActive = true;
+
+    const st = store.getState();
+    syncingStore = true;
+    try {
+      if (st.viewMode !== 'isometric') {
+        store.setViewMode('isometric', null);
+      }
+      setStoreCinemaTourActive(store, true);
+    } finally {
+      syncingStore = false;
+    }
+    lastSyncedArea = null;
+  };
+
+  const isCinemaTourActive = (): boolean => cinemaTourActive;
+
   const enterCabin = (areaId?: AreaId): void => {
     if (disposed) return;
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+    clearPropInspectStateOnly();
 
     const prevMode = currentMode;
     const targetArea: AreaId = areaId ?? 'living';
@@ -1087,6 +1372,10 @@ export function createCabinNavigation(
 
   const setViewMode = (mode: ViewMode): void => {
     if (disposed) return;
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+    clearPropInspectStateOnly();
 
     if (mode === 'interior') {
       if (currentMode === 'interior') {
@@ -1131,6 +1420,10 @@ export function createCabinNavigation(
 
   const flyToArea = (areaId: AreaId, enterInterior?: boolean): void => {
     if (disposed) return;
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+    clearPropInspectStateOnly();
 
     if (enterInterior === true || (enterInterior === undefined && currentMode === 'interior')) {
       enterCabin(areaId);
@@ -1188,83 +1481,205 @@ export function createCabinNavigation(
 
   const focusProp = (propName: PropNodeName): void => {
     if (disposed) return;
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+
     const spec = CABIN_PROPS_BY_NAME[propName];
     if (!spec) return;
 
-    const propWorldPos = new THREE.Vector3(...spec.position);
+    // Save prior camera state ONLY if not already inspecting a prop so jumping
+    // between inspected props still restores cleanly to the pre-inspect view.
+    if (inspectSavedState === null) {
+      const inFlightInterior = activeTween !== null && activeTween.kind === 'interior_fly';
+      const savedPos = inFlightInterior
+        ? activeTween!.endPos.clone()
+        : camera.position.clone();
+      const savedTarget = inFlightInterior
+        ? activeTween!.endTarget.clone()
+        : getCurrentLookTarget(new THREE.Vector3(), 4.5);
+      const savedFov = inFlightInterior ? activeTween!.endFov : camera.fov;
+      const savedFoot = inFlightInterior
+        ? new THREE.Vector3(
+            activeTween!.endPos.x,
+            activeTween!.destFloorY,
+            activeTween!.endPos.z,
+          )
+        : playerFootPos.clone();
+      const savedEyeY = inFlightInterior
+        ? activeTween!.destFloorY + EYE_HEIGHT
+        : smoothedEyeY;
+      const savedYaw = inFlightInterior ? activeTween!.destYaw : yaw;
+      const savedPitch = inFlightInterior ? activeTween!.destPitch : pitch;
 
-    if (currentMode === 'interior') {
-      cancelWalkTarget();
-      const dist = camera.position.distanceTo(propWorldPos);
-      if (dist > 6.5) {
-        // Prop is in another room/floor: fly into its room looking straight at the prop.
-        const vp = INTERIOR_VIEWPOINTS[spec.areaId];
-        const destPos = new THREE.Vector3(...vp.position);
-        const sampledFloorY = sampleFloorHeight(destPos.x, vp.floorY, destPos.z);
-        const floorY = sampledFloorY ?? vp.floorY;
-        destPos.y = floorY + EYE_HEIGHT;
-        playerFootPos.set(destPos.x, floorY, destPos.z);
-        smoothedEyeY = floorY + EYE_HEIGHT;
+      inspectSavedState = {
+        viewMode: currentMode,
+        position: savedPos,
+        target: savedTarget,
+        fov: savedFov,
+        playerFootPos: savedFoot,
+        smoothedEyeY: savedEyeY,
+        yaw: savedYaw,
+        pitch: savedPitch,
+        activeAreaId: store.getState().activeAreaId,
+      };
+    }
 
-        const lookAngles = yawPitchFromDirection(
-          propWorldPos.x - destPos.x,
-          propWorldPos.y - destPos.y,
-          propWorldPos.z - destPos.z,
-        );
-        yaw = lookAngles.yaw;
-        pitch = lookAngles.pitch;
-        targetYaw = yaw;
-        targetPitch = pitch;
+    cancelWalkTarget();
+    velocityXZ.set(0, 0);
+    keysDown.clear();
+    setDraggingState(false);
 
-        startCameraTween({
-          kind: 'interior_fly',
-          endPos: destPos,
-          endTarget: propWorldPos,
-          endFov: getModeFov('interior'),
-          duration: 0.68,
-          destFloorY: floorY,
-        });
+    let endPos: THREE.Vector3;
+    let endTarget: THREE.Vector3;
+    let baseFov: number;
+    if (spec.inspectPose) {
+      endPos = new THREE.Vector3(...spec.inspectPose.inspectCameraPos);
+      endTarget = new THREE.Vector3(...spec.inspectPose.inspectCameraTarget);
+      baseFov = spec.inspectPose.fov ?? 42;
+    } else {
+      endTarget = new THREE.Vector3(...spec.position);
+      endPos = endTarget.clone().add(new THREE.Vector3(1.2, 0.5, 1.4));
+      baseFov = 42;
+    }
+
+    inspectedProp = propName;
+    inspectedBaseFov = baseFov;
+    const endFov = getPropInspectFov(baseFov);
+
+    syncingStore = true;
+    try {
+      setStoreInspectingProp(store, propName, true);
+    } finally {
+      syncingStore = false;
+    }
+
+    if (store.getState().reducedMotion) {
+      activeTween = null;
+      applyOrbitClampsForPropInspect(endPos, endTarget);
+      controls.enabled = true;
+      camera.position.copy(endPos);
+      controls.target.copy(endTarget);
+      setCameraFovIfChanged(endFov);
+      camera.lookAt(endTarget);
+      flushOrbitMomentum();
+      return;
+    }
+
+    // Keep OrbitControls paused during the 0.65s close-up fly-in so tight inspect
+    // clamps engage seamlessly on arrival without any mid-flight clamp pop.
+    controls.enabled = false;
+    startCameraTween({
+      kind: 'prop_inspect',
+      endPos,
+      endTarget,
+      endFov,
+      duration: PROP_INSPECT_TWEEN_DURATION,
+    });
+  };
+
+  const exitPropInspect = (): void => {
+    if (disposed) return;
+
+    const saved = inspectSavedState;
+    inspectedProp = null;
+    inspectSavedState = null;
+
+    const v2 = readV2NavState(store.getState());
+    if (saved !== null || (v2.inspectingProp !== null && v2.inspectingProp !== undefined)) {
+      syncingStore = true;
+      try {
+        setStoreInspectingProp(store, null, false);
+      } finally {
+        syncingStore = false;
+      }
+    }
+
+    if (!saved) {
+      return;
+    }
+
+    cancelWalkTarget();
+    velocityXZ.set(0, 0);
+    keysDown.clear();
+    setDraggingState(false);
+
+    currentMode = saved.viewMode;
+    const reducedMotion = store.getState().reducedMotion;
+
+    if (saved.viewMode === 'interior') {
+      applyOrbitClampsForMode('isometric');
+      controls.enabled = false;
+      playerFootPos.copy(saved.playerFootPos);
+      smoothedEyeY = saved.smoothedEyeY;
+      yaw = saved.yaw;
+      pitch = saved.pitch;
+      targetYaw = saved.yaw;
+      targetPitch = saved.pitch;
+
+      if (store.getState().viewMode !== 'interior') {
+        syncingStore = true;
+        try {
+          store.setViewMode('interior', saved.activeAreaId ?? 'living');
+        } finally {
+          syncingStore = false;
+        }
+      }
+
+      if (reducedMotion) {
+        activeTween = null;
+        setCameraFovIfChanged(saved.fov);
+        applyFirstPersonCamera();
+        syncPoseToStore(true);
         return;
       }
 
-      // Smoothly turn head toward nearby prop without teleporting player.
       startCameraTween({
-        kind: 'interior_look',
-        endPos: camera.position.clone(),
-        endTarget: propWorldPos,
-        endFov: getModeFov('interior'),
-        duration: 0.42,
-        destFloorY: playerFootPos.y,
+        kind: 'interior_fly',
+        endPos: saved.position,
+        endTarget: saved.target,
+        endFov: saved.fov,
+        duration: PROP_INSPECT_EXIT_DURATION,
+        destFloorY: saved.playerFootPos.y,
+        destYaw: saved.yaw,
+        destPitch: saved.pitch,
       });
       return;
     }
 
-    // Isometric / Cutaway focus: glide OrbitControls smoothly toward the prop.
-    const desiredDist = currentMode === 'cutaway' ? 9.5 : 9.2;
-    const viewDir = scratchDir.subVectors(camera.position, controls.target);
-    if (viewDir.lengthSq() < 1e-4) {
-      viewDir.set(0.6, 0.5, 0.6);
-    }
-    viewDir.normalize();
-    // Ensure elevated viewing angle doesn't dip below ground or violate polar clamps.
-    viewDir.y = clamp(viewDir.y, 0.28, 0.82);
-    viewDir.normalize();
+    applyOrbitClampsForMode(saved.viewMode);
+    controls.enabled = true;
 
-    const endPos = propWorldPos.clone().addScaledVector(viewDir, desiredDist);
+    if (store.getState().viewMode !== saved.viewMode) {
+      syncingStore = true;
+      try {
+        store.setViewMode(saved.viewMode, saved.activeAreaId);
+      } finally {
+        syncingStore = false;
+      }
+    }
+
+    if (reducedMotion) {
+      activeTween = null;
+      camera.position.copy(saved.position);
+      controls.target.copy(saved.target);
+      setCameraFovIfChanged(saved.fov);
+      camera.lookAt(saved.target);
+      flushOrbitMomentum();
+      return;
+    }
+
     startCameraTween({
       kind: 'exterior',
-      endPos,
-      endTarget: propWorldPos,
-      endFov:
-        currentMode === 'cutaway'
-          ? getModeFov('cutaway')
-          : getPortraitBoostedExteriorFov(34),
-      duration: 0.68,
+      endPos: saved.position,
+      endTarget: saved.target,
+      endFov: saved.fov,
+      duration: PROP_INSPECT_EXIT_DURATION,
     });
   };
 
   const moveToPoint = (worldPoint: THREE.Vector3): void => {
-    if (disposed || currentMode !== 'interior') return;
+    if (disposed || currentMode !== 'interior' || inspectedProp !== null) return;
     if (!Number.isFinite(worldPoint.x) || !Number.isFinite(worldPoint.z)) return;
 
     if (activeTween) {
@@ -1291,30 +1706,54 @@ export function createCabinNavigation(
   // -------------------------------------------------------------------------
   // 9. DOM & OrbitControls Event Listeners
   // -------------------------------------------------------------------------
+  const isOrbitControlledNow = (): boolean =>
+    !cinemaTourActive && (inspectedProp !== null || currentMode !== 'interior');
+
+  // Capture-phase hook runs BEFORE OrbitControls bubble listeners so the user's
+  // very first pointerdown/wheel/touchstart cancels Cinema Tour with 0ms lag.
+  const onUserInterruptTourCapture = (): void => {
+    if (disposed || !cinemaTourActive) return;
+    stopCinemaTour();
+  };
+
   const onOrbitStart = (): void => {
-    if (activeTween && activeTween.kind === 'exterior') {
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+    if (
+      activeTween &&
+      (activeTween.kind === 'exterior' || activeTween.kind === 'prop_inspect')
+    ) {
       cancelActiveTween(true);
     }
   };
 
   const onOrbitEnd = (): void => {
-    if (currentMode !== 'interior' && activePointerId === null && activeTouchCount === 0) {
+    if (isOrbitControlledNow() && activePointerId === null && activeTouchCount === 0) {
       setDraggingState(false);
     }
   };
 
   const onPointerDown = (e: PointerEvent): void => {
     if (disposed) return;
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+
+    const orbitActive = isOrbitControlledNow();
 
     if (e.pointerType === 'touch') {
       activeTouchCount += 1;
-      if (activeTouchCount >= 2 && currentMode !== 'interior') {
+      if (activeTouchCount >= 2 && orbitActive) {
         setDraggingState(true);
       }
     }
 
-    if (currentMode !== 'interior') {
-      if (activeTween && activeTween.kind === 'exterior') {
+    if (orbitActive) {
+      if (
+        activeTween &&
+        (activeTween.kind === 'exterior' || activeTween.kind === 'prop_inspect')
+      ) {
         cancelActiveTween(true);
       }
       if (activePointerId === null && (e.pointerType !== 'mouse' || e.button === 0)) {
@@ -1328,7 +1767,7 @@ export function createCabinNavigation(
       return;
     }
 
-    // Interior mode: primary mouse button or single touch drag-to-look (NO PointerLock!)
+    // Interior mode (not inspecting a prop): primary mouse button or single touch drag-to-look (NO PointerLock!)
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (activePointerId !== null) return;
 
@@ -1350,6 +1789,9 @@ export function createCabinNavigation(
     pointerLastX = e.clientX;
     pointerLastY = e.clientY;
 
+    const firstPersonActive =
+      currentMode === 'interior' && inspectedProp === null && !cinemaTourActive;
+
     if (!pointerMovedPastThreshold) {
       if (Math.hypot(totalDx, totalDy) < POINTER_DRAG_THRESHOLD_PX) {
         return;
@@ -1357,7 +1799,7 @@ export function createCabinNavigation(
       pointerMovedPastThreshold = true;
       setDraggingState(true);
 
-      if (currentMode === 'interior') {
+      if (firstPersonActive) {
         cancelWalkTarget();
         if (activeTween) {
           cancelActiveTween(true);
@@ -1365,7 +1807,7 @@ export function createCabinNavigation(
       }
     }
 
-    if (currentMode === 'interior') {
+    if (firstPersonActive) {
       const sens = e.pointerType === 'touch' ? TOUCH_LOOK_SENSITIVITY : MOUSE_LOOK_SENSITIVITY;
       targetYaw = normalizeAngle(targetYaw - dx * sens);
       targetPitch = clamp(targetPitch - dy * sens, -MAX_PITCH_RAD, MAX_PITCH_RAD);
@@ -1387,7 +1829,13 @@ export function createCabinNavigation(
 
   const onWheel = (): void => {
     if (disposed) return;
-    if (activeTween && activeTween.kind === 'exterior') {
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+    if (
+      activeTween &&
+      (activeTween.kind === 'exterior' || activeTween.kind === 'prop_inspect')
+    ) {
       cancelActiveTween(true);
     }
   };
@@ -1407,12 +1855,20 @@ export function createCabinNavigation(
     code === 'ShiftRight';
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (disposed || currentMode !== 'interior') return;
+    if (disposed) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (store.getState().portalModalProp !== null) return;
     if (isEditableEventTarget(e.target) || isEditableEventTarget(document.activeElement)) {
       return;
     }
+
+    // CRITICAL UX RULE: WASD / Arrow keys immediately cancel Cinema Tour from any mode.
+    if (cinemaTourActive && isMovementKeyCode(e.code)) {
+      stopCinemaTour();
+      return;
+    }
+
+    if (currentMode !== 'interior' || inspectedProp !== null) return;
+    if (store.getState().portalModalProp !== null) return;
     if (!isMovementKeyCode(e.code)) return;
 
     if (
@@ -1459,6 +1915,18 @@ export function createCabinNavigation(
 
   controls.addEventListener('start', onOrbitStart);
   controls.addEventListener('end', onOrbitEnd);
+  domElement.addEventListener('pointerdown', onUserInterruptTourCapture, {
+    capture: true,
+    passive: true,
+  });
+  domElement.addEventListener('wheel', onUserInterruptTourCapture, {
+    capture: true,
+    passive: true,
+  });
+  domElement.addEventListener('touchstart', onUserInterruptTourCapture, {
+    capture: true,
+    passive: true,
+  });
   domElement.addEventListener('pointerdown', onPointerDown, { passive: true });
   domElement.addEventListener('wheel', onWheel, { passive: true });
   window.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -1469,12 +1937,33 @@ export function createCabinNavigation(
   window.addEventListener('blur', clearTransientInputs);
   document.addEventListener('visibilitychange', onVisibilityChange);
 
-  // Two-way store mode synchronization (if HUD or debug hook mutates store.setViewMode directly)
+  // Two-way store synchronization (viewMode, inspectingProp, cinemaTourActive)
   const unsubscribeStore = store.subscribe((state) => {
     if (syncingStore || disposed) return;
     if (state.portalModalProp !== null && keysDown.size > 0) {
       keysDown.clear();
     }
+
+    const v2 = readV2NavState(state);
+    if (v2.cinemaTourActive === false && cinemaTourActive) {
+      stopCinemaTour();
+    } else if (v2.cinemaTourActive === true && !cinemaTourActive) {
+      startCinemaTour();
+      return;
+    }
+
+    if (v2.inspectingProp === null && inspectedProp !== null) {
+      exitPropInspect();
+      return;
+    } else if (
+      v2.inspectingProp !== undefined &&
+      v2.inspectingProp !== null &&
+      v2.inspectingProp !== inspectedProp
+    ) {
+      focusProp(v2.inspectingProp);
+      return;
+    }
+
     if (state.viewMode !== currentMode) {
       if (state.viewMode === 'interior') {
         enterCabin(state.activeAreaId ?? 'living');
@@ -1537,13 +2026,82 @@ export function createCabinNavigation(
     const reducedMotion = store.getState().reducedMotion;
 
     // A0. Keep adaptive portrait/landscape FOV synchronized across live viewport resizes
-    if (!activeTween && Math.abs(camera.aspect - lastObservedAspect) > 0.01) {
+    if (!activeTween && !cinemaTourActive && Math.abs(camera.aspect - lastObservedAspect) > 0.01) {
       lastObservedAspect = camera.aspect;
-      setCameraFovIfChanged(getModeFov(currentMode));
+      if (inspectedProp !== null) {
+        setCameraFovIfChanged(getPropInspectFov(inspectedBaseFov));
+      } else {
+        setCameraFovIfChanged(getModeFov(currentMode));
+      }
     }
 
-    // A. Smooth roof cutaway factor & roof lift/fade animation
-    const targetCutaway = currentMode === 'cutaway' ? 1 : 0;
+    // A. Compute Cinema Tour cutaway cue & smooth roof cutaway factor
+    if (cinemaTourActive) {
+      const tourDuration = reducedMotion
+        ? CINEMA_TOUR_REDUCED_DURATION_SEC
+        : CINEMA_TOUR_DURATION_SEC;
+      tourElapsed = (tourElapsed + safeDt) % tourDuration;
+      const progress = tourElapsed / tourDuration;
+
+      // Subtle roof cutaway lift ONLY during Act 4 High Cutaway Sweep (progress ~0.69..0.92)
+      const cutawayRise = smoothstepRange(0.69, 0.76, progress);
+      const cutawaySettle = 1 - smoothstepRange(0.85, 0.92, progress);
+      tourCutawayTarget = clamp01(cutawayRise * cutawaySettle);
+
+      // Evaluate smooth closed Catmull-Rom camera & lookAt splines (zero alloc)
+      cinemaTourCamCurve.getPointAt(progress, scratchTourPos);
+      cinemaTourTargetCurve.getPointAt(progress, scratchTourTarget);
+
+      // Portrait adaptive pullback so the obsidian plinth never crops on mobile portrait
+      const portraitFactor = getPortraitFactor();
+      if (portraitFactor > 0.001) {
+        const distScale = THREE.MathUtils.lerp(
+          1,
+          CINEMA_TOUR_PORTRAIT_DISTANCE_SCALE,
+          portraitFactor,
+        );
+        scratchTourOffset.subVectors(scratchTourPos, scratchTourTarget);
+        scratchTourPos.copy(scratchTourTarget).addScaledVector(scratchTourOffset, distScale);
+      }
+
+      const tourFov = THREE.MathUtils.lerp(
+        getModeFov('isometric'),
+        getModeFov('cutaway'),
+        tourCutawayTarget,
+      );
+
+      // Seamless entry blend from whatever camera pose the user started the tour from
+      if (tourBlendElapsed < tourBlendDuration) {
+        tourBlendElapsed = Math.min(tourBlendDuration, tourBlendElapsed + safeDt);
+        const blendT = easeInOutCubic(tourBlendElapsed / Math.max(0.01, tourBlendDuration));
+        camera.position.lerpVectors(tourEntryPos, scratchTourPos, blendT);
+        scratchLookTarget.lerpVectors(tourEntryTarget, scratchTourTarget, blendT);
+        setCameraFovIfChanged(THREE.MathUtils.lerp(tourEntryFov, tourFov, blendT));
+      } else {
+        camera.position.copy(scratchTourPos);
+        scratchLookTarget.copy(scratchTourTarget);
+        setCameraFovIfChanged(tourFov);
+      }
+
+      controls.target.copy(scratchLookTarget);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(scratchLookTarget);
+
+      // Smoothly cycle all 4 seasons across the 32s cinema loop
+      const nextSeason = (((tourStartSeason + progress * 4) % 4) + 4) % 4;
+      syncingStore = true;
+      try {
+        store.setSeasonContinuous(nextSeason);
+      } finally {
+        syncingStore = false;
+      }
+    }
+
+    const targetCutaway = cinemaTourActive
+      ? tourCutawayTarget
+      : currentMode === 'cutaway'
+        ? 1
+        : 0;
     const cutawayDiff = targetCutaway - cutawayFactor;
     if (Math.abs(cutawayDiff) < 0.0005) {
       cutawayFactor = targetCutaway;
@@ -1556,7 +2114,11 @@ export function createCabinNavigation(
     }
     applyRoofCutawayVisuals(cutawayFactor);
 
-    // B. Active Camera Fly-To / Look Tween
+    if (cinemaTourActive) {
+      return { cutawayFactor, isDragging };
+    }
+
+    // B. Active Camera Fly-To / Look / Prop-Inspect Tween
     if (activeTween) {
       activeTween.elapsed += safeDt;
       const rawT = clamp01(activeTween.elapsed / activeTween.duration);
@@ -1581,7 +2143,9 @@ export function createCabinNavigation(
       const nextFov = THREE.MathUtils.lerp(activeTween.startFov, activeTween.endFov, easeT);
       setCameraFovIfChanged(nextFov);
 
-      if (activeTween.kind === 'exterior') {
+      const isOrbitTween =
+        activeTween.kind === 'exterior' || activeTween.kind === 'prop_inspect';
+      if (isOrbitTween) {
         controls.target.copy(scratchLookTarget);
         camera.lookAt(scratchLookTarget);
       } else {
@@ -1605,6 +2169,10 @@ export function createCabinNavigation(
 
         if (finished.kind === 'exterior') {
           flushOrbitMomentum();
+        } else if (finished.kind === 'prop_inspect') {
+          applyOrbitClampsForPropInspect(finished.endPos, finished.endTarget);
+          controls.enabled = true;
+          flushOrbitMomentum();
         } else {
           playerFootPos.set(finished.endPos.x, finished.destFloorY, finished.endPos.z);
           const groundedY = sampleFloorHeight(playerFootPos.x, playerFootPos.y, playerFootPos.z);
@@ -1619,7 +2187,7 @@ export function createCabinNavigation(
           applyFirstPersonCamera();
           syncPoseToStore(true);
         }
-      } else if (currentMode === 'interior') {
+      } else if (currentMode === 'interior' && inspectedProp === null) {
         storeSyncAccumulator += safeDt;
         syncPoseToStore(false);
       }
@@ -1627,8 +2195,8 @@ export function createCabinNavigation(
       return { cutawayFactor, isDragging };
     }
 
-    // C. Exterior States (`isometric` & `cutaway`) -> Damped OrbitControls
-    if (currentMode !== 'interior') {
+    // C. Exterior States (`isometric` & `cutaway`) OR Close-Up Prop Inspector -> Damped OrbitControls
+    if (inspectedProp !== null || currentMode !== 'interior') {
       controls.update();
       return { cutawayFactor, isDragging };
     }
@@ -1778,10 +2346,16 @@ export function createCabinNavigation(
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    cinemaTourActive = false;
+    inspectedProp = null;
+    inspectSavedState = null;
 
     unsubscribeStore();
     controls.removeEventListener('start', onOrbitStart);
     controls.removeEventListener('end', onOrbitEnd);
+    domElement.removeEventListener('pointerdown', onUserInterruptTourCapture, true);
+    domElement.removeEventListener('wheel', onUserInterruptTourCapture, true);
+    domElement.removeEventListener('touchstart', onUserInterruptTourCapture, true);
     domElement.removeEventListener('pointerdown', onPointerDown);
     domElement.removeEventListener('wheel', onWheel);
     window.removeEventListener('pointermove', onPointerMove);
@@ -1809,6 +2383,10 @@ export function createCabinNavigation(
     enterCabin,
     exitToExterior,
     focusProp,
+    exitPropInspect,
+    startCinemaTour,
+    stopCinemaTour,
+    isCinemaTourActive,
     moveToPoint,
     getPlayerPose,
     getCutawayFactor,
