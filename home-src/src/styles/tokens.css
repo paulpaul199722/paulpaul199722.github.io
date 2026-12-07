@@ -1,0 +1,196 @@
+/* ==========================================================================
+   Nordic Cabin Design Tokens
+   Three-layer token architecture: Primitive -> Semantic -> Component
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ------------------------------------------------------------------------
+     1. PRIMITIVE TOKENS
+     ------------------------------------------------------------------------ */
+
+  /* Obsidian Surfaces */
+  --color-obsidian-950: #07080b;
+  --color-obsidian-900: #0b0d12;
+  --color-obsidian-850: #0e1015;
+  --color-obsidian-800: #151821;
+  --color-obsidian-750: #1a1f2b;
+  --color-obsidian-700: #222836;
+
+  /* Neutrals */
+  --color-white: #ffffff;
+  --color-slate-50: #f5f6f8;
+  --color-slate-100: #ebeef5;
+  --color-slate-300: #cbd2e0;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+
+  /* Warm Amber Palette (Temperature, Hearth, Interior Glow) */
+  --color-amber-200: #fde68a;
+  --color-amber-300: #fcd34d;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #d97706;
+  --color-amber-atmospheric: rgba(196, 108, 42, 0.22);
+
+  /* Luminous Cyan-Mint Palette (Humidity, Hotspots, Focus) */
+  --color-cyan-100: #ccfbf1;
+  --color-cyan-200: #99f6e4;
+  --color-cyan-300: #5eead4;
+  --color-cyan-400: #2dd4bf;
+  --color-cyan-500: #14b8a6;
+
+  /* 4-Season Accents */
+  --color-season-spring: #f4a5c4;
+  --color-season-spring-soft: rgba(244, 165, 196, 0.18);
+  --color-season-summer: #4ade80;
+  --color-season-summer-soft: rgba(74, 222, 128, 0.18);
+  --color-season-autumn: #f97316;
+  --color-season-autumn-soft: rgba(249, 115, 22, 0.20);
+  --color-season-winter: #93c5fd;
+  --color-season-winter-soft: rgba(147, 197, 253, 0.18);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+    "SF Pro Text", "Inter", "PingFang HK", "PingFang TC", "Noto Sans TC",
+    system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.8125rem;    /* 13px */
+  --text-base: 0.9375rem;  /* 15px */
+  --text-md: 1rem;         /* 16px */
+  --text-lg: 1.125rem;     /* 18px */
+  --text-xl: 1.375rem;     /* 22px */
+  --text-2xl: 1.75rem;     /* 28px */
+
+  /* Spacing Scale (4px rhythm) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Border Radii */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-pill: 9999px;
+
+  /* Safe Area Insets (iOS Notch / Home Indicator) */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* Z-Index Stacking Order */
+  --z-canvas: 1;
+  --z-tethers: 10;
+  --z-hotspots: 20;
+  --z-card: 30;
+  --z-hud: 40;
+  --z-prompt: 42;
+  --z-minimap: 44;
+  --z-skip: 48;
+  --z-preloader: 50;
+  --z-modal: 60;
+
+  /* Motion Curves & Durations */
+  --ease-glass: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 160ms;
+  --duration-base: 260ms;
+  --duration-slow: 420ms;
+  --duration-preloader: 800ms;
+
+  /* ------------------------------------------------------------------------
+     2. SEMANTIC TOKENS
+     ------------------------------------------------------------------------ */
+
+  /* Backgrounds & Glass Layers */
+  --surface-void: var(--color-obsidian-950);
+  --surface-glass: rgba(14, 16, 21, 0.76);
+  --surface-glass-hover: rgba(20, 24, 32, 0.84);
+  --surface-glass-elevated: rgba(18, 21, 29, 0.86);
+  --surface-glass-solid: rgba(14, 16, 21, 0.94);
+  --surface-pill-active: rgba(255, 255, 255, 0.12);
+  --surface-scrim: rgba(4, 5, 8, 0.72);
+
+  /* Safari-safe blur caps (max 10-12px over active WebGL canvas) */
+  --blur-glass: 10px;
+  --blur-glass-pill: 10px;
+  --blur-glass-modal: 12px;
+
+  /* Text Hierarchy */
+  --text-primary: var(--color-slate-50);
+  --text-secondary: rgba(235, 238, 245, 0.78);
+  --text-muted: rgba(203, 210, 224, 0.56);
+  --text-amber: var(--color-amber-400);
+  --text-cyan: var(--color-cyan-300);
+
+  /* Glass Borders, Rim Strokes & Inner Sheen */
+  --border-glass-subtle: rgba(255, 255, 255, 0.09);
+  --border-glass-strong: rgba(255, 255, 255, 0.18);
+  --border-rim-amber: rgba(245, 158, 11, 0.34);
+  --border-rim-cyan: rgba(45, 212, 191, 0.34);
+  --sheen-top: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --sheen-bottom: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+
+  /* Shadows & Glows */
+  --shadow-glass:
+    0 16px 40px rgba(0, 0, 0, 0.56),
+    0 2px 10px rgba(0, 0, 0, 0.36);
+  --shadow-glass-modal:
+    0 28px 72px rgba(0, 0, 0, 0.74),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+  --glow-amber: 0 0 10px rgba(245, 158, 11, 0.65);
+  --glow-cyan: 0 0 10px rgba(45, 212, 191, 0.68);
+  --focus-ring-cyan: 0 0 0 4px rgba(45, 212, 191, 0.24);
+
+  /* Active Season Defaults (Autumn) */
+  --accent-season: var(--color-season-autumn);
+  --accent-season-soft: var(--color-season-autumn-soft);
+  --accent-season-border: rgba(249, 115, 22, 0.45);
+
+  /* ------------------------------------------------------------------------
+     3. COMPONENT TOKENS
+     ------------------------------------------------------------------------ */
+  --card-max-width: 332px;
+  --hud-bar-height: 44px;
+  --minimap-size-desktop: 156px;
+  --minimap-size-mobile: 112px;
+  --pin-hit-size: 44px;
+  --pin-dot-size: 10px;
+  --meter-dot-size: 6px;
+}
+
+/* Season-reactive semantic accent overrides */
+[data-season="spring"] {
+  --accent-season: var(--color-season-spring);
+  --accent-season-soft: var(--color-season-spring-soft);
+  --accent-season-border: rgba(244, 165, 196, 0.45);
+}
+
+[data-season="summer"] {
+  --accent-season: var(--color-season-summer);
+  --accent-season-soft: var(--color-season-summer-soft);
+  --accent-season-border: rgba(74, 222, 128, 0.45);
+}
+
+[data-season="autumn"] {
+  --accent-season: var(--color-season-autumn);
+  --accent-season-soft: var(--color-season-autumn-soft);
+  --accent-season-border: rgba(249, 115, 22, 0.45);
+}
+
+[data-season="winter"] {
+  --accent-season: var(--color-season-winter);
+  --accent-season-soft: var(--color-season-winter-soft);
+  --accent-season-border: rgba(147, 197, 253, 0.45);
+}

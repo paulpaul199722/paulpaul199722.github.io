@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en" class="scheme-only-dark" data-season="autumn" data-time="night" data-lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#07080b" />
+    <title>Nordic Cabin — 4-Season Interactive Sanctuary</title>
+    <meta
+      name="description"
+      content="Interactive 4-season Modern Nordic dark-timber cabin diorama with live Hong Kong weather, hybrid cutaway &amp; walk-in exploration, and ChillPark app portals."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2307080b'/%3E%3Cpath d='M5 13l22-3v2.5L5 15.5z' fill='%23262b38'/%3E%3Cpath d='M7 15h18v11H7z' fill='%23131722' stroke='%2333394a' stroke-width='1'/%3E%3Crect x='10' y='17.5' width='5.5' height='6.5' rx='0.6' fill='%23f59e0b'/%3E%3Crect x='18' y='17.5' width='4.5' height='4' rx='0.6' fill='%23fbbf24' opacity='0.85'/%3E%3C/svg%3E"
+    />
+
+    <!-- Critical inline CSS for zero-flash instant-LCP obsidian-amber backdrop & cabin silhouette -->
+    <style>*,:before,:after{box-sizing:border-box}html,body{overscroll-behavior:none;color:#f5f6f8;--lightningcss-light: ;--lightningcss-dark:initial;color-scheme:dark;-webkit-font-smoothing:antialiased;text-rendering:optimizelegibility;background-color:#07080b;width:100%;height:100dvh;min-height:100dvh;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,SF Pro Display,SF Pro Text,Inter,PingFang HK,PingFang TC,Noto Sans TC,system-ui,sans-serif;overflow:hidden}#cabin-main{background:radial-gradient(68% 58% at 14% 12%,#c46c2a38 0%,#c46c2a14 38%,#0000 72%),radial-gradient(52% 46% at 86% 84%,#2dd4bf12 0%,#0000 65%),#07080b;width:100%;height:100dvh;position:relative;overflow:hidden}#cabin-canvas{z-index:1;touch-action:none;outline:none;width:100%;height:100%;display:block;position:fixed;inset:0}#lcp-preloader{z-index:50;opacity:1;visibility:visible;background:radial-gradient(68% 58% at 14% 12%,#c46c2a38 0%,#c46c2a14 38%,#0000 72%),radial-gradient(42% 38% at 50% 52%,#f59e0b17 0%,#0000 70%),#07080b;place-items:center;padding:24px;transition:opacity .8s cubic-bezier(.22,1,.36,1),visibility .8s linear;display:grid;position:fixed;inset:0}#lcp-preloader.preloader-hidden{opacity:0;visibility:hidden;pointer-events:none}.lcp-preloader__inner{text-align:center;flex-direction:column;align-items:center;gap:16px;width:min(360px,100%);display:flex}.lcp-cabin-svg{filter:drop-shadow(0 24px 48px #000000b8);width:min(320px,84vw);height:auto;overflow:visible}.cabin-window-glow{transform-origin:50%;animation:3.2s ease-in-out infinite lcpWindowBreathe}.cabin-window-glow--delayed{animation-delay:.75s}.cabin-hearth-core{animation:2.4s ease-in-out infinite lcpHearthPulse}.lcp-preloader__caption{color:#ebeef5ad;letter-spacing:.01em;margin:0;font-size:.8125rem;line-height:1.4}.lcp-preloader__track{background:#ffffff14;border-radius:9999px;width:148px;height:2px;overflow:hidden}.lcp-preloader__bar{background:linear-gradient(90deg,#f59e0b,#2dd4bf);border-radius:9999px;width:38%;height:100%;transition:width .26s cubic-bezier(.22,1,.36,1)}.lcp-fallback-copy{color:#ebeef5c2;margin:0;font-size:.875rem;line-height:1.5;display:none}.webgl-fallback #lcp-preloader{opacity:1;visibility:visible;pointer-events:auto}.webgl-fallback .lcp-preloader__track,.webgl-fallback #preloader-status{display:none}.webgl-fallback .lcp-fallback-copy{display:block}@keyframes lcpWindowBreathe{0%,to{opacity:.72}50%{opacity:1}}@keyframes lcpHearthPulse{0%,to{opacity:.78}50%{opacity:1}}@media (prefers-reduced-motion:reduce){.cabin-window-glow,.cabin-hearth-core{opacity:.92;animation:none}#lcp-preloader{transition-duration:.01ms}}</style>
+
+    <script type="module" crossorigin src="/home/assets/index-Ehq3-8jq.js"></script>
+    <link rel="stylesheet" crossorigin href="/home/assets/index-MCapB487.css">
+  </head>
+  <body>
+    <main id="cabin-main" class="cabin-stage">
+      <!-- Accessible Quick Links / Skip 3D Navigation (tab-accessible at entry & shown in fallback) -->
+      <nav
+        id="skip-links-nav"
+        class="skip-links-nav hud-glass"
+        aria-label="Quick Links and Skip 3D"
+      >
+        <span class="skip-links-nav__title">Quick Links</span>
+        <ul class="skip-links-nav__list">
+          <li><a class="skip-links-nav__link" href="/">ChillPark</a></li>
+          <li><a class="skip-links-nav__link" href="/1takepass/">1TakePass</a></li>
+          <li><a class="skip-links-nav__link" href="/workout/">Workout</a></li>
+          <li><a class="skip-links-nav__link" href="/pillsreminder/">PillsReminder</a></li>
+          <li><a class="skip-links-nav__link" href="/support/">Support</a></li>
+        </ul>
+      </nav>
+
+      <!-- Instant-LCP Architectural Cabin Silhouette Preloader -->
+      <div
+        id="lcp-preloader"
+        role="status"
+        aria-live="polite"
+        aria-label="Loading 3D cabin diorama"
+      >
+        <div class="lcp-preloader__inner">
+          <svg
+            class="lcp-cabin-svg"
+            viewBox="0 0 360 220"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            role="img"
+            aria-label="Minimalist 2-level Modern Nordic cabin silhouette"
+          >
+            <defs>
+              <linearGradient id="lcpPlinthTop" x1="36" y1="162" x2="324" y2="176" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#191d27" />
+                <stop offset="50%" stop-color="#12151d" />
+                <stop offset="100%" stop-color="#0d1017" />
+              </linearGradient>
+              <linearGradient id="lcpAmberGlass" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#fde68a" />
+                <stop offset="48%" stop-color="#f59e0b" />
+                <stop offset="100%" stop-color="#b45309" />
+              </linearGradient>
+              <linearGradient id="lcpAmberSoft" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#fcd34d" stop-opacity="0.92" />
+                <stop offset="100%" stop-color="#d97706" stop-opacity="0.72" />
+              </linearGradient>
+              <radialGradient id="lcpDeckSpill" cx="50%" cy="0%" r="85%">
+                <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.34" />
+                <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+              </radialGradient>
+              <filter id="lcpWarmBlur" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="5.5" />
+              </filter>
+            </defs>
+
+            <!-- Soft ambient aura behind cabin -->
+            <ellipse cx="182" cy="126" rx="126" ry="52" fill="rgba(196, 108, 42, 0.14)" filter="url(#lcpWarmBlur)" />
+
+            <!-- Stylized Nordic Pine framing silhouettes -->
+            <path d="M64 166 L74 128 L84 166 Z" fill="#0d1118" stroke="rgba(255,255,255,0.06)" stroke-width="0.8" />
+            <path d="M67 144 L74 114 L81 144 Z" fill="#10151e" stroke="rgba(255,255,255,0.06)" stroke-width="0.8" />
+            <path d="M284 166 L296 122 L308 166 Z" fill="#0d1118" stroke="rgba(255,255,255,0.06)" stroke-width="0.8" />
+            <path d="M288 140 L296 106 L304 140 Z" fill="#10151e" stroke="rgba(255,255,255,0.06)" stroke-width="0.8" />
+
+            <!-- Beveled obsidian diorama plinth -->
+            <path
+              d="M36 168 L324 168 L314 185 L46 185 Z"
+              fill="url(#lcpPlinthTop)"
+              stroke="rgba(255, 255, 255, 0.12)"
+              stroke-width="1"
+            />
+            <line x1="42" y1="168.5" x2="318" y2="168.5" stroke="rgba(245, 158, 11, 0.24)" stroke-width="1" />
+
+            <!-- Cantilevered timber deck & stepped dark stone stairs -->
+            <rect x="86" y="156" width="198" height="8" rx="1.5" fill="#1b1817" stroke="rgba(255,255,255,0.1)" stroke-width="0.8" />
+            <rect x="166" y="164" width="46" height="4" rx="1" fill="#171a23" />
+            <rect x="171" y="168" width="36" height="3.5" rx="1" fill="#12151c" />
+
+            <!-- Warm window spill onto timber deck -->
+            <ellipse cx="146" cy="160" rx="52" ry="7" fill="url(#lcpDeckSpill)" class="cabin-window-glow" />
+
+            <!-- Ground-level cabin volume (charred dark timber) -->
+            <rect x="92" y="72" width="184" height="84" rx="2" fill="#10131b" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
+
+            <!-- Upper loft mezzanine cantilevered right -->
+            <rect x="174" y="48" width="104" height="58" rx="2" fill="#121620" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
+
+            <!-- Upper roof terrace glass balustrade (left) -->
+            <rect x="94" y="62" width="80" height="10" fill="rgba(45, 212, 191, 0.08)" stroke="rgba(148, 163, 184, 0.28)" stroke-width="0.8" />
+
+            <!-- Glowing window halos (behind glass) -->
+            <g filter="url(#lcpWarmBlur)" class="cabin-window-glow">
+              <rect x="103" y="83" width="60" height="65" rx="2" fill="rgba(245, 158, 11, 0.44)" />
+              <rect x="188" y="110" width="72" height="38" rx="2" fill="rgba(245, 158, 11, 0.34)" />
+              <rect x="190" y="60" width="74" height="32" rx="2" fill="rgba(245, 158, 11, 0.36)" />
+            </g>
+
+            <!-- Double-height Living & Hearth floor-to-ceiling glass -->
+            <g class="cabin-window-glow">
+              <rect x="104" y="84" width="27" height="64" rx="1" fill="url(#lcpAmberGlass)" />
+              <rect x="135" y="84" width="27" height="64" rx="1" fill="url(#lcpAmberGlass)" />
+              <!-- Hearth flame accent inside living room -->
+              <rect x="111" y="128" width="13" height="18" rx="1.5" fill="#fffbeb" opacity="0.82" class="cabin-hearth-core" />
+            </g>
+
+            <!-- Lower right Study / Wellness glass panes -->
+            <g class="cabin-window-glow cabin-window-glow--delayed">
+              <rect x="188" y="112" width="33" height="36" rx="1" fill="url(#lcpAmberSoft)" />
+              <rect x="225" y="112" width="35" height="36" rx="1" fill="url(#lcpAmberSoft)" />
+            </g>
+
+            <!-- Upper Loft Bedroom panoramic glass with subtle slat mullions -->
+            <g class="cabin-window-glow cabin-window-glow--delayed">
+              <rect x="190" y="60" width="74" height="32" rx="1" fill="url(#lcpAmberSoft)" />
+              <line x1="227" y1="60" x2="227" y2="92" stroke="#121620" stroke-width="2" />
+            </g>
+
+            <!-- Slender vertical charred mullions -->
+            <line x1="133" y1="84" x2="133" y2="148" stroke="#0d1016" stroke-width="2.5" />
+            <line x1="223" y1="112" x2="223" y2="148" stroke="#0d1016" stroke-width="2.5" />
+
+            <!-- Chimney flue & subtle smoke wisp -->
+            <rect x="108" y="25" width="11" height="36" rx="1" fill="#161a24" stroke="rgba(255,255,255,0.12)" stroke-width="0.9" />
+            <path d="M113 21 C111 16, 117 13, 115 8" stroke="rgba(235,238,245,0.22)" stroke-width="1.4" stroke-linecap="round" />
+
+            <!-- Overhanging Nordic sloped monopitch roof + warm soffit rim -->
+            <path
+              d="M78 58 L292 34 L295 43 L80 67 Z"
+              fill="#171b26"
+              stroke="rgba(255, 255, 255, 0.16)"
+              stroke-width="1"
+            />
+            <line x1="83" y1="66.5" x2="292" y2="43.5" stroke="rgba(245, 158, 11, 0.42)" stroke-width="1.2" />
+
+            <!-- Garden bollard uplight pins -->
+            <circle cx="62" cy="166" r="2.2" fill="#fcd34d" class="cabin-window-glow" />
+            <circle cx="298" cy="166" r="2.2" fill="#5eead4" class="cabin-window-glow cabin-window-glow--delayed" />
+            <circle cx="314" cy="166" r="1.8" fill="#fcd34d" class="cabin-window-glow" />
+          </svg>
+
+          <p id="preloader-status" class="lcp-preloader__caption">
+            Preparing 4-season Nordic cabin…
+          </p>
+          <div class="lcp-preloader__track" aria-hidden="true">
+            <div id="preloader-progress" class="lcp-preloader__bar"></div>
+          </div>
+
+          <p class="lcp-fallback-copy">
+            3D WebGL view is unavailable on this device. Use Quick Links above to open ChillPark, 1TakePass, Workout, or PillsReminder.
+          </p>
+        </div>
+      </div>
+
+      <!-- 3D WebGL Canvas -->
+      <canvas
+        id="cabin-canvas"
+        aria-label="Interactive 4-Season Modern Nordic Cabin"
+      ></canvas>
+
+      <!-- SVG Bezier Tether Layer connecting 3D pins to frosted telemetry cards -->
+      <svg
+        id="tethers-svg"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="tether-gradient-cyan" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.95" />
+            <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.45" />
+          </linearGradient>
+          <linearGradient id="tether-gradient-amber" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.95" />
+            <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0.45" />
+          </linearGradient>
+        </defs>
+      </svg>
+
+      <!-- 3D-Projected Interactive Hotspot Pins -->
+      <div id="hotspots-root" aria-label="Cabin interactive hotspots"></div>
+
+      <!-- Top Floating Translucent Telemetry & Mode Pill Bar -->
+      <div id="hud-top" aria-label="Cabin status and view modes"></div>
+
+      <!-- Season Switcher, Continuous Slider, Room Focus & Controls Hint -->
+      <div id="hud-controls" aria-label="Season and cabin navigation controls"></div>
+
+      <!-- Frosted Glassmorphism Telemetry / Zone Card Mount -->
+      <div id="card-root" aria-live="polite"></div>
+
+      <!-- Bottom-Center GTA Proximity Prompt Pill -->
+      <div id="prompt-root" aria-live="polite"></div>
+
+      <!-- Corner GTA Mini-Floorplan Radar HUD -->
+      <aside id="minimap-root" aria-label="Cabin floorplan radar"></aside>
+
+      <!-- Accessible Sub-App Portal Modal Mount -->
+      <div id="portal-modal-root"></div>
+
+      <noscript>
+        <div class="noscript-banner">
+          JavaScript is required for the interactive 3D cabin. You can still visit
+          <a href="/">ChillPark</a>,
+          <a href="/1takepass/">1TakePass</a>,
+          <a href="/workout/">Workout</a>,
+          <a href="/pillsreminder/">PillsReminder</a>, or
+          <a href="/support/">Support</a>.
+        </div>
+      </noscript>
+    </main>
+
+  </body>
+</html>

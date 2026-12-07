@@ -1,0 +1,4 @@
+node_modules/
+blender/renders_tmp/
+.DS_Store
+*.local

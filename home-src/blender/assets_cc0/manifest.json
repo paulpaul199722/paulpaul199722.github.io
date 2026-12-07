@@ -1,0 +1,324 @@
+[
+  {
+    "file": "kenney/benchCushionLow.glb",
+    "category": "seating",
+    "room": "wellness",
+    "notes": "Low padded workout / gear bench (138 tris; mats: wood, carpet, _defaultMat). Raw dims 0.42x0.20x0.22m -> scale ~2.2x.",
+    "bytes": 10268
+  },
+  {
+    "file": "kenney/bookcaseOpenLow.glb",
+    "category": "storage",
+    "room": "study",
+    "notes": "Low open bookcase (184 tris; mat: wood). Raw dims 0.40x0.40x0.25m -> scale ~2.0x.",
+    "bytes": 11520
+  },
+  {
+    "file": "kenney/books.glb",
+    "category": "decor",
+    "room": "study",
+    "notes": "Book stack prop (62 tris; mats: carpetDarker, carpetWhite, plant, metal). Raw dims 0.15x0.10x0.09m -> scale ~2.0x.",
+    "bytes": 6864
+  },
+  {
+    "file": "kenney/chairDesk.glb",
+    "category": "seating",
+    "room": "study",
+    "notes": "Swivel ergonomic office desk chair (588 tris; mats: metalMedium, carpet). Raw dims 0.33x0.61x0.31m -> scale ~1.5x.",
+    "bytes": 39016
+  },
+  {
+    "file": "kenney/chairModernFrameCushion.glb",
+    "category": "seating",
+    "room": "deck",
+    "notes": "Modern frame patio chair (284 tris; mats: metal, carpetBlue). Raw dims 0.20x0.46x0.20m -> scale ~1.8x.",
+    "bytes": 18588
+  },
+  {
+    "file": "kenney/computerKeyboard.glb",
+    "category": "tech",
+    "room": "study",
+    "notes": "Minimalist keyboard (32 tris; mats: metalDark, metalMedium). Raw dims 0.28x0.03x0.12m -> scale ~1.5x.",
+    "bytes": 3476
+  },
+  {
+    "file": "kenney/computerMouse.glb",
+    "category": "tech",
+    "room": "study",
+    "notes": "Desk mouse (71 tris; mat: metalDark). Raw dims 0.05x0.02x0.09m -> scale ~1.5x.",
+    "bytes": 5868
+  },
+  {
+    "file": "kenney/computerScreen.glb",
+    "category": "tech",
+    "room": "study",
+    "notes": "Widescreen monitor (72 tris; mats: metalDark, metal; dual-instance for ChillPark + 1TakePass portals). Raw dims 0.39x0.29x0.10m -> scale ~1.6x.",
+    "bytes": 6404
+  },
+  {
+    "file": "kenney/desk.glb",
+    "category": "table",
+    "room": "study",
+    "notes": "Modern study desk with drawers (198 tris; mats: wood, metal). Raw dims 0.73x0.38x0.39m -> scale ~1.95x to ~0.74m desk height.",
+    "bytes": 15048
+  },
+  {
+    "file": "kenney/laptop.glb",
+    "category": "tech",
+    "room": "study",
+    "notes": "Slim laptop (68 tris; mats: metalDark, metal, metalMedium). Raw dims 0.26x0.16x0.24m -> scale ~1.4x.",
+    "bytes": 5540
+  },
+  {
+    "file": "kenney/log_stack.glb",
+    "category": "decor",
+    "room": "living",
+    "notes": "Stacked split firewood logs for hearth/deck (184 tris; mats: woodBark, woodInner). Raw dims 0.42x0.35x0.71m -> scale ~1.2x.",
+    "bytes": 10896
+  },
+  {
+    "file": "kenney/loungeChair.glb",
+    "category": "seating",
+    "room": "loft",
+    "notes": "Upper roof-terrace outdoor lounge chair (128 tris; mats: carpet, wood). Raw dims 0.49x0.46x0.41m -> scale ~1.5x.",
+    "bytes": 9648
+  },
+  {
+    "file": "kenney/loungeChairRelax.glb",
+    "category": "seating",
+    "room": "living",
+    "notes": "Angled Nordic wood-frame lounge armchair (188 tris; mats: metal, carpet, wood). Raw dims 0.49x0.63x0.67m -> scale ~1.35x.",
+    "bytes": 13904
+  },
+  {
+    "file": "kenney/loungeDesignChair.glb",
+    "category": "seating",
+    "room": "living",
+    "notes": "Sculptural modern accent chair (116 tris; mats: carpetBlue, metal). Raw dims 0.73x0.40x0.41m -> scale ~1.7x.",
+    "bytes": 9132
+  },
+  {
+    "file": "kenney/plantSmall2.glb",
+    "category": "plant",
+    "room": "wellness",
+    "notes": "Small potted plant accent (158 tris; mats: wood, plant). Raw dims 0.09x0.14x0.09m -> scale ~2.0x.",
+    "bytes": 12996
+  },
+  {
+    "file": "kenney/plant_bushDetailed.glb",
+    "category": "foliage",
+    "room": "deck",
+    "notes": "Compact stylized yard bush (104 tris; mat: grass). Raw dims 0.60x0.36x0.60m.",
+    "bytes": 10172
+  },
+  {
+    "file": "kenney/pottedPlant.glb",
+    "category": "plant",
+    "room": "living",
+    "notes": "Minimalist tall potted plant (60 tris; mats: wood, woodDark, plant). Raw dims 0.21x0.65x0.24m -> scale ~1.4x.",
+    "bytes": 7576
+  },
+  {
+    "file": "kenney/rock_largeA.glb",
+    "category": "stone",
+    "room": "deck",
+    "notes": "Faceted large yard rock (80 tris; mats: dirt, grass). Raw dims 0.78x0.26x1.02m.",
+    "bytes": 7552
+  },
+  {
+    "file": "kenney/rock_smallA.glb",
+    "category": "stone",
+    "room": "deck",
+    "notes": "Small accent pebble/rock (16 tris; mats: grass, dirt). Raw dims 0.36x0.19x0.36m.",
+    "bytes": 3044
+  },
+  {
+    "file": "kenney/rugRectangle.glb",
+    "category": "decor",
+    "room": "living",
+    "notes": "Rectangular woven area rug (28 tris; mats: carpet, carpetDarker). Raw dims 1.57x0.01x0.92m -> scale ~1.6x.",
+    "bytes": 3188
+  },
+  {
+    "file": "kenney/sideTableDrawers.glb",
+    "category": "storage",
+    "room": "living",
+    "notes": "Low wood console / vinyl turntable sideboard (238 tris; mats: wood, _defaultMat, metal). Raw dims 0.53x0.38x0.22m -> scale ~1.8x.",
+    "bytes": 19072
+  },
+  {
+    "file": "kenney/speaker.glb",
+    "category": "audio",
+    "room": "living",
+    "notes": "Floor-standing studio speaker (228 tris; mats: wood, metalMedium). Raw dims 0.15x0.64x0.15m -> scale ~1.4x.",
+    "bytes": 15744
+  },
+  {
+    "file": "kenney/tableCoffee.glb",
+    "category": "table",
+    "room": "living",
+    "notes": "Low oak coffee table (124 tris; mat: wood). Raw dims 0.66x0.23x0.40m -> scale ~1.8x.",
+    "bytes": 8256
+  },
+  {
+    "file": "kenney/tableCoffeeGlass.glb",
+    "category": "table",
+    "room": "living",
+    "notes": "Glass-top coffee table alternative (140 tris; mats: metal, glass). Raw dims 0.66x0.23x0.40m -> scale ~1.8x.",
+    "bytes": 9428
+  },
+  {
+    "file": "kenney/tree_pineTallA_detailed.glb",
+    "category": "foliage",
+    "room": "deck",
+    "notes": "Stylized tall conifer reference (134 tris; mats: woodBarkDark, leafsDark). Raw dims 0.39x1.53x0.39m -> scale ~2.0x.",
+    "bytes": 10708
+  },
+  {
+    "file": "quaternius/Bed_King.glb",
+    "category": "bed",
+    "room": "loft",
+    "notes": "Plush modern platform/king bed with pillows (676 tris; mats: DarkRed, White, Red, Grey, Wood). Raw dims 3.06x1.21x3.95m -> normalize to ~1.8m width and retint charcoal/linen.",
+    "bytes": 25676
+  },
+  {
+    "file": "quaternius/BirchTree_1.glb",
+    "category": "foliage",
+    "room": "deck",
+    "notes": "Nordic silver birch tree (1704 tris; White/Black bark + Green/DarkGreen crown mats). Raw dims 1.70x3.57x2.48m.",
+    "bytes": 98204
+  },
+  {
+    "file": "quaternius/BirchTree_2.glb",
+    "category": "foliage",
+    "room": "deck",
+    "notes": "Secondary silver birch silhouette (1567 tris; White/Black bark + Green/DarkGreen crown mats). Raw dims 1.47x4.03x1.69m.",
+    "bytes": 90348
+  },
+  {
+    "file": "quaternius/Bookshelf.glb",
+    "category": "storage",
+    "room": "study",
+    "notes": "Tall open bookshelf (120 tris; mat: White). Raw dims 2.32x4.44x0.76m -> normalize to ~1.8m height and tint dark walnut/oak.",
+    "bytes": 8172
+  },
+  {
+    "file": "quaternius/Bush_1.glb",
+    "category": "foliage",
+    "room": "deck",
+    "notes": "Organic yard shrub (364 tris; mat: Green). Raw dims 1.33x1.24x1.69m -> scale ~0.75x.",
+    "bytes": 21348
+  },
+  {
+    "file": "quaternius/Bush_2.glb",
+    "category": "foliage",
+    "room": "deck",
+    "notes": "Secondary yard shrub (266 tris; mat: Green). Raw dims 1.35x1.11x1.33m -> scale ~0.75x.",
+    "bytes": 16100
+  },
+  {
+    "file": "quaternius/Carpet_Round.glb",
+    "category": "decor",
+    "room": "living",
+    "notes": "Round area rug (128 tris; mats: LightOrange, DarkRed). Raw dims 2.49x0.02x2.53m -> scale ~0.85x and retint to Nordic charcoal/oatmeal.",
+    "bytes": 6628
+  },
+  {
+    "file": "quaternius/Couch_L.glb",
+    "category": "seating",
+    "room": "living",
+    "notes": "L-shaped modern sectional sofa (1423 tris; mats: Couch_BeigeDark, Couch_Beige). Raw glTF dims 5.61x2.26x4.33m -> normalize to ~2.4m width in bpy.",
+    "bytes": 30700
+  },
+  {
+    "file": "quaternius/Couch_Medium1.glb",
+    "category": "seating",
+    "room": "living",
+    "notes": "Compact 2-seat sofa alternative (1012 tris; mats: Couch_Blue, Black). Raw glTF dims 4.69x1.91x2.20m -> normalize to ~1.7m width.",
+    "bytes": 22940
+  },
+  {
+    "file": "quaternius/Houseplant_1.glb",
+    "category": "plant",
+    "room": "living",
+    "notes": "Tall potted indoor plant (245 tris; mats: Black, Brown, Plant_Green). Raw dims 0.77x0.72x0.69m.",
+    "bytes": 10696
+  },
+  {
+    "file": "quaternius/Houseplant_5.glb",
+    "category": "plant",
+    "room": "living",
+    "notes": "Broad-leaf potted houseplant (492 tris; mats: Black, Brown, Plant_Green). Raw dims 0.51x0.42x0.53m.",
+    "bytes": 20796
+  },
+  {
+    "file": "quaternius/Light_Desk.glb",
+    "category": "lighting",
+    "room": "study",
+    "notes": "Articulated architect desk task lamp (356 tris; mats: Black, LightMetal, White). Raw dims 0.25x0.57x0.45m -> scale ~0.85x.",
+    "bytes": 12832
+  },
+  {
+    "file": "quaternius/Light_Floor1.glb",
+    "category": "lighting",
+    "room": "living",
+    "notes": "Tall standing floor lamp (226 tris; mats: Grey, LightMetal, Light). Raw dims 0.28x1.60x0.30m (ready 1:1 scale).",
+    "bytes": 10112
+  },
+  {
+    "file": "quaternius/Light_Stand1.glb",
+    "category": "lighting",
+    "room": "loft",
+    "notes": "Bedside table lamp (244 tris; mats: LightMetal, White). Raw dims 0.77x2.99x0.81m -> normalize to ~0.38m height.",
+    "bytes": 10920
+  },
+  {
+    "file": "quaternius/NightStand_1.glb",
+    "category": "storage",
+    "room": "loft",
+    "notes": "Wood and metal nightstand (172 tris; mats: Wood, Metal). Raw dims 0.95x0.82x0.95m -> scale ~0.55x.",
+    "bytes": 10500
+  },
+  {
+    "file": "quaternius/PineTree_1.glb",
+    "category": "foliage",
+    "room": "deck",
+    "notes": "Organic Nordic pine tree (1911 tris; separate Wood trunk + Green crown mats for seasonal splitting). Raw dims 1.96x2.70x1.82m.",
+    "bytes": 106060
+  },
+  {
+    "file": "quaternius/PineTree_2.glb",
+    "category": "foliage",
+    "room": "deck",
+    "notes": "Secondary pine tree silhouette (1681 tris; Wood + Green mats). Raw dims 1.80x3.56x1.96m.",
+    "bytes": 93688
+  },
+  {
+    "file": "quaternius/Rock_1.glb",
+    "category": "stone",
+    "room": "deck",
+    "notes": "Sculpted yard boulder (70 tris; mat: Rock). Raw dims 0.49x0.88x0.47m.",
+    "bytes": 5516
+  },
+  {
+    "file": "quaternius/Rock_Moss_1.glb",
+    "category": "stone",
+    "room": "deck",
+    "notes": "Moss-topped Nordic garden rock (70 tris; mats: Rock, Green). Raw dims 0.49x0.95x0.47m.",
+    "bytes": 6560
+  },
+  {
+    "file": "quaternius/Rock_Moss_3.glb",
+    "category": "stone",
+    "room": "deck",
+    "notes": "Low moss-covered garden stone (68 tris; mats: Rock, Green). Raw dims 0.74x0.56x0.80m.",
+    "bytes": 6376
+  },
+  {
+    "file": "quaternius/Table_RoundSmall.glb",
+    "category": "table",
+    "room": "deck",
+    "notes": "Small round outdoor terrace table (592 tris; mat: Wood). Raw dims 1.94x1.15x1.94m -> normalize to ~0.65m height.",
+    "bytes": 18704
+  }
+]
