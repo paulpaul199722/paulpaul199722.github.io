@@ -99,23 +99,23 @@ void main() {
   vec3 glowCol = mix(uGlowOuter, uGlowInner, innerCore);
   col += glowCol * outerHalo * uGlowStrength;
 
-  // Subtle grounded studio bounce beneath the floating plinth silhouette.
-  vec2 floorDelta = (vUv - vec2(0.5, 0.14)) / vec2(0.42, 0.20);
+  // Subtle grounded studio bounce beneath the floating plinth silhouette (shifted lower-left per reference).
+  vec2 floorDelta = (vUv - vec2(0.32, 0.14)) / vec2(0.42, 0.20);
   float floorMask = exp(-dot(floorDelta, floorDelta) * 1.35);
-  col += uFloorBounce * floorMask * mix(0.24, 0.08, uDayFactor);
+  col += uFloorBounce * floorMask * mix(0.28, 0.10, uDayFactor);
 
   // Soft edge framing toward obsidian corners (night) / architectural vignette (day).
   vec2 centered = (vUv - 0.5) * vec2(1.18, 1.08);
   float edgeFalloff = smoothstep(0.32, 0.96, length(centered));
-  col *= mix(1.0, mix(0.66, 0.84, uDayFactor), edgeFalloff);
+  col *= mix(1.0, mix(0.64, 0.84, uDayFactor), edgeFalloff);
 
   // Triangular dither in linear space to eliminate dark-gradient 8-bit banding.
   float n1 = hash12(gl_FragCoord.xy);
   float n2 = hash12(gl_FragCoord.xy + vec2(17.13, 41.71));
   col += (n1 - n2) * (0.6 / 255.0);
 
-  // Clamp strictly below selective bloom threshold (1.05) so backdrop never blooms.
-  col = clamp(col, vec3(0.0), vec3(0.78));
+  // Clamp strictly below selective bloom threshold (1.08) so backdrop never blooms while day sky breathes.
+  col = clamp(col, vec3(0.0), vec3(mix(0.78, 0.94, uDayFactor)));
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -218,11 +218,11 @@ function createBollardPoolTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const cx = size * 0.5;
-    const grad = ctx.createRadialGradient(cx, cx, 2, cx, cx, cx);
-    grad.addColorStop(0.0, 'rgba(255, 206, 132, 0.95)');
-    grad.addColorStop(0.18, 'rgba(255, 168, 76, 0.72)');
-    grad.addColorStop(0.44, 'rgba(224, 114, 34, 0.34)');
-    grad.addColorStop(0.72, 'rgba(130, 52, 14, 0.11)');
+    const grad = ctx.createRadialGradient(cx, cx, 1, cx, cx, cx);
+    grad.addColorStop(0.0, 'rgba(255, 244, 214, 0.95)');
+    grad.addColorStop(0.20, 'rgba(255, 186, 96, 0.45)');
+    grad.addColorStop(0.48, 'rgba(212, 108, 32, 0.12)');
+    grad.addColorStop(0.74, 'rgba(0, 0, 0, 0.0)');
     grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -319,6 +319,10 @@ function collectEmissiveMaterials(
           if (baseEmissive.r + baseEmissive.g + baseEmissive.b < 0.001) {
             baseEmissive.setHex(0xffb463);
             mat.emissive.copy(baseEmissive);
+          } else if (cat === 'bollard') {
+            // Subtle warm-white filament core so bollards read as jewel-like pinpoints under AgX bloom.
+            baseEmissive.lerp(new THREE.Color('#fff2d6'), 0.28);
+            mat.emissive.copy(baseEmissive);
           }
           entries.push({ material: mat, baseColor, offColor, baseEmissive });
         }
@@ -368,18 +372,18 @@ export function createLightingRig(
   pmremGenerator.dispose();
 
   scene.environment = envRenderTarget.texture;
-  scene.environmentIntensity = 0.18;
+  scene.environmentIntensity = 0.10;
   scene.background = null;
 
   // --- 2. Atmospheric Studio Backdrop Quad (`Backdrop_Void`) ---
   const backdropUniforms = {
-    uVoidColor: { value: new THREE.Color('#06070b') },
-    uMidColor: { value: new THREE.Color('#0e1017') },
-    uGlowInner: { value: new THREE.Color('#4e2512') },
-    uGlowOuter: { value: new THREE.Color('#221109') },
-    uFloorBounce: { value: new THREE.Color('#17100c') },
-    uGlowCenter: { value: new THREE.Vector2(0.18, 0.82) },
-    uGlowRadii: { value: new THREE.Vector2(0.56, 0.46) },
+    uVoidColor: { value: new THREE.Color('#040406') },
+    uMidColor: { value: new THREE.Color('#0c0b10') },
+    uGlowInner: { value: new THREE.Color('#6c2f13') },
+    uGlowOuter: { value: new THREE.Color('#291207') },
+    uFloorBounce: { value: new THREE.Color('#261208') },
+    uGlowCenter: { value: new THREE.Vector2(0.14, 0.80) },
+    uGlowRadii: { value: new THREE.Vector2(0.62, 0.54) },
     uGlowStrength: { value: 1.0 },
     uDayFactor: { value: 0.0 },
   };
@@ -403,7 +407,7 @@ export function createLightingRig(
   group.add(backdropMesh);
 
   // --- 3. Key + Rim + Hemisphere Lights (ONLY 1 Shadow Light!) ---
-  const keyLight = new THREE.DirectionalLight(0x8bb6f2, 1.25);
+  const keyLight = new THREE.DirectionalLight(0x8bb6f2, 0.88);
   keyLight.name = 'Light_Key_Directional';
   keyLight.position.set(-11.5, 13.5, 9.5);
   keyLight.target.position.set(0.0, 1.4, 0.0);
@@ -421,49 +425,49 @@ export function createLightingRig(
   group.add(keyLight);
   group.add(keyLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x648cd0, 0.56);
+  const rimLight = new THREE.DirectionalLight(0x7eaaf2, 0.94);
   rimLight.name = 'Light_Rim_Directional';
-  rimLight.position.set(12.0, 8.6, -11.2);
+  rimLight.position.set(-13.5, 9.6, -10.2);
   rimLight.target.position.set(0.0, 2.2, 0.0);
   rimLight.castShadow = false;
   group.add(rimLight);
   group.add(rimLight.target);
 
-  const hemiLight = new THREE.HemisphereLight(0x2c446b, 0x120d0a, 0.22);
+  const hemiLight = new THREE.HemisphereLight(0x2c446b, 0x070506, 0.11);
   hemiLight.name = 'Light_Hemisphere_Fill';
   group.add(hemiLight);
 
   // --- 4. Lightweight Non-Shadow Interior Fill PointLights (ZERO PointLight Shadows!) ---
   // (a) Living hearth flickering 1950K firelight (just in front of firebox mouth)
-  const hearthLight = new THREE.PointLight(0xff7828, 4.4, 7.6, 2);
+  const hearthLight = new THREE.PointLight(0xff6616, 8.0, 9.4, 2);
   hearthLight.name = 'Light_Interior_Hearth';
   hearthLight.position.set(-3.22, 1.04, 0.50);
   hearthLight.castShadow = false;
   group.add(hearthLight);
 
-  // (b) Living/Study warm 2600K ambient interior fill
-  const livingStudyLight = new THREE.PointLight(0xffae5c, 5.2, 11.2, 2);
+  // (b) Living/Study/Wellness warm 2500K molten-gold interior fill
+  const livingStudyLight = new THREE.PointLight(0xff9c42, 8.4, 13.2, 2);
   livingStudyLight.name = 'Light_Interior_LivingStudy';
-  livingStudyLight.position.set(0.25, 2.52, -0.35);
+  livingStudyLight.position.set(0.55, 2.55, 0.18);
   livingStudyLight.castShadow = false;
   group.add(livingStudyLight);
 
   // (b2) Study architect desk lamp localized fill
-  const deskLampLight = new THREE.PointLight(0xffbd73, 2.4, 4.4, 2);
+  const deskLampLight = new THREE.PointLight(0xffb25c, 4.4, 5.8, 2);
   deskLampLight.name = 'Light_Interior_DeskLamp';
   deskLampLight.position.set(3.52, 1.56, -1.96);
   deskLampLight.castShadow = false;
   group.add(deskLampLight);
 
-  // (c) Loft 2650K bedside/loft warm interior fill
-  const loftLight = new THREE.PointLight(0xffb56b, 4.6, 8.6, 2);
+  // (c) Loft 2550K bedside/loft warm interior fill
+  const loftLight = new THREE.PointLight(0xffa248, 7.6, 10.5, 2);
   loftLight.name = 'Light_Interior_Loft';
-  loftLight.position.set(2.45, 4.42, -1.55);
+  loftLight.position.set(2.15, 4.48, -1.25);
   loftLight.castShadow = false;
   group.add(loftLight);
 
   // (d) Upper roof terrace warm accent
-  const terraceLight = new THREE.PointLight(0xffa754, 2.3, 6.8, 2);
+  const terraceLight = new THREE.PointLight(0xffa754, 3.4, 6.8, 2);
   terraceLight.name = 'Light_Exterior_Terrace';
   terraceLight.position.set(-2.75, 4.22, -1.55);
   terraceLight.castShadow = false;
@@ -471,15 +475,18 @@ export function createLightingRig(
 
   // --- 5. Garden Bollard Additive Light Pools (all 8 bollards) ---
   const bollardPoolTex = createBollardPoolTexture();
-  const bollardPoolGeo = new THREE.PlaneGeometry(2.6, 2.6);
+  const bollardPoolGeo = new THREE.PlaneGeometry(1.85, 1.85);
   const bollardPoolMat = new THREE.MeshBasicMaterial({
     name: 'Mat_Bollard_Light_Pool',
     map: bollardPoolTex,
     color: new THREE.Color('#ffbe74'),
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.58,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
     toneMapped: false,
   });
 
@@ -492,7 +499,7 @@ export function createLightingRig(
     poolMesh.rotation.x = -Math.PI * 0.5;
     poolMesh.position.set(
       bollard.position[0],
-      bollard.position[1] + 0.018,
+      bollard.position[1] + 0.045,
       bollard.position[2],
     );
     poolMesh.castShadow = false;
@@ -528,30 +535,30 @@ export function createLightingRig(
   // --- Pre-allocated Seasonal & Day/Night Palettes (zero per-frame allocations!) ---
   const nightBackdrops: Record<'spring' | 'summer' | 'autumn' | 'winter', BackdropPalette> = {
     spring: {
-      voidColor: new THREE.Color('#07080e'),
+      voidColor: new THREE.Color('#05060b'),
       midColor: new THREE.Color('#13111c'),
-      glowInner: new THREE.Color('#3f2136'),
-      glowOuter: new THREE.Color('#1d101c'),
+      glowInner: new THREE.Color('#5a2440'),
+      glowOuter: new THREE.Color('#220e1e'),
       floorBounce: new THREE.Color('#15101a'),
     },
     summer: {
-      voidColor: new THREE.Color('#050912'),
+      voidColor: new THREE.Color('#03060c'),
       midColor: new THREE.Color('#0d1626'),
-      glowInner: new THREE.Color('#183054'),
-      glowOuter: new THREE.Color('#0b172b'),
+      glowInner: new THREE.Color('#13354f'),
+      glowOuter: new THREE.Color('#08182a'),
       floorBounce: new THREE.Color('#0d1421'),
     },
     autumn: {
-      voidColor: new THREE.Color('#06070b'),
-      midColor: new THREE.Color('#100f14'),
-      glowInner: new THREE.Color('#4e2512'),
-      glowOuter: new THREE.Color('#221109'),
-      floorBounce: new THREE.Color('#1a100a'),
+      voidColor: new THREE.Color('#040406'),
+      midColor: new THREE.Color('#0c0b10'),
+      glowInner: new THREE.Color('#6c2f13'),
+      glowOuter: new THREE.Color('#291207'),
+      floorBounce: new THREE.Color('#261208'),
     },
     winter: {
-      voidColor: new THREE.Color('#050810'),
+      voidColor: new THREE.Color('#03060d'),
       midColor: new THREE.Color('#0d1624'),
-      glowInner: new THREE.Color('#1a3354'),
+      glowInner: new THREE.Color('#15365e'),
       glowOuter: new THREE.Color('#0c192c'),
       floorBounce: new THREE.Color('#0e1726'),
     },
@@ -573,11 +580,11 @@ export function createLightingRig(
       floorBounce: new THREE.Color('#364556'),
     },
     autumn: {
-      voidColor: new THREE.Color('#2d3748'),
-      midColor: new THREE.Color('#926d52'),
-      glowInner: new THREE.Color('#c8864c'),
-      glowOuter: new THREE.Color('#694b3b'),
-      floorBounce: new THREE.Color('#342e2b'),
+      voidColor: new THREE.Color('#1b2738'),
+      midColor: new THREE.Color('#6f5a4c'),
+      glowInner: new THREE.Color('#e8a258'),
+      glowOuter: new THREE.Color('#5b3c2b'),
+      floorBounce: new THREE.Color('#221d1c'),
     },
     winter: {
       voidColor: new THREE.Color('#32455c'),
@@ -602,26 +609,26 @@ export function createLightingRig(
   const keyPosNight = new THREE.Vector3(-11.5, 13.5, 9.5);
   const keyPosDaySpring = new THREE.Vector3(-10.5, 14.2, 11.0);
   const keyPosDaySummer = new THREE.Vector3(-9.6, 16.2, 11.4);
-  const keyPosDayAutumn = new THREE.Vector3(-12.6, 11.2, 9.8);
+  const keyPosDayAutumn = new THREE.Vector3(-13.5, 9.8, 10.2);
   const keyPosDayWinter = new THREE.Vector3(-11.2, 10.4, 12.2);
 
   // Rim & Hemisphere seasonal colors
-  const rimNightColor = new THREE.Color('#648cd0');
+  const rimNightColor = new THREE.Color('#7eaaf2');
   const rimDaySpring = new THREE.Color('#c9dcf2');
   const rimDaySummer = new THREE.Color('#b8d6f7');
   const rimDayAutumn = new THREE.Color('#e0bfa0');
   const rimDayWinter = new THREE.Color('#cde0f7');
 
   const hemiSkyNight = new THREE.Color('#2c446b');
-  const hemiGroundNight = new THREE.Color('#120d0a');
+  const hemiGroundNight = new THREE.Color('#070506');
   const hemiSkyDaySpring = new THREE.Color('#b7d0ea');
   const hemiSkyDaySummer = new THREE.Color('#a8ccf0');
   const hemiSkyDayAutumn = new THREE.Color('#d6b99c');
   const hemiSkyDayWinter = new THREE.Color('#c4d8ed');
   const hemiGroundDay = new THREE.Color('#362d26');
 
-  const hearthCoreWarm = new THREE.Color('#ff7224');
-  const hearthCoreHot = new THREE.Color('#ff9d47');
+  const hearthCoreWarm = new THREE.Color('#ff6616');
+  const hearthCoreHot = new THREE.Color('#ff9836');
 
   // Reusable scratch objects (zero GC pressure per frame)
   const tmpColorA = new THREE.Color();
@@ -777,18 +784,18 @@ export function createLightingRig(
     backdropUniforms.uFloorBounce.value.copy(tmpColorA).lerp(tmpColorB, day);
 
     backdropUniforms.uDayFactor.value = day;
-    // Autumn night carries the richest warm bronze upper-left studio aura.
-    const nightAuraStrength = blendFourNumbers(0.88, 0.82, 1.08, 0.86, w);
+    // Autumn night carries the richest warm bronze upper-left studio aura; daylight lifts golden horizon glow.
+    const nightAuraStrength = blendFourNumbers(0.92, 0.86, 1.12, 0.90, w);
     backdropUniforms.uGlowStrength.value = THREE.MathUtils.lerp(
       nightAuraStrength,
-      0.52,
+      0.72,
       day,
     );
 
     // --- B. PMREM Environment Intensity ---
-    const winterDayLift = w.winter * day * 0.05;
+    const winterDayLift = w.winter * day * 0.04;
     scene.environmentIntensity =
-      THREE.MathUtils.lerp(0.18, 0.58, day) + winterDayLift + cutaway * 0.03;
+      THREE.MathUtils.lerp(0.10, 0.46, day) + winterDayLift + cutaway * 0.03;
 
     // --- C. Key Directional Light (Sole Shadow Caster) ---
     blendFourColors(
@@ -819,8 +826,8 @@ export function createLightingRig(
     );
     keyLight.position.copy(keyPosNight).lerp(tmpVecA, day);
 
-    const nightKeyIntensity = blendFourNumbers(1.22, 1.18, 1.26, 1.38, w);
-    const dayKeyIntensity = blendFourNumbers(2.42, 2.58, 2.34, 2.28, w);
+    const nightKeyIntensity = blendFourNumbers(0.86, 0.82, 0.88, 1.14, w);
+    const dayKeyIntensity = blendFourNumbers(2.85, 2.95, 3.10, 2.75, w);
     keyLight.intensity = THREE.MathUtils.lerp(
       nightKeyIntensity,
       dayKeyIntensity,
@@ -837,7 +844,7 @@ export function createLightingRig(
       w,
     );
     rimLight.color.copy(rimNightColor).lerp(tmpColorC, day);
-    rimLight.intensity = THREE.MathUtils.lerp(0.56, 0.84, day);
+    rimLight.intensity = THREE.MathUtils.lerp(0.94, 0.84, day);
 
     blendFourColors(
       tmpColorD,
@@ -849,7 +856,7 @@ export function createLightingRig(
     );
     hemiLight.color.copy(hemiSkyNight).lerp(tmpColorD, day);
     hemiLight.groundColor.copy(hemiGroundNight).lerp(hemiGroundDay, day);
-    hemiLight.intensity = THREE.MathUtils.lerp(0.22, 0.78, day);
+    hemiLight.intensity = THREE.MathUtils.lerp(0.11, 0.44, day);
 
     // --- E. Interior Non-Shadow PointLights ---
     const nightBoost = 1.0 - 0.58 * day;
@@ -860,7 +867,7 @@ export function createLightingRig(
       0.04 * Math.sin(t * 23.1 + 2.4);
     const hearthFlickerNorm = clamp01((hearthFlicker - 0.82) / 0.38);
 
-    hearthLight.intensity = hearth * 5.0 * hearthFlicker * (1.0 - 0.48 * day);
+    hearthLight.intensity = hearth * 8.0 * hearthFlicker * (1.0 - 0.45 * day);
     hearthLight.color.copy(hearthCoreWarm).lerp(hearthCoreHot, hearthFlickerNorm);
     hearthLight.position.set(
       -3.22 + 0.04 * Math.sin(t * 9.1),
@@ -868,26 +875,26 @@ export function createLightingRig(
       0.50 + 0.03 * Math.cos(t * 8.3),
     );
 
-    // Living/Study warm 2600K fill (dimmer + subtle hearth warmth contribution)
+    // Living/Study/Wellness warm 2500K molten-gold fill (dimmer + hearth warmth contribution)
     livingStudyLight.intensity =
-      (dimmer * 5.6 + hearth * 0.65) * nightBoost * (1.0 + cutaway * 0.14);
+      (dimmer * 8.4 + hearth * 1.15) * nightBoost * (1.0 + cutaway * 0.28);
 
     // Study desk lamp localized fill
-    deskLampLight.intensity = deskFactor * 2.8 * (1.0 - 0.52 * day);
+    deskLampLight.intensity = deskFactor * 4.4 * (1.0 - 0.48 * day);
 
-    // Loft warm 2650K fill (bedside lamp + dimmer, subtly cozied by blinds)
+    // Loft warm 2550K fill (bedside lamp + dimmer, subtly cozied by blinds)
     const loftDrive = dimmer * 0.42 + bedsideFactor * 0.58;
     const blindsCozyBoost = 1.0 + (1.0 - blinds) * 0.12;
     loftLight.intensity =
-      loftDrive * 5.0 * nightBoost * blindsCozyBoost * (1.0 + cutaway * 0.16);
+      loftDrive * 7.6 * nightBoost * blindsCozyBoost * (1.0 + cutaway * 0.28);
 
     // Upper roof terrace warm accent
     terraceLight.intensity =
-      dimmer * 2.4 * (1.0 - 0.72 * day) * (1.0 - 0.35 * cutaway);
+      dimmer * 3.4 * (1.0 - 0.72 * day) * (1.0 - 0.35 * cutaway);
 
     // --- F. Garden Bollard Additive Ground Pools & Plinth Contact Shadow ---
     const bollardNightScale = 1.0 - 0.82 * day;
-    const poolOpacity = bollardFactor * 0.72 * bollardNightScale;
+    const poolOpacity = bollardFactor * 0.58 * bollardNightScale;
     bollardPoolMat.opacity = poolOpacity;
     bollardPoolsGroup.visible = poolOpacity > 0.008;
 
@@ -966,7 +973,7 @@ export function createLightingRig(
 
     setCategoryIntensity(
       emissiveMaterials.bollard,
-      bollardFactor * 3.85 * archDayAtten,
+      bollardFactor * 4.9 * archDayAtten,
       bollardFactor,
     );
     setCategoryIntensity(

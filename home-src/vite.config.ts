@@ -9,6 +9,34 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2022',
     sourcemap: false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-three-core',
+              test: /[\\/]node_modules[\\/]three[\\/]build[\\/]three\.core\.js/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-three',
+              test: /[\\/]node_modules[\\/]three[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'vendor-postprocessing',
+              test: /[\\/]node_modules[\\/]postprocessing[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'vendor-bvh',
+              test: /[\\/]node_modules[\\/]three-mesh-bvh[\\/]/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     port: 4173,

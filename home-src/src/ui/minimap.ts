@@ -386,7 +386,7 @@ function injectScopedStyles(): void {
   letter-spacing: 0.02em;
   text-anchor: middle;
   dominant-baseline: central;
-  fill: rgba(235, 238, 245, 0.76);
+  fill: rgba(245, 246, 248, 0.88);
   pointer-events: none;
   transition: fill var(--duration-fast) var(--ease-glass);
 }
@@ -843,7 +843,26 @@ export function createGtaMinimap(
     createSvgEl('stop', { offset: '100%', 'stop-color': '#2dd4bf', 'stop-opacity': 0 }),
   );
 
-  defs.append(fovAmberGrad, fovCyanGrad, emberGlowGrad, bollardGlowGrad, cyanGlowGrad);
+  const radarWashGrad = createSvgEl('radialGradient', {
+    id: 'minimap-radar-wash',
+    cx: '50%',
+    cy: '50%',
+    r: '54%',
+  });
+  radarWashGrad.append(
+    createSvgEl('stop', { offset: '0%', 'stop-color': '#2dd4bf', 'stop-opacity': 1 }),
+    createSvgEl('stop', { offset: '62%', 'stop-color': '#2dd4bf', 'stop-opacity': 0.34 }),
+    createSvgEl('stop', { offset: '100%', 'stop-color': '#2dd4bf', 'stop-opacity': 0 }),
+  );
+
+  defs.append(
+    fovAmberGrad,
+    fovCyanGrad,
+    emberGlowGrad,
+    bollardGlowGrad,
+    cyanGlowGrad,
+    radarWashGrad,
+  );
   svg.appendChild(defs);
 
   // Layer 1: Plinth & Architectural Site Context
@@ -855,6 +874,18 @@ export function createGtaMinimap(
     createSvgEl('polygon', {
       class: 'minimap-plinth',
       points: pointsAttr(minimapSpec.plinthPolygon),
+    }),
+  );
+
+  // Subtle precision cyan radar wash across instrument base
+  siteGroup.appendChild(
+    createSvgEl('circle', {
+      cx: MAP_W / 2,
+      cy: MAP_H / 2,
+      r: roundCoord(Math.max(MAP_W, MAP_H) * 0.56),
+      fill: 'url(#minimap-radar-wash)',
+      opacity: 0.05,
+      'pointer-events': 'none',
     }),
   );
 

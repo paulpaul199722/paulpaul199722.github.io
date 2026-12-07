@@ -320,11 +320,50 @@ function getViewModeLabel(
 ): string {
   switch (mode) {
     case 'isometric':
-      return labelWithResolver(t, 'view.isometric', lang, '微縮', 'Diorama');
+      return labelWithResolver(
+        t,
+        'hud.viewMode.isometric',
+        lang,
+        '微縮全景',
+        'Diorama',
+      );
     case 'cutaway':
-      return labelWithResolver(t, 'view.cutaway', lang, '剖面', 'Cutaway');
+      return labelWithResolver(
+        t,
+        'hud.viewMode.cutaway',
+        lang,
+        '屋頂剖面',
+        'Cutaway',
+      );
     case 'interior':
-      return labelWithResolver(t, 'view.interior', lang, '入屋', 'Enter');
+      return labelWithResolver(
+        t,
+        'hud.viewMode.interior',
+        lang,
+        '走入木屋',
+        'Enter Cabin',
+      );
+  }
+}
+
+function getRoomFullLabel(
+  room: AreaId | 'exterior',
+  lang: Lang,
+  t?: (key: string, lang: Lang) => string,
+): string {
+  switch (room) {
+    case 'exterior':
+      return labelWithResolver(t, 'area.exterior', lang, '室外全景', 'Exterior');
+    case 'living':
+      return labelWithResolver(t, 'area.living', lang, '客廳壁爐', 'Living & Hearth');
+    case 'study':
+      return labelWithResolver(t, 'area.study', lang, '書房工作站', 'Study & Workbench');
+    case 'loft':
+      return labelWithResolver(t, 'area.loft', lang, '閣樓睡房', 'Loft Bedroom');
+    case 'wellness':
+      return labelWithResolver(t, 'area.wellness', lang, '訓練角落', 'Wellness Corner');
+    case 'deck':
+      return labelWithResolver(t, 'area.deck', lang, '戶外露台庭園', 'Deck & Garden');
   }
 }
 
@@ -333,20 +372,13 @@ function getRoomShortLabel(
   lang: Lang,
   t?: (key: string, lang: Lang) => string,
 ): string {
-  switch (room) {
-    case 'exterior':
-      return labelWithResolver(t, 'room.exterior', lang, '室外', 'Exterior');
-    case 'living':
-      return labelWithResolver(t, 'room.living', lang, '客廳', 'Living');
-    case 'study':
-      return labelWithResolver(t, 'room.study', lang, '書房', 'Study');
-    case 'loft':
-      return labelWithResolver(t, 'room.loft', lang, '閣樓', 'Loft');
-    case 'wellness':
-      return labelWithResolver(t, 'room.wellness', lang, '訓練', 'Wellness');
-    case 'deck':
-      return labelWithResolver(t, 'room.deck', lang, '露台', 'Deck');
+  const full = getRoomFullLabel(room, lang, t);
+  if (lang === 'zh') {
+    if (room === 'deck') return '露台';
+    return full.slice(0, 2);
   }
+  const head = full.split(/[&\s]+/)[0];
+  return head || full;
 }
 
 function getPropPromptLabel(propName: PropNodeName, state: CabinState): string {
@@ -886,7 +918,7 @@ export function createCabinHud(
     // Prevent frame-0 (0, 0) flash on desktop before hotspots.ts anchors it
     if (typeof window !== 'undefined' && window.innerWidth >= 768) {
       section.style.left = `${Math.max(20, window.innerWidth - 360)}px`;
-      section.style.top = '132px';
+      section.style.top = '88px';
     }
 
     const handle = document.createElement('div');
@@ -1063,9 +1095,7 @@ export function createCabinHud(
     if (areaId === 'living' || areaId === 'loft') {
       sliderProp = areaId === 'living' ? 'Prop_Main_Dimmer' : 'Prop_Loft_Blinds';
       sliderRowEl = document.createElement('div');
-      sliderRowEl.className = 'telemetry-row';
-      sliderRowEl.style.marginTop = 'var(--space-2)';
-      sliderRowEl.style.padding = '8px 12px';
+      sliderRowEl.className = 'telemetry-row telemetry-row--slider';
 
       const sliderHead = document.createElement('div');
       sliderHead.style.display = 'flex';
@@ -2074,7 +2104,10 @@ export function createCabinHud(
       btn.classList.toggle('is-active', isActive);
       btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       if (langChanged) {
+        const fullLabel = getRoomFullLabel(roomKey, state.lang, t);
         btn.textContent = getRoomShortLabel(roomKey, state.lang, t);
+        btn.title = fullLabel;
+        btn.setAttribute('aria-label', fullLabel);
       }
     }
 

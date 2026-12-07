@@ -39,6 +39,7 @@ interface AreaPinRecord {
 
 interface ObstacleBounds {
   topSafeY: number;
+  bottomSafeY: number;
   minimapLeft: number;
   minimapTop: number;
   minimapActive: boolean;
@@ -47,10 +48,10 @@ interface ObstacleBounds {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DESKTOP_BREAKPOINT = 768;
 const EDGE_MARGIN = 16;
-const CARD_GAP_X = 62;
+const CARD_GAP_X = 78;
 const DEFAULT_CARD_WIDTH = 332;
 const DEFAULT_CARD_HEIGHT = 340;
-const PIN_RING_OFFSET = 9;
+const PIN_RING_OFFSET = 13;
 const IDLE_DEADBAND_PX = 0.35;
 
 function clamp(value: number, min: number, max: number): number {
@@ -181,7 +182,8 @@ export function createHotspotsOverlay(
   // Create SVG tether primitives inside #tethers-svg while preserving <defs>
   let tetherGroup: SVGGElement | null = null;
   let tetherPath: SVGPathElement | null = null;
-  let tetherCardDot: SVGCircleElement | null = null;
+  let tetherCardRing: SVGCircleElement | null = null;
+  let tetherCardCore: SVGCircleElement | null = null;
   let tetherPinDot: SVGCircleElement | null = null;
 
   if (tethersSvg && typeof document !== 'undefined') {
@@ -194,14 +196,22 @@ export function createHotspotsOverlay(
 
     tetherPinDot = document.createElementNS(SVG_NS, 'circle');
     tetherPinDot.setAttribute('class', 'tether-anchor-dot');
-    tetherPinDot.setAttribute('r', '2.6');
+    tetherPinDot.setAttribute('r', '2.2');
 
-    tetherCardDot = document.createElementNS(SVG_NS, 'circle');
-    tetherCardDot.setAttribute('class', 'tether-anchor-dot');
-    tetherCardDot.setAttribute('r', '3.8');
-    tetherCardDot.style.filter = 'drop-shadow(0 0 6px rgba(45, 212, 191, 0.72))';
+    // Iconic reference-style obsidian ring + crisp white pinpoint on card border
+    tetherCardRing = document.createElementNS(SVG_NS, 'circle');
+    tetherCardRing.setAttribute('class', 'tether-card-ring');
+    tetherCardRing.setAttribute('r', '6.2');
+    tetherCardRing.setAttribute('fill', '#0a0b0f');
+    tetherCardRing.setAttribute('stroke', 'rgba(255,255,255,0.26)');
+    tetherCardRing.setAttribute('stroke-width', '1.2');
 
-    tetherGroup.append(tetherPath, tetherPinDot, tetherCardDot);
+    tetherCardCore = document.createElementNS(SVG_NS, 'circle');
+    tetherCardCore.setAttribute('class', 'tether-card-core');
+    tetherCardCore.setAttribute('r', '2.2');
+    tetherCardCore.setAttribute('fill', '#ffffff');
+
+    tetherGroup.append(tetherPath, tetherPinDot, tetherCardRing, tetherCardCore);
     tethersSvg.appendChild(tetherGroup);
   }
 
@@ -216,6 +226,7 @@ export function createHotspotsOverlay(
   let trackedCardAreaId: AreaId | null = null;
   let cachedCardW = DEFAULT_CARD_WIDTH;
   let cachedCardH = DEFAULT_CARD_HEIGHT;
+  let cachedDividerY: number | null = null;
   let cardPreferredSide: 'left' | 'right' | null = null;
   let cardHovered = false;
   let lastCardX = Number.NaN;
@@ -225,7 +236,8 @@ export function createHotspotsOverlay(
   let disposed = false;
 
   const obstacles: ObstacleBounds = {
-    topSafeY: 126,
+    topSafeY: 72,
+    bottomSafeY: viewportH - 70,
     minimapLeft: viewportW - 180,
     minimapTop: viewportH - 180,
     minimapActive: false,
@@ -246,7 +258,8 @@ export function createHotspotsOverlay(
 
   const measureObstacles = (): void => {
     if (typeof document === 'undefined') return;
-    let topBottom = 96;
+    let topBottom = 56;
+    let bottomLimit = viewportH - EDGE_MARGIN;
     const hudTop = document.getElementById('hud-top');
     if (hudTop) {
       const r = hudTop.getBoundingClientRect();
@@ -256,11 +269,16 @@ export function createHotspotsOverlay(
     if (hudControls) {
       const bar = hudControls.querySelector('.hud-season-bar');
       const r = (bar ?? hudControls).getBoundingClientRect();
-      if (r.height > 4 && r.bottom < viewportH * 0.45) {
-        topBottom = Math.max(topBottom, r.bottom);
+      if (r.height > 4) {
+        if (r.bottom < viewportH * 0.45) {
+          topBottom = Math.max(topBottom, r.bottom);
+        } else if (r.top > viewportH * 0.55) {
+          bottomLimit = Math.min(bottomLimit, Math.floor(r.top - 14));
+        }
       }
     }
     obstacles.topSafeY = Math.ceil(topBottom + 14);
+    obstacles.bottomSafeY = Math.max(obstacles.topSafeY + 120, bottomLimit);
 
     const minimapRoot = document.getElementById('minimap-root');
     if (minimapRoot) {
@@ -284,6 +302,15 @@ export function createHotspotsOverlay(
     const h = trackedCardEl.offsetHeight;
     if (w > 40) cachedCardW = w;
     if (h > 40) cachedCardH = h;
+    const tempRow = trackedCardEl.querySelector<HTMLElement>('.telemetry-row--temp');
+    if (tempRow && tempRow.offsetHeight > 10) {
+      const cardRect = trackedCardEl.getBoundingClientRect();
+      const rowRect = tempRow.getBoundingClientRect();
+      const seamOffset = rowRect.bottom - cardRect.top;
+      cachedDividerY = seamOffset > 28 && seamOffset < cachedCardH - 28 ? seamOffset : null;
+    } else {
+      cachedDividerY = null;
+    }
   };
 
   let resizeObserver: ResizeObserver | null = null;
@@ -299,6 +326,7 @@ export function createHotspotsOverlay(
           const h = box ? box.blockSize : trackedCardEl.offsetHeight;
           if (w > 40) cachedCardW = Math.ceil(w);
           if (h > 40) cachedCardH = Math.ceil(h);
+          measureTrackedCard();
           cardSizeChanged = true;
         } else {
           obstacleChanged = true;
@@ -403,9 +431,10 @@ export function createHotspotsOverlay(
 
     const cardW = cachedCardW;
     const cardH = cachedCardH;
-    const topSafeY = clamp(obstacles.topSafeY, 80, Math.max(80, height - cardH - EDGE_MARGIN));
+    const topSafeY = clamp(obstacles.topSafeY, 64, Math.max(64, height - cardH - EDGE_MARGIN));
+    const bottomSafeY = clamp(obstacles.bottomSafeY, topSafeY + 120, height - EDGE_MARGIN);
     const maxCardX = Math.max(EDGE_MARGIN, width - EDGE_MARGIN - cardW);
-    const maxCardY = Math.max(topSafeY, height - EDGE_MARGIN - cardH);
+    const maxCardY = Math.max(topSafeY, bottomSafeY - cardH);
 
     const rec = records.get(openAreaId);
     const pinVisible = Boolean(
@@ -457,7 +486,7 @@ export function createHotspotsOverlay(
       cardPreferredSide = chosenSide;
 
       let targetX = chosenSide === 'right' ? rightCandidateX : leftCandidateX;
-      let targetY = pinY - cardH * 0.36;
+      let targetY = pinY - cardH * 0.44;
 
       targetX = clamp(targetX, EDGE_MARGIN, maxCardX);
       targetY = clamp(targetY, topSafeY, maxCardY);
@@ -499,8 +528,8 @@ export function createHotspotsOverlay(
       }
     }
 
-    // Update crisp cubic Bezier SVG tether connecting card edge dot directly to 3D pin
-    if (!tethersSvg || !tetherPath || !tetherCardDot || !tetherPinDot) return;
+    // Update crisp cubic Bezier SVG tether connecting card edge anchor node directly to 3D pin
+    if (!tethersSvg || !tetherPath || !tetherCardRing || !tetherCardCore || !tetherPinDot) return;
 
     const desiredViewBox = `0 0 ${Math.round(width)} ${Math.round(height)}`;
     if (desiredViewBox !== lastSvgViewBox) {
@@ -512,12 +541,13 @@ export function createHotspotsOverlay(
     let endY: number;
     let horizontalAttach = true;
 
+    const seamYOffset = cachedDividerY ?? cardH * 0.44;
     if (pinX <= cardX) {
       endX = cardX;
-      endY = clamp(cardY + Math.min(76, cardH * 0.24), cardY + 28, cardY + cardH - 28);
+      endY = clamp(cardY + seamYOffset, cardY + 28, cardY + cardH - 28);
     } else if (pinX >= cardX + cardW) {
       endX = cardX + cardW;
-      endY = clamp(cardY + Math.min(76, cardH * 0.24), cardY + 28, cardY + cardH - 28);
+      endY = clamp(cardY + seamYOffset, cardY + 28, cardY + cardH - 28);
     } else {
       horizontalAttach = false;
       endX = clamp(pinX, cardX + 28, cardX + cardW - 28);
@@ -579,11 +609,15 @@ export function createHotspotsOverlay(
     const d = `M ${fmtSvgNum(startX)} ${fmtSvgNum(startY)} C ${fmtSvgNum(cx1)} ${fmtSvgNum(cy1)}, ${fmtSvgNum(cx2)} ${fmtSvgNum(cy2)}, ${fmtSvgNum(endX)} ${fmtSvgNum(endY)}`;
 
     if (d !== lastPathD) {
+      const endXStr = fmtSvgNum(endX);
+      const endYStr = fmtSvgNum(endY);
       tetherPath.setAttribute('d', d);
       tetherPinDot.setAttribute('cx', fmtSvgNum(startX));
       tetherPinDot.setAttribute('cy', fmtSvgNum(startY));
-      tetherCardDot.setAttribute('cx', fmtSvgNum(endX));
-      tetherCardDot.setAttribute('cy', fmtSvgNum(endY));
+      tetherCardRing.setAttribute('cx', endXStr);
+      tetherCardRing.setAttribute('cy', endYStr);
+      tetherCardCore.setAttribute('cx', endXStr);
+      tetherCardCore.setAttribute('cy', endYStr);
       lastPathD = d;
     }
 
@@ -797,7 +831,8 @@ export function createHotspotsOverlay(
       tetherGroup.remove();
       tetherGroup = null;
       tetherPath = null;
-      tetherCardDot = null;
+      tetherCardRing = null;
+      tetherCardCore = null;
       tetherPinDot = null;
     }
   };

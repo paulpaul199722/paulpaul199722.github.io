@@ -434,7 +434,7 @@ function createSpringPetalsSystem(sharedUniforms: {
 
     drifts[i * 4] = 0.45 + rng() * 0.72; // lissajousAmpX
     drifts[i * 4 + 1] = 0.35 + rng() * 0.62; // lissajousAmpZ
-    drifts[i * 4 + 2] = 0.76 + rng() * 0.62; // scale
+    drifts[i * 4 + 2] = 0.96 + rng() * 0.72; // scale (+25% presence)
     drifts[i * 4 + 3] = rng(); // pastel sakura color mix
   }
 
@@ -563,8 +563,8 @@ function createSpringPetalsSystem(sharedUniforms: {
         // Delicate deeper blush near petal stem fading into creamy tip
         tint = mix(baseRose, tint, smoothstep(0.0, 0.42, vUv.y));
 
-        // Night moonlight softness vs fresh daylight crispness (stays below 1.05 bloom threshold)
-        vec3 nightMul = vec3(0.58, 0.56, 0.68);
+        // Night moonlight softness vs fresh daylight crispness (stays below 1.08 bloom threshold)
+        vec3 nightMul = vec3(0.84, 0.74, 0.84);
         vec3 dayMul = vec3(0.96, 0.94, 0.96);
         vec3 lit = tint * mix(nightMul, dayMul, uDayFactor) * vLight;
 
@@ -663,7 +663,7 @@ function createSummerFirefliesSystem(sharedUniforms: {
 
     pulses[i * 4] = rng() * Math.PI * 2; // phase
     pulses[i * 4 + 1] = 0.95 + rng() * 1.45; // pulseFreq
-    pulses[i * 4 + 2] = 9.0 + rng() * 6.5; // baseSize
+    pulses[i * 4 + 2] = 12.0 + rng() * 8.0; // baseSize (clamped <= 18.0 in GLSL)
     pulses[i * 4 + 3] = rng(); // warmth tint variation
   }
 
@@ -746,15 +746,15 @@ function createSummerFirefliesSystem(sharedUniforms: {
         float r = sqrt(r2);
         if (r > 0.5) discard;
 
-        // Radial SDF pinpoint core + soft atmospheric halo
+        // Radial SDF pinpoint core + lush atmospheric bioluminescent halo
         float core = exp(-r2 * 28.0);
-        float halo = exp(-r2 * 8.2) * 0.52;
+        float halo = exp(-r2 * 6.5) * 0.68;
         float edgeMask = smoothstep(0.5, 0.16, r);
         float intensity = (core + halo) * edgeMask * vGlow;
 
-        // HDR warm golden-lime triggers crisp selective bloom (> 1.05 threshold)
-        vec3 goldenLime = vec3(1.6, 2.2, 0.55);
-        vec3 warmChartreuse = vec3(1.95, 2.0, 0.45);
+        // HDR warm golden-lime triggers crisp selective bloom (> 1.08 threshold)
+        vec3 goldenLime = vec3(2.4, 3.1, 0.70);
+        vec3 warmChartreuse = vec3(2.9, 2.75, 0.50);
         vec3 hdrColor = mix(goldenLime, warmChartreuse, vWarmth);
 
         gl_FragColor = vec4(hdrColor * intensity, intensity);
@@ -1317,27 +1317,27 @@ function createFireplaceSystem(sharedUniforms: {
         float n = fbm(noiseUv);
         float detail = fbm(noiseUv * 2.1 + vec2(0.0, -scrollT * 0.65));
 
-        float verticalEnvelope = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.14, vUv.y);
-        float lateralMask = 1.0 - smoothstep(0.18, 0.96, xDist + (n - 0.45) * 0.55 * vUv.y);
-        float wispCut = smoothstep(0.24 + vUv.y * 0.42, 0.78, n * 0.72 + detail * 0.38);
+        float verticalEnvelope = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
+        float lateralMask = 1.0 - smoothstep(0.10, 0.98, xDist + (n - 0.45) * 0.48 * vUv.y);
+        float wispCut = smoothstep(0.20 + vUv.y * 0.38, 0.78, n * 0.72 + detail * 0.38);
 
         float density = verticalEnvelope * lateralMask * wispCut;
         if (density <= 0.01) discard;
 
-        // 1900K-2200K AgX-safe fiery orange-amber (#ff6814) -> deep crimson tips.
-        // Keeping blue channel ultra-low (<= 0.015) prevents AgX pastel-pink blowout!
+        // 1900K-2250K AgX-safe fiery orange-amber (#ff6814) -> deep crimson tips.
+        // Keeping blue channel ultra-low (<= 0.028) prevents AgX pastel-pink blowout!
         float heat = clamp((1.0 - vUv.y * 0.88) * (0.65 + 0.45 * density) * (1.0 - xDist * 0.35), 0.0, 1.0);
 
         vec3 crimsonTip = vec3(0.95, 0.085, 0.001);   // deep fiery crimson-red
-        vec3 amberMid   = vec3(1.55, 0.33,  0.003);   // rich 1950K orange-amber (#ff6814 family)
-        vec3 goldCore   = vec3(1.88, 0.72,  0.014);   // hot 2200K incandescent hearth core
+        vec3 amberMid   = vec3(2.15, 0.48,  0.005);   // rich 1950K incandescent orange-amber
+        vec3 goldCore   = vec3(2.85, 1.15,  0.028);   // white-hot 2250K hearth core
 
         vec3 flameCol = mix(crimsonTip, amberMid, smoothstep(0.08, 0.56, heat));
         flameCol = mix(flameCol, goldCore, smoothstep(0.56, 0.96, heat));
 
         // Controlled per-layer additive alpha so 14 overlapping sheets sum cleanly into
-        // lush HDR bloom (~1.8-2.6) without ever clipping into flat white/pink
-        float layerAlpha = density * 0.34 * intensity * (0.90 + 0.10 * vFlicker);
+        // lush HDR bloom without clipping into flat pink
+        float layerAlpha = density * 0.44 * intensity * (0.90 + 0.10 * vFlicker);
         gl_FragColor = vec4(flameCol * layerAlpha, layerAlpha);
       }
     `,
@@ -1631,13 +1631,13 @@ function createChimneySmokeSystem(sharedUniforms: {
         // Subtle procedural vapor wisp texture inside each puff
         float wisp = 0.78 + 0.22 * sin(vLocalDir.x * 4.5 + vSeed) * cos(vLocalDir.y * 4.0 - vLife * 5.0);
 
-        // Subtle low atmospheric opacity (realistic wispy smoke, never cartoonish solid spheres)
-        float alpha = lifeEnv * edgeFeather * wisp * intensity * 0.165;
+        // Graceful wispy atmospheric opacity visible against dark winter & autumn night skies
+        float alpha = lifeEnv * edgeFeather * wisp * intensity * 0.26;
         if (alpha <= 0.002) discard;
 
-        // Moonlit silver-slate tint with delicate warm hearth under-tint near chimney flue
-        vec3 flueWarm = vec3(0.46, 0.38, 0.34);
-        vec3 moonSilver = vec3(0.45, 0.50, 0.59);
+        // Luminous moonlit silver-slate tint with warm hearth under-tint near chimney flue
+        vec3 flueWarm = vec3(0.76, 0.58, 0.44);
+        vec3 moonSilver = vec3(0.64, 0.72, 0.84);
         vec3 dayMist = vec3(0.75, 0.78, 0.83);
 
         vec3 nightSmoke = mix(flueWarm, moonSilver, smoothstep(0.04, 0.38, vLife));

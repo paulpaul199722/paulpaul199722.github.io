@@ -90,9 +90,9 @@
 
   /* Z-Index Stacking Order */
   --z-canvas: 1;
-  --z-tethers: 10;
   --z-hotspots: 20;
   --z-card: 30;
+  --z-tethers: 32;
   --z-hud: 40;
   --z-prompt: 42;
   --z-minimap: 44;
@@ -115,16 +115,18 @@
 
   /* Backgrounds & Glass Layers */
   --surface-void: var(--color-obsidian-950);
-  --surface-glass: rgba(14, 16, 21, 0.76);
-  --surface-glass-hover: rgba(20, 24, 32, 0.84);
-  --surface-glass-elevated: rgba(18, 21, 29, 0.86);
-  --surface-glass-solid: rgba(14, 16, 21, 0.94);
+  --surface-glass: rgba(10, 12, 16, 0.74);
+  --surface-glass-card: rgba(10, 11, 15, 0.84);
+  --surface-glass-hover: rgba(18, 22, 30, 0.86);
+  --surface-glass-elevated: rgba(14, 17, 24, 0.88);
+  --surface-glass-solid: rgba(10, 11, 15, 0.94);
   --surface-pill-active: rgba(255, 255, 255, 0.12);
   --surface-scrim: rgba(4, 5, 8, 0.72);
 
   /* Safari-safe blur caps (max 10-12px over active WebGL canvas) */
   --blur-glass: 10px;
   --blur-glass-pill: 10px;
+  --blur-glass-card: 12px;
   --blur-glass-modal: 12px;
 
   /* Text Hierarchy */
@@ -162,12 +164,12 @@
      3. COMPONENT TOKENS
      ------------------------------------------------------------------------ */
   --card-max-width: 332px;
-  --hud-bar-height: 44px;
+  --hud-bar-height: 40px;
   --minimap-size-desktop: 156px;
   --minimap-size-mobile: 112px;
   --pin-hit-size: 44px;
-  --pin-dot-size: 10px;
-  --meter-dot-size: 6px;
+  --pin-dot-size: 6px;
+  --meter-dot-size: 7.5px;
 }
 
 /* Season-reactive semantic accent overrides */

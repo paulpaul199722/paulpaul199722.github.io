@@ -77,17 +77,27 @@ const ISO_HERO_FOV = CAMERA_PRESETS.isometric.fov;
 const ISO_MIN_POLAR = 0.36;
 const ISO_MAX_POLAR = 1.32;
 const ISO_MIN_DISTANCE = 8.5;
-const ISO_MAX_DISTANCE = 28.0;
+const ISO_MAX_DISTANCE = 36.0;
 const ORBIT_DAMPING_FACTOR = 0.065;
 
-// State 2 (Elevated 3/4 Roof Cutaway framing revealing all 5 furnished rooms)
-const CUTAWAY_POSITION: Vec3Tuple = [14.0, 16.5, 14.8];
-const CUTAWAY_TARGET: Vec3Tuple = [0.0, 1.9, -0.3];
+// State 2 (Elevated 3/4 Roof Cutaway framing revealing all 5 furnished rooms & clearing top HUD)
+const CUTAWAY_POSITION: Vec3Tuple = [14.6, 18.8, 15.2];
+const CUTAWAY_TARGET: Vec3Tuple = [0.0, 1.65, -0.15];
 const CUTAWAY_FOV = CAMERA_PRESETS.cutaway.fov;
 const CUTAWAY_MIN_POLAR = 0.26;
 const CUTAWAY_MAX_POLAR = 1.28;
 const CUTAWAY_MIN_DISTANCE = 7.5;
-const CUTAWAY_MAX_DISTANCE = 28.0;
+const CUTAWAY_MAX_DISTANCE = 36.0;
+
+// Portrait aspect-ratio adaptive FOV & hero pullback (camera.aspect < 0.80, e.g. 375x812 mobile)
+const PORTRAIT_ASPECT_THRESHOLD = 0.8;
+const PORTRAIT_ASPECT_FULL = 0.5;
+const ISO_PORTRAIT_FOV = 43.5;
+const ISO_PORTRAIT_DISTANCE_SCALE = 1.18;
+const ISO_PORTRAIT_TARGET_Y_OFFSET = -0.65;
+const CUTAWAY_PORTRAIT_FOV = 46;
+const CUTAWAY_PORTRAIT_DISTANCE_SCALE = 1.12;
+const INTERIOR_PORTRAIT_FOV = 74;
 
 // State 3 (First-Person GTA walk-in parameters)
 const EYE_HEIGHT = WALK_CONSTRAINTS.eyeHeight; // 1.62m
@@ -813,6 +823,58 @@ export function createCabinNavigation(
     }
   };
 
+  const getPortraitFactor = (): number => {
+    const aspect = camera.aspect;
+    if (!Number.isFinite(aspect) || aspect >= PORTRAIT_ASPECT_THRESHOLD) {
+      return 0;
+    }
+    return smoothstepRange(PORTRAIT_ASPECT_THRESHOLD, PORTRAIT_ASPECT_FULL, aspect);
+  };
+
+  const getModeFov = (mode: ViewMode): number => {
+    const p = getPortraitFactor();
+    if (mode === 'interior') {
+      return THREE.MathUtils.lerp(INTERIOR_FOV, INTERIOR_PORTRAIT_FOV, p);
+    }
+    if (mode === 'cutaway') {
+      return THREE.MathUtils.lerp(CUTAWAY_FOV, CUTAWAY_PORTRAIT_FOV, p);
+    }
+    return THREE.MathUtils.lerp(ISO_HERO_FOV, ISO_PORTRAIT_FOV, p);
+  };
+
+  const getPortraitBoostedExteriorFov = (baseFov: number): number => {
+    const p = getPortraitFactor();
+    return baseFov + p * (ISO_PORTRAIT_FOV - ISO_HERO_FOV);
+  };
+
+  const computeExteriorModePose = (
+    mode: 'isometric' | 'cutaway',
+  ): { pos: THREE.Vector3; target: THREE.Vector3; fov: number } => {
+    const p = getPortraitFactor();
+    if (mode === 'cutaway') {
+      const target = new THREE.Vector3(...CUTAWAY_TARGET);
+      const basePos = new THREE.Vector3(...CUTAWAY_POSITION);
+      const distScale = THREE.MathUtils.lerp(1, CUTAWAY_PORTRAIT_DISTANCE_SCALE, p);
+      const pos = target.clone().addScaledVector(basePos.sub(target), distScale);
+      return { pos, target, fov: getModeFov('cutaway') };
+    }
+    const target = new THREE.Vector3(
+      ISO_HERO_TARGET[0],
+      ISO_HERO_TARGET[1] + ISO_PORTRAIT_TARGET_Y_OFFSET * p,
+      ISO_HERO_TARGET[2],
+    );
+    const baseOffset = new THREE.Vector3(
+      ISO_HERO_POSITION[0] - ISO_HERO_TARGET[0],
+      ISO_HERO_POSITION[1] - ISO_HERO_TARGET[1],
+      ISO_HERO_POSITION[2] - ISO_HERO_TARGET[2],
+    );
+    const distScale = THREE.MathUtils.lerp(1, ISO_PORTRAIT_DISTANCE_SCALE, p);
+    const pos = target.clone().addScaledVector(baseOffset, distScale);
+    return { pos, target, fov: getModeFov('isometric') };
+  };
+
+  let lastObservedAspect = camera.aspect;
+
   const getCurrentLookTarget = (out: THREE.Vector3, distance = 4.0): THREE.Vector3 => {
     if (currentMode !== 'interior') {
       return out.copy(controls.target);
@@ -1004,7 +1066,7 @@ export function createCabinNavigation(
       kind: 'interior_fly',
       endPos: destPos,
       endTarget: destTarget,
-      endFov: INTERIOR_FOV,
+      endFov: getModeFov('interior'),
       duration: useDoorwayArc ? 0.95 : 0.72,
       controlPos,
       destFloorY: floorY,
@@ -1041,21 +1103,13 @@ export function createCabinNavigation(
     applyOrbitClampsForMode(mode);
     controls.enabled = true;
 
-    const endPos =
-      mode === 'cutaway'
-        ? new THREE.Vector3(...CUTAWAY_POSITION)
-        : new THREE.Vector3(...ISO_HERO_POSITION);
-    const endTarget =
-      mode === 'cutaway'
-        ? new THREE.Vector3(...CUTAWAY_TARGET)
-        : new THREE.Vector3(...ISO_HERO_TARGET);
-    const endFov = mode === 'cutaway' ? CUTAWAY_FOV : ISO_HERO_FOV;
+    const exteriorPose = computeExteriorModePose(mode);
 
     startCameraTween({
       kind: 'exterior',
-      endPos,
-      endTarget,
-      endFov,
+      endPos: exteriorPose.pos,
+      endTarget: exteriorPose.target,
+      endFov: exteriorPose.fov,
       duration: 0.85,
     });
 
@@ -1107,7 +1161,7 @@ export function createCabinNavigation(
         kind: 'exterior',
         endPos,
         endTarget: anchor,
-        endFov: CUTAWAY_FOV,
+        endFov: getModeFov('cutaway'),
         duration: 0.72,
       });
     } else {
@@ -1116,7 +1170,7 @@ export function createCabinNavigation(
         kind: 'exterior',
         endPos: new THREE.Vector3(...preset.position),
         endTarget: new THREE.Vector3(...preset.target),
-        endFov: preset.fov,
+        endFov: getPortraitBoostedExteriorFov(preset.fov),
         duration: 0.72,
       });
     }
@@ -1166,7 +1220,7 @@ export function createCabinNavigation(
           kind: 'interior_fly',
           endPos: destPos,
           endTarget: propWorldPos,
-          endFov: INTERIOR_FOV,
+          endFov: getModeFov('interior'),
           duration: 0.68,
           destFloorY: floorY,
         });
@@ -1178,7 +1232,7 @@ export function createCabinNavigation(
         kind: 'interior_look',
         endPos: camera.position.clone(),
         endTarget: propWorldPos,
-        endFov: INTERIOR_FOV,
+        endFov: getModeFov('interior'),
         duration: 0.42,
         destFloorY: playerFootPos.y,
       });
@@ -1201,7 +1255,10 @@ export function createCabinNavigation(
       kind: 'exterior',
       endPos,
       endTarget: propWorldPos,
-      endFov: currentMode === 'cutaway' ? CUTAWAY_FOV : 34,
+      endFov:
+        currentMode === 'cutaway'
+          ? getModeFov('cutaway')
+          : getPortraitBoostedExteriorFov(34),
       duration: 0.68,
     });
   };
@@ -1432,9 +1489,10 @@ export function createCabinNavigation(
   // -------------------------------------------------------------------------
   if (currentMode === 'cutaway') {
     applyOrbitClampsForMode('cutaway');
-    camera.position.set(...CUTAWAY_POSITION);
-    controls.target.set(...CUTAWAY_TARGET);
-    setCameraFovIfChanged(CUTAWAY_FOV);
+    const pose = computeExteriorModePose('cutaway');
+    camera.position.copy(pose.pos);
+    controls.target.copy(pose.target);
+    setCameraFovIfChanged(pose.fov);
     controls.enabled = true;
     controls.update();
   } else if (currentMode === 'interior') {
@@ -1454,13 +1512,14 @@ export function createCabinNavigation(
     targetYaw = yaw;
     targetPitch = pitch;
     controls.enabled = false;
-    setCameraFovIfChanged(INTERIOR_FOV);
+    setCameraFovIfChanged(getModeFov('interior'));
     applyFirstPersonCamera();
   } else {
     applyOrbitClampsForMode('isometric');
-    camera.position.set(...ISO_HERO_POSITION);
-    controls.target.set(...ISO_HERO_TARGET);
-    setCameraFovIfChanged(ISO_HERO_FOV);
+    const pose = computeExteriorModePose('isometric');
+    camera.position.copy(pose.pos);
+    controls.target.copy(pose.target);
+    setCameraFovIfChanged(pose.fov);
     controls.enabled = true;
     controls.update();
   }
@@ -1476,6 +1535,12 @@ export function createCabinNavigation(
 
     const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.05) : 0;
     const reducedMotion = store.getState().reducedMotion;
+
+    // A0. Keep adaptive portrait/landscape FOV synchronized across live viewport resizes
+    if (!activeTween && Math.abs(camera.aspect - lastObservedAspect) > 0.01) {
+      lastObservedAspect = camera.aspect;
+      setCameraFovIfChanged(getModeFov(currentMode));
+    }
 
     // A. Smooth roof cutaway factor & roof lift/fade animation
     const targetCutaway = currentMode === 'cutaway' ? 1 : 0;

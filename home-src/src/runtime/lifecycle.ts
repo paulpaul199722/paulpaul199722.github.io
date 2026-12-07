@@ -738,9 +738,13 @@ export function createRuntimeLifecycle(
         store.setState({ openCardAreaId: null });
 
         if (activeInsideCard && typeof document !== 'undefined') {
-          const pin = document.querySelector<HTMLElement>(
-            `#hotspots-root [data-area="${closedArea}"], #hotspots-root button`,
-          );
+          const pin =
+            document.querySelector<HTMLElement>(
+              `#hotspots-root [data-area-id="${closedArea}"]:not(.is-hidden)`,
+            ) ??
+            document.querySelector<HTMLElement>(
+              '#hotspots-root button:not(.is-hidden)',
+            );
           if (pin) {
             pin.focus({ preventScroll: true });
           } else {

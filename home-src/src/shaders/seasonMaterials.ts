@@ -48,6 +48,8 @@ interface SharedSeasonUniforms {
   uSkyBounceStrength: { value: number };
   uWarmSpillColor: { value: THREE.Color };
   uHearthSpillColor: { value: THREE.Color };
+  uGlassBaseOpacity: { value: number };
+  uGlassFresnelBoost: { value: number };
 }
 
 const STATIC_GROUP_NAMES = new Set(['Cabin_Static', 'Roof_Detachable', 'Tree_Trunks']);
@@ -61,11 +63,11 @@ const SEASON_DAY_SKY_BOUNCE: readonly THREE.Color[] = [
   new THREE.Color('#a4b8d6'), // 2: Autumn crisp slate-gold sky
   new THREE.Color('#b6d2f5'), // 3: Winter glacial skylight bounce
 ];
-const SEASON_DAY_SKY_STRENGTH: readonly number[] = [1.35, 1.5, 1.25, 1.48];
-const NIGHT_SKY_STRENGTH = 0.42;
+const SEASON_DAY_SKY_STRENGTH: readonly number[] = [0.85, 0.92, 0.78, 0.90];
+const NIGHT_SKY_STRENGTH = 0.24;
 
-const WARM_SPILL_COLOR = new THREE.Color(1.0, 0.66, 0.34); // 2550K amber-gold
-const HEARTH_SPILL_COLOR = new THREE.Color(1.0, 0.48, 0.18); // 2100K fireplace hearth glow
+const WARM_SPILL_COLOR = new THREE.Color(1.0, 0.56, 0.22); // 2450K molten amber-gold
+const HEARTH_SPILL_COLOR = new THREE.Color(1.0, 0.36, 0.09); // 1950K rich fireplace hearth glow
 
 const SCRATCH_COLOR_A = new THREE.Color();
 const SCRATCH_COLOR_B = new THREE.Color();
@@ -161,7 +163,7 @@ vec3 seasonComputeSnowGlints( vec3 worldPos, vec3 worldNormal, vec3 viewDirW, fl
   float microFacet = smoothstep( 0.87, 0.995, cellRand );
   float viewSparkle = pow( max( dot( reflDir, viewDirW ), 0.0 ), 18.0 );
   vec3 glintTint = mix( vec3( 0.78, 0.90, 1.0 ), vec3( 1.0, 0.98, 0.95 ), dayFactor );
-  float energy = ( viewSparkle * 1.25 + 0.22 ) * microFacet * mask * mix( 0.58, 0.95, dayFactor );
+  float energy = ( viewSparkle * 1.25 + 0.22 ) * microFacet * mask * mix( 0.58, 0.95, dayFactor ) * 1.4;
   return glintTint * energy;
 }
 `;
@@ -643,6 +645,20 @@ if ( uWinterWeight > 0.005 ) {
     float upDot = dot( seasonEffNormal, vec3( 0.0, 1.0, 0.0 ) );
     float rawSnow = smoothstep( 0.52, 0.78, upDot + snowNoise * 0.16 );
     seasonSnowMask = rawSnow * seasonExtMask * uWinterWeight;
+
+    // Warm radiant micro-melt right outside south floor-to-ceiling windows (Z: 2.0..3.6, X: -4.2..4.2)
+    // so dark cedar deck seams peek subtly through snow in the warm window light pool.
+    float winZoneX = smoothstep( -4.35, -3.75, vSeasonWorldPos.x ) * smoothstep( 4.35, 3.75, vSeasonWorldPos.x );
+    float winZoneZ = smoothstep( 1.95, 2.20, vSeasonWorldPos.z ) * smoothstep( 3.70, 2.40, vSeasonWorldPos.z );
+    float winZoneY = 1.0 - smoothstep( 0.75, 1.45, vSeasonWorldPos.y );
+    float warmWindowZone = winZoneX * winZoneZ * winZoneY;
+    if ( warmWindowZone > 0.001 ) {
+      float meltFbm = seasonSnowFbm( vSeasonWorldPos * 2.35 + vec3( 4.1, 0.0, 2.7 ) );
+      float meltPattern = smoothstep( 0.24, 0.80, meltFbm );
+      float meltDrive = warmWindowZone * ( 0.45 + 0.55 * clamp( uInteriorWarmth * 0.65 + uFireplaceGlow * 0.35, 0.0, 1.0 ) );
+      seasonSnowMask *= mix( 1.0, mix( 0.64, 1.0, meltPattern ), meltDrive );
+    }
+
     // Linear crisp cool snow (#eaf2fa -> linear ~0.828, 0.891, 0.956)
     vec3 snowLinearAlbedo = vec3( 0.828, 0.891, 0.956 );
     diffuseColor.rgb = mix( diffuseColor.rgb, snowLinearAlbedo, seasonSnowMask );
@@ -691,9 +707,9 @@ metalnessFactor = mix( metalnessFactor, 0.0, seasonSnowMask );
 #include <aomap_fragment>
 #ifdef USE_LIGHTMAP
   // Channel R: Crisp Cycles crevice AO grounding plank seams, stair treads & furniture bases
-  float seasonAo = mix( 1.0, clamp( seasonLm.r, 0.0, 1.0 ), 0.78 );
+  float seasonAo = mix( 1.0, clamp( seasonLm.r, 0.0, 1.0 ), 0.84 );
   reflectedLight.indirectDiffuse *= seasonAo;
-  reflectedLight.directDiffuse *= mix( 1.0, seasonAo, 0.36 );
+  reflectedLight.directDiffuse *= mix( 1.0, seasonAo, 0.48 );
   #if defined( USE_ENVMAP ) && defined( STANDARD )
     float seasonDotNV = saturate( dot( geometryNormal, geometryViewDir ) );
     reflectedLight.indirectSpecular *= computeSpecularOcclusion( seasonDotNV, seasonAo, material.roughness );
@@ -701,8 +717,8 @@ metalnessFactor = mix( metalnessFactor, 0.0, seasonSnowMask );
     reflectedLight.indirectSpecular *= mix( 1.0, seasonAo, 0.55 );
   #endif
 
-  // Channel B: Dynamic Cycles 2550K warm interior, fireplace, blinds & garden bollard light spill
-  float daySpillDamp = mix( 1.0, 0.40, uDayFactor );
+  // Channel B: Dynamic Cycles 2500K molten-gold interior, fireplace, blinds & garden bollard light spill
+  float daySpillDamp = mix( 1.0, 0.50, uDayFactor );
   float extSpillZone = seasonExteriorMask( vSeasonWorldPos );
   float hearthDist = length( vSeasonWorldPos - vec3( -3.72, 1.05, 0.50 ) );
   float hearthProximity = smoothstep( 6.4, 0.6, hearthDist );
@@ -717,8 +733,8 @@ metalnessFactor = mix( metalnessFactor, 0.0, seasonSnowMask );
     max( smoothstep( 4.35, 5.6, abs( vSeasonWorldPos.x ) ), smoothstep( -3.15, -4.4, vSeasonWorldPos.z ) )
   );
 
-  float interiorTerm = uInteriorWarmth * 1.95 * blindsGate;
-  float fireplaceTerm = uFireplaceGlow * ( 0.32 + 1.48 * hearthProximity );
+  float interiorTerm = uInteriorWarmth * 2.95 * blindsGate;
+  float fireplaceTerm = uFireplaceGlow * ( 0.45 + 2.05 * hearthProximity );
   float gardenTerm = uGardenGlow * ( 0.18 + 1.55 * max( yardDist, extSpillZone * 0.55 ) );
   float totalSpillEnergy = ( interiorTerm + fireplaceTerm + gardenTerm ) * daySpillDamp;
 
@@ -740,7 +756,7 @@ if ( seasonSnowMask > 0.01 ) {
     uDayFactor
   );
   float snowRim = pow( 1.0 - max( dot( seasonEffNormal, seasonViewDirW ), 0.0 ), 2.6 );
-  reflectedLight.indirectSpecular += vec3( 0.44, 0.66, 0.96 ) * snowRim * seasonSnowMask * 0.14 * mix( 1.0, 0.45, uDayFactor );
+  reflectedLight.indirectSpecular += vec3( 0.44, 0.66, 0.96 ) * snowRim * seasonSnowMask * 0.24 * mix( 1.0, 0.45, uDayFactor );
 }
 `,
     );
@@ -873,8 +889,8 @@ void seasonGetSpeciesPalette( float species, float tipMix, out vec3 cSpring, out
     cAutumn = mix( vec3( 0.08, 0.19, 0.14 ), vec3( 0.15, 0.29, 0.20 ), tipMix );
     cWinter = mix( vec3( 0.09, 0.18, 0.16 ), vec3( 0.17, 0.29, 0.26 ), tipMix );
   } else if ( species < 1.5 ) {
-    // 1: Accent Maple (sakura rose-cream #e8a8bc/#f4cfd9 -> lush green -> crimson-amber #c84a1e/#d97724 -> frosted twig bud)
-    cSpring = mix( vec3( 0.910, 0.659, 0.737 ), vec3( 0.957, 0.812, 0.851 ), tipMix );
+    // 1: Accent Maple (rich sakura pink -> lush green -> crimson-amber #c84a1e/#d97724 -> frosted twig bud)
+    cSpring = mix( vec3( 0.95, 0.55, 0.72 ), vec3( 0.99, 0.78, 0.86 ), tipMix );
     cSummer = mix( vec3( 0.18, 0.40, 0.21 ), vec3( 0.31, 0.55, 0.29 ), tipMix );
     cAutumn = mix( vec3( 0.784, 0.290, 0.118 ), vec3( 0.851, 0.467, 0.141 ), tipMix );
     cWinter = mix( vec3( 0.36, 0.32, 0.30 ), vec3( 0.76, 0.82, 0.88 ), tipMix );
@@ -1102,7 +1118,7 @@ reflectedLight.indirectDiffuse += moonSssColor * fresnelRim * mix( 0.24, 0.11, u
 
 float cabinGlowDist = length( vSeasonWorldPos.xz - vec2( 0.0, 1.2 ) );
 float warmBounce = smoothstep( 8.5, 2.2, cabinGlowDist ) * ( uInteriorWarmth * 0.6 + uFireplaceGlow * 0.4 ) * ( 1.0 - 0.65 * uDayFactor );
-reflectedLight.indirectDiffuse += vec3( 1.0, 0.62, 0.30 ) * warmBounce * 0.075 * uWinterWeight;
+reflectedLight.indirectDiffuse += vec3( 1.0, 0.62, 0.30 ) * warmBounce * 0.24 * uWinterWeight;
 `,
     );
   };
@@ -1111,24 +1127,58 @@ reflectedLight.indirectDiffuse += vec3( 1.0, 0.62, 0.30 ) * warmBounce * 0.075 *
 }
 
 /**
- * 4. Crystal-Clear Night Architectural Glass (`Window_Glass` / `Mat_Glass_Arch`).
+ * 4. Ultra-Transparent Low-Iron Architectural Dark Glass (`Window_Glass` / `Mat_Glass_Arch`)
+ *    with Fresnel view-angle opacity so straight-on views remain 95% crystal-clear while
+ *    grazing angles catch crisp luxury clearcoat edge highlights.
  */
-function createRefinedGlassMaterial(): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
+function createRefinedGlassMaterial(
+  uniforms: SharedSeasonUniforms,
+): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
     name: 'Mat_Glass_Arch_Refined',
-    color: new THREE.Color('#b8d4ec'),
+    color: new THREE.Color('#182433'),
     transparent: true,
-    opacity: 0.16,
-    roughness: 0.025,
-    metalness: 0.05,
+    opacity: 0.045,
+    roughness: 0.035,
+    metalness: 0.08,
     reflectivity: 0.9,
     ior: 1.5,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.02,
-    envMapIntensity: 1.15,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.025,
+    envMapIntensity: 0.36,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
+
+  mat.customProgramCacheKey = () => 'nordic-glass-fresnel-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGlassBaseOpacity = uniforms.uGlassBaseOpacity;
+    shader.uniforms.uGlassFresnelBoost = uniforms.uGlassFresnelBoost;
+
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uGlassBaseOpacity;
+uniform float uGlassFresnelBoost;
+`,
+    );
+
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <opaque_fragment>',
+      /* glsl */ `
+vec3 glassNormal = length( geometryNormal ) > 1e-5 ? normalize( geometryNormal ) : vec3( 0.0, 0.0, 1.0 );
+vec3 glassViewDir = length( geometryViewDir ) > 1e-5 ? normalize( geometryViewDir ) : vec3( 0.0, 0.0, 1.0 );
+float glassFresnel = pow( clamp( 1.0 - abs( dot( glassNormal, glassViewDir ) ), 1e-4, 1.0 ), 3.6 );
+diffuseColor.a = clamp( uGlassBaseOpacity + glassFresnel * uGlassFresnelBoost, 0.03, 0.34 );
+#include <opaque_fragment>
+`,
+    );
+  };
+  mat.needsUpdate = true;
+  return mat;
 }
 
 // ---------------------------------------------------------------------------
@@ -1223,9 +1273,11 @@ export function applySeasonMaterials(
     uSkyBounceStrength: { value: NIGHT_SKY_STRENGTH },
     uWarmSpillColor: { value: WARM_SPILL_COLOR.clone() },
     uHearthSpillColor: { value: HEARTH_SPILL_COLOR.clone() },
+    uGlassBaseOpacity: { value: 0.045 },
+    uGlassFresnelBoost: { value: 0.24 },
   };
 
-  const glassMat = createRefinedGlassMaterial();
+  const glassMat = createRefinedGlassMaterial(sharedUniforms);
   const createdMaterials: THREE.Material[] = [glassMat];
   const snowOverlayMaterials = new Set<THREE.MeshStandardMaterial>();
   const snowOverlayMeshes: THREE.Mesh[] = [];
@@ -1400,9 +1452,13 @@ export function applySeasonMaterials(
       mesh.visible = snowVisible;
     }
 
-    // Refine architectural glass transparency subtly between night (crystal-clear) and bright day
-    glassMat.opacity = 0.15 + 0.05 * dayFactor;
-    glassMat.envMapIntensity = 1.05 + 0.35 * dayFactor;
+    // Ultra-transparent low-iron glass: 95% clear head-on at night, crisp Fresnel clearcoat at grazing angles
+    const glassBaseOpacity = 0.045 + 0.045 * dayFactor; // 0.045 night -> 0.09 day
+    const glassFresnelBoost = 0.24 + 0.10 * dayFactor; // 0.24 night -> 0.34 day
+    sharedUniforms.uGlassBaseOpacity.value = glassBaseOpacity;
+    sharedUniforms.uGlassFresnelBoost.value = glassFresnelBoost;
+    glassMat.opacity = glassBaseOpacity;
+    glassMat.envMapIntensity = 0.36 + 0.42 * dayFactor; // 0.36 night -> 0.78 day
   };
 
   // Initialize cleanly at default Autumn dusk state until caller pushes first frame
