@@ -2,6 +2,7 @@
 
 ## Repository Overview
 - **Repo**: `paulpaul199722.github.io` (ChillPark GitHub Pages, hosting `app-ads.txt` and static pages such as `index.html`, `1takepass`, `workout`, `pillsreminder`, `privacy-policy`, `support`, `ad-report`).
+- **Auto-Push Preference**: After finishing and verifying changes in this repo, automatically commit and `git push origin main` without asking for confirmation first (user explicitly requested 2026-12-08).
 
 ## Installed Skills (`.agents/skills/`)
 Installed 36 skills into `.agents/skills/` from two GitHub repositories:
