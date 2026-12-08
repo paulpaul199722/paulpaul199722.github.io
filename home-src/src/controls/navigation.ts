@@ -1809,8 +1809,9 @@ export function createCabinNavigation(
 
     if (firstPersonActive) {
       const sens = e.pointerType === 'touch' ? TOUCH_LOOK_SENSITIVITY : MOUSE_LOOK_SENSITIVITY;
-      targetYaw = normalizeAngle(targetYaw - dx * sens);
-      targetPitch = clamp(targetPitch - dy * sens, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+      // Natural grab-and-drag look direction: dragging right/down pulls the room right/down with the gesture
+      targetYaw = normalizeAngle(targetYaw + dx * sens);
+      targetPitch = clamp(targetPitch + dy * sens, -MAX_PITCH_RAD, MAX_PITCH_RAD);
     }
   };
 
