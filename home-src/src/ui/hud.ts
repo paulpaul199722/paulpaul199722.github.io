@@ -11,6 +11,7 @@ import {
   SEASON_ORDER,
   type CabinState,
   type CabinStore,
+  type CameraPerspective,
   type Lang,
   type QualityMode,
   type SeasonName,
@@ -974,6 +975,8 @@ export function createCabinHud(
   let lastTimeOfDayRendered: CabinState['timeOfDay'] | null = null;
   let lastAudioRendered: boolean | null = null;
   let lastQualityModeRendered: QualityMode | null = null;
+  let lastPerspectiveRendered: CameraPerspective | null = null;
+  let lastPerspectiveVisible: boolean | null = null;
   let lastTourActiveRendered: boolean | null = null;
   let lastDiscoveredPropsRef: readonly PropNodeName[] | null = null;
   let lastDiscoveredPropsLen = -1;
@@ -1044,6 +1047,7 @@ export function createCabinHud(
   let hasHudRenderSnap = false;
   let snapLang: Lang = 'zh';
   let snapQualityMode: QualityMode = 'ultra';
+  let snapCameraPerspective: CameraPerspective = 'third';
   let snapSeason: SeasonName = 'autumn';
   let snapTimeOfDay: CabinState['timeOfDay'] = 'night';
   let snapViewMode: ViewMode = 'isometric';
@@ -1718,6 +1722,8 @@ export function createCabinHud(
   // =========================================================================
 
   let delightRootEl: HTMLDivElement | null = null;
+  let perspectiveBtn: HTMLButtonElement | null = null;
+  let perspectiveBadgeEl: HTMLSpanElement | null = null;
   let tourBtn: HTMLButtonElement | null = null;
   let tourIconEl: HTMLSpanElement | null = null;
   let tourLabelEl: HTMLSpanElement | null = null;
@@ -1788,6 +1794,25 @@ export function createCabinHud(
     const delightBar = document.createElement('div');
     delightBar.className = 'hud-delight-bar';
 
+    // Third-Person / First-Person camera toggle (shown only in interior GTA mode; key C)
+    perspectiveBtn = document.createElement('button');
+    perspectiveBtn.type = 'button';
+    perspectiveBtn.className = 'hud-delight-btn hud-delight-btn--perspective';
+    perspectiveBtn.dataset.action = 'perspective-toggle';
+    perspectiveBtn.setAttribute('data-perspective-toggle', '');
+    perspectiveBtn.setAttribute('aria-pressed', 'true');
+    perspectiveBtn.hidden = store.getState().viewMode !== 'interior';
+
+    perspectiveBadgeEl = document.createElement('span');
+    perspectiveBadgeEl.className = 'tabular-nums';
+    perspectiveBadgeEl.textContent = '3P';
+    perspectiveBtn.append(perspectiveBadgeEl);
+    perspectiveBtn.addEventListener('click', () => {
+      const next: CameraPerspective =
+        store.getState().cameraPerspective === 'third' ? 'first' : 'third';
+      store.setCameraPerspective(next);
+    });
+
     // Cinema Tour toggle
     tourBtn = document.createElement('button');
     tourBtn.type = 'button';
@@ -1839,7 +1864,7 @@ export function createCabinHud(
       setDiscoveryOpen(!discoveryOpen);
     });
 
-    delightBar.append(tourBtn, postcardBtn, discoveryBtn);
+    delightBar.append(perspectiveBtn, tourBtn, postcardBtn, discoveryBtn);
 
     // Compact Frosted Discovery Checklist Popover (19 props grouped by 5 areas)
     discoveryPopoverEl = document.createElement('div');
@@ -4625,6 +4650,7 @@ export function createCabinHud(
       hasHudRenderSnap &&
       snapLang === state.lang &&
       snapQualityMode === state.qualityMode &&
+      snapCameraPerspective === state.cameraPerspective &&
       snapSeason === state.season &&
       snapTimeOfDay === state.timeOfDay &&
       snapViewMode === state.viewMode &&
@@ -4660,6 +4686,7 @@ export function createCabinHud(
     hasHudRenderSnap = true;
     snapLang = state.lang;
     snapQualityMode = state.qualityMode;
+    snapCameraPerspective = state.cameraPerspective;
     snapSeason = state.season;
     snapTimeOfDay = state.timeOfDay;
     snapViewMode = state.viewMode;
@@ -4935,6 +4962,42 @@ export function createCabinHud(
       );
       qualityToggleBtn.setAttribute('aria-label', aria);
       qualityToggleBtn.title = aria;
+    }
+
+    if (perspectiveBtn) {
+      const showPerspective = state.viewMode === 'interior' && inspectingProp === null;
+      if (lastPerspectiveVisible !== showPerspective) {
+        lastPerspectiveVisible = showPerspective;
+        perspectiveBtn.hidden = !showPerspective;
+      }
+      if (
+        lastPerspectiveRendered !== state.cameraPerspective ||
+        langChanged
+      ) {
+        const isThird = state.cameraPerspective === 'third';
+        lastPerspectiveRendered = state.cameraPerspective;
+        perspectiveBtn.classList.toggle('is-active', isThird);
+        perspectiveBtn.dataset.cameraPerspective = state.cameraPerspective;
+        perspectiveBtn.setAttribute('aria-pressed', isThird ? 'true' : 'false');
+        if (perspectiveBadgeEl) {
+          const nextBadge = isThird ? '3P' : '1P';
+          if (perspectiveBadgeEl.textContent !== nextBadge) {
+            perspectiveBadgeEl.textContent = nextBadge;
+          }
+        }
+        const aria = labelWithResolver(
+          t,
+          'hud.perspectiveAria',
+          state.lang,
+          '切換視角（第三人稱 3P / 第一人稱 1P，快捷鍵 C）',
+          'Toggle camera view (3rd Person / 1st Person, key C)',
+        );
+        const modeLabel = isThird
+          ? labelWithResolver(t, 'hud.perspectiveThird', state.lang, '第三人稱', '3rd Person')
+          : labelWithResolver(t, 'hud.perspectiveFirst', state.lang, '第一人稱', '1st Person');
+        perspectiveBtn.setAttribute('aria-label', `${modeLabel} · ${aria}`);
+        perspectiveBtn.title = `${modeLabel} (C)`;
+      }
     }
 
     if (langChanged && langToggleBtn && langZhSpan && langEnSpan) {

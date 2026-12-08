@@ -166,6 +166,18 @@ export const STRINGS = {
     zh: '切換畫質模式（流暢／精細）',
     en: 'Toggle graphics quality (Eco / Ultra)',
   },
+  'hud.perspectiveThird': {
+    zh: '第三人稱',
+    en: '3rd Person',
+  },
+  'hud.perspectiveFirst': {
+    zh: '第一人稱',
+    en: '1st Person',
+  },
+  'hud.perspectiveAria': {
+    zh: '切換視角（第三人稱 3P / 第一人稱 1P，快捷鍵 C）',
+    en: 'Toggle camera view (3rd Person / 1st Person, key C)',
+  },
   'hud.drawer.open': {
     zh: '季節與房間',
     en: 'Seasons & Rooms',

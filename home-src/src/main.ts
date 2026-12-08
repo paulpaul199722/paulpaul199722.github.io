@@ -32,6 +32,7 @@ import {
 import {
   createCabinStore,
   type CabinStore,
+  type CameraPerspective,
   type HearthStage,
   type Lang,
   type QualityMode,
@@ -165,6 +166,8 @@ export interface CabinAppHandle {
   getPerfTier(): PerfTier;
   getQualityMode(): QualityMode;
   setQualityMode(mode: QualityMode): void;
+  getCameraPerspective(): CameraPerspective;
+  setCameraPerspective(perspective: CameraPerspective): void;
   getAssetVariant(): 'mobile' | 'desktop';
   getActivePointLightCount(): number;
   isIdleThrottled(): boolean;
@@ -553,6 +556,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     // so material isolation clones preserve custom UV1 lightmap & snow shader hooks.
     navigation = createCabinNavigation(camera, canvas, loadedCabin, store);
     const activeNav = navigation;
+    scene.add(activeNav.avatarGroup);
 
     interactions = createCabinInteractions(camera, canvas, loadedCabin, store, {
       onEnterArea: (areaId) => {
@@ -1197,6 +1201,11 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     setQualityMode: (mode: QualityMode) => {
       lifecycle.notifyActivity();
       lifecycle.setQualityMode(mode);
+    },
+    getCameraPerspective: () => activeNavigation.getCameraPerspective(),
+    setCameraPerspective: (perspective: CameraPerspective) => {
+      lifecycle.notifyActivity();
+      activeNavigation.setCameraPerspective(perspective);
     },
     getAssetVariant: () =>
       loadedCabin.assetVariant ?? (initialIsMobile ? 'mobile' : 'desktop'),

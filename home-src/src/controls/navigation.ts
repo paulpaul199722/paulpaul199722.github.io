@@ -13,11 +13,20 @@ import {
   type Vec3Tuple,
 } from '../scene/cabinContract';
 import type { LoadedCabin } from '../scene/cabinLoader';
-import type { CabinState, CabinStore, ViewMode } from '../state/cabinStore';
+import { createPlayerAvatar } from '../scene/playerAvatar';
+import type {
+  CabinState,
+  CabinStore,
+  CameraPerspective,
+  ViewMode,
+} from '../state/cabinStore';
 
 export interface CabinNavigation {
+  readonly avatarGroup: THREE.Group;
   update(dt: number): { cutawayFactor: number; isDragging: boolean };
   setViewMode(mode: ViewMode): void;
+  setCameraPerspective(perspective: CameraPerspective): void;
+  getCameraPerspective(): CameraPerspective;
   flyToArea(areaId: AreaId, enterInterior?: boolean): void;
   enterCabin(areaId?: AreaId): void;
   exitToExterior(): void;
@@ -26,6 +35,7 @@ export interface CabinNavigation {
   startCinemaTour(): void;
   stopCinemaTour(): void;
   isCinemaTourActive(): boolean;
+  isTransitioning(): boolean;
   moveToPoint(worldPoint: THREE.Vector3): void;
   setVirtualMove(strafeX: number, forwardY: number): void;
   getPlayerPose(): { position: [number, number, number]; yaw: number; pitch: number };
@@ -132,6 +142,7 @@ interface ActiveCameraTween {
   readonly startFov: number;
   readonly endFov: number;
   readonly destFloorY: number;
+  readonly destFootPos: THREE.Vector3;
   readonly destYaw: number;
   readonly destPitch: number;
 }
@@ -240,6 +251,29 @@ const COLLISION_ITERATIONS = 4;
 const WALKABLE_NORMAL_MIN_Y = 0.55;
 const ROOF_LIFT_Y = CABIN_ARCHITECTURE.roof.cutawayLiftY; // 4.8m
 const INTERIOR_FOV = CAMERA_PRESETS.interiorSpawn.fov; // 62 deg
+
+// Third-Person GTA over-the-shoulder spring-arm parameters
+const TP_DEFAULT_ARM_DIST = 2.15;
+const TP_PORTRAIT_ARM_DIST = 2.35;
+const TP_MIN_ARM_DIST = 1.2;
+const TP_MAX_ARM_DIST = 3.35;
+const TP_WHEEL_ZOOM_STEP = 0.0018;
+const TP_PIVOT_HEIGHT = 1.44;
+const TP_SHOULDER_OFFSET_DESKTOP = 0.22;
+const TP_SHOULDER_OFFSET_PORTRAIT = 0.12;
+const TP_WALL_MARGIN = 0.22;
+const TP_PULL_IN_LAMBDA = 30.0;
+const TP_SPRING_OUT_LAMBDA = 6.5;
+const TP_MIN_PITCH_RAD = THREE.MathUtils.degToRad(-46);
+const TP_MAX_PITCH_RAD = THREE.MathUtils.degToRad(26);
+const TP_ENTRY_PITCH_BIAS = -0.14;
+const TP_FADE_START_DIST = 0.82;
+const TP_FADE_END_DIST = 0.66;
+const TP_FLOOR_MIN_CLEARANCE = 0.36;
+const TP_GROUND_CEILING_CLEARANCE = 0.20;
+const TP_ROOF_CLEARANCE = 0.28;
+const TP_LOOK_AHEAD_DIST = 4.5;
+const TP_AVATAR_TURN_LAMBDA = 12.0;
 
 // Verified collision-free interior viewpoints (>0.54m clearance from all walls/furniture)
 const INTERIOR_VIEWPOINTS: Readonly<Record<AreaId, InteriorViewpoint>> = {
@@ -548,6 +582,24 @@ export function createCabinNavigation(
   const floorBVHBundle = buildWorldBVHFromMeshes(floorMeshes);
   const blockerBVHBundle = buildWorldBVHFromMeshes(blockerMeshes);
 
+  // Collect solid swinging door leaf meshes so the 3P spring-arm never sits behind an open/closed door.
+  const doorOccluderMeshes: THREE.Mesh[] = [];
+  const frontDoorObj = loadedCabin.props.Prop_Front_Door;
+  if (frontDoorObj) {
+    frontDoorObj.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = getMeshMaterials(obj.material);
+      const isTransparentGlass =
+        /glass/i.test(obj.name) ||
+        mats.some((m) => m.transparent && m.opacity < 0.65);
+      if (!isTransparentGlass) {
+        doorOccluderMeshes.push(obj);
+      }
+    });
+  }
+  const scratchDoorRaycaster = new THREE.Raycaster();
+  const scratchDoorHits: THREE.Intersection[] = [];
+
   // -------------------------------------------------------------------------
   // 2. Prepare `Roof_Detachable` Cutaway Targets
   // -------------------------------------------------------------------------
@@ -657,6 +709,14 @@ export function createCabinNavigation(
   const scratchDelta = new THREE.Vector3();
   const scratchSphereBox = new THREE.Box3();
   const scratchDownRay = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+  const scratchCamRay = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 0, -1));
+  const scratchPivot = new THREE.Vector3();
+  const scratchShoulder = new THREE.Vector3();
+  const scratchBackDir = new THREE.Vector3();
+  const scratchForwardDir = new THREE.Vector3();
+  const scratchRightDir = new THREE.Vector3();
+  const scratchTpCamPos = new THREE.Vector3();
+  const scratchTpLookTarget = new THREE.Vector3();
   const scratchDir = new THREE.Vector3();
   const scratchTourPos = new THREE.Vector3();
   const scratchTourTarget = new THREE.Vector3();
@@ -698,7 +758,12 @@ export function createCabinNavigation(
   const tourEntryTarget = new THREE.Vector3();
   let tourEntryFov = ISO_HERO_FOV;
 
-  // First-person player state
+  // Interior player state (supports Third-Person GTA default & First-Person toggle)
+  const avatar = createPlayerAvatar();
+  let cameraPerspective: CameraPerspective =
+    store.getState().cameraPerspective === 'first' ? 'first' : 'third';
+  let desiredArmDistOffset = 0;
+  let currentArmDist = TP_DEFAULT_ARM_DIST;
   const initSpawn = INTERIOR_VIEWPOINTS.living;
   const initLook = yawPitchFromDirection(
     initSpawn.target[0] - initSpawn.position[0],
@@ -712,7 +777,11 @@ export function createCabinNavigation(
   );
   let smoothedEyeY = initSpawn.floorY + EYE_HEIGHT;
   let yaw = initLook.yaw;
-  let pitch = initLook.pitch;
+  let avatarYaw = initLook.yaw;
+  let pitch =
+    cameraPerspective === 'third'
+      ? clamp(initLook.pitch + TP_ENTRY_PITCH_BIAS, TP_MIN_PITCH_RAD, TP_MAX_PITCH_RAD)
+      : initLook.pitch;
   let targetYaw = yaw;
   let targetPitch = pitch;
   const velocityXZ = new THREE.Vector2(0, 0);
@@ -1036,16 +1105,234 @@ export function createCabinNavigation(
   // -------------------------------------------------------------------------
   // 7. Camera Application & Tween Helpers
   // -------------------------------------------------------------------------
-  const applyFirstPersonCamera = (): void => {
-    camera.position.set(playerFootPos.x, smoothedEyeY, playerFootPos.z);
-    const cosPitch = Math.cos(pitch);
-    scratchLookTarget.set(
-      playerFootPos.x + Math.sin(yaw) * cosPitch,
-      smoothedEyeY + Math.sin(pitch),
-      playerFootPos.z + Math.cos(yaw) * cosPitch,
+  const clampInteriorPitch = (rawPitch: number): number =>
+    cameraPerspective === 'third'
+      ? clamp(rawPitch, TP_MIN_PITCH_RAD, TP_MAX_PITCH_RAD)
+      : clamp(rawPitch, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+
+  const getDesiredThirdPersonArmDist = (): number => {
+    const base = THREE.MathUtils.lerp(
+      TP_DEFAULT_ARM_DIST,
+      TP_PORTRAIT_ARM_DIST,
+      getPortraitFactor(),
     );
+    return clamp(base + desiredArmDistOffset, TP_MIN_ARM_DIST, TP_MAX_ARM_DIST);
+  };
+
+  const raycastMinBVHDist = (
+    ray: THREE.Ray,
+    maxDist: number,
+    includeFloors: boolean,
+  ): number => {
+    let best = maxDist;
+    if (blockerBVHBundle) {
+      const hit = blockerBVHBundle.bvh.raycastFirst(ray, THREE.DoubleSide, 0.02, best);
+      if (hit && hit.distance < best) {
+        best = hit.distance;
+      }
+    }
+    if (includeFloors && floorBVHBundle) {
+      const hit = floorBVHBundle.bvh.raycastFirst(ray, THREE.DoubleSide, 0.02, best);
+      if (hit && hit.distance < best) {
+        best = hit.distance;
+      }
+    }
+    if (doorOccluderMeshes.length > 0 && ray.origin.y < 3.1 && ray.origin.z > -0.5) {
+      scratchDoorRaycaster.ray.copy(ray);
+      scratchDoorRaycaster.near = 0.02;
+      scratchDoorRaycaster.far = best;
+      scratchDoorHits.length = 0;
+      scratchDoorRaycaster.intersectObjects(doorOccluderMeshes, false, scratchDoorHits);
+      for (let i = 0; i < scratchDoorHits.length; i++) {
+        const d = scratchDoorHits[i]!.distance;
+        if (d < best) {
+          best = d;
+        }
+      }
+    }
+    return best;
+  };
+
+  const clampCameraInsideCabinCeiling = (
+    footY: number,
+    camPos: THREE.Vector3,
+  ): void => {
+    const minY = footY + TP_FLOOR_MIN_CLEARANCE;
+    if (camPos.y < minY) {
+      camPos.y = minY;
+    }
+    const inCabinFootprint =
+      camPos.x >= -4.35 && camPos.x <= 4.35 && camPos.z >= -3.15 && camPos.z <= 2.15;
+    if (!inCabinFootprint) return;
+
+    // Ground floor under mezzanine slab (Study/Wellness right wing)
+    if (
+      footY < CABIN_ARCHITECTURE.loftFloorY - 0.9 &&
+      camPos.x >= -0.35 &&
+      camPos.x <= 4.35 &&
+      camPos.z >= -3.15 &&
+      camPos.z <= 2.15
+    ) {
+      const maxGroundCeil =
+        CABIN_ARCHITECTURE.groundCeilingY - TP_GROUND_CEILING_CLEARANCE;
+      if (camPos.y > maxGroundCeil) {
+        camPos.y = maxGroundCeil;
+      }
+      return;
+    }
+
+    // Sloped main roof ceiling clearance inside cabin envelope
+    const maxRoofCeil = CABIN_ARCHITECTURE.roofMinY - TP_ROOF_CLEARANCE;
+    if (camPos.y > maxRoofCeil) {
+      camPos.y = maxRoofCeil;
+    }
+  };
+
+  /**
+   * Computes a collision-safe GTA over-the-shoulder third-person camera pose
+   * behind `(footX, footY, footZ)`. Returns the wall-clamped safe arm distance.
+   */
+  const computeThirdPersonPose = (
+    footX: number,
+    footY: number,
+    footZ: number,
+    camYaw: number,
+    camPitch: number,
+    requestedDist: number,
+    outCamPos: THREE.Vector3,
+    outLookTarget: THREE.Vector3,
+  ): number => {
+    const sinY = Math.sin(camYaw);
+    const cosY = Math.cos(camYaw);
+    const cosP = Math.cos(camPitch);
+    const sinP = Math.sin(camPitch);
+
+    scratchForwardDir.set(sinY * cosP, sinP, cosY * cosP);
+    scratchBackDir.set(-sinY * cosP, -sinP, -cosY * cosP);
+    scratchRightDir.set(-cosY, 0, sinY);
+
+    const pivotY = footY + TP_PIVOT_HEIGHT;
+    scratchPivot.set(footX, pivotY, footZ);
+
+    // Subtle right-shoulder offset checked against walls so corner-hugging stays clean
+    const targetShoulder = THREE.MathUtils.lerp(
+      TP_SHOULDER_OFFSET_DESKTOP,
+      TP_SHOULDER_OFFSET_PORTRAIT,
+      getPortraitFactor(),
+    );
+    scratchCamRay.origin.copy(scratchPivot);
+    scratchCamRay.direction.copy(scratchRightDir);
+    const maxShoulderProbe = targetShoulder + TP_WALL_MARGIN;
+    const shoulderHit = raycastMinBVHDist(scratchCamRay, maxShoulderProbe, false);
+    const safeShoulder = clamp(shoulderHit - TP_WALL_MARGIN, 0, targetShoulder);
+    scratchShoulder.copy(scratchPivot).addScaledVector(scratchRightDir, safeShoulder);
+
+    // Spring-arm raycast back toward desired camera against walls, furniture & ceilings/floors
+    scratchCamRay.origin.copy(scratchShoulder);
+    scratchCamRay.direction.copy(scratchBackDir);
+    const probeDist = requestedDist + TP_WALL_MARGIN;
+    const hitDist = raycastMinBVHDist(scratchCamRay, probeDist, true);
+    const safeDist =
+      hitDist < probeDist
+        ? clamp(hitDist - TP_WALL_MARGIN, 0.24, requestedDist)
+        : requestedDist;
+
+    outCamPos.copy(scratchShoulder).addScaledVector(scratchBackDir, safeDist);
+    clampCameraInsideCabinCeiling(footY, outCamPos);
+
+    outLookTarget
+      .copy(scratchShoulder)
+      .addScaledVector(scratchForwardDir, TP_LOOK_AHEAD_DIST);
+
+    return safeDist;
+  };
+
+  const hideAvatar = (): void => {
+    if (avatar.group.visible) {
+      avatar.group.visible = false;
+    }
+  };
+
+  const updateAvatarVisual = (dt: number, moveSpeed: number, reducedMotion: boolean): void => {
+    const showInThirdPerson =
+      currentMode === 'interior' &&
+      cameraPerspective === 'third' &&
+      inspectedProp === null &&
+      !cinemaTourActive;
+    if (!showInThirdPerson) {
+      hideAvatar();
+      return;
+    }
+    const smoothedFootY = smoothedEyeY - EYE_HEIGHT;
+    const headDist = Math.hypot(
+      camera.position.x - playerFootPos.x,
+      camera.position.y - (smoothedFootY + TP_PIVOT_HEIGHT),
+      camera.position.z - playerFootPos.z,
+    );
+    const opacity = smoothstepRange(TP_FADE_END_DIST, TP_FADE_START_DIST, headDist);
+    avatar.update({
+      footX: playerFootPos.x,
+      footY: smoothedFootY,
+      footZ: playerFootPos.z,
+      bodyYaw: avatarYaw,
+      cameraYaw: yaw,
+      cameraPitch: pitch,
+      moveSpeed,
+      maxSpeed: WALK_SPEED,
+      dt,
+      visible: true,
+      opacity,
+      reducedMotion,
+    });
+  };
+
+  const applyFirstPersonCamera = (dt = 0, instant = false): void => {
+    if (cameraPerspective === 'first') {
+      camera.position.set(playerFootPos.x, smoothedEyeY, playerFootPos.z);
+      const cosPitch = Math.cos(pitch);
+      scratchLookTarget.set(
+        playerFootPos.x + Math.sin(yaw) * cosPitch,
+        smoothedEyeY + Math.sin(pitch),
+        playerFootPos.z + Math.cos(yaw) * cosPitch,
+      );
+      camera.up.set(0, 1, 0);
+      camera.lookAt(scratchLookTarget);
+      hideAvatar();
+      return;
+    }
+
+    const smoothedFootY = smoothedEyeY - EYE_HEIGHT;
+    const desiredDist = getDesiredThirdPersonArmDist();
+    const safeDist = computeThirdPersonPose(
+      playerFootPos.x,
+      smoothedFootY,
+      playerFootPos.z,
+      yaw,
+      pitch,
+      desiredDist,
+      scratchTpCamPos,
+      scratchTpLookTarget,
+    );
+
+    const reducedMotion = store.getState().reducedMotion;
+    if (instant || reducedMotion || dt <= 0) {
+      currentArmDist = safeDist;
+    } else {
+      const lambda =
+        safeDist < currentArmDist ? TP_PULL_IN_LAMBDA : TP_SPRING_OUT_LAMBDA;
+      currentArmDist += (safeDist - currentArmDist) * (1 - Math.exp(-lambda * dt));
+      if (safeDist < currentArmDist && Math.abs(safeDist - currentArmDist) < 0.003) {
+        currentArmDist = safeDist;
+      }
+    }
+
+    const clampedDist = Math.min(currentArmDist, safeDist + 0.02);
+    camera.position
+      .copy(scratchShoulder)
+      .addScaledVector(scratchBackDir, Math.max(0.24, clampedDist));
+    clampCameraInsideCabinCeiling(smoothedFootY, camera.position);
     camera.up.set(0, 1, 0);
-    camera.lookAt(scratchLookTarget);
+    camera.lookAt(scratchTpLookTarget);
   };
 
   const setCameraFovIfChanged = (fov: number): void => {
@@ -1131,6 +1418,7 @@ export function createCabinNavigation(
     duration: number;
     controlPos?: THREE.Vector3 | null;
     destFloorY?: number;
+    destFootPos?: THREE.Vector3;
     destYaw?: number;
     destPitch?: number;
   }): void => {
@@ -1145,6 +1433,10 @@ export function createCabinNavigation(
       opts.endTarget.y - opts.endPos.y,
       opts.endTarget.z - opts.endPos.z,
     );
+    const resolvedFloorY = opts.destFloorY ?? opts.endPos.y - EYE_HEIGHT;
+    const resolvedFootPos = opts.destFootPos
+      ? opts.destFootPos.clone()
+      : new THREE.Vector3(opts.endPos.x, resolvedFloorY, opts.endPos.z);
 
     activeTween = {
       kind: opts.kind,
@@ -1157,7 +1449,8 @@ export function createCabinNavigation(
       endTarget: opts.endTarget.clone(),
       startFov: camera.fov,
       endFov: opts.endFov,
-      destFloorY: opts.destFloorY ?? opts.endPos.y - EYE_HEIGHT,
+      destFloorY: resolvedFloorY,
+      destFootPos: resolvedFootPos,
       destYaw: opts.destYaw ?? destLook.yaw,
       destPitch: opts.destPitch ?? destLook.pitch,
     };
@@ -1170,18 +1463,19 @@ export function createCabinNavigation(
 
     if (tween.kind === 'interior_fly' && fromManualInput) {
       // Safely ground player at the destination floor spawn rather than mid-air outside the cabin.
-      playerFootPos.set(tween.endPos.x, tween.destFloorY, tween.endPos.z);
+      playerFootPos.set(tween.destFootPos.x, tween.destFloorY, tween.destFootPos.z);
       const groundedY = sampleFloorHeight(playerFootPos.x, playerFootPos.y, playerFootPos.z);
       if (groundedY !== null) {
         playerFootPos.y = groundedY;
       }
       smoothedEyeY = playerFootPos.y + EYE_HEIGHT;
       yaw = tween.destYaw;
-      pitch = tween.destPitch;
+      pitch = clampInteriorPitch(tween.destPitch);
       targetYaw = yaw;
       targetPitch = pitch;
       setCameraFovIfChanged(tween.endFov);
-      applyFirstPersonCamera();
+      applyFirstPersonCamera(0, true);
+      updateAvatarVisual(0, 0, store.getState().reducedMotion);
     } else if (tween.kind === 'interior_look') {
       camera.getWorldDirection(scratchDir);
       const currentAngles = yawPitchFromDirection(scratchDir.x, scratchDir.y, scratchDir.z);
@@ -1215,9 +1509,9 @@ export function createCabinNavigation(
   };
 
   const syncPoseToStore = (force: boolean): void => {
-    const px = currentMode === 'interior' ? camera.position.x : playerFootPos.x;
-    const py = currentMode === 'interior' ? camera.position.y : smoothedEyeY;
-    const pz = currentMode === 'interior' ? camera.position.z : playerFootPos.z;
+    const px = playerFootPos.x;
+    const py = smoothedEyeY;
+    const pz = playerFootPos.z;
     const resolvedArea = resolveAreaAtPoint(px, py, pz);
 
     const posDelta = Math.hypot(
@@ -1381,44 +1675,70 @@ export function createCabinNavigation(
     velocityXZ.set(0, 0);
     setDraggingState(false);
 
-    const destPos = new THREE.Vector3(...viewpoint.position);
+    const destFootPos = new THREE.Vector3(viewpoint.position[0], viewpoint.floorY, viewpoint.position[2]);
     const destTarget = new THREE.Vector3(...viewpoint.target);
-    const sampledFloorY = sampleFloorHeight(destPos.x, viewpoint.floorY, destPos.z);
+    const sampledFloorY = sampleFloorHeight(destFootPos.x, viewpoint.floorY, destFootPos.z);
     const floorY = sampledFloorY ?? viewpoint.floorY;
-    destPos.y = floorY + EYE_HEIGHT;
+    destFootPos.y = floorY;
 
     const lookAngles = yawPitchFromDirection(
-      destTarget.x - destPos.x,
-      destTarget.y - destPos.y,
-      destTarget.z - destPos.z,
+      destTarget.x - destFootPos.x,
+      destTarget.y - (floorY + EYE_HEIGHT),
+      destTarget.z - destFootPos.z,
     );
+    const entryPitch =
+      cameraPerspective === 'third'
+        ? clamp(lookAngles.pitch + TP_ENTRY_PITCH_BIAS, TP_MIN_PITCH_RAD, TP_MAX_PITCH_RAD)
+        : lookAngles.pitch;
 
-    // Pre-position logical physics pose at target floor so post-tween walk starts grounded.
-    playerFootPos.set(destPos.x, floorY, destPos.z);
+    // Pre-position logical physics pose & avatar at target floor so post-tween walk starts grounded.
+    playerFootPos.copy(destFootPos);
     smoothedEyeY = floorY + EYE_HEIGHT;
     yaw = lookAngles.yaw;
-    pitch = lookAngles.pitch;
+    avatarYaw = lookAngles.yaw;
+    pitch = entryPitch;
     targetYaw = yaw;
     targetPitch = pitch;
+
+    const destCamPos = new THREE.Vector3(destFootPos.x, floorY + EYE_HEIGHT, destFootPos.z);
+    const destCamTarget = destTarget.clone();
+    if (cameraPerspective === 'third') {
+      currentArmDist = computeThirdPersonPose(
+        destFootPos.x,
+        floorY,
+        destFootPos.z,
+        yaw,
+        pitch,
+        getDesiredThirdPersonArmDist(),
+        destCamPos,
+        destCamTarget,
+      );
+      updateAvatarVisual(0, 0, store.getState().reducedMotion);
+    } else {
+      hideAvatar();
+    }
 
     // Cinematic doorway Bezier arc when swooping into Living Room from exterior.
     const useDoorwayArc = prevMode !== 'interior' && targetArea === 'living';
     const controlPos = useDoorwayArc
       ? new THREE.Vector3(
           CAMERA_PRESETS.interiorSpawn.approachPosition[0],
-          CAMERA_PRESETS.interiorSpawn.approachPosition[1] + 0.35,
-          CAMERA_PRESETS.interiorSpawn.approachPosition[2] + 0.35,
+          CAMERA_PRESETS.interiorSpawn.approachPosition[1] + 0.45,
+          CAMERA_PRESETS.interiorSpawn.approachPosition[2] + 0.55,
         )
       : null;
 
     startCameraTween({
       kind: 'interior_fly',
-      endPos: destPos,
-      endTarget: destTarget,
+      endPos: destCamPos,
+      endTarget: destCamTarget,
       endFov: getModeFov('interior'),
       duration: useDoorwayArc ? 0.95 : 0.72,
       controlPos,
       destFloorY: floorY,
+      destFootPos,
+      destYaw: yaw,
+      destPitch: pitch,
     });
 
     const st = store.getState();
@@ -1479,6 +1799,41 @@ export function createCabinNavigation(
     }
     lastSyncedArea = null;
   };
+
+    const setCameraPerspective = (perspective: CameraPerspective): void => {
+    if (disposed) return;
+    const next: CameraPerspective = perspective === 'first' ? 'first' : 'third';
+    if (next !== cameraPerspective) {
+      cameraPerspective = next;
+      pitch = clampInteriorPitch(pitch);
+      targetPitch = clampInteriorPitch(targetPitch);
+      if (currentMode === 'interior' && inspectedProp === null && !cinemaTourActive) {
+        if (activeTween && activeTween.kind === 'interior_fly') {
+          cancelActiveTween(true);
+        }
+        if (next === 'third') {
+          avatarYaw = yaw;
+          currentArmDist = getDesiredThirdPersonArmDist();
+        }
+        applyFirstPersonCamera(0, true);
+        updateAvatarVisual(0, velocityXZ.length(), store.getState().reducedMotion);
+      } else if (next === 'first') {
+        hideAvatar();
+      }
+    }
+    if (store.getState().cameraPerspective !== next) {
+      syncingStore = true;
+      try {
+        store.setCameraPerspective(next);
+      } finally {
+        syncingStore = false;
+      }
+    }
+  };
+
+  const getCameraPerspective = (): CameraPerspective => cameraPerspective;
+
+  const isTransitioning = (): boolean => activeTween !== null;
 
   const exitToExterior = (): void => {
     resetVirtualMove();
@@ -1570,11 +1925,7 @@ export function createCabinNavigation(
         : getCurrentLookTarget(new THREE.Vector3(), 4.5);
       const savedFov = inFlightInterior ? activeTween!.endFov : camera.fov;
       const savedFoot = inFlightInterior
-        ? new THREE.Vector3(
-            activeTween!.endPos.x,
-            activeTween!.destFloorY,
-            activeTween!.endPos.z,
-          )
+        ? activeTween!.destFootPos.clone()
         : playerFootPos.clone();
       const savedEyeY = inFlightInterior
         ? activeTween!.destFloorY + EYE_HEIGHT
@@ -1715,6 +2066,7 @@ export function createCabinNavigation(
         endFov: saved.fov,
         duration: PROP_INSPECT_EXIT_DURATION,
         destFloorY: saved.playerFootPos.y,
+        destFootPos: saved.playerFootPos,
         destYaw: saved.yaw,
         destPitch: saved.pitch,
       });
@@ -1926,7 +2278,7 @@ export function createCabinNavigation(
       const deltaPitch = dy * sens;
       // Natural grab-and-drag look direction: dragging right/down pulls the room right/down with the gesture
       targetYaw = normalizeAngle(targetYaw + deltaYaw);
-      targetPitch = clamp(targetPitch + deltaPitch, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+      targetPitch = clampInteriorPitch(targetPitch + deltaPitch);
 
       if (isTouch) {
         const now = performance.now();
@@ -2011,7 +2363,7 @@ export function createCabinNavigation(
     }
   };
 
-  const onWheel = (): void => {
+  const onWheel = (e: WheelEvent): void => {
     if (disposed) return;
     if (cinemaTourActive) {
       stopCinemaTour();
@@ -2021,6 +2373,25 @@ export function createCabinNavigation(
       (activeTween.kind === 'exterior' || activeTween.kind === 'prop_inspect')
     ) {
       cancelActiveTween(true);
+    }
+    if (
+      currentMode === 'interior' &&
+      cameraPerspective === 'third' &&
+      inspectedProp === null &&
+      !cinemaTourActive &&
+      store.getState().portalModalProp === null
+    ) {
+      const base = THREE.MathUtils.lerp(
+        TP_DEFAULT_ARM_DIST,
+        TP_PORTRAIT_ARM_DIST,
+        getPortraitFactor(),
+      );
+      const next = clamp(
+        base + desiredArmDistOffset + e.deltaY * TP_WHEEL_ZOOM_STEP,
+        TP_MIN_ARM_DIST,
+        TP_MAX_ARM_DIST,
+      );
+      desiredArmDistOffset = next - base;
     }
   };
 
@@ -2053,6 +2424,10 @@ export function createCabinNavigation(
 
     if (currentMode !== 'interior' || inspectedProp !== null) return;
     if (store.getState().portalModalProp !== null) return;
+    if (e.code === 'KeyC' && !e.repeat) {
+      setCameraPerspective(cameraPerspective === 'third' ? 'first' : 'third');
+      return;
+    }
     if (!isMovementKeyCode(e.code)) return;
 
     if (
@@ -2154,6 +2529,13 @@ export function createCabinNavigation(
       return;
     }
 
+    if (
+      state.cameraPerspective &&
+      state.cameraPerspective !== cameraPerspective
+    ) {
+      setCameraPerspective(state.cameraPerspective);
+    }
+
     if (state.viewMode !== currentMode) {
       if (state.viewMode === 'interior') {
         enterCabin(state.activeAreaId ?? 'living');
@@ -2187,12 +2569,17 @@ export function createCabinNavigation(
       vp.target[2] - vp.position[2],
     );
     yaw = angles.yaw;
-    pitch = angles.pitch;
+    avatarYaw = angles.yaw;
+    pitch =
+      cameraPerspective === 'third'
+        ? clamp(angles.pitch + TP_ENTRY_PITCH_BIAS, TP_MIN_PITCH_RAD, TP_MAX_PITCH_RAD)
+        : angles.pitch;
     targetYaw = yaw;
     targetPitch = pitch;
     controls.enabled = false;
     setCameraFovIfChanged(getModeFov('interior'));
-    applyFirstPersonCamera();
+    applyFirstPersonCamera(0, true);
+    updateAvatarVisual(0, 0, store.getState().reducedMotion);
   } else {
     applyOrbitClampsForMode('isometric');
     const pose = computeExteriorModePose('isometric');
@@ -2305,6 +2692,7 @@ export function createCabinNavigation(
     applyRoofCutawayVisuals(cutawayFactor);
 
     if (cinemaTourActive) {
+      hideAvatar();
       return { cutawayFactor, isDragging };
     }
 
@@ -2364,22 +2752,30 @@ export function createCabinNavigation(
           controls.enabled = true;
           flushOrbitMomentum();
         } else {
-          playerFootPos.set(finished.endPos.x, finished.destFloorY, finished.endPos.z);
+          playerFootPos.set(
+            finished.destFootPos.x,
+            finished.destFloorY,
+            finished.destFootPos.z,
+          );
           const groundedY = sampleFloorHeight(playerFootPos.x, playerFootPos.y, playerFootPos.z);
           if (groundedY !== null) {
             playerFootPos.y = groundedY;
           }
           smoothedEyeY = playerFootPos.y + EYE_HEIGHT;
           yaw = finished.destYaw;
-          pitch = finished.destPitch;
+          pitch = clampInteriorPitch(finished.destPitch);
           targetYaw = yaw;
           targetPitch = pitch;
-          applyFirstPersonCamera();
+          applyFirstPersonCamera(0, true);
+          updateAvatarVisual(safeDt, 0, reducedMotion);
           syncPoseToStore(true);
         }
       } else if (currentMode === 'interior' && inspectedProp === null) {
+        updateAvatarVisual(safeDt, 0, reducedMotion);
         storeSyncAccumulator += safeDt;
         syncPoseToStore(false);
+      } else {
+        hideAvatar();
       }
 
       return { cutawayFactor, isDragging };
@@ -2387,6 +2783,7 @@ export function createCabinNavigation(
 
     // C. Exterior States (`isometric` & `cutaway`) OR Close-Up Prop Inspector -> Damped OrbitControls
     if (inspectedProp !== null || currentMode !== 'interior') {
+      hideAvatar();
       controls.update();
       return { cutawayFactor, isDragging };
     }
@@ -2412,8 +2809,9 @@ export function createCabinNavigation(
       } else {
         targetYaw = normalizeAngle(targetYaw + touchVelYaw * safeDt);
         const nextPitch = targetPitch + touchVelPitch * safeDt;
-        if (nextPitch >= MAX_PITCH_RAD || nextPitch <= -MAX_PITCH_RAD) {
-          targetPitch = clamp(nextPitch, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+        const clampedPitch = clampInteriorPitch(nextPitch);
+        if (clampedPitch !== nextPitch) {
+          targetPitch = clampedPitch;
           touchVelPitch = 0;
         } else {
           targetPitch = nextPitch;
@@ -2532,11 +2930,11 @@ export function createCabinNavigation(
     // 3. Smooth look damping (yaw & pitch)
     if (reducedMotion) {
       yaw = targetYaw;
-      pitch = targetPitch;
+      pitch = clampInteriorPitch(targetPitch);
     } else {
       const lookBlend = 1 - Math.exp(-22 * safeDt);
       yaw = normalizeAngle(yaw + shortestAngleDelta(yaw, targetYaw) * lookBlend);
-      pitch = clamp(pitch + (targetPitch - pitch) * lookBlend, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+      pitch = clampInteriorPitch(pitch + (targetPitch - pitch) * lookBlend);
     }
 
     // 4. Smooth velocity acceleration / deceleration
@@ -2550,8 +2948,28 @@ export function createCabinNavigation(
     }
 
     // 5. Substepped BVH sliding collision & floor/stair grounding
+    const prevMoveX = playerFootPos.x;
+    const prevMoveZ = playerFootPos.z;
     if (velocityXZ.x !== 0 || velocityXZ.y !== 0) {
       resolvePlayerMoveXZ(velocityXZ.x * safeDt, velocityXZ.y * safeDt);
+    }
+    const actualMoveSpeed =
+      safeDt > 1e-4
+        ? Math.hypot(playerFootPos.x - prevMoveX, playerFootPos.z - prevMoveZ) / safeDt
+        : 0;
+
+    // 5b. GTA-style character body steering toward actual horizontal velocity vector
+    const velMag = velocityXZ.length();
+    if (velMag > 0.08) {
+      const desiredBodyYaw = Math.atan2(velocityXZ.x, velocityXZ.y);
+      if (reducedMotion) {
+        avatarYaw = desiredBodyYaw;
+      } else {
+        const turnBlend = 1 - Math.exp(-TP_AVATAR_TURN_LAMBDA * safeDt);
+        avatarYaw = normalizeAngle(
+          avatarYaw + shortestAngleDelta(avatarYaw, desiredBodyYaw) * turnBlend,
+        );
+      }
     }
 
     // 6. Smooth vertical eye height damping across steps, ramps & L-turn stairs
@@ -2563,7 +2981,8 @@ export function createCabinNavigation(
       smoothedEyeY += eyeDiff * (1 - Math.exp(-16 * safeDt));
     }
 
-    applyFirstPersonCamera();
+    applyFirstPersonCamera(safeDt, false);
+    updateAvatarVisual(safeDt, Math.min(actualMoveSpeed, SPRINT_SPEED), reducedMotion);
 
     // 7. Throttled live store sync (playerPos, playerYaw, resolved activeAreaId)
     storeSyncAccumulator += safeDt;
@@ -2576,20 +2995,11 @@ export function createCabinNavigation(
     position: [number, number, number];
     yaw: number;
     pitch: number;
-  } => {
-    if (currentMode === 'interior') {
-      return {
-        position: [camera.position.x, camera.position.y, camera.position.z],
-        yaw,
-        pitch,
-      };
-    }
-    return {
-      position: [playerFootPos.x, smoothedEyeY, playerFootPos.z],
-      yaw,
-      pitch,
-    };
-  };
+  } => ({
+    position: [playerFootPos.x, smoothedEyeY, playerFootPos.z],
+    yaw,
+    pitch,
+  });
 
   const getCutawayFactor = (): number => cutawayFactor;
 
@@ -2619,6 +3029,9 @@ export function createCabinNavigation(
     clearTransientInputs();
     controls.dispose();
 
+    avatar.dispose();
+    avatar.group.parent?.remove(avatar.group);
+
     floorBVHBundle?.geometry.dispose();
     blockerBVHBundle?.geometry.dispose();
     for (let i = 0; i < roofTargets.ownedClones.length; i++) {
@@ -2627,8 +3040,11 @@ export function createCabinNavigation(
   };
 
   return {
+    avatarGroup: avatar.group,
     update,
     setViewMode,
+    setCameraPerspective,
+    getCameraPerspective,
     flyToArea,
     enterCabin,
     exitToExterior,
@@ -2637,6 +3053,7 @@ export function createCabinNavigation(
     startCinemaTour,
     stopCinemaTour,
     isCinemaTourActive,
+    isTransitioning,
     moveToPoint,
     setVirtualMove,
     getPlayerPose,

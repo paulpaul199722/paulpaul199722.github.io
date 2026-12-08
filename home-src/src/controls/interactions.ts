@@ -1815,7 +1815,8 @@ export function createCabinInteractions(
       return;
     }
 
-    camera.getWorldPosition(tmpCamPos);
+    const playerPos = store.getState().playerPos;
+    tmpCamPos.set(playerPos[0], playerPos[1], playerPos[2]);
     camera.getWorldDirection(tmpCamForward);
 
     const stateChanged =

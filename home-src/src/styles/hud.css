@@ -713,6 +713,18 @@ input[type="range"],
   padding: 0 8px;
 }
 
+.hud-delight-btn[hidden] {
+  display: none !important;
+}
+
+.hud-delight-btn--perspective {
+  padding: 0 9px;
+  min-width: 34px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 .hud-delight-btn__icon {
   display: inline-flex;
   align-items: center;
@@ -3475,7 +3487,7 @@ input[type="range"],
     left: max(10px, var(--safe-left));
     right: auto;
     width: max-content;
-    max-width: calc(100vw - 168px);
+    max-width: calc(100vw - 210px);
     transform: none;
   }
 

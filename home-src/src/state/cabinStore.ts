@@ -12,6 +12,7 @@ export type ViewMode = 'isometric' | 'cutaway' | 'interior';
 export type TimeOfDay = 'night' | 'day';
 export type Lang = 'zh' | 'en';
 export type QualityMode = 'eco' | 'ultra';
+export type CameraPerspective = 'third' | 'first';
 export type HearthStage = 0 | 1 | 2;
 export type VinylMood = 'hearth' | 'rain' | 'lofi';
 export type MirrorHaloMode = 0 | 1 | 2;
@@ -89,6 +90,7 @@ export interface CabinState {
   nearbyProp: PropNodeName | null;
   lang: Lang;
   qualityMode: QualityMode;
+  cameraPerspective: CameraPerspective;
   audioEnabled: boolean;
   reducedMotion: boolean;
   portalModalProp: PropNodeName | null;
@@ -143,6 +145,7 @@ export interface CabinStore {
   setSeasonContinuous(value: number): void;
   setTimeOfDay(timeOfDay: TimeOfDay): void;
   setQualityMode(mode: QualityMode): void;
+  setCameraPerspective(perspective: CameraPerspective): void;
   setViewMode(viewMode: ViewMode, areaId?: AreaId | null): void;
   setHearthStage(stage: HearthStage): void;
   setVinylMood(mood: VinylMood): void;
@@ -636,6 +639,7 @@ function createInitialState(): CabinState {
     nearbyProp: null,
     lang: 'zh',
     qualityMode: resolveInitialQualityMode(),
+    cameraPerspective: 'third',
     audioEnabled: false,
     reducedMotion: detectReducedMotion(),
     portalModalProp: null,
@@ -915,6 +919,12 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     saveQualityMode(next);
     if (state.qualityMode === next) return;
     setState({ qualityMode: next });
+  };
+
+  const setCameraPerspective = (perspective: CameraPerspective): void => {
+    const next: CameraPerspective = perspective === 'first' ? 'first' : 'third';
+    if (state.cameraPerspective === next) return;
+    setState({ cameraPerspective: next });
   };
 
   const setViewMode = (viewMode: ViewMode, areaId?: AreaId | null): void => {
@@ -1654,6 +1664,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     setSeasonContinuous,
     setTimeOfDay,
     setQualityMode,
+    setCameraPerspective,
     setViewMode,
     setHearthStage,
     setVinylMood,
