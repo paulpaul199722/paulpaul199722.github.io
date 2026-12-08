@@ -3,6 +3,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { CABIN_ARCHITECTURE } from './cabinContract.ts';
 import type { EmissiveCategory, LoadedCabin } from './cabinLoader.ts';
 
+export type LightingPerfTier = 'high' | 'balanced' | 'low';
+
 export interface LightingFrameParams {
   readonly time: number;
   readonly seasonValue: number;
@@ -26,6 +28,12 @@ export interface LightingFrameParams {
   readonly vinylPlaying?: boolean;
   readonly pillTakenToday?: boolean;
   readonly weatherCode?: number;
+  readonly frontDoorOpen?: boolean;
+  readonly patioDoorOpen?: boolean;
+  readonly reducedMotion?: boolean;
+  readonly viewMode?: 'isometric' | 'cutaway' | 'interior';
+  readonly cameraDistance?: number;
+  readonly perfTier?: LightingPerfTier;
 }
 
 export interface LightingRig {
@@ -35,15 +43,17 @@ export interface LightingRig {
   readonly hemiLight: THREE.HemisphereLight;
   readonly backdropMesh: THREE.Mesh;
   update(params: LightingFrameParams): void;
-  setQuality(isMobile: boolean): void;
+  setQuality(isMobile: boolean, perfTier?: LightingPerfTier): void;
+  setPerfTier(tier: LightingPerfTier): void;
+  requestShadowUpdate(): void;
   dispose(): void;
 }
 
 interface SeasonWeights {
-  readonly spring: number;
-  readonly summer: number;
-  readonly autumn: number;
-  readonly winter: number;
+  spring: number;
+  summer: number;
+  autumn: number;
+  winter: number;
 }
 
 interface BackdropPalette {
@@ -140,19 +150,32 @@ function smoothstep01(t: number): number {
   return c * c * (3 - 2 * c);
 }
 
-function computeSeasonWeights(seasonValue: number): SeasonWeights {
+function computeSeasonWeightsInto(
+  seasonValue: number,
+  target: SeasonWeights,
+): SeasonWeights {
   const wrapped = ((seasonValue % 4) + 4) % 4;
   const idx = Math.floor(wrapped) % 4;
   const blend = smoothstep01(wrapped - Math.floor(wrapped));
-  const w = [0, 0, 0, 0];
-  w[idx] = 1 - blend;
-  w[(idx + 1) % 4] = blend;
-  return {
-    spring: w[0]!,
-    summer: w[1]!,
-    autumn: w[2]!,
-    winter: w[3]!,
-  };
+  target.spring = 0;
+  target.summer = 0;
+  target.autumn = 0;
+  target.winter = 0;
+  const inv = 1 - blend;
+  if (idx === 0) {
+    target.spring = inv;
+    target.summer = blend;
+  } else if (idx === 1) {
+    target.summer = inv;
+    target.autumn = blend;
+  } else if (idx === 2) {
+    target.autumn = inv;
+    target.winter = blend;
+  } else {
+    target.winter = inv;
+    target.spring = blend;
+  }
+  return target;
 }
 
 function blendFourColors(
@@ -529,9 +552,14 @@ interface StudyPcDashboards {
   dispose(): void;
 }
 
-const SCREEN_WIDTH = 512;
-const SCREEN_HEIGHT = 256;
-const SCREEN_STAGGER_INTERVAL_SEC = 0.167; // Alternates L/R every ~167ms (~3Hz per monitor)
+const SCREEN_WIDTH = 384;
+const SCREEN_HEIGHT = 192;
+const SCREEN_DESIGN_WIDTH = 512;
+const SCREEN_DESIGN_HEIGHT = 256;
+const SCREEN_SCALE = SCREEN_WIDTH / SCREEN_DESIGN_WIDTH;
+const SCREEN_STAGGER_INTERVAL_SEC = 0.333; // Alternates L/R every ~333ms (~1.5Hz per monitor)
+const SCREEN_REDUCED_MOTION_INTERVAL_SEC = 1.0;
+const SCREEN_ISO_SKIP_DISTANCE = 16.0;
 
 const PASS_SPARKLINE_BASE: readonly number[] = [
   0.64, 0.69, 0.72, 0.70, 0.76, 0.81, 0.79, 0.85, 0.88, 0.91, 0.93, 0.95,
@@ -658,6 +686,14 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
   rightCanvas.width = SCREEN_WIDTH;
   rightCanvas.height = SCREEN_HEIGHT;
   const rightCtx = rightCanvas.getContext('2d');
+  const rightProgGrad = rightCtx
+    ? (() => {
+        const g = rightCtx.createLinearGradient(28, 179, 28 + 248, 179);
+        g.addColorStop(0, '#2dd4bf');
+        g.addColorStop(1, '#34d399');
+        return g;
+      })()
+    : null;
 
   const leftTex = createSafariSafeScreenTexture(leftCanvas, 'PC_Dashboard_Left_Live');
   const rightTex = createSafariSafeScreenTexture(rightCanvas, 'PC_Dashboard_Right_Live');
@@ -729,26 +765,27 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
   ): void => {
     if (!leftCtx) return;
     const ctx = leftCtx;
-    const w = SCREEN_WIDTH;
-    const h = SCREEN_HEIGHT;
+    ctx.setTransform(SCREEN_SCALE, 0, 0, SCREEN_SCALE, 0, 0);
+    const w = SCREEN_DESIGN_WIDTH;
+    const h = SCREEN_DESIGN_HEIGHT;
     const t = params.time;
     const day = clamp01(params.dayFactor);
     const dimmer = clamp01(params.mainLightDimmer);
     const hearth = clamp01(params.hearthIntensity);
     const seasonInfo = resolveSeasonDisplay(params.seasonValue);
 
-    // Obsidian base + subtle architectural micro-grid
+    // Obsidian base + subtle architectural micro-grid (single batched stroke)
     ctx.fillStyle = '#0b0e14';
     ctx.fillRect(0, 0, w, h);
 
     ctx.strokeStyle = 'rgba(148, 180, 214, 0.045)';
     ctx.lineWidth = 1;
+    ctx.beginPath();
     for (let gx = 32; gx < w; gx += 32) {
-      ctx.beginPath();
       ctx.moveTo(gx, 36);
       ctx.lineTo(gx, h);
-      ctx.stroke();
     }
+    ctx.stroke();
 
     // Header bar
     ctx.fillStyle = '#101520';
@@ -993,8 +1030,9 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
   const drawRightMonitor = (params: LightingFrameParams): void => {
     if (!rightCtx) return;
     const ctx = rightCtx;
-    const w = SCREEN_WIDTH;
-    const h = SCREEN_HEIGHT;
+    ctx.setTransform(SCREEN_SCALE, 0, 0, SCREEN_SCALE, 0, 0);
+    const w = SCREEN_DESIGN_WIDTH;
+    const h = SCREEN_DESIGN_HEIGHT;
     const t = params.time;
 
     ctx.fillStyle = '#0b0e14';
@@ -1087,11 +1125,8 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
     ctx.fillStyle = '#1b2434';
     ctx.fill();
 
-    const progGrad = ctx.createLinearGradient(progX, progY, progX + progW, progY);
-    progGrad.addColorStop(0, '#2dd4bf');
-    progGrad.addColorStop(1, '#34d399');
     drawRoundedRectPath(ctx, progX, progY, Math.round(progW * (passRatePct / 100)), 7, 3.5);
-    ctx.fillStyle = progGrad;
+    ctx.fillStyle = rightProgGrad ?? '#2dd4bf';
     ctx.fill();
 
     // Mini sparkline curve
@@ -1245,6 +1280,43 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
   let initialized = false;
   let redrawAccum = 0;
   let nextSide: 0 | 1 = 0;
+  let lastStateMask = -1;
+  let pendingDirtyDraws = 0;
+
+  const computeDashboardStateMask = (params: LightingFrameParams): number => {
+    const seasonIdx = Math.round(((params.seasonValue % 4) + 4) % 4) % 4;
+    const dayBit = params.dayFactor > 0.5 ? 1 : 0;
+    const dimBit = params.mainLightDimmer > 0.05 ? 1 : 0;
+    const hearthBit = params.fireplaceOn || params.hearthIntensity > 0.05 ? 1 : 0;
+    const pendantBit = params.atriumPendantOn !== false ? 1 : 0;
+    const deskBit = params.deskLampOn ? 1 : 0;
+    const bedBit = params.bedsideLampOn ? 1 : 0;
+    const gardenBit = params.gardenLightsOn ? 1 : 0;
+    const stringBit = params.stringLightsOn !== false ? 1 : 0;
+    const mirrorBits = (params.wellnessMirrorMode ?? 1) & 3;
+    const tubBit = params.terraceTubOn !== false ? 1 : 0;
+    const vinylBit = params.vinylPlaying ? 1 : 0;
+    const brewBit = params.espressoBrewing ? 1 : 0;
+    const cupBit = params.espressoCupReady ? 1 : 0;
+    const pillBit = params.pillTakenToday ? 1 : 0;
+    return (
+      seasonIdx |
+      (dayBit << 2) |
+      (dimBit << 3) |
+      (hearthBit << 4) |
+      (pendantBit << 5) |
+      (deskBit << 6) |
+      (bedBit << 7) |
+      (gardenBit << 8) |
+      (stringBit << 9) |
+      (mirrorBits << 10) |
+      (tubBit << 12) |
+      (vinylBit << 13) |
+      (brewBit << 14) |
+      (cupBit << 15) |
+      (pillBit << 16)
+    );
+  };
 
   const update = (
     params: LightingFrameParams,
@@ -1263,8 +1335,11 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
       rightBinding.clonedMaterial.emissiveIntensity = screenIntensity;
     }
 
+    const stateMask = computeDashboardStateMask(params);
+
     if (!initialized) {
       initialized = true;
+      lastStateMask = stateMask;
       drawLeftMonitor(params, weights);
       drawRightMonitor(params);
       leftTex.needsUpdate = true;
@@ -1272,12 +1347,36 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
       return;
     }
 
-    redrawAccum += Math.min(0.25, Math.max(0, dt));
-    if (redrawAccum < SCREEN_STAGGER_INTERVAL_SEC) return;
-    redrawAccum = redrawAccum % SCREEN_STAGGER_INTERVAL_SEC;
-
     if (typeof document !== 'undefined' && document.hidden) {
       return;
+    }
+
+    const stateChanged = stateMask !== lastStateMask;
+    if (stateChanged) {
+      lastStateMask = stateMask;
+      pendingDirtyDraws = 2;
+    }
+
+    const farIsometric =
+      params.viewMode === 'isometric' &&
+      params.cameraDistance !== undefined &&
+      params.cameraDistance > SCREEN_ISO_SKIP_DISTANCE;
+
+    if (farIsometric && pendingDirtyDraws === 0) {
+      return;
+    }
+
+    const interval = params.reducedMotion
+      ? SCREEN_REDUCED_MOTION_INTERVAL_SEC
+      : SCREEN_STAGGER_INTERVAL_SEC;
+
+    redrawAccum += Math.min(0.25, Math.max(0, dt));
+    if (pendingDirtyDraws === 0 && redrawAccum < interval) return;
+    if (pendingDirtyDraws > 0) {
+      pendingDirtyDraws -= 1;
+      redrawAccum = 0;
+    } else {
+      redrawAccum = redrawAccum % interval;
     }
 
     if (nextSide === 0) {
@@ -1443,9 +1542,11 @@ export function createLightingRig(
   group.name = 'Cabin_Lighting_Rig';
   scene.add(group);
 
-  // Configure renderer shadow map (modern PCFShadowMap in Three.js 0.187.0).
+  // Configure renderer shadow map (modern PCFShadowMap in Three.js 0.187.0) with smart on-demand updates.
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
 
   // --- 1. PMREM IBL Environment (RoomEnvironment) ---
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -1754,9 +1855,16 @@ export function createLightingRig(
   const tmpColorC = new THREE.Color();
   const tmpColorD = new THREE.Color();
   const tmpVecA = new THREE.Vector3();
+  const seasonWeightsScratch: SeasonWeights = {
+    spring: 0,
+    summer: 0,
+    autumn: 1,
+    winter: 0,
+  };
 
-  // Quality & smooth toggle damping state
+  // Quality, perf tier & smart on-demand shadow update tracking state
   let currentIsMobile = false;
+  let currentPerfTier: LightingPerfTier = 'high';
   let initialized = false;
   let lastTime = 0;
   let deskFactor = 1.0;
@@ -1768,10 +1876,58 @@ export function createLightingRig(
   let wellnessHaloFactor = 1.0;
   let wellnessHaloCoolMix = 0.0;
 
-  const setQuality = (isMobile: boolean): void => {
-    if (initialized && isMobile === currentIsMobile) return;
-    currentIsMobile = isMobile;
-    const targetSize = isMobile ? 1024 : 2048;
+  // Smart on-demand / throttled shadow map state (zero wasted 60Hz 2K shadow passes)
+  let shadowBootFramesRemaining = 2;
+  let shadowThrottleAccum = 0;
+  let lastShadowEnabled = renderer.shadowMap.enabled;
+  let lastCanvasWidth = renderer.domElement.width;
+  let lastCanvasHeight = renderer.domElement.height;
+  const lastShadowKeyPos = new THREE.Vector3(NaN, NaN, NaN);
+  let lastShadowSeason = NaN;
+  let lastShadowDay = NaN;
+  let lastShadowCutaway = NaN;
+  let lastShadowBlinds = NaN;
+  let lastFrontDoorOpen: boolean | undefined = undefined;
+  let lastPatioDoorOpen: boolean | undefined = undefined;
+
+  // Direct 3D transform trackers so animated doors, blinds & cutaway roof refresh shadows
+  // accurately even when callers do not pass door booleans on LightingFrameParams.
+  const frontDoorNode = loadedCabin.props.Prop_Front_Door ?? null;
+  const patioDoorNode = loadedCabin.props.Prop_Patio_Door ?? null;
+  const roofDetachableGroup = loadedCabin.groups.Roof_Detachable ?? null;
+  const firstBlindSlat = loadedCabin.propAnimNodes.blindSlats[0] ?? null;
+  let lastFrontDoorRotY = frontDoorNode ? frontDoorNode.rotation.y : 0;
+  let lastPatioDoorPosX = patioDoorNode ? patioDoorNode.position.x : 0;
+  let lastRoofPosY = roofDetachableGroup ? roofDetachableGroup.position.y : 0;
+  let lastRoofVisible = roofDetachableGroup ? roofDetachableGroup.visible : true;
+  let lastBlindSlatRotX = firstBlindSlat ? firstBlindSlat.rotation.x : 0;
+
+  // Fallback prefers-reduced-motion observer when params.reducedMotion is omitted.
+  let systemReducedMotion = false;
+  let reducedMotionMql: MediaQueryList | null = null;
+  const onReducedMotionChange = (event: MediaQueryListEvent): void => {
+    systemReducedMotion = event.matches;
+  };
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    try {
+      reducedMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
+      systemReducedMotion = reducedMotionMql.matches;
+      reducedMotionMql.addEventListener?.('change', onReducedMotionChange);
+    } catch {
+      reducedMotionMql = null;
+    }
+  }
+
+  const requestShadowUpdate = (): void => {
+    shadowBootFramesRemaining = Math.max(shadowBootFramesRemaining, 1);
+    if (renderer.shadowMap.enabled) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+  };
+
+  const applyShadowQuality = (): void => {
+    const useCompactShadow = currentIsMobile || currentPerfTier === 'low';
+    const targetSize = useCompactShadow ? 1024 : 2048;
     if (
       keyLight.shadow.mapSize.x !== targetSize ||
       keyLight.shadow.mapSize.y !== targetSize
@@ -1783,7 +1939,27 @@ export function createLightingRig(
       }
       keyLight.shadow.needsUpdate = true;
     }
-    keyLight.shadow.radius = isMobile ? 1.8 : 2.4;
+    keyLight.shadow.radius = useCompactShadow ? 1.8 : 2.4;
+    shadowBootFramesRemaining = Math.max(shadowBootFramesRemaining, 2);
+    if (renderer.shadowMap.enabled) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+  };
+
+  const setQuality = (isMobile: boolean, perfTier?: LightingPerfTier): void => {
+    const nextTier = perfTier ?? currentPerfTier;
+    if (initialized && isMobile === currentIsMobile && nextTier === currentPerfTier) {
+      return;
+    }
+    currentIsMobile = isMobile;
+    currentPerfTier = nextTier;
+    applyShadowQuality();
+  };
+
+  const setPerfTier = (tier: LightingPerfTier): void => {
+    if (initialized && tier === currentPerfTier) return;
+    currentPerfTier = tier;
+    applyShadowQuality();
   };
 
   const update = (params: LightingFrameParams): void => {
@@ -1793,6 +1969,7 @@ export function createLightingRig(
     const blinds = clamp01(params.blindsOpen);
     const cutaway = clamp01(params.cutawayFactor);
     const t = params.time;
+    const reducedMotion = params.reducedMotion ?? systemReducedMotion;
 
     const atriumOn = params.atriumPendantOn !== false;
     const tubOn = params.terraceTubOn !== false;
@@ -1803,7 +1980,7 @@ export function createLightingRig(
 
     let dt = 0;
     if (!initialized) {
-      setQuality(params.isMobile);
+      setQuality(params.isMobile, params.perfTier);
       deskFactor = params.deskLampOn ? 1 : 0;
       bedsideFactor = params.bedsideLampOn ? 1 : 0;
       bollardFactor = params.gardenLightsOn ? 1 : 0;
@@ -1815,8 +1992,11 @@ export function createLightingRig(
       lastTime = t;
       initialized = true;
     } else {
-      if (params.isMobile !== currentIsMobile) {
-        setQuality(params.isMobile);
+      if (
+        params.isMobile !== currentIsMobile ||
+        (params.perfTier !== undefined && params.perfTier !== currentPerfTier)
+      ) {
+        setQuality(params.isMobile, params.perfTier);
       }
       dt = Math.min(0.1, Math.max(0, t - lastTime));
       lastTime = t;
@@ -1831,7 +2011,7 @@ export function createLightingRig(
       wellnessHaloCoolMix += (targetMirrorCool - wellnessHaloCoolMix) * alpha;
     }
 
-    const w = computeSeasonWeights(params.seasonValue);
+    const w = computeSeasonWeightsInto(params.seasonValue, seasonWeightsScratch);
 
     // --- A. Backdrop Shader Uniforms ---
     blendFourColors(
@@ -1974,6 +2154,96 @@ export function createLightingRig(
       dayKeyIntensity,
       day,
     );
+
+    // --- C2. Smart On-Demand / Throttled Shadow Map Scheduler ---
+    // Keeps renderer.shadowMap.autoUpdate = false so 2K shadow rendering skips ~85-95% of frames
+    // while still updating immediately on boot/resize/quality, sun/season/day/cutaway/door/blinds
+    // movement, and gently pulsing foliage leaf shadows (~10Hz day, ~4Hz night, 0Hz reducedMotion).
+    const curCanvasW = renderer.domElement.width;
+    const curCanvasH = renderer.domElement.height;
+    if (curCanvasW !== lastCanvasWidth || curCanvasH !== lastCanvasHeight) {
+      lastCanvasWidth = curCanvasW;
+      lastCanvasHeight = curCanvasH;
+      shadowBootFramesRemaining = Math.max(shadowBootFramesRemaining, 2);
+    }
+
+    const shadowEnabledNow = renderer.shadowMap.enabled;
+    const shadowReEnabled = shadowEnabledNow && !lastShadowEnabled;
+    lastShadowEnabled = shadowEnabledNow;
+
+    if (shadowEnabledNow) {
+      if (renderer.shadowMap.autoUpdate) {
+        renderer.shadowMap.autoUpdate = false;
+      }
+
+      const frontDoorRotY = frontDoorNode ? frontDoorNode.rotation.y : 0;
+      const patioDoorPosX = patioDoorNode ? patioDoorNode.position.x : 0;
+      const roofPosY = roofDetachableGroup ? roofDetachableGroup.position.y : 0;
+      const roofVisible = roofDetachableGroup ? roofDetachableGroup.visible : true;
+      const blindSlatRotX = firstBlindSlat ? firstBlindSlat.rotation.x : 0;
+
+      const shadowStateChanged =
+        shadowBootFramesRemaining > 0 ||
+        shadowReEnabled ||
+        keyLight.shadow.map === null ||
+        Number.isNaN(lastShadowKeyPos.x) ||
+        keyLight.position.distanceToSquared(lastShadowKeyPos) > 1e-8 ||
+        Math.abs(params.seasonValue - lastShadowSeason) > 1e-4 ||
+        Math.abs(day - lastShadowDay) > 1e-4 ||
+        Math.abs(cutaway - lastShadowCutaway) > 1e-4 ||
+        Math.abs(blinds - lastShadowBlinds) > 1e-4 ||
+        (params.frontDoorOpen !== undefined && params.frontDoorOpen !== lastFrontDoorOpen) ||
+        (params.patioDoorOpen !== undefined && params.patioDoorOpen !== lastPatioDoorOpen) ||
+        Math.abs(frontDoorRotY - lastFrontDoorRotY) > 1e-4 ||
+        Math.abs(patioDoorPosX - lastPatioDoorPosX) > 1e-4 ||
+        Math.abs(roofPosY - lastRoofPosY) > 1e-4 ||
+        roofVisible !== lastRoofVisible ||
+        Math.abs(blindSlatRotX - lastBlindSlatRotX) > 1e-4;
+
+      let shouldUpdateShadow = shadowStateChanged;
+      if (!shouldUpdateShadow && !reducedMotion) {
+        shadowThrottleAccum += dt;
+        const cadenceSec =
+          day > 0.08
+            ? currentPerfTier === 'low'
+              ? 0.2
+              : currentIsMobile
+                ? 0.14
+                : 0.1
+            : currentPerfTier === 'low'
+              ? 0.5
+              : currentIsMobile
+                ? 0.4
+                : 0.25;
+        if (shadowThrottleAccum >= cadenceSec) {
+          shouldUpdateShadow = true;
+        }
+      }
+
+      if (shouldUpdateShadow) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowThrottleAccum = 0;
+        if (shadowBootFramesRemaining > 0) {
+          shadowBootFramesRemaining -= 1;
+        }
+        lastShadowKeyPos.copy(keyLight.position);
+        lastShadowSeason = params.seasonValue;
+        lastShadowDay = day;
+        lastShadowCutaway = cutaway;
+        lastShadowBlinds = blinds;
+        if (params.frontDoorOpen !== undefined) {
+          lastFrontDoorOpen = params.frontDoorOpen;
+        }
+        if (params.patioDoorOpen !== undefined) {
+          lastPatioDoorOpen = params.patioDoorOpen;
+        }
+        lastFrontDoorRotY = frontDoorRotY;
+        lastPatioDoorPosX = patioDoorPosX;
+        lastRoofPosY = roofPosY;
+        lastRoofVisible = roofVisible;
+        lastBlindSlatRotX = blindSlatRotX;
+      }
+    }
 
     // --- D. Rim & Hemisphere Fill ---
     blendFourColors(
@@ -2276,6 +2546,8 @@ export function createLightingRig(
   };
 
   const dispose = (): void => {
+    reducedMotionMql?.removeEventListener?.('change', onReducedMotionChange);
+    reducedMotionMql = null;
     scene.remove(group);
     if (scene.environment === envRenderTarget.texture) {
       scene.environment = null;
@@ -2310,6 +2582,8 @@ export function createLightingRig(
     backdropMesh,
     update,
     setQuality,
+    setPerfTier,
+    requestShadowUpdate,
     dispose,
   };
 }

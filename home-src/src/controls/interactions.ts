@@ -83,6 +83,19 @@ interface OriginalMaterialRecord {
   readonly material: THREE.Material | THREE.Material[];
 }
 
+interface MeshBroadphaseEntry {
+  readonly mesh: THREE.Mesh;
+  readonly box: THREE.Box3;
+}
+
+interface PropBroadphaseGroup {
+  readonly propName: PropNodeName;
+  readonly rootBox: THREE.Box3;
+  readonly entries: MeshBroadphaseEntry[];
+  readonly padMeters: number;
+  boxDirty: boolean;
+}
+
 interface PropHighlightTrack {
   readonly propName: PropNodeName;
   readonly entries: readonly HighlightMaterialEntry[];
@@ -114,7 +127,9 @@ interface HkClockSample {
 
 const CLICK_DRAG_THRESHOLD_PX = 6;
 const DOUBLE_CLICK_WINDOW_MS = 340;
-const HOVER_THROTTLE_MS = 32;
+const HOVER_THROTTLE_MS = 50;
+const PROXIMITY_THROTTLE_MS = 50;
+const PROXIMITY_JUMP_BYPASS_SQ = 0.04;
 const INTERIOR_CLICK_MAX_DIST = 9.0;
 const INTERIOR_FLOOR_MAX_DIST = 18.0;
 const PROXIMITY_MIN_RADIUS = 2.35;
@@ -261,18 +276,24 @@ export function createCabinInteractions(
   // -------------------------------------------------------------------------
   const emissiveMeshSet = new Set<THREE.Mesh>(loadedCabin.emissiveMeshes);
   const propMeshToName = new Map<THREE.Object3D, PropNodeName>();
-  const propRaycastTargets: THREE.Mesh[] = [];
+  const propMeshesByName = new Map<PropNodeName, THREE.Mesh[]>();
   const registeredRaycastMeshes = new Set<THREE.Mesh>();
 
   const clonedMaterialsToDispose: THREE.MeshStandardMaterial[] = [];
   const originalMaterials: OriginalMaterialRecord[] = [];
   const highlightTracks = new Map<PropNodeName, PropHighlightTrack>();
+  const highlightTrackList: PropHighlightTrack[] = [];
 
   const registerRaycastMesh = (mesh: THREE.Mesh, propName: PropNodeName): void => {
     if (registeredRaycastMeshes.has(mesh)) return;
     registeredRaycastMeshes.add(mesh);
     propMeshToName.set(mesh, propName);
-    propRaycastTargets.push(mesh);
+    let list = propMeshesByName.get(propName);
+    if (!list) {
+      list = [];
+      propMeshesByName.set(propName, list);
+    }
+    list.push(mesh);
   };
 
   for (const spec of CABIN_PROPS) {
@@ -352,7 +373,7 @@ export function createCabinInteractions(
       });
     }
 
-    highlightTracks.set(propName, {
+    const track: PropHighlightTrack = {
       propName,
       entries: propHighlightEntries,
       tint: CYAN_HIGHLIGHT_PROPS.has(propName)
@@ -360,7 +381,9 @@ export function createCabinInteractions(
         : WARM_AMBER_HIGHLIGHT,
       weight: 0,
       dirty: false,
-    });
+    };
+    highlightTracks.set(propName, track);
+    highlightTrackList.push(track);
   }
 
   // Auxiliary clickable hit targets (no material mutation — purely ergonomic raycast targets).
@@ -701,17 +724,123 @@ export function createCabinInteractions(
   applyDoorAndPropTransforms();
 
   // -------------------------------------------------------------------------
-  // 3. Pre-Allocated Raycaster & Scratch Math Objects (Zero Per-Frame GC)
+  // 3. Pre-Allocated Raycaster, Box3 Broadphase & Scratch Math Objects
   // -------------------------------------------------------------------------
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   const rayHits: THREE.Intersection[] = [];
   const losHits: THREE.Intersection[] = [];
+  const candidateMeshes: THREE.Mesh[] = [];
   const tmpCamPos = new THREE.Vector3();
   const tmpCamForward = new THREE.Vector3();
   const tmpToProp = new THREE.Vector3();
   const tmpWorldNormal = new THREE.Vector3();
   const tmpNormalMatrix = new THREE.Matrix3();
+  const tmpBoxHit = new THREE.Vector3();
+  const tmpProxCamPos = new THREE.Vector3();
+  const tmpProxCamForward = new THREE.Vector3();
+
+  // World-space Box3 broadphase pre-cull per prop (with per-mesh bounds for multi-part props)
+  const BROADPHASE_PAD_METERS: Partial<Record<PropNodeName, number>> = {
+    Prop_Atrium_Pendant: 0.08,
+    Prop_String_Lights: 0.05,
+    Prop_Weather_Station: 0.08,
+    Prop_Wall_Clock: 0.06,
+    Prop_Vinyl_Player: 0.06,
+  };
+
+  const computeMeshWorldBox = (
+    mesh: THREE.Mesh,
+    target: THREE.Box3,
+    padMeters: number,
+  ): void => {
+    const geom = mesh.geometry;
+    if (!geom.boundingBox) {
+      geom.computeBoundingBox();
+    }
+    if (!geom.boundingBox) {
+      target.makeEmpty();
+      return;
+    }
+    target.copy(geom.boundingBox).applyMatrix4(mesh.matrixWorld);
+    if (padMeters > 0) {
+      target.expandByScalar(padMeters);
+    }
+  };
+
+  const propBroadphaseGroups: PropBroadphaseGroup[] = [];
+  const broadphaseByProp = new Map<PropNodeName, PropBroadphaseGroup>();
+
+  const refreshPropBroadphase = (group: PropBroadphaseGroup): void => {
+    group.rootBox.makeEmpty();
+    for (let i = 0; i < group.entries.length; i += 1) {
+      const entry = group.entries[i]!;
+      entry.mesh.updateWorldMatrix(true, false);
+      computeMeshWorldBox(entry.mesh, entry.box, group.padMeters);
+      if (!entry.box.isEmpty()) {
+        group.rootBox.union(entry.box);
+      }
+    }
+    group.boxDirty = false;
+  };
+
+  loadedCabin.root.updateMatrixWorld(true);
+  for (const [propName, meshes] of propMeshesByName) {
+    if (meshes.length === 0) continue;
+    const padMeters = BROADPHASE_PAD_METERS[propName] ?? 0;
+    const entries: MeshBroadphaseEntry[] = new Array(meshes.length);
+    const rootBox = new THREE.Box3();
+    for (let i = 0; i < meshes.length; i += 1) {
+      const mesh = meshes[i]!;
+      const box = new THREE.Box3();
+      computeMeshWorldBox(mesh, box, padMeters);
+      if (!box.isEmpty()) {
+        rootBox.union(box);
+      }
+      entries[i] = { mesh, box };
+    }
+    const group: PropBroadphaseGroup = {
+      propName,
+      rootBox,
+      entries,
+      padMeters,
+      boxDirty: false,
+    };
+    propBroadphaseGroups.push(group);
+    broadphaseByProp.set(propName, group);
+  }
+
+  const markPropBroadphaseDirty = (propName: PropNodeName): void => {
+    const group = broadphaseByProp.get(propName);
+    if (group) {
+      group.boxDirty = true;
+    }
+  };
+
+  // Cached canvas bounding rect (updated on resize / ResizeObserver, zero layout reads per frame)
+  let domRectLeft = 0;
+  let domRectTop = 0;
+  let domRectWidth = 0;
+  let domRectHeight = 0;
+  const refreshDomRect = (): void => {
+    const rect = domElement.getBoundingClientRect();
+    domRectLeft = rect.left;
+    domRectTop = rect.top;
+    domRectWidth = rect.width;
+    domRectHeight = rect.height;
+  };
+  refreshDomRect();
+
+  let domResizeObserver: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    domResizeObserver = new ResizeObserver(() => {
+      if (!disposed) refreshDomRect();
+    });
+    domResizeObserver.observe(domElement);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', refreshDomRect, { passive: true });
+  }
 
   // Pointer & gesture disambiguation state
   const activePointers = new Set<number>();
@@ -721,9 +850,21 @@ export function createCabinInteractions(
   let maxDragDist = 0;
   let multiTouchGesture = false;
   let lastHoverRaycastMs = 0;
+  let hoverRayPending = false;
+  let pendingHoverClientX = 0;
+  let pendingHoverClientY = 0;
   let lastPropClickName: PropNodeName | null = null;
   let lastPropClickMs = 0;
   let lastInspectTriggerMs = 0;
+  let hasActiveHighlights = false;
+
+  // Cached proximity pose state to skip redundant wall-occlusion raycasts when standing still
+  let hasProximityCache = false;
+  let lastProxViewMode: ViewMode = 'isometric';
+  let lastProxInspecting: PropNodeName | null = null;
+  let lastProxFrontAngle = frontDoorAngle;
+  let lastProxPatioOffset = patioSlideOffset;
+  let lastProxUpdateMs = 0;
 
   const setHoveredProp = (next: PropNodeName | null): void => {
     if (hoveredProp === next) return;
@@ -732,11 +873,13 @@ export function createCabinInteractions(
   };
 
   const computeNdcFromClient = (clientX: number, clientY: number): boolean => {
-    const rect = domElement.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
+    if (domRectWidth <= 0 || domRectHeight <= 0) {
+      refreshDomRect();
+      if (domRectWidth <= 0 || domRectHeight <= 0) return false;
+    }
     pointerNdc.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
+      ((clientX - domRectLeft) / domRectWidth) * 2 - 1,
+      -((clientY - domRectTop) / domRectHeight) * 2 + 1,
     );
     return true;
   };
@@ -747,14 +890,56 @@ export function createCabinInteractions(
     maxDistance: number,
     checkInteriorWallOcclusion: boolean,
   ): PropNodeName | null => {
-    if (propRaycastTargets.length === 0) return null;
+    if (propBroadphaseGroups.length === 0) return null;
     if (!computeNdcFromClient(clientX, clientY)) return null;
 
     raycaster.near = 0;
     raycaster.far = maxDistance;
     raycaster.setFromCamera(pointerNdc, camera);
+
+    const maxDistanceSq = Number.isFinite(maxDistance)
+      ? maxDistance * maxDistance
+      : Infinity;
+    const ray = raycaster.ray;
+
+    candidateMeshes.length = 0;
+    for (let g = 0; g < propBroadphaseGroups.length; g += 1) {
+      const group = propBroadphaseGroups[g]!;
+      if (group.boxDirty) {
+        refreshPropBroadphase(group);
+      }
+      if (!ray.intersectBox(group.rootBox, tmpBoxHit)) {
+        continue;
+      }
+      if (
+        maxDistanceSq < Infinity &&
+        tmpBoxHit.distanceToSquared(ray.origin) > maxDistanceSq
+      ) {
+        continue;
+      }
+
+      const entries = group.entries;
+      if (entries.length === 1) {
+        candidateMeshes.push(entries[0]!.mesh);
+      } else {
+        for (let m = 0; m < entries.length; m += 1) {
+          const entry = entries[m]!;
+          if (!ray.intersectBox(entry.box, tmpBoxHit)) continue;
+          if (
+            maxDistanceSq < Infinity &&
+            tmpBoxHit.distanceToSquared(ray.origin) > maxDistanceSq
+          ) {
+            continue;
+          }
+          candidateMeshes.push(entry.mesh);
+        }
+      }
+    }
+
+    if (candidateMeshes.length === 0) return null;
+
     rayHits.length = 0;
-    raycaster.intersectObjects(propRaycastTargets, false, rayHits);
+    raycaster.intersectObjects(candidateMeshes, false, rayHits);
 
     for (let i = 0; i < rayHits.length; i += 1) {
       const hit = rayHits[i]!;
@@ -978,14 +1163,28 @@ export function createCabinInteractions(
   // -------------------------------------------------------------------------
   // 5. DOM Pointer & Keyboard Event Listeners
   // -------------------------------------------------------------------------
+  const isHoverBlocked = (
+    state: CabinState,
+    v2State: CabinState & V2InteractStateExtras,
+  ): boolean => {
+    if (activePointers.size > 0 || primaryPointerId !== null) return true;
+    if (state.portalModalProp !== null || v2State.cinemaTourActive) return true;
+    if (typeof document !== 'undefined' && document.body.classList.contains('is-dragging')) {
+      return true;
+    }
+    return false;
+  };
+
   const onPointerDown = (event: PointerEvent): void => {
     if (disposed || event.target !== domElement) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
+    hoverRayPending = false;
     activePointers.add(event.pointerId);
     if (activePointers.size > 1) {
       multiTouchGesture = true;
       primaryPointerId = null;
+      setHoveredProp(null);
       return;
     }
 
@@ -1008,44 +1207,43 @@ export function createCabinInteractions(
         maxDragDist = dist;
       }
       if (maxDragDist >= CLICK_DRAG_THRESHOLD_PX) {
+        hoverRayPending = false;
         setHoveredProp(null);
       }
       return;
     }
 
-    // Skip hover raycasts on touch devices, multi-touch, or when a modal overlays the stage.
+    // Skip hover raycasts on touch, pointer button drag, OrbitControls drag, or off-canvas targets.
+    if (event.target !== domElement) {
+      hoverRayPending = false;
+      setHoveredProp(null);
+      return;
+    }
+
     if (
       event.pointerType === 'touch' ||
       activePointers.size > 0 ||
-      event.target !== domElement
+      (event.buttons & 0x1f) !== 0 ||
+      (typeof document !== 'undefined' && document.body.classList.contains('is-dragging'))
     ) {
-      if (event.target !== domElement) {
+      hoverRayPending = false;
+      if (activePointers.size > 0 || (event.buttons & 0x1f) !== 0) {
         setHoveredProp(null);
       }
       return;
     }
 
     const state = store.getState();
-    if (state.portalModalProp !== null) {
+    const v2State = readV2InteractState(state);
+    if (state.portalModalProp !== null || v2State.cinemaTourActive) {
+      hoverRayPending = false;
       setHoveredProp(null);
       return;
     }
 
-    const now = performance.now();
-    if (now - lastHoverRaycastMs < HOVER_THROTTLE_MS) {
-      return;
-    }
-    lastHoverRaycastMs = now;
-
-    const isInterior = state.viewMode === 'interior';
-    const maxDist = isInterior ? INTERIOR_CLICK_MAX_DIST : Infinity;
-    const hitProp = raycastPropsAtPointer(
-      event.clientX,
-      event.clientY,
-      maxDist,
-      isInterior,
-    );
-    setHoveredProp(hitProp);
+    pendingHoverClientX = event.clientX;
+    pendingHoverClientY = event.clientY;
+    hoverRayPending = true;
   };
 
   const onPointerUp = (event: PointerEvent): void => {
@@ -1178,6 +1376,7 @@ export function createCabinInteractions(
   };
 
   const onPointerCancel = (event: PointerEvent): void => {
+    hoverRayPending = false;
     activePointers.delete(event.pointerId);
     if (primaryPointerId === event.pointerId) {
       primaryPointerId = null;
@@ -1189,6 +1388,7 @@ export function createCabinInteractions(
   };
 
   const onPointerLeave = (): void => {
+    hoverRayPending = false;
     setHoveredProp(null);
   };
 
@@ -1211,6 +1411,29 @@ export function createCabinInteractions(
     if (state.portalModalProp !== null) return;
     const v2State = readV2InteractState(state);
     const inspectingProp = v2State.inspectingProp ?? null;
+
+    if (
+      state.viewMode === 'interior' &&
+      inspectingProp === null
+    ) {
+      updateProximity(state.viewMode, inspectingProp, true);
+    } else if (
+      state.viewMode !== 'interior' &&
+      inspectingProp === null &&
+      hoverRayPending &&
+      !isHoverBlocked(state, v2State)
+    ) {
+      hoverRayPending = false;
+      lastHoverRaycastMs = performance.now();
+      setHoveredProp(
+        raycastPropsAtPointer(
+          pendingHoverClientX,
+          pendingHoverClientY,
+          Infinity,
+          false,
+        ),
+      );
+    }
 
     const targetProp =
       inspectingProp ??
@@ -1253,8 +1476,13 @@ export function createCabinInteractions(
   const updateProximity = (
     viewMode: ViewMode,
     inspectingProp: PropNodeName | null,
+    force = false,
   ): void => {
     if (viewMode !== 'interior' || inspectingProp !== null) {
+      hasProximityCache = false;
+      lastProxViewMode = viewMode;
+      lastProxInspecting = inspectingProp;
+      lastProxUpdateMs = 0;
       if (nearbyProp !== null) {
         nearbyProp = null;
       }
@@ -1266,6 +1494,39 @@ export function createCabinInteractions(
 
     camera.getWorldPosition(tmpCamPos);
     camera.getWorldDirection(tmpCamForward);
+
+    const stateChanged =
+      !hasProximityCache ||
+      lastProxViewMode !== viewMode ||
+      lastProxInspecting !== inspectingProp ||
+      lastProxFrontAngle !== frontDoorAngle ||
+      lastProxPatioOffset !== patioSlideOffset;
+
+    const posDeltaSq = hasProximityCache ? tmpCamPos.distanceToSquared(tmpProxCamPos) : Infinity;
+    const fwdDeltaSq = hasProximityCache ? tmpCamForward.distanceToSquared(tmpProxCamForward) : Infinity;
+
+    if (!force && !stateChanged) {
+      if (posDeltaSq < 1e-6 && fwdDeltaSq < 1e-6) {
+        return;
+      }
+      const now = performance.now();
+      if (
+        posDeltaSq < PROXIMITY_JUMP_BYPASS_SQ &&
+        fwdDeltaSq < PROXIMITY_JUMP_BYPASS_SQ &&
+        now - lastProxUpdateMs < PROXIMITY_THROTTLE_MS
+      ) {
+        return;
+      }
+    }
+
+    lastProxUpdateMs = performance.now();
+    hasProximityCache = true;
+    lastProxViewMode = viewMode;
+    lastProxInspecting = inspectingProp;
+    lastProxFrontAngle = frontDoorAngle;
+    lastProxPatioOffset = patioSlideOffset;
+    tmpProxCamPos.copy(tmpCamPos);
+    tmpProxCamForward.copy(tmpCamForward);
 
     let bestProp: PropNodeName | null = null;
     let bestScore = Infinity;
@@ -1319,11 +1580,17 @@ export function createCabinInteractions(
     elapsedTime: number,
     reducedMotion: boolean,
   ): void => {
+    if (!hasActiveHighlights && hoveredProp === null && nearbyProp === null) {
+      return;
+    }
+
     const pulse = reducedMotion
       ? 0.24
       : Math.sin(elapsedTime * 4.5) * 0.14 + 0.22;
 
-    for (const track of highlightTracks.values()) {
+    let anyActive = false;
+    for (let t = 0; t < highlightTrackList.length; t += 1) {
+      const track = highlightTrackList[t]!;
       if (track.entries.length === 0) continue;
 
       const isActive =
@@ -1346,6 +1613,7 @@ export function createCabinInteractions(
         }
       } else {
         track.dirty = true;
+        anyActive = true;
         const glowBoost = pulse * track.weight;
         for (let i = 0; i < track.entries.length; i += 1) {
           const entry = track.entries[i]!;
@@ -1363,6 +1631,7 @@ export function createCabinInteractions(
         }
       }
     }
+    hasActiveHighlights = anyActive;
   };
 
   const updateAnimations = (dt: number, elapsedTime: number): void => {
@@ -1384,6 +1653,7 @@ export function createCabinInteractions(
           frontDoorSpec.position[1],
           frontDoorPivot[2] - frontDoorHalfWidth * Math.sin(frontDoorAngle),
         );
+        markPropBroadphaseDirty('Prop_Front_Door');
       }
     }
 
@@ -1406,6 +1676,7 @@ export function createCabinInteractions(
           patioDoorSpec.position[1],
           patioDoorSpec.position[2],
         );
+        markPropBroadphaseDirty('Prop_Patio_Door');
       }
     }
 
@@ -1415,15 +1686,18 @@ export function createCabinInteractions(
       dimmerKnobAngle = dampValue(dimmerKnobAngle, targetDimmerAngle, 11.0, dt, rm);
       if (mainDimmerObj) {
         mainDimmerObj.rotation.x = dimmerBaseRotX + dimmerKnobAngle;
+        markPropBroadphaseDirty('Prop_Main_Dimmer');
       }
     }
 
     // 4. Prop_Loft_Blinds: 16 motorized cedar slats smoothly tilting & gently lifting spacing.
     const targetBlindsOpen = clamp01(state.loftBlindsOpen);
     const slatCount = slatRecords.length;
+    let blindsMoved = false;
     for (let i = 0; i < slatCount; i += 1) {
       const rec = slatRecords[i]!;
       if (rec.openProgress === targetBlindsOpen) continue;
+      blindsMoved = true;
       // Subtle top-to-bottom wave stagger across the 16 motorized slats.
       const stagger = slatCount > 1 ? i / (slatCount - 1) : 0;
       const slatLambda = 6.4 - stagger * 2.2;
@@ -1441,6 +1715,9 @@ export function createCabinInteractions(
       );
       rec.node.position.y = rec.baseY * (1 - BLIND_LIFT_RATIO * rec.openProgress);
     }
+    if (blindsMoved) {
+      markPropBroadphaseDirty('Prop_Loft_Blinds');
+    }
 
     // 5. Prop_Vinyl_Player: choreographed tonearm drop (-22° / -0.384 rad) + 33⅓ RPM platter.
     // Platter spins ONLY once tonearm.rotation.y < -0.28; on stop, platter brakes cleanly to rest
@@ -1457,6 +1734,7 @@ export function createCabinInteractions(
         );
         if (vinylTonearm) {
           vinylTonearm.rotation.y = vinylTonearmAngle;
+          markPropBroadphaseDirty('Prop_Vinyl_Player');
         }
       }
       const stylusEngaged =
@@ -1488,6 +1766,7 @@ export function createCabinInteractions(
         );
         if (vinylTonearm) {
           vinylTonearm.rotation.y = vinylTonearmAngle;
+          markPropBroadphaseDirty('Prop_Vinyl_Player');
         }
       }
     }
@@ -1505,6 +1784,7 @@ export function createCabinInteractions(
       pillLidAngle = dampValue(pillLidAngle, targetPillAngle, 8.5, dt, rm);
       if (pillBoxLid) {
         pillBoxLid.rotation.x = pillLidBaseRotX + pillLidAngle;
+        markPropBroadphaseDirty('Prop_Pill_Box');
       }
     }
 
@@ -1632,11 +1912,33 @@ export function createCabinInteractions(
 
     const state = store.getState();
     const v2State = readV2InteractState(state);
-    if (state.portalModalProp !== null && hoveredProp !== null) {
-      setHoveredProp(null);
-    }
 
     updateAnimations(safeDt, safeTime);
+
+    if (isHoverBlocked(state, v2State)) {
+      hoverRayPending = false;
+      if (hoveredProp !== null) {
+        setHoveredProp(null);
+      }
+    } else if (hoverRayPending) {
+      const now = performance.now();
+      if (now - lastHoverRaycastMs >= HOVER_THROTTLE_MS) {
+        hoverRayPending = false;
+        lastHoverRaycastMs = now;
+        const inspectingProp = v2State.inspectingProp ?? null;
+        const isInterior = state.viewMode === 'interior';
+        const maxDist =
+          isInterior && inspectingProp === null ? INTERIOR_CLICK_MAX_DIST : Infinity;
+        const hitProp = raycastPropsAtPointer(
+          pendingHoverClientX,
+          pendingHoverClientY,
+          maxDist,
+          isInterior && inspectingProp === null,
+        );
+        setHoveredProp(hitProp);
+      }
+    }
+
     updateProximity(state.viewMode, v2State.inspectingProp ?? null);
     updateHighlights(safeDt, safeTime, state.reducedMotion);
   };
@@ -1652,6 +1954,11 @@ export function createCabinInteractions(
     domElement.removeEventListener('pointercancel', onPointerCancel);
     domElement.removeEventListener('pointerleave', onPointerLeave);
     window.removeEventListener('keydown', onKeyDown);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', refreshDomRect);
+    }
+    domResizeObserver?.disconnect();
+    domResizeObserver = null;
 
     domElement.style.cursor = '';
     hoveredProp = null;

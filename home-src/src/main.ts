@@ -8,14 +8,20 @@ import {
   type PropNodeName,
 } from './scene/cabinContract';
 import { loadCabinAssets, type LoadedCabin } from './scene/cabinLoader';
-import { createLightingRig, type LightingRig } from './scene/lighting';
+import {
+  createLightingRig,
+  type LightingFrameParams,
+  type LightingRig,
+} from './scene/lighting';
 import { createPostPipeline, type PostPipeline } from './scene/postprocessing';
 import {
   applySeasonMaterials,
   type SeasonMaterialsController,
+  type SeasonMaterialsUpdateParams,
 } from './shaders/seasonMaterials';
 import {
   createSeasonParticles,
+  type ParticleFrameParams,
   type SeasonParticlesController,
 } from './scene/particles';
 import {
@@ -29,6 +35,7 @@ import {
 import { fetchHKWeather, startWeatherSync } from './state/weatherSync';
 import {
   createSeasonAudio,
+  type AudioFrameParams,
   type SeasonAudioEngine,
   type SfxKind,
 } from './audio/seasonAudio';
@@ -50,8 +57,19 @@ import { STRINGS, t, type I18nKey } from './i18n/strings';
 import {
   createRuntimeLifecycle,
   showWebGLFallback,
+  type PerfTier,
   type RuntimeLifecycle,
 } from './runtime/lifecycle';
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+type MutableLightingFrameParams = Mutable<LightingFrameParams> & {
+  viewMode: ViewMode;
+  cameraDistance: number;
+  frontDoorOpen: boolean;
+  patioDoorOpen: boolean;
+  reducedMotion: boolean;
+};
 
 export interface CabinAppHandle {
   readonly store: CabinStore;
@@ -70,6 +88,7 @@ export interface CabinAppHandle {
   readonly hud: CabinHud;
   readonly minimap: GtaMinimapController;
   readonly lifecycle: RuntimeLifecycle;
+  getPerfTier(): PerfTier;
   capturePostcard(triggerDownload?: boolean): string;
   dispose(): void;
 }
@@ -83,6 +102,15 @@ declare global {
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+/** Zero-allocation spring weight matching cabinStore.computeSeasonWeights().spring. */
+function computeSpringWeight(seasonValue: number): number {
+  const s = Number.isFinite(seasonValue) ? ((seasonValue % 4) + 4) % 4 : 2;
+  const raw = (((0 - s) % 4) + 4) % 4;
+  const delta = raw > 2 ? raw - 4 : raw;
+  const w = 1 - Math.abs(delta);
+  return w > 0 ? w : 0;
 }
 
 function resolveOptionalString(key: string, lang: Lang): string {
@@ -145,6 +173,20 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
   let navigation: CabinNavigation | null = null;
   let lightingRig: LightingRig | null = null;
+  let seasonMaterials: SeasonMaterialsController | null = null;
+
+  const notifySeasonMaterialsPerfTier = (tier: PerfTier, isMobile: boolean): void => {
+    if (!seasonMaterials) return;
+    const ctrl = seasonMaterials as SeasonMaterialsController & {
+      setPerfTier?: (nextTier: PerfTier, mobile?: boolean) => void;
+      setQuality?: (isLowQuality: boolean) => void;
+    };
+    if (typeof ctrl.setPerfTier === 'function') {
+      ctrl.setPerfTier(tier, isMobile);
+    } else if (typeof ctrl.setQuality === 'function') {
+      ctrl.setQuality(isMobile || tier !== 'high');
+    }
+  };
 
   const setAudioFromGesture = (nextEnabled: boolean): void => {
     store.setState({ audioEnabled: nextEnabled, vinylPlaying: nextEnabled });
@@ -203,8 +245,12 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     onToggleAudio: setAudioFromGesture,
     onEscapeInspect: handleEscapeInspect,
     onToggleCinemaTour: handleToggleCinemaTour,
+    onPerfTierChange: notifySeasonMaterialsPerfTier,
     onContextRestored: () => {
-      lightingRig?.setQuality(lifecycle.isMobileViewport());
+      const mobile = lifecycle.isMobileViewport();
+      const tier = lifecycle.getPerfTier();
+      lightingRig?.setQuality(mobile || tier !== 'high');
+      notifySeasonMaterialsPerfTier(tier, mobile);
     },
   });
 
@@ -266,7 +312,6 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   );
 
   // 4. Assemble 3D scene, lighting, seasonal PBR/lightmap shaders, GPU particles & post-processing
-  let seasonMaterials: SeasonMaterialsController | null = null;
   let particles: SeasonParticlesController | null = null;
   let postPipeline: PostPipeline | null = null;
   let interactions: CabinInteractions | null = null;
@@ -318,7 +363,9 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
     postPipeline = createPostPipeline(renderer, scene, camera, {
       isMobile: initialIsMobile,
+      initialTier: lifecycle.getPerfTier(),
     });
+    notifySeasonMaterialsPerfTier(lifecycle.getPerfTier(), initialIsMobile);
 
     // Attach render targets & resize hook after postPipeline and lightingRig exist
     lifecycle.attachRenderTargets({
@@ -479,17 +526,16 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     return null;
   }
 
-  lifecycle.setPreloaderProgress(
-    0.96,
-    t('preloader.ready', store.getState().lang),
-  );
-
   // Smoothly damped lightmap spill & weather scalars (initialized on frame 0 with zero pop)
+  const initialState = store.getState();
+  const initialIsMobileFlag = lifecycle.isMobileViewport();
+  const initialReducedQuality =
+    initialIsMobileFlag || lifecycle.getPerfTier() !== 'high';
   let hasInitializedShaderScalars = false;
   let smoothedInteriorWarmth = 1;
   let smoothedGardenGlow = 1;
-  let smoothedStringLightsGlow = store.getState().stringLightsOn ? 1 : 0;
-  let smoothedBlindsOpen = store.getState().loftBlindsOpen;
+  let smoothedStringLightsGlow = initialState.stringLightsOn ? 1 : 0;
+  let smoothedBlindsOpen = initialState.loftBlindsOpen;
   let smoothedRainIntensity = 0;
   let hasRevealedFirstFrame = false;
 
@@ -503,21 +549,91 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   const activeHud = hud;
   const activeMinimap = minimap;
 
-  // 6. Strict 12-Step Frame-Sync rAF Loop (ZERO pin/tether lag)
-  const onFrame = (dt: number, elapsed: number): void => {
-    // 1) Step physical simulation (seasons, day/night, hearth, smoke, room telemetry)
-    store.stepSimulation(dt);
+  // Pre-allocated mutable frame parameter objects (ZERO heap allocations per rAF frame)
+  const lightingFrame: MutableLightingFrameParams = {
+    time: 0,
+    seasonValue: initialState.seasonValue,
+    dayFactor: initialState.dayFactor,
+    fireplaceOn: initialState.fireplaceOn,
+    hearthIntensity: initialState.hearthIntensity,
+    mainLightDimmer: initialState.mainLightDimmer,
+    deskLampOn: initialState.deskLampOn,
+    bedsideLampOn: initialState.bedsideLampOn,
+    gardenLightsOn: initialState.gardenLightsOn,
+    blindsOpen: initialState.loftBlindsOpen,
+    cutawayFactor: 0,
+    isMobile: initialReducedQuality,
+    hearthStage: initialState.hearthStage,
+    atriumPendantOn: initialState.atriumPendantOn,
+    espressoBrewing: initialState.espressoBrewing,
+    espressoCupReady: initialState.espressoCupReady,
+    terraceTubOn: initialState.terraceTubOn,
+    wellnessMirrorMode: initialState.wellnessMirrorMode,
+    stringLightsOn: initialState.stringLightsOn,
+    vinylPlaying: initialState.vinylPlaying,
+    pillTakenToday: initialState.pillTakenToday,
+    weatherCode: initialState.weather.weatherCode,
+    viewMode: initialState.viewMode,
+    cameraDistance: 14,
+    frontDoorOpen: initialState.frontDoorOpen,
+    patioDoorOpen: initialState.patioDoorOpen,
+    reducedMotion: initialState.reducedMotion,
+  };
 
-    // 2) Step navigation (OrbitControls / GTA walk + BVH collision + roof cutaway)
-    const { cutawayFactor } = activeNavigation.update(dt);
+  const seasonFrame: SeasonMaterialsUpdateParams = {
+    time: 0,
+    seasonValue: initialState.seasonValue,
+    dayFactor: initialState.dayFactor,
+    interiorWarmth: smoothedInteriorWarmth,
+    fireplaceGlow: 0,
+    gardenGlow: smoothedGardenGlow,
+    blindsOpen: smoothedBlindsOpen,
+    windStrength: initialState.reducedMotion ? 0.18 : 1.0,
+    rainIntensity: smoothedRainIntensity,
+    cutawayFactor: 0,
+    stringLightsGlow: smoothedStringLightsGlow,
+  };
 
-    // 3) Step 3D prop animations, GTA proximity detection & hover/proximity highlights
-    activeInteractions.update(dt, elapsed);
+  const particlesFrame: Mutable<ParticleFrameParams> = {
+    time: 0,
+    dt: 0,
+    seasonValue: initialState.seasonValue,
+    dayFactor: initialState.dayFactor,
+    fireplaceOn: initialState.fireplaceOn,
+    hearthIntensity: initialState.hearthIntensity,
+    chimneySmokeIntensity: initialState.chimneySmokeIntensity,
+    reducedMotion: initialState.reducedMotion,
+    hearthStage: initialState.hearthStage,
+    terraceTubOn: initialState.terraceTubOn,
+    espressoBrewing: initialState.espressoBrewing,
+    espressoSteamLevel: initialState.espressoSteamLevel,
+    cutawayFactor: 0,
+    isInterior: initialState.viewMode === 'interior',
+    isMobile: initialReducedQuality,
+  };
 
+  const audioFrame: AudioFrameParams = {
+    enabled: initialState.audioEnabled,
+    seasonValue: initialState.seasonValue,
+    fireplaceOn: initialState.fireplaceOn,
+    hearthIntensity: initialState.hearthIntensity,
+    isInterior: initialState.viewMode === 'interior',
+    dayFactor: initialState.dayFactor,
+    vinylMood: initialState.vinylMood,
+    espressoBrewing: initialState.espressoBrewing,
+    terraceTubOn: initialState.terraceTubOn,
+  };
+
+  const syncSceneSystems = (
+    dt: number,
+    elapsed: number,
+    cutawayFactor: number,
+  ): void => {
     const state = store.getState();
     const isMobile = lifecycle.isMobileViewport();
+    const isReducedQuality = isMobile || lifecycle.getPerfTier() !== 'high';
     const isInterior = state.viewMode === 'interior';
-    const seasonWeights = store.getSeasonWeights();
+    const springWeight = computeSpringWeight(state.seasonValue);
 
     const targetInteriorWarmth = clamp01(
       state.mainLightDimmer * 0.72 +
@@ -532,7 +648,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     const targetStringLightsGlow = state.stringLightsOn ? 1 : 0;
     const targetBlindsOpen = clamp01(state.loftBlindsOpen);
 
-    let targetRainIntensity = seasonWeights.spring * 0.45;
+    let targetRainIntensity = springWeight * 0.45;
     if (state.vinylMood === 'rain') {
       targetRainIntensity = Math.max(targetRainIntensity, 0.78);
     }
@@ -548,7 +664,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       smoothedStringLightsGlow = targetStringLightsGlow;
       smoothedBlindsOpen = targetBlindsOpen;
       smoothedRainIntensity = targetRainIntensity;
-    } else {
+    } else if (dt > 0) {
       const rate = state.reducedMotion ? 40 : 10;
       const alpha = 1 - Math.exp(-rate * dt);
       const blindsRate = state.reducedMotion ? 40 : 6.4;
@@ -573,59 +689,98 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     const fireplaceGlow = clamp01(state.hearthIntensity) * hearthFlicker;
 
     // 4) Update backdrop, key/rim/hemi/interior point lights, bollard pools, PC screens & HDR emissives
-    activeLightingRig.update({
-      ...store.getLightingParams({ isMobile }),
-      time: elapsed,
-      cutawayFactor,
-      isMobile,
-    });
+    lightingFrame.time = elapsed;
+    lightingFrame.seasonValue = state.seasonValue;
+    lightingFrame.dayFactor = state.dayFactor;
+    lightingFrame.fireplaceOn = state.fireplaceOn;
+    lightingFrame.hearthIntensity = state.hearthIntensity;
+    lightingFrame.mainLightDimmer = state.mainLightDimmer;
+    lightingFrame.deskLampOn = state.deskLampOn;
+    lightingFrame.bedsideLampOn = state.bedsideLampOn;
+    lightingFrame.gardenLightsOn = state.gardenLightsOn;
+    lightingFrame.blindsOpen = state.loftBlindsOpen;
+    lightingFrame.cutawayFactor = cutawayFactor;
+    lightingFrame.isMobile = isReducedQuality;
+    lightingFrame.hearthStage = state.hearthStage;
+    lightingFrame.atriumPendantOn = state.atriumPendantOn;
+    lightingFrame.espressoBrewing = state.espressoBrewing;
+    lightingFrame.espressoCupReady = state.espressoCupReady;
+    lightingFrame.terraceTubOn = state.terraceTubOn;
+    lightingFrame.wellnessMirrorMode = state.wellnessMirrorMode;
+    lightingFrame.stringLightsOn = state.stringLightsOn;
+    lightingFrame.vinylPlaying = state.vinylPlaying;
+    lightingFrame.pillTakenToday = state.pillTakenToday;
+    lightingFrame.weatherCode = state.weather.weatherCode;
+    lightingFrame.viewMode = state.viewMode;
+    lightingFrame.cameraDistance = Math.hypot(
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+    );
+    lightingFrame.frontDoorOpen = state.frontDoorOpen;
+    lightingFrame.patioDoorOpen = state.patioDoorOpen;
+    lightingFrame.reducedMotion = state.reducedMotion;
+    activeLightingRig.update(lightingFrame);
 
     // 5) Update 4-season Oklab foliage, Cycles RGB lightmap blending, winter snow & frost/rain glass
-    activeSeasonMaterials.update({
-      time: elapsed,
-      seasonValue: state.seasonValue,
-      dayFactor: state.dayFactor,
-      interiorWarmth: smoothedInteriorWarmth,
-      fireplaceGlow,
-      gardenGlow: smoothedGardenGlow,
-      blindsOpen: smoothedBlindsOpen,
-      windStrength: state.reducedMotion ? 0.18 : 1.0,
-      rainIntensity: smoothedRainIntensity,
-      cutawayFactor,
-      stringLightsGlow: smoothedStringLightsGlow,
-    });
+    seasonFrame.time = elapsed;
+    seasonFrame.seasonValue = state.seasonValue;
+    seasonFrame.dayFactor = state.dayFactor;
+    seasonFrame.interiorWarmth = smoothedInteriorWarmth;
+    seasonFrame.fireplaceGlow = fireplaceGlow;
+    seasonFrame.gardenGlow = smoothedGardenGlow;
+    seasonFrame.blindsOpen = smoothedBlindsOpen;
+    seasonFrame.windStrength = state.reducedMotion ? 0.18 : 1.0;
+    seasonFrame.rainIntensity = smoothedRainIntensity;
+    seasonFrame.cutawayFactor = cutawayFactor;
+    seasonFrame.stringLightsGlow = smoothedStringLightsGlow;
+    activeSeasonMaterials.update(seasonFrame);
 
     // 6) Update GPU particle systems & Hinoki terrace tub water shader
-    activeParticles.update({
-      time: elapsed,
-      dt,
-      seasonValue: state.seasonValue,
-      dayFactor: state.dayFactor,
-      fireplaceOn: state.fireplaceOn,
-      hearthIntensity: state.hearthIntensity,
-      chimneySmokeIntensity: state.chimneySmokeIntensity,
-      reducedMotion: state.reducedMotion,
-      hearthStage: state.hearthStage,
-      terraceTubOn: state.terraceTubOn,
-      espressoBrewing: state.espressoBrewing,
-      espressoSteamLevel: state.espressoSteamLevel,
-      cutawayFactor,
-      isInterior,
-      isMobile,
-    });
+    particlesFrame.time = elapsed;
+    particlesFrame.dt = dt;
+    particlesFrame.seasonValue = state.seasonValue;
+    particlesFrame.dayFactor = state.dayFactor;
+    particlesFrame.fireplaceOn = state.fireplaceOn;
+    particlesFrame.hearthIntensity = state.hearthIntensity;
+    particlesFrame.chimneySmokeIntensity = state.chimneySmokeIntensity;
+    particlesFrame.reducedMotion = state.reducedMotion;
+    particlesFrame.hearthStage = state.hearthStage;
+    particlesFrame.terraceTubOn = state.terraceTubOn;
+    particlesFrame.espressoBrewing = state.espressoBrewing;
+    particlesFrame.espressoSteamLevel = state.espressoSteamLevel;
+    particlesFrame.cutawayFactor = cutawayFactor;
+    particlesFrame.isInterior = isInterior;
+    particlesFrame.isMobile = isReducedQuality;
+    activeParticles.update(particlesFrame);
+  };
+
+  // 6. Strict 12-Step Frame-Sync rAF Loop (ZERO pin/tether lag, ZERO per-frame heap churn)
+  const onFrame = (dt: number, elapsed: number): void => {
+    // 1) Step physical simulation (seasons, day/night, hearth, smoke, room telemetry)
+    store.stepSimulation(dt);
+
+    // 2) Step navigation (OrbitControls / GTA walk + BVH collision + roof cutaway)
+    const { cutawayFactor } = activeNavigation.update(dt);
+
+    // 3) Step 3D prop animations, GTA proximity detection & hover/proximity highlights
+    activeInteractions.update(dt, elapsed);
+
+    // 4-6) Sync lighting, seasonal shaders & GPU particles in-place
+    syncSceneSystems(dt, elapsed, cutawayFactor);
 
     // 7) Update procedural Web Audio soundscape (strictly silent until user gesture)
-    audio.update({
-      enabled: state.audioEnabled,
-      seasonValue: state.seasonValue,
-      fireplaceOn: state.fireplaceOn,
-      hearthIntensity: state.hearthIntensity,
-      isInterior,
-      dayFactor: state.dayFactor,
-      vinylMood: state.vinylMood,
-      espressoBrewing: state.espressoBrewing,
-      terraceTubOn: state.terraceTubOn,
-    });
+    const state = store.getState();
+    audioFrame.enabled = state.audioEnabled;
+    audioFrame.seasonValue = state.seasonValue;
+    audioFrame.fireplaceOn = state.fireplaceOn;
+    audioFrame.hearthIntensity = state.hearthIntensity;
+    audioFrame.isInterior = state.viewMode === 'interior';
+    audioFrame.dayFactor = state.dayFactor;
+    audioFrame.vinylMood = state.vinylMood;
+    audioFrame.espressoBrewing = state.espressoBrewing;
+    audioFrame.terraceTubOn = state.terraceTubOn;
+    audio.update(audioFrame);
 
     // 8) Lock camera world matrix right before rendering & projection
     camera.updateMatrixWorld(true);
@@ -679,7 +834,42 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
   activeDispose = dispose;
 
-  // 7. Expose deterministic read/debug handle for Phase 5 Playwright verification
+  // Pre-warm all WebGL2 scene, shadow-depth & post-processing shaders behind the dark preloader
+  // so the very first rAF frame runs smoothly at 60fps with ZERO shader-compile freeze.
+  lifecycle.setPreloaderProgress(
+    0.88,
+    t('preloader.compilingShaders', store.getState().lang),
+  );
+  syncSceneSystems(0, 0, 0);
+  camera.updateMatrixWorld(true);
+  if (typeof renderer.compileAsync === 'function') {
+    try {
+      await renderer.compileAsync(scene, camera);
+    } catch {
+      renderer.compile(scene, camera);
+    }
+  } else {
+    renderer.compile(scene, camera);
+  }
+  if (disposed) {
+    return null;
+  }
+  activePostPipeline.render(0);
+  if (typeof requestAnimationFrame === 'function') {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+  }
+  if (disposed) {
+    return null;
+  }
+
+  lifecycle.setPreloaderProgress(
+    0.96,
+    t('preloader.ready', store.getState().lang),
+  );
+
+  // 7. Expose deterministic read/debug handle for Playwright verification & perf inspection
   const appHandle: CabinAppHandle = {
     store,
     navigation: activeNavigation,
@@ -697,6 +887,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     hud: activeHud,
     minimap: activeMinimap,
     lifecycle,
+    getPerfTier: () => lifecycle.getPerfTier(),
     capturePostcard,
     dispose,
   };

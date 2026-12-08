@@ -1,9 +1,11 @@
 import type * as THREE from 'three';
 import type { AreaId } from '../scene/cabinContract';
 import type { LightingRig } from '../scene/lighting';
-import type { PostPipeline } from '../scene/postprocessing';
+import type { PostPipeline, PostQualityTier } from '../scene/postprocessing';
 import type { CabinState, CabinStore, Lang, ViewMode } from '../state/cabinStore';
 import { t } from '../i18n/strings';
+
+export type PerfTier = PostQualityTier;
 
 export interface RenderTargetsPatch {
   readonly canvas?: HTMLCanvasElement | null;
@@ -28,6 +30,7 @@ export interface RuntimeLifecycleOptions {
   readonly onToggleAudio?: (nextEnabled: boolean) => void;
   readonly onEscapeInspect?: () => void;
   readonly onToggleCinemaTour?: () => void;
+  readonly onPerfTierChange?: (tier: PerfTier, isMobile: boolean) => void;
   readonly mobileBreakpointPx?: number;
   readonly fpsThreshold?: number;
   readonly enablePostBypassFallback?: boolean;
@@ -48,6 +51,9 @@ export interface RuntimeLifecycle {
   updateSize(): void;
   getCurrentDpr(): number;
   getAverageFps(): number;
+  getEmaFrameMs(): number;
+  getPerfTier(): PerfTier;
+  setPerfTier(tier: PerfTier): void;
   isMobileViewport(): boolean;
   isPaused(): boolean;
   isContextLost(): boolean;
@@ -65,14 +71,24 @@ const AREA_BY_DIGIT_KEY: Readonly<Record<string, AreaId>> = {
 
 const VIEW_MODE_CYCLE: readonly ViewMode[] = ['isometric', 'cutaway', 'interior'];
 
-const FPS_WINDOW_SIZE = 60;
-const DEFAULT_FPS_THRESHOLD = 38;
+const EMA_WINDOW_FRAMES = 45;
+const EMA_ALPHA = 2 / (EMA_WINDOW_FRAMES + 1);
 const DEFAULT_MOBILE_BREAKPOINT_PX = 768;
 const MAX_DT_SECONDS = 0.05;
-const MAX_FPS_SAMPLE_MS = 250;
-const INITIAL_WARMUP_FRAMES = 20;
+const MAX_EMA_SAMPLE_MS = 150;
+const MIN_EMA_SAMPLE_MS = 1;
+const INITIAL_WARMUP_FRAMES = 24;
 const RESUME_WARMUP_FRAMES = 18;
-const DOWNGRADE_COOLDOWN_FRAMES = 90;
+const DOWNGRADE_FRAME_MS = 23.0;
+const DOWNGRADE_SUSTAIN_MS = 1500;
+const HEAVY_PRESSURE_FRAME_MS = 32.0;
+const HEAVY_PRESSURE_SUSTAIN_MS = 1000;
+const UPGRADE_FRAME_MS = 17.5;
+const UPGRADE_SUSTAIN_MS = 8000;
+const MAX_UPGRADE_ATTEMPTS = 2;
+const TIER_CHANGE_COOLDOWN_MS = 4000;
+const BYPASS_FALLBACK_FRAME_MS = 45.0;
+const BYPASS_FALLBACK_SUSTAIN_MS = 3000;
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -80,30 +96,23 @@ function clamp01(value: number): number {
 }
 
 /**
- * Computes capped devicePixelRatio: `min(dpr, 1.5)` on mobile, `min(dpr, 2.0)` on desktop.
+ * Computes capped devicePixelRatio for the active performance tier:
+ * - Desktop: `1.5` ('high'), `1.25` ('balanced'), `1.0` ('low')
+ * - Mobile: `1.35` ('balanced' default / 'high'), `1.0` ('low')
  */
 export function computeCappedDpr(
   isMobile: boolean,
   devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+  tier?: PerfTier,
 ): number {
   const safeDpr =
     Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
-  const maxAllowed = isMobile ? 1.5 : 2.0;
+  const resolvedTier: PerfTier = tier ?? (isMobile ? 'balanced' : 'high');
+  if (resolvedTier === 'low') {
+    return 1.0;
+  }
+  const maxAllowed = isMobile ? 1.35 : resolvedTier === 'high' ? 1.5 : 1.25;
   return Math.max(1, Math.min(safeDpr, maxAllowed));
-}
-
-function buildDprLadder(maxDpr: number): number[] {
-  const ladder: number[] = [Math.round(maxDpr * 100) / 100];
-  for (const step of [1.25, 1.0]) {
-    const top = ladder[ladder.length - 1]!;
-    if (top - step >= 0.05) {
-      ladder.push(step);
-    }
-  }
-  if (ladder[ladder.length - 1]! > 1.0) {
-    ladder.push(1.0);
-  }
-  return ladder;
 }
 
 function resolveLangFromDom(): Lang {
@@ -255,7 +264,7 @@ function isTypingElement(target: EventTarget | null): boolean {
  * - Instant-LCP preloader progress & 800ms canvas reveal
  * - WebGL2 context loss / restore & inaccessible device fallback
  * - `visibilitychange` battery-saving rAF pause & zero-spike `dt` reset
- * - Adaptive DPR cap (`1.5` mobile / `2.0` desktop) + rolling 60-frame GPU guard
+ * - Adaptive DPR cap (`1.35` mobile / `1.5` desktop) + rolling 45-frame EMA performance governor (`high` / `balanced` / `low`)
  * - Live `prefers-reduced-motion` sync into `CabinStore`
  * - Global keyboard shortcuts (`Escape`, `1`–`5`, `V`, `T`, `M`) & `#skip-links-nav` A11y wiring
  */
@@ -265,9 +274,14 @@ export function createRuntimeLifecycle(
   const {
     store,
     mobileBreakpointPx = DEFAULT_MOBILE_BREAKPOINT_PX,
-    fpsThreshold = DEFAULT_FPS_THRESHOLD,
     enablePostBypassFallback = true,
   } = options;
+  const downgradeThresholdMs =
+    options.fpsThreshold !== undefined &&
+    Number.isFinite(options.fpsThreshold) &&
+    options.fpsThreshold > 0
+      ? Math.max(18, Math.min(30, 1000 / options.fpsThreshold))
+      : DOWNGRADE_FRAME_MS;
 
   let canvas: HTMLCanvasElement | null =
     options.canvas ??
@@ -306,30 +320,43 @@ export function createRuntimeLifecycle(
   };
 
   let isMobile = detectIsMobile();
-  let dprLadder = buildDprLadder(computeCappedDpr(isMobile));
-  let dprIndex = 0;
-  let currentDpr = dprLadder[0]!;
+  let perfTier: PerfTier = isMobile ? 'balanced' : 'high';
+  let hasPerfDowngraded = false;
+  let currentDpr = computeCappedDpr(isMobile, undefined, perfTier);
   let resizeQueued = false;
 
-  // Rolling 60-frame FPS circular buffer
-  const frameWindow = new Float64Array(FPS_WINDOW_SIZE);
-  let windowIdx = 0;
-  let windowCount = 0;
-  let windowSumMs = 0;
+  // Rolling 45-frame Exponential Moving Average (EMA) frame-time governor (zero allocation)
+  let emaFrameMs = 1000 / 60;
+  let emaInitialized = false;
   let warmupRemaining = INITIAL_WARMUP_FRAMES;
-  let cooldownFrames = 0;
+  let highPressureMs = 0;
+  let heavyPressureMs = 0;
+  let recoveryMs = 0;
+  let bypassPressureMs = 0;
+  let cooldownRemainingMs = 0;
+  let upgradeAttempts = 0;
 
   const resetFpsTracker = (warmup = RESUME_WARMUP_FRAMES): void => {
-    frameWindow.fill(0);
-    windowIdx = 0;
-    windowCount = 0;
-    windowSumMs = 0;
+    emaFrameMs = 1000 / 60;
+    emaInitialized = false;
     warmupRemaining = warmup;
+    highPressureMs = 0;
+    heavyPressureMs = 0;
+    recoveryMs = 0;
+    bypassPressureMs = 0;
   };
 
   const getAverageFps = (): number => {
-    if (windowCount === 0 || windowSumMs <= 0) return 60;
-    return (windowCount * 1000) / windowSumMs;
+    if (!emaInitialized || emaFrameMs <= 0) return 60;
+    return 1000 / emaFrameMs;
+  };
+
+  const getEmaFrameMs = (): number => (emaInitialized ? emaFrameMs : 1000 / 60);
+
+  const syncRenderQuality = (): void => {
+    postPipeline?.setPerfTier(perfTier, isMobile);
+    lightingRig?.setQuality(isMobile || perfTier !== 'high');
+    options.onPerfTierChange?.(perfTier, isMobile);
   };
 
   const applyRendererSize = (): void => {
@@ -347,13 +374,20 @@ export function createRuntimeLifecycle(
     );
 
     const nextMobile = detectIsMobile();
-    const nextMaxDpr = computeCappedDpr(nextMobile);
-    if (nextMobile !== isMobile || Math.abs(nextMaxDpr - dprLadder[0]!) > 0.02) {
+    let tierOrDeviceChanged = false;
+    if (nextMobile !== isMobile) {
       isMobile = nextMobile;
-      dprLadder = buildDprLadder(nextMaxDpr);
-      dprIndex = Math.min(dprIndex, dprLadder.length - 1);
-      currentDpr = dprLadder[dprIndex]!;
-      lightingRig?.setQuality(isMobile);
+      if (isMobile && perfTier === 'high') {
+        perfTier = 'balanced';
+      } else if (!isMobile && !hasPerfDowngraded && perfTier === 'balanced') {
+        perfTier = 'high';
+      }
+      tierOrDeviceChanged = true;
+    }
+
+    currentDpr = computeCappedDpr(isMobile, undefined, perfTier);
+    if (tierOrDeviceChanged) {
+      syncRenderQuality();
     }
 
     if (renderer) {
@@ -366,52 +400,129 @@ export function createRuntimeLifecycle(
     onResize?.(width, height, currentDpr);
   };
 
+  const setPerfTierInternal = (
+    nextTier: PerfTier,
+    fromGovernor: boolean,
+    isDowngrade: boolean,
+  ): void => {
+    if (disposed) return;
+    const clampedTier: PerfTier =
+      fromGovernor && isMobile && nextTier === 'high' ? 'balanced' : nextTier;
+    const changed = clampedTier !== perfTier;
+    perfTier = clampedTier;
+    if (isDowngrade) {
+      hasPerfDowngraded = true;
+    }
+    if (perfTier !== 'low' && postPipeline?.isBypassed()) {
+      postPipeline.setBypass(false);
+    }
+    currentDpr = computeCappedDpr(isMobile, undefined, perfTier);
+    if (changed || !fromGovernor) {
+      syncRenderQuality();
+      applyRendererSize();
+    }
+    resetFpsTracker(RESUME_WARMUP_FRAMES);
+    cooldownRemainingMs = TIER_CHANGE_COOLDOWN_MS;
+  };
+
+  const setPerfTier = (tier: PerfTier): void => {
+    setPerfTierInternal(tier, false, false);
+  };
+
   const recordFramePerformance = (rawDtMs: number): void => {
+    if (rawDtMs > MAX_EMA_SAMPLE_MS || rawDtMs < MIN_EMA_SAMPLE_MS) {
+      // Ignore tab-hidden / GC / debugger pause jumps (> 150ms).
+      return;
+    }
+
     if (warmupRemaining > 0) {
       warmupRemaining -= 1;
       return;
     }
-    if (rawDtMs > MAX_FPS_SAMPLE_MS) {
-      // Ignore single GC / shader compile / debugger pause spikes.
-      return;
-    }
 
-    if (windowCount === FPS_WINDOW_SIZE) {
-      windowSumMs -= frameWindow[windowIdx]!;
+    if (!emaInitialized) {
+      emaFrameMs = rawDtMs;
+      emaInitialized = true;
     } else {
-      windowCount += 1;
+      emaFrameMs += (rawDtMs - emaFrameMs) * EMA_ALPHA;
     }
-    frameWindow[windowIdx] = rawDtMs;
-    windowSumMs += rawDtMs;
-    windowIdx = (windowIdx + 1) % FPS_WINDOW_SIZE;
 
-    if (cooldownFrames > 0) {
-      cooldownFrames -= 1;
-      return;
-    }
-    if (windowCount < FPS_WINDOW_SIZE) {
+    if (cooldownRemainingMs > 0) {
+      cooldownRemainingMs = Math.max(0, cooldownRemainingMs - rawDtMs);
       return;
     }
 
-    const avgFps = getAverageFps();
-    if (avgFps >= fpsThreshold) {
+    // Step-down pressure checks
+    if (emaFrameMs > downgradeThresholdMs) {
+      highPressureMs += rawDtMs;
+      recoveryMs = 0;
+    } else {
+      highPressureMs = Math.max(0, highPressureMs - rawDtMs * 2);
+    }
+
+    if (emaFrameMs > HEAVY_PRESSURE_FRAME_MS) {
+      heavyPressureMs += rawDtMs;
+    } else {
+      heavyPressureMs = Math.max(0, heavyPressureMs - rawDtMs * 2);
+    }
+
+    if (perfTier === 'high') {
+      if (highPressureMs >= DOWNGRADE_SUSTAIN_MS) {
+        setPerfTierInternal('balanced', true, true);
+        return;
+      }
       return;
     }
 
-    if (dprIndex < dprLadder.length - 1) {
-      dprIndex += 1;
-      currentDpr = dprLadder[dprIndex]!;
-      applyRendererSize();
-      resetFpsTracker(RESUME_WARMUP_FRAMES);
-      cooldownFrames = DOWNGRADE_COOLDOWN_FRAMES;
+    if (perfTier === 'balanced') {
+      if (
+        heavyPressureMs >= HEAVY_PRESSURE_SUSTAIN_MS ||
+        highPressureMs >= DOWNGRADE_SUSTAIN_MS
+      ) {
+        setPerfTierInternal('low', true, true);
+        return;
+      }
+      // Conservative step-up on Desktop with wide hysteresis & hard cap (never oscillates)
+      if (!isMobile && upgradeAttempts < MAX_UPGRADE_ATTEMPTS) {
+        if (emaFrameMs < UPGRADE_FRAME_MS) {
+          recoveryMs += rawDtMs;
+          if (recoveryMs >= UPGRADE_SUSTAIN_MS) {
+            upgradeAttempts += 1;
+            setPerfTierInternal('high', true, false);
+          }
+        } else {
+          recoveryMs = 0;
+        }
+      }
       return;
     }
 
+    // perfTier === 'low': preserve AgX + Vignette; only full-bypass under extreme choke
     if (enablePostBypassFallback && postPipeline && !postPipeline.isBypassed()) {
-      postPipeline.setBypass(true);
-      lightingRig?.setQuality(true);
-      resetFpsTracker(RESUME_WARMUP_FRAMES);
-      cooldownFrames = DOWNGRADE_COOLDOWN_FRAMES;
+      if (emaFrameMs > BYPASS_FALLBACK_FRAME_MS) {
+        bypassPressureMs += rawDtMs;
+        if (bypassPressureMs >= BYPASS_FALLBACK_SUSTAIN_MS) {
+          postPipeline.setBypass(true);
+          lightingRig?.setQuality(true);
+          resetFpsTracker(RESUME_WARMUP_FRAMES);
+          cooldownRemainingMs = TIER_CHANGE_COOLDOWN_MS;
+          return;
+        }
+      } else {
+        bypassPressureMs = Math.max(0, bypassPressureMs - rawDtMs * 2);
+      }
+    }
+
+    if (upgradeAttempts < MAX_UPGRADE_ATTEMPTS) {
+      if (emaFrameMs < UPGRADE_FRAME_MS) {
+        recoveryMs += rawDtMs;
+        if (recoveryMs >= UPGRADE_SUSTAIN_MS) {
+          upgradeAttempts += 1;
+          setPerfTierInternal('balanced', true, false);
+        }
+      } else {
+        recoveryMs = 0;
+      }
     }
   };
 
@@ -472,6 +583,7 @@ export function createRuntimeLifecycle(
     contextLost = false;
     hideWebGLFallback(hasRevealedCanvas);
     resetFpsTracker(RESUME_WARMUP_FRAMES);
+    syncRenderQuality();
     applyRendererSize();
     options.onContextRestored?.();
     scheduleLoop();
@@ -902,7 +1014,7 @@ export function createRuntimeLifecycle(
       onResize = targets.onResize;
     }
 
-    lightingRig?.setQuality(isMobile);
+    syncRenderQuality();
     applyRendererSize();
   };
 
@@ -959,7 +1071,7 @@ export function createRuntimeLifecycle(
 
   // Apply initial DPR/sizing if renderer was supplied upfront
   if (renderer) {
-    lightingRig?.setQuality(isMobile);
+    syncRenderQuality();
     applyRendererSize();
   }
 
@@ -1019,6 +1131,9 @@ export function createRuntimeLifecycle(
     updateSize: applyRendererSize,
     getCurrentDpr: () => currentDpr,
     getAverageFps,
+    getEmaFrameMs,
+    getPerfTier: () => perfTier,
+    setPerfTier,
     isMobileViewport: () => isMobile,
     isPaused: () => manuallyPaused || contextLost || (typeof document !== 'undefined' && document.hidden),
     isContextLost: () => contextLost,

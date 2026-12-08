@@ -53,6 +53,20 @@ const DEFAULT_CARD_WIDTH = 332;
 const DEFAULT_CARD_HEIGHT = 340;
 const PIN_RING_OFFSET = 13;
 const IDLE_DEADBAND_PX = 0.35;
+const MIN_MUTATE_DELTA_PX = 0.25;
+
+function matricesNearlyEqual(
+  a: THREE.Matrix4,
+  b: THREE.Matrix4,
+  eps = 1e-5,
+): boolean {
+  const ae = a.elements;
+  const be = b.elements;
+  for (let i = 0; i < 16; i += 1) {
+    if (Math.abs(ae[i]! - be[i]!) > eps) return false;
+  }
+  return true;
+}
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -122,6 +136,7 @@ export function createHotspotsOverlay(
 
   const projVec = new THREE.Vector3();
   const records = new Map<AreaId, AreaPinRecord>();
+  const recordList: AreaPinRecord[] = [];
   const clickListeners: Array<{ el: HTMLButtonElement; fn: () => void }> = [];
 
   // Create semantic <button class="hotspot-pin"> for all 5 CABIN_AREAS
@@ -160,7 +175,7 @@ export function createHotspotsOverlay(
       btn.addEventListener('click', handleClick);
       clickListeners.push({ el: btn, fn: handleClick });
 
-      records.set(area.id, {
+      const rec: AreaPinRecord = {
         area,
         button: btn,
         labelEl,
@@ -173,7 +188,9 @@ export function createHotspotsOverlay(
         lastHidden: true,
         lastOccluded: false,
         lastActive: false,
-      });
+      };
+      records.set(area.id, rec);
+      recordList.push(rec);
     }
 
     hotspotsRoot.appendChild(fragment);
@@ -220,7 +237,26 @@ export function createHotspotsOverlay(
   let viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
   let lastSvgViewBox = '';
   let lastPathD = '';
+  let lastStartX = Number.NaN;
+  let lastStartY = Number.NaN;
+  let lastEndX = Number.NaN;
+  let lastEndY = Number.NaN;
+  let lastStartXStr = '';
+  let lastStartYStr = '';
+  let lastEndXStr = '';
+  let lastEndYStr = '';
   let lastTetherVisible = false;
+  let obstaclesMeasured = false;
+
+  // Frame-to-frame camera & state cache so idle frames exit in < 0.002 ms with 0 DOM/SVG writes
+  const lastCameraView = new THREE.Matrix4();
+  const lastCameraProj = new THREE.Matrix4();
+  let hasCameraCache = false;
+  let lastUpdateWidth = 0;
+  let lastUpdateHeight = 0;
+  let lastUpdateViewMode: CabinState['viewMode'] | null = null;
+  let lastUpdateOpenCardAreaId: AreaId | null = null;
+  let layoutSyncDirty = true;
 
   let trackedCardEl: HTMLElement | null = null;
   let trackedCardAreaId: AreaId | null = null;
@@ -245,9 +281,11 @@ export function createHotspotsOverlay(
 
   const onCardPointerEnter = (): void => {
     cardHovered = true;
+    layoutSyncDirty = true;
   };
   const onCardPointerLeave = (): void => {
     cardHovered = false;
+    layoutSyncDirty = true;
   };
 
   const detachCardListeners = (el: HTMLElement | null): void => {
@@ -258,6 +296,7 @@ export function createHotspotsOverlay(
 
   const measureObstacles = (): void => {
     if (typeof document === 'undefined') return;
+    obstaclesMeasured = true;
     let topBottom = 56;
     let bottomLimit = viewportH - EDGE_MARGIN;
     const hudTop = document.getElementById('hud-top');
@@ -304,9 +343,14 @@ export function createHotspotsOverlay(
     if (h > 40) cachedCardH = h;
     const tempRow = trackedCardEl.querySelector<HTMLElement>('.telemetry-row--temp');
     if (tempRow && tempRow.offsetHeight > 10) {
-      const cardRect = trackedCardEl.getBoundingClientRect();
-      const rowRect = tempRow.getBoundingClientRect();
-      const seamOffset = rowRect.bottom - cardRect.top;
+      let seamOffset: number;
+      if (tempRow.offsetParent === trackedCardEl) {
+        seamOffset = tempRow.offsetTop + tempRow.offsetHeight;
+      } else {
+        const cardRect = trackedCardEl.getBoundingClientRect();
+        const rowRect = tempRow.getBoundingClientRect();
+        seamOffset = rowRect.bottom - cardRect.top;
+      }
       cachedDividerY = seamOffset > 28 && seamOffset < cachedCardH - 28 ? seamOffset : null;
     } else {
       cachedDividerY = null;
@@ -336,6 +380,7 @@ export function createHotspotsOverlay(
         measureObstacles();
       }
       if (obstacleChanged || cardSizeChanged) {
+        layoutSyncDirty = true;
         syncCardAndTether(store.getState(), viewportW, viewportH);
       }
     });
@@ -362,6 +407,14 @@ export function createHotspotsOverlay(
       return null;
     }
 
+    if (
+      trackedCardEl &&
+      trackedCardEl.isConnected &&
+      trackedCardAreaId === openAreaId
+    ) {
+      return trackedCardEl;
+    }
+
     const currentEl = cardRoot.querySelector<HTMLElement>('.telemetry-card');
     if (currentEl !== trackedCardEl || trackedCardAreaId !== openAreaId) {
       if (trackedCardEl) {
@@ -382,7 +435,9 @@ export function createHotspotsOverlay(
         trackedCardEl.addEventListener('pointerenter', onCardPointerEnter);
         trackedCardEl.addEventListener('pointerleave', onCardPointerLeave);
         resizeObserver?.observe(trackedCardEl);
-        measureObstacles();
+        if (!obstaclesMeasured) {
+          measureObstacles();
+        }
         measureTrackedCard();
       }
     }
@@ -409,6 +464,9 @@ export function createHotspotsOverlay(
     const cardEl = syncTrackedCardElement(openAreaId);
 
     if (!openAreaId || !cardEl) {
+      if (openAreaId && !cardEl) {
+        layoutSyncDirty = true;
+      }
       hideTether();
       return;
     }
@@ -585,6 +643,17 @@ export function createHotspotsOverlay(
     const startX = pinX + (dx / dist) * PIN_RING_OFFSET;
     const startY = pinY + (dy / dist) * PIN_RING_OFFSET;
 
+    if (
+      lastPathD !== '' &&
+      Math.abs(startX - lastStartX) < MIN_MUTATE_DELTA_PX &&
+      Math.abs(startY - lastStartY) < MIN_MUTATE_DELTA_PX &&
+      Math.abs(endX - lastEndX) < MIN_MUTATE_DELTA_PX &&
+      Math.abs(endY - lastEndY) < MIN_MUTATE_DELTA_PX
+    ) {
+      showTether();
+      return;
+    }
+
     let cx1: number;
     let cy1: number;
     let cx2: number;
@@ -606,19 +675,38 @@ export function createHotspotsOverlay(
       cy2 = endY - dir * bend;
     }
 
-    const d = `M ${fmtSvgNum(startX)} ${fmtSvgNum(startY)} C ${fmtSvgNum(cx1)} ${fmtSvgNum(cy1)}, ${fmtSvgNum(cx2)} ${fmtSvgNum(cy2)}, ${fmtSvgNum(endX)} ${fmtSvgNum(endY)}`;
+    const startXStr = fmtSvgNum(startX);
+    const startYStr = fmtSvgNum(startY);
+    const endXStr = fmtSvgNum(endX);
+    const endYStr = fmtSvgNum(endY);
+    const d = `M ${startXStr} ${startYStr} C ${fmtSvgNum(cx1)} ${fmtSvgNum(cy1)}, ${fmtSvgNum(cx2)} ${fmtSvgNum(cy2)}, ${endXStr} ${endYStr}`;
+
+    lastStartX = startX;
+    lastStartY = startY;
+    lastEndX = endX;
+    lastEndY = endY;
 
     if (d !== lastPathD) {
-      const endXStr = fmtSvgNum(endX);
-      const endYStr = fmtSvgNum(endY);
       tetherPath.setAttribute('d', d);
-      tetherPinDot.setAttribute('cx', fmtSvgNum(startX));
-      tetherPinDot.setAttribute('cy', fmtSvgNum(startY));
-      tetherCardRing.setAttribute('cx', endXStr);
-      tetherCardRing.setAttribute('cy', endYStr);
-      tetherCardCore.setAttribute('cx', endXStr);
-      tetherCardCore.setAttribute('cy', endYStr);
       lastPathD = d;
+      if (startXStr !== lastStartXStr) {
+        tetherPinDot.setAttribute('cx', startXStr);
+        lastStartXStr = startXStr;
+      }
+      if (startYStr !== lastStartYStr) {
+        tetherPinDot.setAttribute('cy', startYStr);
+        lastStartYStr = startYStr;
+      }
+      if (endXStr !== lastEndXStr) {
+        tetherCardRing.setAttribute('cx', endXStr);
+        tetherCardCore.setAttribute('cx', endXStr);
+        lastEndXStr = endXStr;
+      }
+      if (endYStr !== lastEndYStr) {
+        tetherCardRing.setAttribute('cy', endYStr);
+        tetherCardCore.setAttribute('cy', endYStr);
+        lastEndYStr = endYStr;
+      }
     }
 
     showTether();
@@ -662,6 +750,7 @@ export function createHotspotsOverlay(
 
     // Position a newly mounted telemetry card before first paint if pins are already projected
     if (openChanged || inInterior) {
+      layoutSyncDirty = true;
       queueMicrotask(() => {
         if (disposed) return;
         syncCardAndTether(store.getState(), viewportW, viewportH);
@@ -673,6 +762,7 @@ export function createHotspotsOverlay(
     if (typeof window === 'undefined' || disposed) return;
     viewportW = window.innerWidth;
     viewportH = window.innerHeight;
+    layoutSyncDirty = true;
     measureObstacles();
     measureTrackedCard();
     syncCardAndTether(store.getState(), viewportW, viewportH);
@@ -693,18 +783,42 @@ export function createHotspotsOverlay(
   ): void => {
     if (disposed || width <= 0 || height <= 0) return;
 
+    const state = store.getState();
+
+    if (
+      hasCameraCache &&
+      !layoutSyncDirty &&
+      width === lastUpdateWidth &&
+      height === lastUpdateHeight &&
+      state.viewMode === lastUpdateViewMode &&
+      state.openCardAreaId === lastUpdateOpenCardAreaId &&
+      matricesNearlyEqual(camera.matrixWorldInverse, lastCameraView) &&
+      matricesNearlyEqual(camera.projectionMatrix, lastCameraProj)
+    ) {
+      return;
+    }
+
     if (width !== viewportW || height !== viewportH) {
       viewportW = width;
       viewportH = height;
       measureObstacles();
     }
 
-    const state = store.getState();
+    lastCameraView.copy(camera.matrixWorldInverse);
+    lastCameraProj.copy(camera.projectionMatrix);
+    hasCameraCache = true;
+    lastUpdateWidth = width;
+    lastUpdateHeight = height;
+    lastUpdateViewMode = state.viewMode;
+    lastUpdateOpenCardAreaId = state.openCardAreaId;
+    layoutSyncDirty = false;
+
     const inInterior = state.viewMode === 'interior';
     const isCutaway = state.viewMode === 'cutaway';
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
-    for (const rec of records.values()) {
+    for (let i = 0; i < recordList.length; i += 1) {
+      const rec = recordList[i]!;
       if (inInterior) {
         rec.visible = false;
         if (!rec.lastHidden) {
@@ -767,13 +881,23 @@ export function createHotspotsOverlay(
         }
       }
 
+      const movedEnough =
+        !Number.isFinite(rec.lastAppliedX) ||
+        Math.abs(x - rec.lastAppliedX) >= MIN_MUTATE_DELTA_PX ||
+        Math.abs(y - rec.lastAppliedY) >= MIN_MUTATE_DELTA_PX;
+
+      if (!movedEnough) {
+        x = rec.lastAppliedX;
+        y = rec.lastAppliedY;
+      }
+
       rec.screenX = x;
       rec.screenY = y;
       rec.visible = true;
       rec.hasProjected = true;
 
-      // Zero-reflow GPU transform update ONLY when coordinates changed
-      if (x !== rec.lastAppliedX || y !== rec.lastAppliedY) {
+      // Zero-reflow GPU transform update ONLY when coordinates changed by >= 0.25px
+      if (movedEnough) {
         rec.button.style.transform = `translate3d(${x}px, ${y}px, 0)`;
         rec.lastAppliedX = x;
         rec.lastAppliedY = y;
@@ -825,6 +949,7 @@ export function createHotspotsOverlay(
       el.remove();
     }
     clickListeners.length = 0;
+    recordList.length = 0;
     records.clear();
 
     if (tetherGroup) {

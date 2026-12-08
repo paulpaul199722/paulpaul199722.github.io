@@ -211,22 +211,48 @@ function isMobileViewport(): boolean {
   return typeof window !== 'undefined' && window.innerWidth < 768;
 }
 
+let hkDateFormatter: Intl.DateTimeFormat | null = null;
+let hkClockMinFormatter: Intl.DateTimeFormat | null = null;
+let hkClockSecFormatter: Intl.DateTimeFormat | null = null;
+try {
+  hkDateFormatter = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Hong_Kong',
+  });
+  hkClockMinFormatter = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Hong_Kong',
+  });
+  hkClockSecFormatter = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Hong_Kong',
+  });
+} catch {
+  hkDateFormatter = null;
+  hkClockMinFormatter = null;
+  hkClockSecFormatter = null;
+}
+
 function formatHKDate(now: Date): string {
-  try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      timeZone: 'Asia/Hong_Kong',
-    }).formatToParts(now);
-    const day = parts.find((p) => p.type === 'day')?.value ?? '';
-    const month = parts.find((p) => p.type === 'month')?.value ?? '';
-    const year = parts.find((p) => p.type === 'year')?.value ?? '';
-    if (day && month && year) {
-      return `${day} ${month} ${year}`;
+  if (hkDateFormatter) {
+    try {
+      const parts = hkDateFormatter.formatToParts(now);
+      const day = parts.find((p) => p.type === 'day')?.value ?? '';
+      const month = parts.find((p) => p.type === 'month')?.value ?? '';
+      const year = parts.find((p) => p.type === 'year')?.value ?? '';
+      if (day && month && year) {
+        return `${day} ${month} ${year}`;
+      }
+    } catch {
+      // Fallback to local clock formatting
     }
-  } catch {
-    // Fallback to local clock formatting
   }
   const months = [
     'Jan',
@@ -246,21 +272,19 @@ function formatHKDate(now: Date): string {
 }
 
 function formatHKClock(now: Date, includeSeconds = false): string {
-  try {
-    return new Intl.DateTimeFormat('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-      ...(includeSeconds ? { second: '2-digit' } : {}),
-      hour12: false,
-      timeZone: 'Asia/Hong_Kong',
-    }).format(now);
-  } catch {
-    const h = String(now.getHours()).padStart(2, '0');
-    const m = String(now.getMinutes()).padStart(2, '0');
-    if (!includeSeconds) return `${h}:${m}`;
-    const s = String(now.getSeconds()).padStart(2, '0');
-    return `${h}:${m}:${s}`;
+  const formatter = includeSeconds ? hkClockSecFormatter : hkClockMinFormatter;
+  if (formatter) {
+    try {
+      return formatter.format(now);
+    } catch {
+      // Fallback below
+    }
   }
+  const h = String(now.getHours()).padStart(2, '0');
+  const m = String(now.getMinutes()).padStart(2, '0');
+  if (!includeSeconds) return `${h}:${m}`;
+  const s = String(now.getSeconds()).padStart(2, '0');
+  return `${h}:${m}:${s}`;
 }
 
 function evalMood(
@@ -596,6 +620,14 @@ interface MountedCardRefs {
   lastTempCount: number;
   lastHumCount: number;
   lastCardLang: Lang | null;
+  lastWarmHighlight: boolean | null;
+  lastSliderPct: number;
+  lastHearthStage: HearthStage | null;
+  lastVinylMood: VinylMood | null;
+  lastVinylVisible: boolean | null;
+  lastEspressoShow: boolean | null;
+  lastEspressoReady: boolean | null;
+  lastMirrorMode: MirrorHaloMode | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -627,6 +659,13 @@ interface MountedInspectorRefs {
     portal: PortalLinkSpec;
   }>;
   lastLang: Lang | null;
+  lastHearthStage: HearthStage | null;
+  lastVinylMood: VinylMood | null;
+  lastMirrorMode: MirrorHaloMode | null;
+  lastClockSweep: boolean | null;
+  lastEspressoShow: boolean | null;
+  lastEspressoReady: boolean | null;
+  lastSliderPct: number;
 }
 
 export function createCabinHud(
@@ -672,8 +711,84 @@ export function createCabinHud(
   let lastTimeOfDayRendered: CabinState['timeOfDay'] | null = null;
   let lastAudioRendered: boolean | null = null;
   let lastTourActiveRendered: boolean | null = null;
-  let lastDiscoveryKey = '';
+  let lastDiscoveredPropsRef: readonly PropNodeName[] | null = null;
+  let lastDiscoveredPropsLen = -1;
+  let lastDiscoveryLang: Lang | null = null;
+  let lastClockEpochSec = -1;
+  let lastClockMinuteBucket = -1;
+  let lastRenderedClockMin = '';
+  let lastRenderedDateStr = '';
   let lastClockSecondKey = '';
+
+  // Viewport & coarse pointer caches (updated via events, zero per-frame reads)
+  let cachedIsMobile = isMobileViewport();
+  let cachedIsTouch = isTouchDevice();
+  let coarseMq: MediaQueryList | null = null;
+  const onViewportResize = (): void => {
+    if (disposed) return;
+    cachedIsMobile = isMobileViewport();
+  };
+  const onCoarseMqChange = (ev: MediaQueryListEvent): void => {
+    if (disposed) return;
+    cachedIsTouch = ev.matches;
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', onViewportResize, { passive: true });
+    if (typeof window.matchMedia === 'function') {
+      try {
+        coarseMq = window.matchMedia('(pointer: coarse)');
+        coarseMq.addEventListener('change', onCoarseMqChange);
+      } catch {
+        coarseMq = null;
+      }
+    }
+  }
+
+  // Fine-grained button & root DOM caches so repeated updates emit 0 DOM writes
+  const btnRenderCache = new WeakMap<
+    HTMLButtonElement,
+    { span: HTMLSpanElement | null; text: string; active: boolean | null }
+  >();
+  let lastRootSeason: SeasonName | null = null;
+  let lastRootTime: CabinState['timeOfDay'] | null = null;
+  let lastRootLang: Lang | null = null;
+  let lastBodyHasOpenCard: boolean | null = null;
+  let lastBodyHasInspector: boolean | null = null;
+  let lastInspectorRootOpen: boolean | null = null;
+  let lastWeatherRef: CabinState['weather'] | null = null;
+  let lastViewModeBtnActive: ViewMode | null = null;
+  let lastSeasonBtnActive: SeasonName | null = null;
+  let lastRoomActiveKey: AreaId | 'exterior' | null = null;
+  let lastWasdShowHint: boolean | null = null;
+
+  // Top-level scalar dirty-check snapshot for O(1) idle exits in hud.update()
+  let hasHudRenderSnap = false;
+  let snapLang: Lang = 'zh';
+  let snapSeason: SeasonName = 'autumn';
+  let snapTimeOfDay: CabinState['timeOfDay'] = 'night';
+  let snapViewMode: ViewMode = 'isometric';
+  let snapActiveAreaId: AreaId | null = null;
+  let snapOpenCardAreaId: AreaId | null = null;
+  let snapNearbyProp: PropNodeName | null = null;
+  let snapPortalModalProp: PropNodeName | null = null;
+  let snapInspectingProp: PropNodeName | null = null;
+  let snapAudioEnabled = false;
+  let snapVinylPlaying = false;
+  let snapCinemaTourActive = false;
+  let snapWeatherRef: CabinState['weather'] | null = null;
+  let snapDiscoveredRef: readonly PropNodeName[] | null = null;
+  let snapDiscoveredLen = -1;
+  let snapSeasonSliderInt = -1;
+  let snapIsMobile = cachedIsMobile;
+  let snapIsTouch = cachedIsTouch;
+  let snapCardTempC = Number.NaN;
+  let snapCardHumPct = Number.NaN;
+  let snapCardStatusEn = '';
+  let snapCardStatusZh = '';
+  let snapCardDeviceMask = -1;
+  let snapInspectDeviceMask = -1;
+  let snapModalPillTaken = false;
+  let snapModalWorkoutLogged = false;
 
   // Safe v2 callback dispatchers (gracefully fallback when optional callbacks aren't wired)
   const triggerInspectProp = (propName: PropNodeName | null): void => {
@@ -1600,6 +1715,14 @@ export function createCabinHud(
       lastTempCount: -1,
       lastHumCount: -1,
       lastCardLang: null,
+      lastWarmHighlight: null,
+      lastSliderPct: -1,
+      lastHearthStage: null,
+      lastVinylMood: null,
+      lastVinylVisible: null,
+      lastEspressoShow: null,
+      lastEspressoReady: null,
+      lastMirrorMode: null,
     };
 
     // Optional range control row (Living: Dimmer; Loft: Motorized Blinds)
@@ -2026,12 +2149,24 @@ export function createCabinHud(
     active: boolean,
   ): void => {
     if (!btn) return;
-    const labelSpan = btn.querySelector<HTMLSpanElement>('[data-role="btn-text"]');
-    if (labelSpan && labelSpan.textContent !== text) {
-      labelSpan.textContent = text;
+    let cache = btnRenderCache.get(btn);
+    if (!cache) {
+      cache = {
+        span: btn.querySelector<HTMLSpanElement>('[data-role="btn-text"]'),
+        text: '',
+        active: null,
+      };
+      btnRenderCache.set(btn, cache);
     }
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (cache.span && cache.text !== text) {
+      cache.span.textContent = text;
+      cache.text = text;
+    }
+    if (cache.active !== active) {
+      cache.active = active;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
   };
 
   const patchTelemetryCard = (card: MountedCardRefs, state: CabinState): void => {
@@ -2043,21 +2178,23 @@ export function createCabinHud(
     const langChanged = card.lastCardLang !== state.lang;
 
     // Header subtitle + live status badge
-    const floorTag =
-      spec.floorLevel === 1
-        ? zh
-          ? '2F 閣樓'
-          : 'Level 2'
-        : areaId === 'deck'
+    if (langChanged) {
+      const floorTag =
+        spec.floorLevel === 1
           ? zh
-            ? '戶外'
-            : 'Outdoor'
-          : zh
-            ? '1F 地面'
-            : 'Level 1';
-    const subText = zh ? `${spec.labelZh} · ${floorTag}` : floorTag;
-    if (card.subNameEl.textContent !== subText) {
-      card.subNameEl.textContent = subText;
+            ? '2F 閣樓'
+            : 'Level 2'
+          : areaId === 'deck'
+            ? zh
+              ? '戶外'
+              : 'Outdoor'
+            : zh
+              ? '1F 地面'
+              : 'Level 1';
+      const subText = zh ? `${spec.labelZh} · ${floorTag}` : floorTag;
+      if (card.subNameEl.textContent !== subText) {
+        card.subNameEl.textContent = subText;
+      }
     }
 
     const tempFormatted = `${live.tempC.toFixed(1)}°C`;
@@ -2076,15 +2213,18 @@ export function createCabinHud(
       (areaId === 'loft' && (state.bedsideLampOn || v2.terraceTubOn)) ||
       (areaId === 'wellness' && v2.wellnessMirrorMode === 1) ||
       (areaId === 'study' && state.deskLampOn);
-    card.statusBadgeEl.style.background = warmHighlight
-      ? 'rgba(245, 158, 11, 0.14)'
-      : 'rgba(45, 212, 191, 0.12)';
-    card.statusBadgeEl.style.border = warmHighlight
-      ? '1px solid rgba(245, 158, 11, 0.30)'
-      : '1px solid rgba(45, 212, 191, 0.28)';
-    card.statusBadgeEl.style.color = warmHighlight
-      ? 'var(--color-amber-300)'
-      : 'var(--color-cyan-300)';
+    if (card.lastWarmHighlight !== warmHighlight) {
+      card.lastWarmHighlight = warmHighlight;
+      card.statusBadgeEl.style.background = warmHighlight
+        ? 'rgba(245, 158, 11, 0.14)'
+        : 'rgba(45, 212, 191, 0.12)';
+      card.statusBadgeEl.style.border = warmHighlight
+        ? '1px solid rgba(245, 158, 11, 0.30)'
+        : '1px solid rgba(45, 212, 191, 0.28)';
+      card.statusBadgeEl.style.color = warmHighlight
+        ? 'var(--color-amber-300)'
+        : 'var(--color-cyan-300)';
+    }
 
     if (langChanged) {
       card.closeBtn.setAttribute('aria-label', zh ? '關閉資訊卡' : 'Close card');
@@ -2154,24 +2294,23 @@ export function createCabinHud(
     // Optional Slider (Living Dimmer / Loft Motorized Blinds)
     if (card.sliderInput && card.sliderLabelEl && card.sliderPctEl && card.sliderProp) {
       const isDimmer = card.sliderProp === 'Prop_Main_Dimmer';
-      const sliderTitle = isDimmer
-        ? zh
-          ? '室內暖光調光'
-          : 'Warm Lights Dimmer'
-        : zh
-          ? '電動雪松百葉簾'
-          : 'Motorized Blinds';
-      if (card.sliderLabelEl.textContent !== sliderTitle) {
+      if (langChanged) {
+        const sliderTitle = isDimmer
+          ? zh
+            ? '室內暖光調光'
+            : 'Warm Lights Dimmer'
+          : zh
+            ? '電動雪松百葉簾'
+            : 'Motorized Blinds';
         card.sliderLabelEl.textContent = sliderTitle;
         card.sliderInput.setAttribute('aria-label', sliderTitle);
       }
       const pct = Math.round(
         (isDimmer ? state.mainLightDimmer : state.loftBlindsOpen) * 100,
       );
-      if (!card.isDraggingSlider) {
-        if (card.sliderInput.value !== String(pct)) {
-          card.sliderInput.value = String(pct);
-        }
+      if (!card.isDraggingSlider && card.lastSliderPct !== pct) {
+        card.lastSliderPct = pct;
+        card.sliderInput.value = String(pct);
         card.sliderPctEl.textContent = `${pct}%`;
       }
     }
@@ -2184,13 +2323,16 @@ export function createCabinHud(
           state.lang,
         );
       }
-      for (const [stage, btn] of card.hearthStageBtns) {
-        const active = v2.hearthStage === stage;
-        btn.classList.toggle('is-active', active);
-        btn.classList.toggle('is-amber', active && stage > 0);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        if (langChanged) {
-          btn.textContent = getHearthStageLabel(stage, state.lang);
+      if (card.lastHearthStage !== v2.hearthStage || langChanged) {
+        card.lastHearthStage = v2.hearthStage;
+        for (const [stage, btn] of card.hearthStageBtns) {
+          const active = v2.hearthStage === stage;
+          btn.classList.toggle('is-active', active);
+          btn.classList.toggle('is-amber', active && stage > 0);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          if (langChanged) {
+            btn.textContent = getHearthStageLabel(stage, state.lang);
+          }
         }
       }
 
@@ -2206,24 +2348,28 @@ export function createCabinHud(
             : 'Vinyl Soundscape',
         vinylActive,
       );
-      if (card.vinylMoodRowEl) {
+      if (card.vinylMoodRowEl && card.lastVinylVisible !== vinylActive) {
+        card.lastVinylVisible = vinylActive;
         card.vinylMoodRowEl.classList.toggle('is-visible', vinylActive);
         card.vinylMoodRowEl.hidden = !vinylActive;
       }
-      for (const [mood, chip] of card.vinylMoodBtns) {
-        const active = v2.vinylMood === mood;
-        chip.classList.toggle('is-active', active);
-        chip.setAttribute('aria-pressed', active ? 'true' : 'false');
-        if (langChanged) {
-          const fullLabel = getVinylMoodLabel(mood, state.lang);
-          const compactLabel =
-            !zh && mood === 'rain'
-              ? 'Rain'
-              : !zh && mood === 'lofi'
-                ? 'Lo-Fi'
-                : fullLabel;
-          chip.textContent = compactLabel;
-          chip.title = fullLabel;
+      if (card.lastVinylMood !== v2.vinylMood || langChanged) {
+        card.lastVinylMood = v2.vinylMood;
+        for (const [mood, chip] of card.vinylMoodBtns) {
+          const active = v2.vinylMood === mood;
+          chip.classList.toggle('is-active', active);
+          chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+          if (langChanged) {
+            const fullLabel = getVinylMoodLabel(mood, state.lang);
+            const compactLabel =
+              !zh && mood === 'rain'
+                ? 'Rain'
+                : !zh && mood === 'lofi'
+                  ? 'Lo-Fi'
+                  : fullLabel;
+            chip.textContent = compactLabel;
+            chip.title = fullLabel;
+          }
         }
       }
 
@@ -2265,11 +2411,15 @@ export function createCabinHud(
 
       if (card.espressoProgressTrackEl && card.espressoProgressFillEl) {
         const showBar = v2.espressoBrewing || v2.espressoCupReady;
-        card.espressoProgressTrackEl.classList.toggle('is-visible', showBar);
-        card.espressoProgressTrackEl.classList.toggle(
-          'is-ready',
-          v2.espressoCupReady && !v2.espressoBrewing,
-        );
+        const isReady = v2.espressoCupReady && !v2.espressoBrewing;
+        if (card.lastEspressoShow !== showBar) {
+          card.lastEspressoShow = showBar;
+          card.espressoProgressTrackEl.classList.toggle('is-visible', showBar);
+        }
+        if (card.lastEspressoReady !== isReady) {
+          card.lastEspressoReady = isReady;
+          card.espressoProgressTrackEl.classList.toggle('is-ready', isReady);
+        }
         const targetPct = v2.espressoBrewing ? brewPct : v2.espressoCupReady ? 100 : 0;
         const pctStr = `${targetPct}%`;
         if (card.espressoProgressFillEl.style.width !== pctStr) {
@@ -2284,11 +2434,8 @@ export function createCabinHud(
           state.lang,
         );
       }
-      if (card.studyClockBadgeEl) {
-        const nowStr = formatHKClock(new Date());
-        if (card.studyClockBadgeEl.textContent !== nowStr) {
-          card.studyClockBadgeEl.textContent = nowStr;
-        }
+      if (card.studyClockBadgeEl && lastRenderedClockMin && card.studyClockBadgeEl.textContent !== lastRenderedClockMin) {
+        card.studyClockBadgeEl.textContent = lastRenderedClockMin;
       }
       setBtnState(
         card.toggleButtons.get('clock-sweep'),
@@ -2347,22 +2494,25 @@ export function createCabinHud(
           state.lang,
         );
       }
-      for (const [mode, btn] of card.mirrorModeBtns) {
-        const active = v2.wellnessMirrorMode === mode;
-        btn.classList.toggle('is-active', active);
-        btn.classList.toggle('is-amber', active && mode === 1);
-        btn.classList.toggle('is-cyan', active && mode === 2);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        if (langChanged) {
-          const full = getMirrorHaloLabel(mode, state.lang);
-          const compact =
-            !zh && mode === 1
-              ? '3000K'
-              : !zh && mode === 2
-                ? '5200K'
-                : full;
-          btn.textContent = compact;
-          btn.title = full;
+      if (card.lastMirrorMode !== v2.wellnessMirrorMode || langChanged) {
+        card.lastMirrorMode = v2.wellnessMirrorMode;
+        for (const [mode, btn] of card.mirrorModeBtns) {
+          const active = v2.wellnessMirrorMode === mode;
+          btn.classList.toggle('is-active', active);
+          btn.classList.toggle('is-amber', active && mode === 1);
+          btn.classList.toggle('is-cyan', active && mode === 2);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          if (langChanged) {
+            const full = getMirrorHaloLabel(mode, state.lang);
+            const compact =
+              !zh && mode === 1
+                ? '3000K'
+                : !zh && mode === 2
+                  ? '5200K'
+                  : full;
+            btn.textContent = compact;
+            btn.title = full;
+          }
         }
       }
       setBtnState(
@@ -2421,7 +2571,7 @@ export function createCabinHud(
             : 'Uplights Off',
         state.gardenLightsOn,
       );
-      const recentlySynced = Date.now() < weatherSyncFeedbackUntil;
+      const recentlySynced = weatherSyncFeedbackUntil > 0 && Date.now() < weatherSyncFeedbackUntil;
       setBtnState(
         card.toggleButtons.get('sync-weather'),
         recentlySynced
@@ -2436,10 +2586,12 @@ export function createCabinHud(
     }
 
     // Direct portal links inside card
-    for (const item of card.portalLinks) {
-      const label = zh ? item.portal.labelZh : item.portal.labelEn;
-      if (item.labelSpan.textContent !== label) {
-        item.labelSpan.textContent = label;
+    if (langChanged) {
+      for (const item of card.portalLinks) {
+        const label = zh ? item.portal.labelZh : item.portal.labelEn;
+        if (item.labelSpan.textContent !== label) {
+          item.labelSpan.textContent = label;
+        }
       }
     }
 
@@ -2548,6 +2700,13 @@ export function createCabinHud(
       weatherReadoutEl: null,
       portalLinks: [],
       lastLang: null,
+      lastHearthStage: null,
+      lastVinylMood: null,
+      lastMirrorMode: null,
+      lastClockSweep: null,
+      lastEspressoShow: null,
+      lastEspressoReady: null,
+      lastSliderPct: -1,
     };
 
     const makePrimaryBtn = (iconSvg: string, onClick: () => void): HTMLButtonElement => {
@@ -2786,13 +2945,16 @@ export function createCabinHud(
     }
 
     if (propName === 'Prop_Fireplace') {
-      for (const [stage, btn] of insp.hearthBtns) {
-        const active = v2.hearthStage === stage;
-        btn.classList.toggle('is-active', active);
-        btn.classList.toggle('is-amber', active && stage > 0);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        if (langChanged) {
-          btn.textContent = getHearthStageLabel(stage, state.lang);
+      if (insp.lastHearthStage !== v2.hearthStage || langChanged) {
+        insp.lastHearthStage = v2.hearthStage;
+        for (const [stage, btn] of insp.hearthBtns) {
+          const active = v2.hearthStage === stage;
+          btn.classList.toggle('is-active', active);
+          btn.classList.toggle('is-amber', active && stage > 0);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          if (langChanged) {
+            btn.textContent = getHearthStageLabel(stage, state.lang);
+          }
         }
       }
     } else if (propName === 'Prop_Vinyl_Player') {
@@ -2808,12 +2970,15 @@ export function createCabinHud(
             : 'Play Vinyl',
         playing,
       );
-      for (const [mood, btn] of insp.vinylMoodBtns) {
-        const active = v2.vinylMood === mood;
-        btn.classList.toggle('is-active', active);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        if (langChanged) {
-          btn.textContent = getVinylMoodLabel(mood, state.lang);
+      if (insp.lastVinylMood !== v2.vinylMood || langChanged) {
+        insp.lastVinylMood = v2.vinylMood;
+        for (const [mood, btn] of insp.vinylMoodBtns) {
+          const active = v2.vinylMood === mood;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          if (langChanged) {
+            btn.textContent = getVinylMoodLabel(mood, state.lang);
+          }
         }
       }
     } else if (propName === 'Prop_Espresso_Bar') {
@@ -2842,11 +3007,15 @@ export function createCabinHud(
       );
       if (insp.espressoProgressTrackEl && insp.espressoProgressFillEl) {
         const show = v2.espressoBrewing || v2.espressoCupReady;
-        insp.espressoProgressTrackEl.classList.toggle('is-visible', show);
-        insp.espressoProgressTrackEl.classList.toggle(
-          'is-ready',
-          v2.espressoCupReady && !v2.espressoBrewing,
-        );
+        const isReady = v2.espressoCupReady && !v2.espressoBrewing;
+        if (insp.lastEspressoShow !== show) {
+          insp.lastEspressoShow = show;
+          insp.espressoProgressTrackEl.classList.toggle('is-visible', show);
+        }
+        if (insp.lastEspressoReady !== isReady) {
+          insp.lastEspressoReady = isReady;
+          insp.espressoProgressTrackEl.classList.toggle('is-ready', isReady);
+        }
         const pct = v2.espressoBrewing ? brewPct : v2.espressoCupReady ? 100 : 0;
         const pctStr = `${pct}%`;
         if (insp.espressoProgressFillEl.style.width !== pctStr) {
@@ -2855,14 +3024,17 @@ export function createCabinHud(
         }
       }
     } else if (propName === 'Prop_Wellness_Mirror') {
-      for (const [mode, btn] of insp.mirrorBtns) {
-        const active = v2.wellnessMirrorMode === mode;
-        btn.classList.toggle('is-active', active);
-        btn.classList.toggle('is-amber', active && mode === 1);
-        btn.classList.toggle('is-cyan', active && mode === 2);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        if (langChanged) {
-          btn.textContent = getMirrorHaloLabel(mode, state.lang);
+      if (insp.lastMirrorMode !== v2.wellnessMirrorMode || langChanged) {
+        insp.lastMirrorMode = v2.wellnessMirrorMode;
+        for (const [mode, btn] of insp.mirrorBtns) {
+          const active = v2.wellnessMirrorMode === mode;
+          btn.classList.toggle('is-active', active);
+          btn.classList.toggle('is-amber', active && mode === 1);
+          btn.classList.toggle('is-cyan', active && mode === 2);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          if (langChanged) {
+            btn.textContent = getMirrorHaloLabel(mode, state.lang);
+          }
         }
       }
     } else if (propName === 'Prop_Wall_Clock') {
@@ -2875,7 +3047,8 @@ export function createCabinHud(
       }
       const sweepBtn = insp.clockSweepBtns.get('sweep');
       const tickBtn = insp.clockSweepBtns.get('tick');
-      if (sweepBtn && tickBtn) {
+      if (sweepBtn && tickBtn && (insp.lastClockSweep !== v2.clockSmoothSweep || langChanged)) {
+        insp.lastClockSweep = v2.clockSmoothSweep;
         sweepBtn.classList.toggle('is-active', v2.clockSmoothSweep);
         sweepBtn.classList.toggle('is-cyan', v2.clockSmoothSweep);
         sweepBtn.setAttribute('aria-pressed', v2.clockSmoothSweep ? 'true' : 'false');
@@ -2894,10 +3067,11 @@ export function createCabinHud(
             ? state.mainLightDimmer
             : state.loftBlindsOpen) * 100,
         );
-        if (insp.sliderInput.value !== String(pct)) {
+        if (insp.lastSliderPct !== pct) {
+          insp.lastSliderPct = pct;
           insp.sliderInput.value = String(pct);
+          insp.sliderPctEl.textContent = `${pct}%`;
         }
-        insp.sliderPctEl.textContent = `${pct}%`;
       }
     } else if (propName === 'Prop_Weather_Station') {
       if (insp.weatherReadoutEl) {
@@ -2907,7 +3081,7 @@ export function createCabinHud(
           insp.weatherReadoutEl.textContent = summary;
         }
       }
-      const recentlySynced = Date.now() < weatherSyncFeedbackUntil;
+      const recentlySynced = weatherSyncFeedbackUntil > 0 && Date.now() < weatherSyncFeedbackUntil;
       setBtnState(
         insp.primaryActionBtn ?? undefined,
         recentlySynced
@@ -2945,10 +3119,12 @@ export function createCabinHud(
           state.workoutSessionLogged,
         );
       }
-      for (const item of insp.portalLinks) {
-        const label = zh ? item.portal.labelZh : item.portal.labelEn;
-        if (item.labelSpan.textContent !== label) {
-          item.labelSpan.textContent = label;
+      if (langChanged) {
+        for (const item of insp.portalLinks) {
+          const label = zh ? item.portal.labelZh : item.portal.labelEn;
+          if (item.labelSpan.textContent !== label) {
+            item.labelSpan.textContent = label;
+          }
         }
       }
     } else if (insp.primaryActionBtn) {
@@ -2976,18 +3152,28 @@ export function createCabinHud(
     if (!inspectorRootEl || typeof document === 'undefined') return;
     const targetProp = readV2State(state).inspectingProp;
 
-    document.body.classList.toggle('has-prop-inspector', targetProp !== null);
+    const hasInspector = targetProp !== null;
+    if (lastBodyHasInspector !== hasInspector) {
+      lastBodyHasInspector = hasInspector;
+      document.body.classList.toggle('has-prop-inspector', hasInspector);
+    }
 
     if (!targetProp) {
       if (mountedInspector) {
         mountedInspector.rootEl.remove();
         mountedInspector = null;
       }
-      inspectorRootEl.classList.remove('is-open');
+      if (lastInspectorRootOpen !== false) {
+        lastInspectorRootOpen = false;
+        inspectorRootEl.classList.remove('is-open');
+      }
       return;
     }
 
-    inspectorRootEl.classList.add('is-open');
+    if (lastInspectorRootOpen !== true) {
+      lastInspectorRootOpen = true;
+      inspectorRootEl.classList.add('is-open');
+    }
     if (!mountedInspector || mountedInspector.propName !== targetProp) {
       if (mountedInspector) {
         mountedInspector.rootEl.remove();
@@ -3007,16 +3193,17 @@ export function createCabinHud(
   let promptKeyEl: HTMLSpanElement | null = null;
   let promptTextEl: HTMLSpanElement | null = null;
   let activePromptProp: PropNodeName | null = null;
+  let lastPromptAriaLabel = '';
 
   const renderPrompt = (state: CabinState): void => {
     if (!promptRoot || typeof document === 'undefined') return;
 
-    const v2 = readV2State(state);
+    const ext = state as CabinState & V2StateExtras;
     const shouldHideForMobileSheet =
-      state.openCardAreaId !== null && isMobileViewport();
+      state.openCardAreaId !== null && cachedIsMobile;
     const targetProp =
       state.portalModalProp === null &&
-      v2.inspectingProp === null &&
+      (ext.inspectingProp ?? null) === null &&
       !shouldHideForMobileSheet
         ? state.nearbyProp
         : null;
@@ -3029,6 +3216,7 @@ export function createCabinHud(
         promptTextEl = null;
       }
       activePromptProp = null;
+      lastPromptAriaLabel = '';
       return;
     }
 
@@ -3054,7 +3242,7 @@ export function createCabinHud(
     }
 
     activePromptProp = targetProp;
-    const keyLabel = isTouchDevice()
+    const keyLabel = cachedIsTouch
       ? state.lang === 'zh'
         ? '點擊'
         : 'Tap'
@@ -3067,7 +3255,11 @@ export function createCabinHud(
     if (promptTextEl && promptTextEl.textContent !== textLabel) {
       promptTextEl.textContent = textLabel;
     }
-    promptBtnEl.setAttribute('aria-label', `[${keyLabel}] ${textLabel}`);
+    const nextAria = `[${keyLabel}] ${textLabel}`;
+    if (lastPromptAriaLabel !== nextAria) {
+      lastPromptAriaLabel = nextAria;
+      promptBtnEl.setAttribute('aria-label', nextAria);
+    }
   };
 
   // =========================================================================
@@ -3355,39 +3547,69 @@ export function createCabinHud(
   // 6. UNIFIED FINE-GRAINED RENDER SYNC
   // =========================================================================
 
-  const updateClockAndDate = (): void => {
-    const now = new Date();
-    if (dateTextEl) {
+  const updateClockAndDate = (nowMs = Date.now()): void => {
+    const epochSec = Math.floor(nowMs / 1000);
+    if (epochSec === lastClockEpochSec) return;
+    lastClockEpochSec = epochSec;
+
+    const minuteBucket = Math.floor(epochSec / 60);
+    const needsMinuteUpdate =
+      minuteBucket !== lastClockMinuteBucket || lastRenderedClockMin === '';
+    const needsInspectorSec =
+      mountedInspector !== null &&
+      mountedInspector.propName === 'Prop_Wall_Clock' &&
+      mountedInspector.clockReadoutEl !== null;
+
+    if (!needsMinuteUpdate && !needsInspectorSec) {
+      return;
+    }
+
+    const now = new Date(nowMs);
+    if (needsMinuteUpdate) {
+      lastClockMinuteBucket = minuteBucket;
       const nextDate = formatHKDate(now);
-      if (dateTextEl.textContent !== nextDate) {
+      if (dateTextEl && lastRenderedDateStr !== nextDate) {
+        lastRenderedDateStr = nextDate;
         dateTextEl.textContent = nextDate;
       }
+      const nextClock = formatHKClock(now);
+      if (lastRenderedClockMin !== nextClock) {
+        lastRenderedClockMin = nextClock;
+        if (clockTextEl) {
+          clockTextEl.textContent = nextClock;
+        }
+        if (mountedCard?.studyClockBadgeEl) {
+          mountedCard.studyClockBadgeEl.textContent = nextClock;
+        }
+      }
     }
-    const nextClock = formatHKClock(now);
-    if (clockTextEl && clockTextEl.textContent !== nextClock) {
-      clockTextEl.textContent = nextClock;
-    }
-    if (mountedCard?.studyClockBadgeEl && mountedCard.studyClockBadgeEl.textContent !== nextClock) {
-      mountedCard.studyClockBadgeEl.textContent = nextClock;
+
+    if (needsInspectorSec && mountedInspector?.clockReadoutEl) {
+      const secKey = String(epochSec);
+      if (secKey !== lastClockSecondKey) {
+        lastClockSecondKey = secKey;
+        mountedInspector.clockReadoutEl.textContent = `HK ${formatHKClock(now, true)}`;
+      }
     }
   };
 
   const syncDelightAndDiscovery = (state: CabinState, langChanged: boolean): void => {
-    const v2 = readV2State(state);
+    const ext = state as CabinState & V2StateExtras;
+    const cinemaTourActive = Boolean(ext.cinemaTourActive);
     const zh = state.lang === 'zh';
 
     // Cinema Tour button
-    if (tourBtn && tourIconEl && tourLabelEl && (lastTourActiveRendered !== v2.cinemaTourActive || langChanged)) {
-      if (lastTourActiveRendered !== v2.cinemaTourActive) {
-        tourIconEl.innerHTML = v2.cinemaTourActive ? SVG_TOUR_STOP : SVG_TOUR_PLAY;
-        lastTourActiveRendered = v2.cinemaTourActive;
+    if (tourBtn && tourIconEl && tourLabelEl && (lastTourActiveRendered !== cinemaTourActive || langChanged)) {
+      if (lastTourActiveRendered !== cinemaTourActive) {
+        tourIconEl.innerHTML = cinemaTourActive ? SVG_TOUR_STOP : SVG_TOUR_PLAY;
+        lastTourActiveRendered = cinemaTourActive;
       }
-      tourBtn.classList.toggle('is-active', v2.cinemaTourActive);
-      tourBtn.setAttribute('aria-pressed', v2.cinemaTourActive ? 'true' : 'false');
-      const shortText = v2.cinemaTourActive
+      tourBtn.classList.toggle('is-active', cinemaTourActive);
+      tourBtn.setAttribute('aria-pressed', cinemaTourActive ? 'true' : 'false');
+      const shortText = cinemaTourActive
         ? labelWithResolver(t, 'delight.stopTour', state.lang, '停止巡遊', 'Stop Tour')
         : labelWithResolver(t, 'delight.cinemaTour', state.lang, '四季巡遊', 'Cinema Tour');
-      const tipText = v2.cinemaTourActive
+      const tipText = cinemaTourActive
         ? labelWithResolver(
             t,
             'delight.stopTourTooltip',
@@ -3420,12 +3642,19 @@ export function createCabinHud(
       postcardBtn.title = tip;
     }
 
-    // Discovery Tracker pill & checklist popover (strict cache so 60fps loop is a fast string check)
-    const discoveredSet = new Set<PropNodeName>(v2.discoveredProps);
-    const discoveryKey = `${state.lang}:${discoveredSet.size}:${v2.discoveredProps.join(',')}`;
-    if (discoveryKey !== lastDiscoveryKey) {
-      lastDiscoveryKey = discoveryKey;
+    // Discovery Tracker pill & checklist popover (O(1) reference + length guard)
+    const discoveredProps = Array.isArray(ext.discoveredProps) ? ext.discoveredProps : [];
+    const discoveredLen = discoveredProps.length;
+    if (
+      discoveredProps !== lastDiscoveredPropsRef ||
+      discoveredLen !== lastDiscoveredPropsLen ||
+      state.lang !== lastDiscoveryLang
+    ) {
+      lastDiscoveredPropsRef = discoveredProps;
+      lastDiscoveredPropsLen = discoveredLen;
+      lastDiscoveryLang = state.lang;
 
+      const discoveredSet = new Set<PropNodeName>(discoveredProps);
       const count = discoveredSet.size;
       const ratioStr = `${count} / ${TOTAL_DISCOVERABLE_PROPS}`;
       const pct = clamp(Math.round((count / TOTAL_DISCOVERABLE_PROPS) * 100), 0, 100);
@@ -3494,83 +3723,309 @@ export function createCabinHud(
     }
   };
 
+  const buildCardDeviceMask = (
+    openArea: AreaId,
+    state: CabinState,
+    ext: CabinState & V2StateExtras,
+    nowMs: number,
+  ): number => {
+    switch (openArea) {
+      case 'living': {
+        const dimmerPct = Math.round(state.mainLightDimmer * 100);
+        const brewPct = Math.round((ext.espressoBrewProgress ?? 0) * 100);
+        const hearth = ext.hearthStage ?? (state.fireplaceOn ? 2 : 0);
+        const pendant = ext.atriumPendantOn ?? true ? 1 : 0;
+        const vinyl = state.vinylPlaying || state.audioEnabled ? 1 : 0;
+        const moodCode =
+          ext.vinylMood === 'rain' ? 1 : ext.vinylMood === 'lofi' ? 2 : 0;
+        const brewing = ext.espressoBrewing ? 1 : 0;
+        const ready = ext.espressoCupReady ? 1 : 0;
+        return (
+          dimmerPct |
+          (hearth << 7) |
+          (pendant << 9) |
+          (vinyl << 10) |
+          (moodCode << 11) |
+          (brewing << 13) |
+          (brewPct << 14) |
+          (ready << 21)
+        );
+      }
+      case 'study':
+        return (
+          (ext.clockSmoothSweep ?? true ? 1 : 0) |
+          (state.deskLampOn ? 2 : 0)
+        );
+      case 'loft':
+        return (
+          Math.round(state.loftBlindsOpen * 100) |
+          (state.bedsideLampOn ? 128 : 0) |
+          (state.pillTakenToday ? 256 : 0) |
+          (ext.terraceTubOn ?? true ? 512 : 0)
+        );
+      case 'wellness':
+        return (
+          (ext.wellnessMirrorMode ?? 1) |
+          (state.workoutSessionLogged ? 4 : 0)
+        );
+      case 'deck': {
+        const synced =
+          weatherSyncFeedbackUntil > 0 && nowMs < weatherSyncFeedbackUntil ? 1 : 0;
+        return (
+          (ext.terraceTubOn ?? true ? 1 : 0) |
+          (ext.stringLightsOn ?? true ? 2 : 0) |
+          (state.patioDoorOpen ? 4 : 0) |
+          (state.gardenLightsOn ? 8 : 0) |
+          (synced << 4)
+        );
+      }
+    }
+  };
+
+  const buildInspectorDeviceMask = (
+    prop: PropNodeName,
+    state: CabinState,
+    ext: CabinState & V2StateExtras,
+    nowMs: number,
+  ): number => {
+    switch (prop) {
+      case 'Prop_Fireplace':
+        return ext.hearthStage ?? (state.fireplaceOn ? 2 : 0);
+      case 'Prop_Vinyl_Player': {
+        const moodCode =
+          ext.vinylMood === 'rain' ? 1 : ext.vinylMood === 'lofi' ? 2 : 0;
+        return (
+          (state.vinylPlaying || state.audioEnabled ? 1 : 0) |
+          (moodCode << 1)
+        );
+      }
+      case 'Prop_Espresso_Bar':
+        return (
+          (ext.espressoBrewing ? 1 : 0) |
+          (Math.round((ext.espressoBrewProgress ?? 0) * 100) << 1) |
+          (ext.espressoCupReady ? 256 : 0)
+        );
+      case 'Prop_Wellness_Mirror':
+        return ext.wellnessMirrorMode ?? 1;
+      case 'Prop_Wall_Clock':
+        return ext.clockSmoothSweep ?? true ? 1 : 0;
+      case 'Prop_Main_Dimmer':
+        return Math.round(state.mainLightDimmer * 100);
+      case 'Prop_Loft_Blinds':
+        return Math.round(state.loftBlindsOpen * 100);
+      case 'Prop_Weather_Station':
+        return (
+          (weatherSyncFeedbackUntil > 0 && nowMs < weatherSyncFeedbackUntil ? 1 : 0) |
+          (state.weather.source === 'open-meteo' ? 2 : 0)
+        );
+      case 'Prop_Pill_Box':
+        return state.pillTakenToday ? 1 : 0;
+      case 'Prop_Dumbbells':
+        return state.workoutSessionLogged ? 1 : 0;
+      case 'Prop_Front_Door':
+        return state.frontDoorOpen ? 1 : 0;
+      case 'Prop_Patio_Door':
+        return state.patioDoorOpen ? 1 : 0;
+      case 'Prop_Desk_Lamp':
+        return state.deskLampOn ? 1 : 0;
+      case 'Prop_Bedside_Lamp':
+        return state.bedsideLampOn ? 1 : 0;
+      case 'Prop_Garden_Lights':
+        return state.gardenLightsOn ? 1 : 0;
+      case 'Prop_Atrium_Pendant':
+        return ext.atriumPendantOn ?? true ? 1 : 0;
+      case 'Prop_Terrace_Tub':
+        return ext.terraceTubOn ?? true ? 1 : 0;
+      case 'Prop_String_Lights':
+        return ext.stringLightsOn ?? true ? 1 : 0;
+      case 'Prop_Study_PC':
+        return 1;
+    }
+  };
+
   const renderFromStore = (): void => {
     if (disposed) return;
     const state = store.getState();
+    const ext = state as CabinState & V2StateExtras;
+    const nowMs = Date.now();
+
+    updateClockAndDate(nowMs);
+
+    const inspectingProp = ext.inspectingProp ?? null;
+    const cinemaTourActive = Boolean(ext.cinemaTourActive);
+    const discoveredRef = Array.isArray(ext.discoveredProps) ? ext.discoveredProps : [];
+    const discoveredLen = discoveredRef.length;
+    const sliderInt = isDraggingSeasonSlider
+      ? snapSeasonSliderInt
+      : Math.round(clamp(state.seasonValue, 0, 3.99) * 100);
+
+    const openArea = state.openCardAreaId;
+    const liveArea = openArea ? state.areas[openArea] : null;
+    const cardTempC = liveArea ? liveArea.tempC : Number.NaN;
+    const cardHumPct = liveArea ? liveArea.humidityPct : Number.NaN;
+    const cardStatusEn = liveArea ? liveArea.statusTextEn : '';
+    const cardStatusZh = liveArea ? liveArea.statusTextZh : '';
+    const cardDeviceMask = openArea
+      ? buildCardDeviceMask(openArea, state, ext, nowMs)
+      : -1;
+    const inspectDeviceMask = inspectingProp
+      ? buildInspectorDeviceMask(inspectingProp, state, ext, nowMs)
+      : -1;
+
+    // Zero-DOM-access early exit when all HUD-visible state is unchanged
+    if (
+      hasHudRenderSnap &&
+      snapLang === state.lang &&
+      snapSeason === state.season &&
+      snapTimeOfDay === state.timeOfDay &&
+      snapViewMode === state.viewMode &&
+      snapActiveAreaId === state.activeAreaId &&
+      snapOpenCardAreaId === openArea &&
+      snapNearbyProp === state.nearbyProp &&
+      snapPortalModalProp === state.portalModalProp &&
+      snapInspectingProp === inspectingProp &&
+      snapAudioEnabled === state.audioEnabled &&
+      snapVinylPlaying === state.vinylPlaying &&
+      snapCinemaTourActive === cinemaTourActive &&
+      snapWeatherRef === state.weather &&
+      snapDiscoveredRef === discoveredRef &&
+      snapDiscoveredLen === discoveredLen &&
+      snapSeasonSliderInt === sliderInt &&
+      snapIsMobile === cachedIsMobile &&
+      snapIsTouch === cachedIsTouch &&
+      (openArea === null ||
+        (snapCardTempC === cardTempC &&
+          snapCardHumPct === cardHumPct &&
+          snapCardStatusEn === cardStatusEn &&
+          snapCardStatusZh === cardStatusZh &&
+          snapCardDeviceMask === cardDeviceMask)) &&
+      (inspectingProp === null || snapInspectDeviceMask === inspectDeviceMask) &&
+      (state.portalModalProp === null ||
+        (snapModalPillTaken === state.pillTakenToday &&
+          snapModalWorkoutLogged === state.workoutSessionLogged))
+    ) {
+      return;
+    }
+
+    hasHudRenderSnap = true;
+    snapLang = state.lang;
+    snapSeason = state.season;
+    snapTimeOfDay = state.timeOfDay;
+    snapViewMode = state.viewMode;
+    snapActiveAreaId = state.activeAreaId;
+    snapOpenCardAreaId = openArea;
+    snapNearbyProp = state.nearbyProp;
+    snapPortalModalProp = state.portalModalProp;
+    snapInspectingProp = inspectingProp;
+    snapAudioEnabled = state.audioEnabled;
+    snapVinylPlaying = state.vinylPlaying;
+    snapCinemaTourActive = cinemaTourActive;
+    snapWeatherRef = state.weather;
+    snapDiscoveredRef = discoveredRef;
+    snapDiscoveredLen = discoveredLen;
+    snapSeasonSliderInt = sliderInt;
+    snapIsMobile = cachedIsMobile;
+    snapIsTouch = cachedIsTouch;
+    snapCardTempC = cardTempC;
+    snapCardHumPct = cardHumPct;
+    snapCardStatusEn = cardStatusEn;
+    snapCardStatusZh = cardStatusZh;
+    snapCardDeviceMask = cardDeviceMask;
+    snapInspectDeviceMask = inspectDeviceMask;
+    snapModalPillTaken = state.pillTakenToday;
+    snapModalWorkoutLogged = state.workoutSessionLogged;
+
     const zh = state.lang === 'zh';
 
-    // Sync root CSS tokens & accessibility document attributes
+    // Sync root CSS tokens & accessibility document attributes (guarded against redundant writes)
     if (typeof document !== 'undefined') {
       const rootEl = document.documentElement;
-      if (rootEl.dataset.season !== state.season) {
-        rootEl.dataset.season = state.season;
+      if (lastRootSeason !== state.season) {
+        lastRootSeason = state.season;
+        if (rootEl.dataset.season !== state.season) {
+          rootEl.dataset.season = state.season;
+        }
       }
-      if (rootEl.dataset.time !== state.timeOfDay) {
-        rootEl.dataset.time = state.timeOfDay;
+      if (lastRootTime !== state.timeOfDay) {
+        lastRootTime = state.timeOfDay;
+        if (rootEl.dataset.time !== state.timeOfDay) {
+          rootEl.dataset.time = state.timeOfDay;
+        }
       }
-      if (rootEl.dataset.lang !== state.lang) {
-        rootEl.dataset.lang = state.lang;
+      if (lastRootLang !== state.lang) {
+        lastRootLang = state.lang;
+        if (rootEl.dataset.lang !== state.lang) {
+          rootEl.dataset.lang = state.lang;
+        }
+        const nextHtmlLang = zh ? 'zh-Hant-HK' : 'en';
+        if (rootEl.lang !== nextHtmlLang) {
+          rootEl.lang = nextHtmlLang;
+        }
       }
-      const nextHtmlLang = zh ? 'zh-Hant-HK' : 'en';
-      if (rootEl.lang !== nextHtmlLang) {
-        rootEl.lang = nextHtmlLang;
+      const hasOpenCard = openArea !== null;
+      if (lastBodyHasOpenCard !== hasOpenCard) {
+        lastBodyHasOpenCard = hasOpenCard;
+        document.body.classList.toggle('has-open-card', hasOpenCard);
       }
-      document.body.classList.toggle(
-        'has-open-card',
-        state.openCardAreaId !== null,
-      );
     }
 
-    // Top bar: weather snapshot
-    const condition = mapWmoWeatherCode(
-      state.weather.weatherCode,
-      state.weather.isDay,
-    );
-    const iconKey: WeatherIconKey =
-      (state.weather.iconKey as WeatherIconKey | undefined) ?? condition.iconKey;
-    if (weatherIconEl && iconKey !== lastWeatherIconKey) {
-      weatherIconEl.innerHTML = svgWeatherIcon(iconKey);
-      lastWeatherIconKey = iconKey;
-    }
-    if (weatherTempEl) {
-      const tempText = `${Math.round(state.weather.tempC)}°C`;
-      if (weatherTempEl.textContent !== tempText) {
-        weatherTempEl.textContent = tempText;
+    const langChanged = state.lang !== lastHudLang;
+
+    // Top bar: weather snapshot (only when weather object or language changed)
+    if (state.weather !== lastWeatherRef || langChanged) {
+      lastWeatherRef = state.weather;
+      const condition = mapWmoWeatherCode(
+        state.weather.weatherCode,
+        state.weather.isDay,
+      );
+      const iconKey: WeatherIconKey =
+        (state.weather.iconKey as WeatherIconKey | undefined) ?? condition.iconKey;
+      if (weatherIconEl && iconKey !== lastWeatherIconKey) {
+        weatherIconEl.innerHTML = svgWeatherIcon(iconKey);
+        lastWeatherIconKey = iconKey;
       }
-    }
-    if (weatherHumTextEl) {
-      const humText = `${Math.round(state.weather.humidityPct)}%`;
-      if (weatherHumTextEl.textContent !== humText) {
-        weatherHumTextEl.textContent = humText;
+      if (weatherTempEl) {
+        const tempText = `${Math.round(state.weather.tempC)}°C`;
+        if (weatherTempEl.textContent !== tempText) {
+          weatherTempEl.textContent = tempText;
+        }
       }
-    }
-    if (weatherWrapEl) {
-      const loc = zh ? state.weather.locationZh : state.weather.locationEn;
-      const condText = zh
-        ? (state.weather.conditionZh ?? condition.labelZh)
-        : (state.weather.conditionEn ?? condition.labelEn);
-      const liveTag =
-        state.weather.source === 'open-meteo'
-          ? zh
-            ? '即時'
-            : 'Live'
-          : zh
-            ? '模擬'
-            : 'Ambient';
-      const tooltip = `${loc} · ${condText} (${liveTag})`;
-      if (weatherWrapEl.title !== tooltip) {
-        weatherWrapEl.title = tooltip;
+      if (weatherHumTextEl) {
+        const humText = `${Math.round(state.weather.humidityPct)}%`;
+        if (weatherHumTextEl.textContent !== humText) {
+          weatherHumTextEl.textContent = humText;
+        }
+      }
+      if (weatherWrapEl) {
+        const loc = zh ? state.weather.locationZh : state.weather.locationEn;
+        const condText = zh
+          ? (state.weather.conditionZh ?? condition.labelZh)
+          : (state.weather.conditionEn ?? condition.labelEn);
+        const liveTag =
+          state.weather.source === 'open-meteo'
+            ? zh
+              ? '即時'
+              : 'Live'
+            : zh
+              ? '模擬'
+              : 'Ambient';
+        const tooltip = `${loc} · ${condText} (${liveTag})`;
+        if (weatherWrapEl.title !== tooltip) {
+          weatherWrapEl.title = tooltip;
+        }
       }
     }
 
     // Top bar: view mode buttons
-    const langChanged = state.lang !== lastHudLang;
-    for (const [mode, btn] of viewModeBtns) {
-      const active = state.viewMode === mode;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      if (langChanged) {
-        btn.textContent = getViewModeLabel(mode, state.lang, t);
+    if (lastViewModeBtnActive !== state.viewMode || langChanged) {
+      lastViewModeBtnActive = state.viewMode;
+      for (const [mode, btn] of viewModeBtns) {
+        const active = state.viewMode === mode;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          btn.textContent = getViewModeLabel(mode, state.lang, t);
+        }
       }
     }
 
@@ -3635,18 +4090,20 @@ export function createCabinHud(
     syncDelightAndDiscovery(state, langChanged);
 
     // Season & Room Control Dock
-    for (const [season, entry] of seasonBtns) {
-      const active = state.season === season;
-      entry.btn.classList.toggle('is-active', active);
-      entry.btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      if (langChanged) {
-        entry.labelEl.textContent = getSeasonLabel(season, state.lang, t);
+    if (lastSeasonBtnActive !== state.season || langChanged) {
+      lastSeasonBtnActive = state.season;
+      for (const [season, entry] of seasonBtns) {
+        const active = state.season === season;
+        entry.btn.classList.toggle('is-active', active);
+        entry.btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          entry.labelEl.textContent = getSeasonLabel(season, state.lang, t);
+        }
       }
     }
 
     if (seasonSliderEl && !isDraggingSeasonSlider) {
-      const clampedVal = clamp(state.seasonValue, 0, 3.99);
-      const valStr = clampedVal.toFixed(2);
+      const valStr = (sliderInt / 100).toFixed(2);
       if (seasonSliderEl.value !== valStr) {
         seasonSliderEl.value = valStr;
       }
@@ -3658,28 +4115,37 @@ export function createCabinHud(
       }
     }
 
-    const activeRoom = state.openCardAreaId ?? state.activeAreaId;
+    const activeRoom = openArea ?? state.activeAreaId;
     const isExteriorActive =
       state.viewMode !== 'interior' && activeRoom === null;
-    for (const [roomKey, btn] of roomBtns) {
-      const isActive =
-        roomKey === 'exterior' ? isExteriorActive : activeRoom === roomKey;
-      btn.classList.toggle('is-active', isActive);
-      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-      if (langChanged) {
-        const fullLabel = getRoomFullLabel(roomKey, state.lang, t);
-        btn.textContent = getRoomShortLabel(roomKey, state.lang, t);
-        btn.title = fullLabel;
-        btn.setAttribute('aria-label', fullLabel);
+    const nextRoomKey: AreaId | 'exterior' | null = isExteriorActive
+      ? 'exterior'
+      : activeRoom;
+    if (lastRoomActiveKey !== nextRoomKey || langChanged) {
+      lastRoomActiveKey = nextRoomKey;
+      for (const [roomKey, btn] of roomBtns) {
+        const isActive =
+          roomKey === 'exterior' ? isExteriorActive : activeRoom === roomKey;
+        btn.classList.toggle('is-active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        if (langChanged) {
+          const fullLabel = getRoomFullLabel(roomKey, state.lang, t);
+          btn.textContent = getRoomShortLabel(roomKey, state.lang, t);
+          btn.title = fullLabel;
+          btn.setAttribute('aria-label', fullLabel);
+        }
       }
     }
 
     // Desktop interior GTA keyboard hint
     if (wasdHintEl) {
       const showHint = state.viewMode === 'interior';
-      wasdHintEl.classList.toggle('is-visible', showHint);
-      wasdHintEl.setAttribute('aria-hidden', showHint ? 'false' : 'true');
-      wasdHintEl.style.pointerEvents = showHint ? 'auto' : 'none';
+      if (lastWasdShowHint !== showHint) {
+        lastWasdShowHint = showHint;
+        wasdHintEl.classList.toggle('is-visible', showHint);
+        wasdHintEl.setAttribute('aria-hidden', showHint ? 'false' : 'true');
+        wasdHintEl.style.pointerEvents = showHint ? 'auto' : 'none';
+      }
       if (langChanged) {
         if (wasdMoveEl) wasdMoveEl.textContent = zh ? '移動' : 'Move';
         if (wasdLookEl) wasdLookEl.textContent = zh ? '環視' : 'Look';
@@ -3698,7 +4164,6 @@ export function createCabinHud(
 
     // Telemetry card mount / fine-grained patch
     if (cardRoot && typeof document !== 'undefined') {
-      const openArea = state.openCardAreaId;
       if (!openArea) {
         if (mountedCard) {
           mountedCard.rootEl.remove();
@@ -3726,7 +4191,7 @@ export function createCabinHud(
   };
 
   if (typeof window !== 'undefined') {
-    clockInterval = window.setInterval(updateClockAndDate, 15_000);
+    clockInterval = window.setInterval(() => updateClockAndDate(), 15_000);
   }
 
   const unsubscribe = store.subscribe(renderFromStore);
@@ -3741,6 +4206,18 @@ export function createCabinHud(
     if (disposed) return;
     disposed = true;
     unsubscribe();
+
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', onViewportResize);
+    }
+    if (coarseMq) {
+      try {
+        coarseMq.removeEventListener('change', onCoarseMqChange);
+      } catch {
+        // Ignore cleanup failure
+      }
+      coarseMq = null;
+    }
 
     if (clockInterval !== null && typeof window !== 'undefined') {
       window.clearInterval(clockInterval);

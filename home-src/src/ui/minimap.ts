@@ -64,6 +64,55 @@ const MAP_W = 160;
 const MAP_H = 150;
 const LEVEL_SWITCH_Y = 2.3;
 const STYLE_TAG_ID = 'minimap-scoped-styles';
+const PLAYER_POS_EPSILON_M = 0.02;
+const PLAYER_YAW_EPSILON_RAD = 0.02;
+
+function absYawDelta(a: number, b: number): number {
+  let d = Math.abs(a - b) % (Math.PI * 2);
+  if (d > Math.PI) d = Math.PI * 2 - d;
+  return d;
+}
+
+function computeDeviceBitmask(
+  state: CabinState,
+  ext: CabinState & V2MinimapExtras,
+): number {
+  const rawStage = ext.hearthStage;
+  const hearthStage =
+    rawStage === 0 || rawStage === 1 || rawStage === 2
+      ? rawStage
+      : state.fireplaceOn
+        ? 2
+        : 0;
+  const rawMirror = ext.wellnessMirrorMode;
+  const mirrorMode =
+    rawMirror === 0 || rawMirror === 1 || rawMirror === 2 ? rawMirror : 1;
+
+  return (
+    (state.areas.living.lightOn ? 1 : 0) |
+    (state.areas.study.lightOn ? 2 : 0) |
+    (state.areas.wellness.lightOn ? 4 : 0) |
+    (state.areas.loft.lightOn ? 8 : 0) |
+    (state.areas.deck.lightOn ? 16 : 0) |
+    (state.fireplaceOn ? 32 : 0) |
+    (hearthStage << 6) |
+    (state.vinylPlaying ? 256 : 0) |
+    (ext.atriumPendantOn ?? true ? 512 : 0) |
+    (ext.espressoBrewing ? 1024 : 0) |
+    (ext.espressoCupReady ? 2048 : 0) |
+    (state.deskLampOn ? 4096 : 0) |
+    (state.bedsideLampOn ? 8192 : 0) |
+    (ext.terraceTubOn ?? true ? 16384 : 0) |
+    (mirrorMode << 15) |
+    (state.gardenLightsOn ? 131072 : 0) |
+    (ext.stringLightsOn ?? true ? 262144 : 0) |
+    (state.frontDoorOpen ? 524288 : 0) |
+    (state.patioDoorOpen ? 1048576 : 0) |
+    (state.workoutSessionLogged ? 2097152 : 0) |
+    (state.pillTakenToday ? 4194304 : 0) |
+    (state.reducedMotion ? 8388608 : 0)
+  );
+}
 
 let activeStyleConsumers = 0;
 
@@ -1828,36 +1877,65 @@ export function createGtaMinimap(
     initialState.openCardAreaId ?? initialState.activeAreaId;
   let prevViewMode: ViewMode = initialState.viewMode;
 
-  // Render caches to avoid unnecessary DOM mutations at 60fps
+  // Render caches to avoid unnecessary SVG/DOM mutations at 60fps
+  let hasPlayerPose = false;
+  let lastPlayerX = Number.NaN;
+  let lastPlayerZ = Number.NaN;
+  let lastPlayerYaw = Number.NaN;
   let lastPlayerTransform = '';
   let lastPlayerModeKey = '';
+  let lastTransformLevel: FloorLevel | null = null;
+  let lastTransformViewMode: ViewMode | null = null;
   let lastLang: Lang | null = null;
   let lastRenderedLevel: FloorLevel | null = null;
-  let lastVisualKey = '';
-  let lastMobileStateKey = '';
+  let hasVisualState = false;
+  let lastDeviceMask = -1;
+  let lastVisualActiveArea: AreaId | null = null;
+  let lastVisualPortalProp: CabinState['portalModalProp'] = null;
+  let lastMobileExpanded: boolean | null = null;
+  let lastMobileLevel: FloorLevel | null = null;
+  let lastMobileLang: Lang | null = null;
 
-  const applyPlayerTransform = (state: CabinState, level: FloorLevel): void => {
-    const [uRaw, vRaw] = worldXZToMinimapUV(state.playerPos[0], state.playerPos[2]);
-    const sx = Math.round(clamp(uRaw, 0.02, 0.98) * MAP_W * 10) / 10;
-    const sy = Math.round(clamp(vRaw, 0.02, 0.98) * MAP_H * 10) / 10;
-    const yawDeg = Number.isFinite(state.playerYaw)
-      ? Math.round(((-state.playerYaw * 180) / Math.PI) * 10) / 10
-      : 0;
+  const applyPlayerTransform = (
+    px: number,
+    py: number,
+    pz: number,
+    pyaw: number,
+    viewMode: ViewMode,
+    level: FloorLevel,
+    poseMoved: boolean,
+    modeChanged: boolean,
+  ): void => {
+    if (poseMoved) {
+      hasPlayerPose = true;
+      lastPlayerX = px;
+      lastPlayerZ = pz;
+      lastPlayerYaw = pyaw;
 
-    const transformStr = `translate(${sx} ${sy}) rotate(${yawDeg})`;
-    if (transformStr !== lastPlayerTransform) {
-      lastPlayerTransform = transformStr;
-      playerGroup.setAttribute('transform', transformStr);
+      const [uRaw, vRaw] = worldXZToMinimapUV(px, pz);
+      const sx = Math.round(clamp(uRaw, 0.02, 0.98) * MAP_W * 10) / 10;
+      const sy = Math.round(clamp(vRaw, 0.02, 0.98) * MAP_H * 10) / 10;
+      const yawDeg = Math.round(((-pyaw * 180) / Math.PI) * 10) / 10;
+
+      const transformStr = `translate(${sx} ${sy}) rotate(${yawDeg})`;
+      if (transformStr !== lastPlayerTransform) {
+        lastPlayerTransform = transformStr;
+        playerGroup.setAttribute('transform', transformStr);
+      }
     }
 
-    const playerFloor: FloorLevel = state.playerPos[1] >= LEVEL_SWITCH_Y ? 1 : 0;
-    const isOverview = state.viewMode !== 'interior';
-    const isOtherFloor = !isOverview && playerFloor !== level;
-    const modeKey = `${isOverview ? 1 : 0}:${isOtherFloor ? 1 : 0}`;
-    if (modeKey !== lastPlayerModeKey) {
-      lastPlayerModeKey = modeKey;
-      playerGroup.classList.toggle('is-overview', isOverview);
-      playerGroup.classList.toggle('is-other-floor', isOtherFloor);
+    if (modeChanged) {
+      lastTransformLevel = level;
+      lastTransformViewMode = viewMode;
+      const playerFloor: FloorLevel = py >= LEVEL_SWITCH_Y ? 1 : 0;
+      const isOverview = viewMode !== 'interior';
+      const isOtherFloor = !isOverview && playerFloor !== level;
+      const modeKey = `${isOverview ? 1 : 0}:${isOtherFloor ? 1 : 0}`;
+      if (modeKey !== lastPlayerModeKey) {
+        lastPlayerModeKey = modeKey;
+        playerGroup.classList.toggle('is-overview', isOverview);
+        playerGroup.classList.toggle('is-other-floor', isOtherFloor);
+      }
     }
   };
 
@@ -1885,10 +1963,16 @@ export function createGtaMinimap(
 
   const syncFromStore = (): void => {
     const state = store.getState();
+    const ext = state as CabinState & V2MinimapExtras;
 
     // 1. Edge-triggered 2-level auto-switching
-    const aboveStair = state.playerPos[1] >= LEVEL_SWITCH_Y;
-    if (aboveStair !== prevAboveStair) {
+    const px = state.playerPos[0];
+    const py = state.playerPos[1];
+    const pz = state.playerPos[2];
+    const pyaw = Number.isFinite(state.playerYaw) ? state.playerYaw : 0;
+    const aboveStair = py >= LEVEL_SWITCH_Y;
+    const floorCrossed = aboveStair !== prevAboveStair;
+    if (floorCrossed) {
       prevAboveStair = aboveStair;
       currentLevel = aboveStair ? 1 : 0;
     }
@@ -1911,11 +1995,57 @@ export function createGtaMinimap(
       }
     }
 
-    // 2. Fast-path SVG transform update for live 60fps player / azimuth marker
-    applyPlayerTransform(state, currentLevel);
+    const poseMoved =
+      !hasPlayerPose ||
+      Math.abs(px - lastPlayerX) >= PLAYER_POS_EPSILON_M ||
+      Math.abs(pz - lastPlayerZ) >= PLAYER_POS_EPSILON_M ||
+      absYawDelta(pyaw, lastPlayerYaw) >= PLAYER_YAW_EPSILON_RAD;
+    const modeChanged =
+      floorCrossed ||
+      currentLevel !== lastTransformLevel ||
+      state.viewMode !== lastTransformViewMode;
+    const langOrLevelChanged =
+      state.lang !== lastLang || currentLevel !== lastRenderedLevel;
+    const mobileChanged =
+      mobileExpanded !== lastMobileExpanded ||
+      currentLevel !== lastMobileLevel ||
+      state.lang !== lastMobileLang;
+
+    const deviceMask = computeDeviceBitmask(state, ext);
+    const activeArea = focusArea;
+    const visualChanged =
+      !hasVisualState ||
+      deviceMask !== lastDeviceMask ||
+      activeArea !== lastVisualActiveArea ||
+      state.portalModalProp !== lastVisualPortalProp;
+
+    // Zero-allocation / zero-SVG-write fast exit when idle
+    if (
+      !poseMoved &&
+      !modeChanged &&
+      !langOrLevelChanged &&
+      !mobileChanged &&
+      !visualChanged
+    ) {
+      return;
+    }
+
+    // 2. Fast-path SVG transform update ONLY when pose moved (>= 0.02m / 0.02 rad) or mode/level changed
+    if (poseMoved || modeChanged) {
+      applyPlayerTransform(
+        px,
+        py,
+        pz,
+        pyaw,
+        state.viewMode,
+        currentLevel,
+        poseMoved,
+        modeChanged,
+      );
+    }
 
     // 3. Language strings (only mutate when lang or level changes)
-    if (state.lang !== lastLang || currentLevel !== lastRenderedLevel) {
+    if (langOrLevelChanged) {
       lastLang = state.lang;
       lastRenderedLevel = currentLevel;
       titleEl.textContent = getHeaderTitle(state.lang);
@@ -1957,9 +2087,10 @@ export function createGtaMinimap(
     }
 
     // 4. Mobile expand/collapse attributes
-    const mobileKey = `${mobileExpanded ? 1 : 0}:${currentLevel}:${state.lang}`;
-    if (mobileKey !== lastMobileStateKey) {
-      lastMobileStateKey = mobileKey;
+    if (mobileChanged) {
+      lastMobileExpanded = mobileExpanded;
+      lastMobileLevel = currentLevel;
+      lastMobileLang = state.lang;
       shell.classList.toggle('is-mobile-expanded', mobileExpanded);
       mobileToggleBtn.setAttribute('aria-expanded', String(mobileExpanded));
       mobileToggleBtn.setAttribute(
@@ -1969,37 +2100,12 @@ export function createGtaMinimap(
     }
 
     // 5. Room status glows, active highlights, doors, bollards & v2 device pips
-    const activeArea = state.openCardAreaId ?? state.activeAreaId;
-    const v2 = readV2MinimapState(state);
-    const visualKey = [
-      activeArea ?? '',
-      state.areas.living.lightOn ? 1 : 0,
-      state.areas.study.lightOn ? 1 : 0,
-      state.areas.wellness.lightOn ? 1 : 0,
-      state.areas.loft.lightOn ? 1 : 0,
-      state.areas.deck.lightOn ? 1 : 0,
-      state.fireplaceOn ? 1 : 0,
-      v2.hearthStage,
-      state.vinylPlaying ? 1 : 0,
-      v2.atriumPendantOn ? 1 : 0,
-      v2.espressoBrewing ? 1 : 0,
-      v2.espressoCupReady ? 1 : 0,
-      state.deskLampOn ? 1 : 0,
-      state.bedsideLampOn ? 1 : 0,
-      v2.terraceTubOn ? 1 : 0,
-      v2.wellnessMirrorMode,
-      state.gardenLightsOn ? 1 : 0,
-      v2.stringLightsOn ? 1 : 0,
-      state.frontDoorOpen ? 1 : 0,
-      state.patioDoorOpen ? 1 : 0,
-      state.workoutSessionLogged ? 1 : 0,
-      state.pillTakenToday ? 1 : 0,
-      state.portalModalProp ?? '',
-      state.reducedMotion ? 1 : 0,
-    ].join('|');
-
-    if (visualKey !== lastVisualKey) {
-      lastVisualKey = visualKey;
+    if (visualChanged) {
+      hasVisualState = true;
+      lastDeviceMask = deviceMask;
+      lastVisualActiveArea = activeArea;
+      lastVisualPortalProp = state.portalModalProp;
+      const v2 = readV2MinimapState(state);
       shell.setAttribute('data-reduced-motion', String(state.reducedMotion));
 
       for (const areaId of ALL_AREA_IDS) {

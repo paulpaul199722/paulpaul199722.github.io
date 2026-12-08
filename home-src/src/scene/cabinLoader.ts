@@ -56,6 +56,7 @@ export interface LoadedCabin {
   readonly emissiveMeshes: readonly THREE.Mesh[];
   readonly mirrorMeshes: readonly THREE.Mesh[];
   readonly uv1MeshCount: number;
+  readonly shadowCasterCount: number;
   dispose(): void;
 }
 
@@ -369,12 +370,301 @@ function disposeMaterialAndTextures(
   material.dispose();
 }
 
+const NON_SHADOW_CASTING_NODE_NAMES = new Set<string>([
+  'Prop_Espresso_Bar',
+  'Prop_Fireplace',
+  'Prop_Vinyl_Player',
+  'Prop_Study_PC',
+  'Prop_Desk_Lamp',
+  'Prop_Bedside_Lamp',
+  'Prop_Pill_Box',
+  'Prop_Dumbbells',
+  'Prop_Wall_Clock',
+  'Prop_Wellness_Mirror',
+  'Prop_Main_Dimmer',
+  'Dimmer_Backplate',
+  'Prop_Atrium_Pendant',
+  'Prop_Weather_Anemometer',
+  'Deck_Table_Lantern',
+  'Yard_Boulder_Pebbles',
+  'Yard_Crevice_Moss',
+  'Yard_Drainage_Basins',
+]);
+
+const NON_SHADOW_CASTING_PREFIXES: readonly string[] = [
+  'Living_',
+  'Study_',
+  'Loft_',
+  'Wellness_',
+  'Yard_Boulder_Pebbles',
+  'Yard_Crevice_Moss',
+  'Yard_Drainage_Basins',
+];
+
+const ALWAYS_SHADOW_CASTING_NODE_NAMES = new Set<string>([
+  'Prop_Loft_Blinds',
+  'Prop_Front_Door',
+  'Prop_Patio_Door',
+  'Chimney_Flue_Stack',
+  'Prop_String_Lights',
+  'Prop_Garden_Lights',
+]);
+
+const ALWAYS_SHADOW_CASTING_PREFIXES: readonly string[] = [
+  'Deck_Lounge_Chair_',
+  'Terrace_Lounge_Chair',
+  'Deck_Round_Stone_Table',
+  'Cabin_Firewood_Shed',
+  'Cabin_Brise_Soleil',
+];
+
+const TERRACE_TUB_DECOR_MATERIALS = new Set<string>([
+  'Mat_Int_Linen_Ivory',
+  'Mat_Int_Ceramic_Dark',
+  'Mat_Int_Amber_Apothecary',
+  'Mat_Int_Steel_Blackened',
+  'Mat_Int_Matcha_Tea',
+]);
+
+const OUTDOOR_FURNITURE_INT_MATERIALS = new Set<string>([
+  'Mat_Int_Teak_Outdoor',
+  'Mat_Int_Linen_Oatmeal',
+  'Mat_Int_Honed_Travertine',
+  'Mat_Int_Stone_Basalt',
+  'Mat_Int_Hinoki_Cedar',
+  'Mat_Int_Hinoki_Cedar_Wet',
+  'Mat_Int_Bronze_Blackened',
+]);
+
+const FLAT_GROUND_NO_SHADOW_MATERIALS = new Set<string>([
+  'Mat_Yard_Gravel',
+  'Mat_Yard_Moss',
+  'Mat_Basalt_Flagstone',
+  'Mat_Basalt_Flagstone_Warm',
+  'Mat_Basalt_Flagstone_Deep',
+  'Mat_Garden_Edging',
+  'Mat_Obsidian_Plinth',
+]);
+
+const PLANTER_SOIL_NO_SHADOW_MATERIALS = new Set<string>([
+  'Mat_Soil_Dark',
+  'Mat_Planter_Soil',
+  'Mat_Int_Soil_Dark',
+]);
+
+const TINY_ACCENT_NO_SHADOW_MATERIALS = new Set<string>([
+  'Mat_Int_Brass_Brushed',
+  'Mat_Int_Linen_Ivory',
+  'Mat_Int_Beeswax_Candle',
+  'Mat_Int_Matcha_Tea',
+  'Mat_Int_Towel_Charcoal',
+  'Mat_Int_Espresso_Crema',
+  'Mat_Int_Porcelain_White',
+  'Mat_Brushed_Brass',
+]);
+
+const EXTERIOR_SHELL_MATERIALS = new Set<string>([
+  'Mat_ShouSugiBan',
+  'Mat_Anodized_Dark',
+  'Mat_Cedar_Interior',
+  'Mat_Deck_Timber',
+  'Mat_Walnut_Treads',
+  'Mat_Brushed_Steel',
+  'Mat_Zinc_Roof',
+  'Mat_Birch_Bark',
+  'Mat_Basalt_Stone',
+  'Mat_Basalt_Charcoal',
+  'Mat_Oak_Floor',
+  'Mat_Yard_Rock',
+  'Mat_Lead_Flashing',
+]);
+
+function computeMeshWorldBounds(
+  mesh: THREE.Mesh,
+  targetBox: THREE.Box3,
+): THREE.Box3 | null {
+  const geometry = mesh.geometry;
+  if (!geometry) return null;
+  if (!geometry.boundingBox) {
+    geometry.computeBoundingBox();
+  }
+  if (!geometry.boundingBox || geometry.boundingBox.isEmpty()) return null;
+  targetBox.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+  return targetBox;
+}
+
+function isInsideCabinInteriorEnvelope(box: THREE.Box3): boolean {
+  return (
+    box.min.x >= -4.28 &&
+    box.max.x <= 4.28 &&
+    box.min.z >= -3.10 &&
+    box.max.z <= 2.04 &&
+    box.max.y <= 4.65
+  );
+}
+
+/**
+ * Selective directional shadow caster filter:
+ * Keeps exterior architectural shell, roof, chimney, window frames, moving doors/blinds,
+ * deck/terrace structures, yard boulders, `Tree_Trunks`, `Foliage_Crowns` (excluding tiny
+ * ground micro-blooms), and major exterior furniture casting directional sun shadows,
+ * while culling interior furniture/props and flat ground surfaces that already receive
+ * high-resolution Cycles UV2 baked AO & bounce lighting.
+ */
+function shouldMeshCastDirectionalShadow(
+  mesh: THREE.Mesh,
+  groupName: StructuralGroupName,
+  groupRoot: THREE.Object3D,
+  defaultCastShadow: boolean,
+  scratchBox: THREE.Box3,
+): boolean {
+  if (!defaultCastShadow) return false;
+  if (groupName === 'Roof_Detachable' || groupName === 'Tree_Trunks') {
+    return true;
+  }
+
+  const matNames = getMaterials(mesh.material).map((m) => m.name || '');
+
+  if (groupName === 'Foliage_Crowns') {
+    // Skip tiny 3cm ground-level Spring micro-blooms while keeping all tree/shrub canopies casting dappled shadows.
+    if (matNames.length > 0 && matNames.every((n) => n === 'Mat_Foliage_Blooms')) {
+      return false;
+    }
+    return true;
+  }
+
+  if (groupName !== 'Cabin_Static') {
+    return defaultCastShadow;
+  }
+
+  // Collect ancestor names up to Cabin_Static.
+  const ancestors: string[] = [];
+  let cursor: THREE.Object3D | null = mesh;
+  while (cursor && cursor !== groupRoot) {
+    if (cursor.name) ancestors.push(cursor.name);
+    cursor = cursor.parent;
+  }
+
+  // 1) Explicit moving-opening & exterior prop rules take priority before prefix culling
+  //    (e.g. `Prop_Loft_Blinds` contains `Loft_Blinds_Headrail`).
+  for (const name of ancestors) {
+    if (ALWAYS_SHADOW_CASTING_NODE_NAMES.has(name)) {
+      return true;
+    }
+    if (ALWAYS_SHADOW_CASTING_PREFIXES.some((prefix) => name.startsWith(prefix))) {
+      return true;
+    }
+    if (name === 'Prop_Weather_Station') {
+      // Mast casts shadow; tiny continuously spinning anemometer cups do not.
+      return !ancestors.includes('Prop_Weather_Anemometer');
+    }
+    if (name === 'Prop_Terrace_Tub') {
+      // Coopered Hinoki tub body & bronze hoops cast shadows; tiny caddy teacup/towel/oil bottle
+      // sitting on the top rim (`Y >= 3.88`, height <= 0.15m) do not.
+      if (
+        matNames.length > 0 &&
+        matNames.every((n) => TERRACE_TUB_DECOR_MATERIALS.has(n))
+      ) {
+        return false;
+      }
+      const tubPartBox = computeMeshWorldBounds(mesh, scratchBox);
+      if (
+        tubPartBox &&
+        tubPartBox.min.y >= 3.88 &&
+        tubPartBox.max.y - tubPartBox.min.y <= 0.15
+      ) {
+        return false;
+      }
+      return true;
+    }
+  }
+
+  // 2) Explicitly culled indoor props, interior decor & small ground pebble/moss subtrees.
+  for (const name of ancestors) {
+    if (NON_SHADOW_CASTING_NODE_NAMES.has(name)) {
+      return false;
+    }
+    if (NON_SHADOW_CASTING_PREFIXES.some((prefix) => name.startsWith(prefix))) {
+      return false;
+    }
+  }
+
+  // 3) Merged static primitives inside `Cabin_Static_Static_Merged` (material + world-bounds guard
+  //    so exterior shell always remains safe even if materials are deduplicated in optimize-glb.mjs).
+  const worldBox = computeMeshWorldBounds(mesh, scratchBox);
+  if (matNames.length > 0) {
+    if (matNames.every((n) => PLANTER_SOIL_NO_SHADOW_MATERIALS.has(n))) {
+      return false;
+    }
+    if (
+      matNames.every((n) => FLAT_GROUND_NO_SHADOW_MATERIALS.has(n)) &&
+      worldBox &&
+      worldBox.max.y <= 0.30
+    ) {
+      return false;
+    }
+    if (
+      matNames.every((n) => n === 'Mat_Yard_Moss') &&
+      worldBox &&
+      worldBox.max.y <= 0.85
+    ) {
+      return false;
+    }
+    if (
+      matNames.every((n) => TINY_ACCENT_NO_SHADOW_MATERIALS.has(n)) &&
+      (!worldBox || worldBox.max.y <= 4.65)
+    ) {
+      return false;
+    }
+    if (matNames.some((n) => OUTDOOR_FURNITURE_INT_MATERIALS.has(n))) {
+      return true;
+    }
+    if (
+      matNames.every((n) => n.startsWith('Mat_Int_')) &&
+      worldBox &&
+      isInsideCabinInteriorEnvelope(worldBox)
+    ) {
+      return false;
+    }
+    // Safety net for any interior-only merged primitive whose material was deduplicated.
+    if (
+      matNames.every((n) => !EXTERIOR_SHELL_MATERIALS.has(n)) &&
+      worldBox &&
+      worldBox.min.y >= 0.27 &&
+      isInsideCabinInteriorEnvelope(worldBox)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function loadLightmapWithFallback(
+  textureLoader: THREE.TextureLoader,
+  webpUrl: string,
+  pngUrl: string,
+  onProgress: (ratio: number) => void,
+): Promise<THREE.Texture> {
+  const handleProgress = (event: ProgressEvent<EventTarget>): void => {
+    if (event.lengthComputable && event.total > 0) {
+      onProgress(Math.min(1, event.loaded / event.total));
+    }
+  };
+
+  return textureLoader.loadAsync(webpUrl, handleProgress).catch(() => {
+    onProgress(0);
+    return textureLoader.loadAsync(pngUrl, handleProgress);
+  });
+}
+
 export async function loadCabinAssets(
   baseUrl?: string,
   onProgress?: (ratio: number) => void,
 ): Promise<LoadedCabin> {
   const glbUrl = resolveAssetUrl('models/nordic_cabin.glb', baseUrl);
-  const lightmapUrl = resolveAssetUrl('textures/cabin_lightmap.png', baseUrl);
+  const lightmapWebpUrl = resolveAssetUrl('textures/cabin_lightmap.webp', baseUrl);
+  const lightmapPngUrl = resolveAssetUrl('textures/cabin_lightmap.png', baseUrl);
 
   let glbRatio = 0;
   let texRatio = 0;
@@ -398,12 +688,15 @@ export async function loadCabinAssets(
         emitProgress();
       }
     }),
-    textureLoader.loadAsync(lightmapUrl, (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        texRatio = Math.min(1, event.loaded / event.total);
+    loadLightmapWithFallback(
+      textureLoader,
+      lightmapWebpUrl,
+      lightmapPngUrl,
+      (ratio) => {
+        texRatio = ratio;
         emitProgress();
-      }
-    }),
+      },
+    ),
   ]);
 
   glbRatio = 1;
@@ -412,6 +705,7 @@ export async function loadCabinAssets(
 
   // Linear RGB baked lightmap (R=AO, G=SkyBounce, B=InteriorSpill) sampled via glTF TEXCOORD_1 -> Three.js uv1.
   lightmapTexture.name = 'cabin_lightmap';
+  lightmapTexture.channel = 1;
   lightmapTexture.colorSpace = THREE.NoColorSpace;
   lightmapTexture.flipY = false;
   lightmapTexture.generateMipmaps = true;
@@ -423,6 +717,8 @@ export async function loadCabinAssets(
 
   const root = gltf.scene;
   root.name = 'Nordic_Cabin_Root';
+  // Update world matrices upfront (including KHR_mesh_quantization scales) for exact shadow-cull bounds.
+  root.updateMatrixWorld(true);
 
   const groups = {} as Record<StructuralGroupName, THREE.Object3D>;
   for (const groupName of STRUCTURAL_GROUP_NAMES) {
@@ -522,8 +818,10 @@ export async function loadCabinAssets(
   const mirrorMeshes: THREE.Mesh[] = [];
   const mirrorMeshSet = new Set<THREE.Mesh>();
   const categoryMaterialCache = new Map<string, THREE.Material>();
+  const shadowBoundsScratch = new THREE.Box3();
+  let shadowCasterCount = 0;
 
-  // Apply structural visibility & shadow flags per CABIN_LAYOUT.structuralGroups.
+  // Apply structural visibility & selective directional shadow flags per CABIN_LAYOUT.structuralGroups.
   for (const groupName of STRUCTURAL_GROUP_NAMES) {
     const groupObj = groups[groupName];
     const spec = CABIN_LAYOUT.structuralGroups[groupName];
@@ -589,8 +887,18 @@ export async function loadCabinAssets(
           }
         }
       } else {
-        child.castShadow = spec.castShadow;
+        const castsShadow = shouldMeshCastDirectionalShadow(
+          child,
+          groupName,
+          groupObj,
+          spec.castShadow,
+          shadowBoundsScratch,
+        );
+        child.castShadow = castsShadow;
         child.receiveShadow = spec.receiveShadow;
+        if (castsShadow) {
+          shadowCasterCount += 1;
+        }
       }
     });
   }
@@ -654,6 +962,7 @@ export async function loadCabinAssets(
     emissiveMeshes,
     mirrorMeshes,
     uv1MeshCount,
+    shadowCasterCount,
     dispose,
   };
 }

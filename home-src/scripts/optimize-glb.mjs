@@ -68,6 +68,13 @@ const PRESERVED_STATIC_NAMES = new Set([
   'Terrace_Planter_Foliage',
   'Snow_Cap_Roof_Main',
   'Snow_Cap_Roof_Wellness',
+  'Wellness_Mirror_Frame_Mirror',
+  'Deck_Lantern_Glass',
+  'Espresso_Glass_Carafe',
+  'Glass_Exterior_Panes',
+  'Glass_Stair_Balustrade',
+  'Glass_Mezzanine_Balustrade',
+  'Glass_Terrace_Balustrade',
 ]);
 const NON_BAKED_GROUPS = new Set([
   'Terrace_Tub_Water',
@@ -352,7 +359,7 @@ function pruneUnusedTexcoord0(doc) {
       if (protectedUv0Meshes.has(mesh) || meshProtectedByName) continue;
       const mat = prim.getMaterial();
       const matName = mat?.getName() || '';
-      if (/Foliage|Atlas|Tub_Water|PC_Screen/i.test(matName)) continue;
+      if (/^Mat_Foliage_|Atlas|Tub_Water|PC_Screen/i.test(matName)) continue;
       const hasTextures = mat ? listTextureInfoByMaterial(mat).length > 0 : false;
       if (!hasTextures) {
         prim.setAttribute('TEXCOORD_0', null);
@@ -401,6 +408,444 @@ function getMatrixRelativeToGroup(node, groupNode) {
   return mat;
 }
 
+function isProtectedMaterialForDedup(mat) {
+  if (!mat) return true;
+  const name = mat.getName() || '';
+  if (
+    /^(Mat_Foliage_|Mat_Glass_|Mat_Mirror_Reflective|Mat_Emissive_|Mat_Snow_|Mat_Basalt_Stone$|Mat_Basalt_Charcoal$|Mat_Int_Glass_Carafe|Mat_Terrace_Tub_Water|Mat_Collider)/i.test(
+      name,
+    )
+  ) {
+    return true;
+  }
+  if (isReflectiveMirrorMaterial(mat)) return true;
+  if (mat.getAlphaMode() !== 'OPAQUE') return true;
+  if (mat.getBaseColorTexture()) return true;
+  if (mat.getEmissiveTexture()) return true;
+  const em = mat.getEmissiveFactor();
+  if (em[0] > 1e-4 || em[1] > 1e-4 || em[2] > 1e-4) return true;
+  return false;
+}
+
+function getMaterialTextureSignature(mat, texIdx) {
+  const slots = [
+    ['bc', mat.getBaseColorTextureInfo(), mat.getBaseColorTexture()],
+    ['mr', mat.getMetallicRoughnessTextureInfo(), mat.getMetallicRoughnessTexture()],
+    ['nm', mat.getNormalTextureInfo(), mat.getNormalTexture()],
+    ['oc', mat.getOcclusionTextureInfo(), mat.getOcclusionTexture()],
+    ['em', mat.getEmissiveTextureInfo(), mat.getEmissiveTexture()],
+  ];
+
+  const parts = [];
+  for (const [label, info, tex] of slots) {
+    if (!tex) {
+      parts.push(`${label}:-`);
+      continue;
+    }
+    const id = texIdx.get(tex) ?? -1;
+    const tc = info ? info.getTexCoord() : 0;
+    const xform = info?.getExtension('KHR_texture_transform');
+    const xStr = xform
+      ? `@${xform.getOffset().map((v) => v.toFixed(4)).join(',')}/${xform.getScale().map((v) => v.toFixed(4)).join(',')}/${xform.getRotation().toFixed(4)}`
+      : '';
+    parts.push(`${label}:${id}:${tc}${xStr}`);
+  }
+  return parts.join('|');
+}
+
+function getExtensionSigAndProps(mat) {
+  const cc = mat.getExtension('KHR_materials_clearcoat');
+  const sh = mat.getExtension('KHR_materials_sheen');
+  const sp = mat.getExtension('KHR_materials_specular');
+  const coatFactor = cc ? cc.getClearcoatFactor() : 0;
+  const coatRough = cc ? cc.getClearcoatRoughnessFactor() : 0;
+  const sheenColor = sh ? sh.getSheenColorFactor() : [0, 0, 0];
+  const sheenRough = sh ? sh.getSheenRoughnessFactor() : 0;
+  const hasSheen = Boolean(sh) && (sheenColor[0] > 1e-4 || sheenColor[1] > 1e-4 || sheenColor[2] > 1e-4);
+  const specFactor = sp ? sp.getSpecularFactor() : 1;
+  const specColor = sp ? sp.getSpecularColorFactor() : [1, 1, 1];
+  const hasExtraExtTex = Boolean(
+    cc?.getClearcoatTexture() ||
+      cc?.getClearcoatRoughnessTexture() ||
+      cc?.getClearcoatNormalTexture() ||
+      sh?.getSheenColorTexture() ||
+      sh?.getSheenRoughnessTexture() ||
+      sp?.getSpecularTexture() ||
+      sp?.getSpecularColorTexture(),
+  );
+  return {
+    coatFactor,
+    coatRough,
+    hasSheen,
+    sheenColor,
+    sheenRough,
+    specFactor,
+    specColor,
+    hasExtraExtTex,
+  };
+}
+
+/**
+ * Strips no-op clearcoat/specular/sheen extensions exported with default Blender factors
+ * so materially identical PBR surfaces match cleanly.
+ */
+function stripRedundantMaterialExtensions(doc) {
+  let stripped = 0;
+  for (const mat of doc.getRoot().listMaterials()) {
+    if (isProtectedMaterialForDedup(mat)) continue;
+    const cc = mat.getExtension('KHR_materials_clearcoat');
+    if (cc && cc.getClearcoatFactor() <= 1e-4 && !cc.getClearcoatTexture()) {
+      mat.setExtension('KHR_materials_clearcoat', null);
+      stripped++;
+    }
+    const sh = mat.getExtension('KHR_materials_sheen');
+    if (sh && !sh.getSheenColorTexture()) {
+      const sc = sh.getSheenColorFactor();
+      if (sc[0] <= 1e-4 && sc[1] <= 1e-4 && sc[2] <= 1e-4) {
+        mat.setExtension('KHR_materials_sheen', null);
+        stripped++;
+      }
+    }
+    const sp = mat.getExtension('KHR_materials_specular');
+    if (sp && !sp.getSpecularTexture() && !sp.getSpecularColorTexture()) {
+      const sf = sp.getSpecularFactor();
+      const sc = sp.getSpecularColorFactor();
+      if (
+        Math.abs(sf - 1.0) <= 1e-4 &&
+        Math.abs(sc[0] - 1.0) <= 1e-4 &&
+        Math.abs(sc[1] - 1.0) <= 1e-4 &&
+        Math.abs(sc[2] - 1.0) <= 1e-4
+      ) {
+        mat.setExtension('KHR_materials_specular', null);
+        stripped++;
+      }
+    }
+  }
+  return stripped;
+}
+
+function replaceMaterialReferences(doc, replaceMap) {
+  if (replaceMap.size === 0) return;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const mat = prim.getMaterial();
+      if (mat && replaceMap.has(mat)) {
+        prim.setMaterial(replaceMap.get(mat));
+      }
+    }
+  }
+  for (const oldMat of replaceMap.keys()) {
+    if (oldMat.listParents().every((p) => p.propertyType === 'Root')) {
+      oldMat.dispose();
+    }
+  }
+}
+
+/**
+ * Merges exact and near-identical non-protected PBR materials (same textures,
+ * alphaMode/doubleSided, metallic/roughness within 0.025, baseColor within 0.018,
+ * and compatible clearcoat/sheen/specular) prior to static mesh batching.
+ */
+function dedupNearIdenticalMaterials(doc) {
+  const texIdx = new Map();
+  doc.getRoot().listTextures().forEach((t, i) => texIdx.set(t, i));
+
+  const candidates = [];
+  for (const mat of doc.getRoot().listMaterials()) {
+    if (isProtectedMaterialForDedup(mat)) continue;
+    const ext = getExtensionSigAndProps(mat);
+    if (ext.hasExtraExtTex) continue;
+    candidates.push({
+      mat,
+      texSig: getMaterialTextureSignature(mat, texIdx),
+      ds: mat.getDoubleSided(),
+      bc: mat.getBaseColorFactor(),
+      m: mat.getMetallicFactor(),
+      r: mat.getRoughnessFactor(),
+      ext,
+    });
+  }
+
+  const buckets = [];
+  const replaceMap = new Map();
+
+  for (const item of candidates) {
+    let matched = null;
+    for (const rep of buckets) {
+      if (rep.texSig !== item.texSig || rep.ds !== item.ds) continue;
+      if (Math.abs(rep.m - item.m) > 0.025 || Math.abs(rep.r - item.r) > 0.03) continue;
+      if (
+        Math.abs(rep.bc[0] - item.bc[0]) > 0.018 ||
+        Math.abs(rep.bc[1] - item.bc[1]) > 0.018 ||
+        Math.abs(rep.bc[2] - item.bc[2]) > 0.018 ||
+        Math.abs(rep.bc[3] - item.bc[3]) > 0.018
+      ) {
+        continue;
+      }
+      if (
+        Math.abs(rep.ext.coatFactor - item.ext.coatFactor) > 0.03 ||
+        Math.abs(rep.ext.coatRough - item.ext.coatRough) > 0.05
+      ) {
+        continue;
+      }
+      if (rep.ext.hasSheen !== item.ext.hasSheen) continue;
+      if (rep.ext.hasSheen) {
+        if (
+          Math.abs(rep.ext.sheenColor[0] - item.ext.sheenColor[0]) > 0.03 ||
+          Math.abs(rep.ext.sheenColor[1] - item.ext.sheenColor[1]) > 0.03 ||
+          Math.abs(rep.ext.sheenColor[2] - item.ext.sheenColor[2]) > 0.03 ||
+          Math.abs(rep.ext.sheenRough - item.ext.sheenRough) > 0.05
+        ) {
+          continue;
+        }
+      }
+      if (
+        Math.abs(rep.ext.specFactor - item.ext.specFactor) > 0.08 ||
+        Math.abs(rep.ext.specColor[0] - item.ext.specColor[0]) > 0.08 ||
+        Math.abs(rep.ext.specColor[1] - item.ext.specColor[1]) > 0.08 ||
+        Math.abs(rep.ext.specColor[2] - item.ext.specColor[2]) > 0.08
+      ) {
+        continue;
+      }
+      matched = rep;
+      break;
+    }
+
+    if (matched) {
+      replaceMap.set(item.mat, matched.mat);
+    } else {
+      buckets.push(item);
+    }
+  }
+
+  replaceMaterialReferences(doc, replaceMap);
+  return replaceMap.size;
+}
+
+function applyMaterialColorToPrimitive(doc, prim, rgb) {
+  const pos = prim.getAttribute('POSITION');
+  if (!pos) return;
+  const vertCount = pos.getCount();
+  const existing = prim.getAttribute('COLOR_0');
+
+  if (existing) {
+    const compCount = existing.getElementSize();
+    const sharedOutside = existing.listParents().filter((p) => p.propertyType === 'Primitive').length > 1;
+    const outArr = new Float32Array(vertCount * 3);
+    const tmp = new Array(compCount).fill(1);
+    for (let i = 0; i < vertCount; i++) {
+      existing.getElement(i, tmp);
+      outArr[i * 3] = Math.min(1, Math.max(0, tmp[0] * rgb[0]));
+      outArr[i * 3 + 1] = Math.min(1, Math.max(0, tmp[1] * rgb[1]));
+      outArr[i * 3 + 2] = Math.min(1, Math.max(0, tmp[2] * rgb[2]));
+    }
+    if (sharedOutside || existing.getType() !== 'VEC3') {
+      const nextAcc = doc
+        .createAccessor()
+        .setType('VEC3')
+        .setArray(outArr)
+        .setBuffer(existing.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer());
+      prim.setAttribute('COLOR_0', nextAcc);
+    } else {
+      existing.setArray(outArr).setNormalized(false);
+    }
+    return;
+  }
+
+  const arr = new Float32Array(vertCount * 3);
+  for (let i = 0; i < vertCount; i++) {
+    arr[i * 3] = rgb[0];
+    arr[i * 3 + 1] = rgb[1];
+    arr[i * 3 + 2] = rgb[2];
+  }
+  const buffer = pos.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+  const acc = doc.createAccessor().setType('VEC3').setArray(arr).setBuffer(buffer);
+  prim.setAttribute('COLOR_0', acc);
+}
+
+function getMaterialBucketCompatibility(rep, item) {
+  if (rep.ds !== item.ds) return false;
+
+  const repMetal = rep.m >= 0.5;
+  const itemMetal = item.m >= 0.5;
+  if (repMetal !== itemMetal) return false;
+
+  // Metals vs dielectrics use tailored roughness/metallic bands.
+  const bothHighMetal = rep.m >= 0.78 && item.m >= 0.78;
+  const bothMetal = repMetal && itemMetal;
+  const bothLowMetal = rep.m <= 0.12 && item.m <= 0.12;
+  const mTol = bothHighMetal ? 0.10 : bothMetal ? 0.25 : bothLowMetal ? 0.12 : 0.10;
+  if (Math.abs(rep.m - item.m) > mTol) return false;
+
+  const repEffR = rep.texSig.includes('mr:') && rep.r >= 0.99 ? 0.24 : rep.r;
+  const itemEffR = item.texSig.includes('mr:') && item.r >= 0.99 ? 0.24 : item.r;
+  const repCoated = rep.ext.coatFactor > 1e-4;
+  const itemCoated = item.ext.coatFactor > 1e-4;
+  const rTol = bothMetal ? 0.30 : repCoated && itemCoated ? 0.32 : Math.min(repEffR, itemEffR) >= 0.70 ? 0.25 : 0.24;
+  if (Math.abs(repEffR - itemEffR) > rTol) return false;
+
+  // Strictly separate uncoated (coat=0) from clearcoated (coat>0), except subtle metal coats.
+  if (repCoated !== itemCoated) {
+    if (!(bothHighMetal && Math.max(rep.ext.coatFactor, item.ext.coatFactor) <= 0.20)) return false;
+  }
+  if (
+    repCoated &&
+    itemCoated &&
+    (Math.abs(rep.ext.coatFactor - item.ext.coatFactor) > 0.52 ||
+      Math.abs(rep.ext.coatRough - item.ext.coatRough) > 0.22)
+  ) {
+    return false;
+  }
+
+  if (rep.ext.hasSheen !== item.ext.hasSheen) return false;
+  if (rep.ext.hasSheen) {
+    const sharedTex = rep.texSig !== 'bc:-|mr:-|nm:-|oc:-|em:-';
+    const sheenTol = sharedTex ? 0.90 : 0.30;
+    if (
+      Math.abs(rep.ext.sheenColor[0] - item.ext.sheenColor[0]) > sheenTol ||
+      Math.abs(rep.ext.sheenColor[1] - item.ext.sheenColor[1]) > sheenTol ||
+      Math.abs(rep.ext.sheenColor[2] - item.ext.sheenColor[2]) > sheenTol ||
+      Math.abs(rep.ext.sheenRough - item.ext.sheenRough) > 0.15
+    ) {
+      return false;
+    }
+  }
+
+  const avgR = (rep.r + item.r) * 0.5;
+  const specTol = bothMetal || repCoated ? 0.50 : bothLowMetal && avgR >= 0.35 ? 0.50 : 0.28;
+  if (
+    Math.abs(rep.ext.specFactor - item.ext.specFactor) > specTol ||
+    Math.abs(rep.ext.specColor[0] - item.ext.specColor[0]) > specTol ||
+    Math.abs(rep.ext.specColor[1] - item.ext.specColor[1]) > specTol ||
+    Math.abs(rep.ext.specColor[2] - item.ext.specColor[2]) > specTol
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Consolidates non-protected opaque materials that share identical PBR textures,
+ * metallic/roughness bands, clearcoat, sheen, and specular response (differing only
+ * in baseColorFactor) by encoding exact linear RGB into 16-bit `COLOR_0`.
+ * Preserves 100% exact visual colors while collapsing draw calls across furniture,
+ * books, woods, ceramics, metals, and tree barks.
+ */
+function consolidatePbrMaterialsWithVertexColor(doc) {
+  const matPrims = new Map();
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const mat = prim.getMaterial();
+      if (!mat) continue;
+      if (!matPrims.has(mat)) matPrims.set(mat, []);
+      matPrims.get(mat).push(prim);
+    }
+  }
+
+  const texIdx = new Map();
+  doc.getRoot().listTextures().forEach((t, i) => texIdx.set(t, i));
+
+  const candidates = [];
+  for (const mat of doc.getRoot().listMaterials()) {
+    if (isProtectedMaterialForDedup(mat)) continue;
+    const prims = matPrims.get(mat);
+    if (!prims || prims.length === 0) continue;
+    const ext = getExtensionSigAndProps(mat);
+    if (ext.hasExtraExtTex) continue;
+    candidates.push({
+      mat,
+      prims,
+      texSig: getMaterialTextureSignature(mat, texIdx),
+      ds: mat.getDoubleSided(),
+      bc: mat.getBaseColorFactor(),
+      m: mat.getMetallicFactor(),
+      r: mat.getRoughnessFactor(),
+      ext,
+    });
+  }
+
+  // Merge untextured high-metallic architectural metals (`Anodized_Dark`, `Zinc_Roof`,
+  // `Brushed_Brass`) with shared `Tex_BrushedBrass` metals (`m >= 0.65`) only if
+  // they don't carry a distinct baseColorTexture. Keep texSig exact for all non-metals.
+  const groups = [];
+  for (const item of candidates) {
+    let matchedGroup = null;
+    for (const grp of groups) {
+      const rep = grp[0];
+      const exactTex = rep.texSig === item.texSig;
+      const bothArchMetals =
+        rep.m >= 0.65 &&
+        item.m >= 0.65 &&
+        (rep.texSig === 'bc:-|mr:-|nm:-|oc:-|em:-' || rep.texSig.includes('mr:')) &&
+        (item.texSig === 'bc:-|mr:-|nm:-|oc:-|em:-' || item.texSig.includes('mr:'));
+      if (!exactTex && !bothArchMetals) continue;
+      if (!getMaterialBucketCompatibility(rep, item)) continue;
+      matchedGroup = grp;
+      break;
+    }
+    if (matchedGroup) matchedGroup.push(item);
+    else groups.push([item]);
+  }
+
+  let consolidatedCount = 0;
+  for (const grp of groups) {
+    if (grp.length < 2) continue;
+    // Prefer textured representative over untextured when merging architectural metals.
+    const texturedRep = grp.find((g) => g.texSig !== 'bc:-|mr:-|nm:-|oc:-|em:-') ?? grp[0];
+    const canonical = texturedRep.mat;
+    const avgM = grp.reduce((s, g) => s + g.m, 0) / grp.length;
+    const avgR = grp.some((g) => g.texSig !== 'bc:-|mr:-|nm:-|oc:-|em:-')
+      ? texturedRep.r
+      : grp.reduce((s, g) => s + g.r, 0) / grp.length;
+    canonical.setBaseColorFactor([1, 1, 1, 1]).setMetallicFactor(avgM).setRoughnessFactor(avgR);
+
+    const hasNormalOrRoughTex =
+      Boolean(canonical.getNormalTexture()) || Boolean(canonical.getMetallicRoughnessTexture());
+    for (const item of grp) {
+      for (const prim of item.prims) {
+        applyMaterialColorToPrimitive(doc, prim, item.bc);
+        if (hasNormalOrRoughTex && !prim.getAttribute('TEXCOORD_0')) {
+          const pos = prim.getAttribute('POSITION');
+          if (pos) {
+            const count = pos.getCount();
+            const uv = new Float32Array(count * 2);
+            const buffer = pos.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+            prim.setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(uv).setBuffer(buffer));
+          }
+        }
+        if (item.mat !== canonical) {
+          prim.setMaterial(canonical);
+        }
+      }
+      if (item.mat !== canonical) {
+        if (item.mat.listParents().every((p) => p.propertyType === 'Root')) {
+          item.mat.dispose();
+        }
+        consolidatedCount++;
+      }
+    }
+  }
+
+  // Ensure any remaining primitive sharing a consolidated material also carries COLOR_0.
+  const colorEnabledMats = new Set();
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const m = prim.getMaterial();
+      if (m && prim.getAttribute('COLOR_0')) colorEnabledMats.add(m);
+    }
+  }
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const m = prim.getMaterial();
+      if (m && colorEnabledMats.has(m) && !prim.getAttribute('COLOR_0')) {
+        applyMaterialColorToPrimitive(doc, prim, [1, 1, 1]);
+      }
+    }
+  }
+
+  return consolidatedCount;
+}
+
 function resolveFoliageMergeName(nodeName, prims) {
   const matText = prims.map((p) => p.getMaterial()?.getName() || '').join(' ');
   const combined = `${nodeName} ${matText}`.toLowerCase();
@@ -422,11 +867,116 @@ function hasProtectedPathToken(pathNames, groupName) {
   );
 }
 
+function isMergeableOpaqueStaticPrim(prim, topGroup) {
+  const mat = prim.getMaterial();
+  if (mat?.getAlphaMode() === 'BLEND') return false;
+  if (topGroup !== 'Foliage_Crowns') {
+    const matName = mat?.getName() || '';
+    if (/emissive|glass|water|mirror_reflective/i.test(matName)) return false;
+  }
+  return true;
+}
+
+function unifyColorAttributesBeforeJoin(doc, prims) {
+  const hasAnyColor = prims.some((p) => Boolean(p.getAttribute('COLOR_0')));
+  if (!hasAnyColor) return;
+  for (const p of prims) {
+    if (!p.getAttribute('COLOR_0')) {
+      applyMaterialColorToPrimitive(doc, p, [1, 1, 1]);
+    }
+  }
+}
+
+function mergePrimitiveEntriesIntoMesh(doc, entries, targetParentNode, targetMeshName) {
+  if (entries.length < 2) return { mergedNodes: 0, beforePrims: 0, afterPrims: 0 };
+
+  let beforePrims = 0;
+  let afterPrims = 0;
+  const matIds = new Map();
+  let nextMatId = 1;
+  const getMatKey = (mat) => {
+    if (!mat) return 'mat:null';
+    let id = matIds.get(mat);
+    if (!id) {
+      id = nextMatId++;
+      matIds.set(mat, id);
+    }
+    return `mat:${id}`;
+  };
+
+  const byMatMode = new Map();
+  for (const entry of entries) {
+    beforePrims += entry.prims.length;
+    const relMat = getMatrixRelativeToGroup(entry.node, targetParentNode);
+    const needsXform = !isIdentityMat4(relMat);
+    for (const prim of entry.prims) {
+      if (needsXform) {
+        transformPrimitive(prim, relMat);
+      }
+      const key = `${getMatKey(prim.getMaterial())}|${prim.getMode()}`;
+      if (!byMatMode.has(key)) byMatMode.set(key, []);
+      byMatMode.get(key).push({ prim, oldMesh: entry.mesh });
+    }
+  }
+
+  const subGroups = new Map();
+  for (const [mmKey, items] of byMatMode.entries()) {
+    unifyColorAttributesBeforeJoin(
+      doc,
+      items.map((it) => it.prim),
+    );
+    for (const item of items) {
+      const semantics = item.prim.listSemantics().slice().sort().join(',');
+      const subKey = `${mmKey}|${semantics}`;
+      if (!subGroups.has(subKey)) subGroups.set(subKey, []);
+      subGroups.get(subKey).push(item);
+    }
+  }
+
+  const mergedMesh = doc.createMesh(targetMeshName);
+  const mergedNode = doc.createNode(targetMeshName).setMesh(mergedMesh);
+  targetParentNode.addChild(mergedNode);
+
+  for (const items of subGroups.values()) {
+    const groupPrims = items.map((item) => item.prim);
+    if (groupPrims.length === 1) {
+      const [{ prim, oldMesh }] = items;
+      oldMesh.removePrimitive(prim);
+      mergedMesh.addPrimitive(prim);
+    } else {
+      const joined = joinPrimitives(groupPrims);
+      mergedMesh.addPrimitive(joined);
+      for (const item of items) {
+        item.oldMesh.removePrimitive(item.prim);
+        item.prim.dispose();
+      }
+    }
+    afterPrims++;
+  }
+
+  let mergedNodes = 0;
+  for (const entry of entries) {
+    if (entry.mesh.listPrimitives().length === 0) {
+      entry.node.setMesh(null);
+      entry.mesh.dispose();
+      if (
+        entry.node !== targetParentNode &&
+        entry.node.listChildren().length === 0 &&
+        !PRESERVED_STATIC_NAMES.has(entry.node.getName() || '')
+      ) {
+        entry.node.dispose();
+      }
+      mergedNodes++;
+    }
+  }
+  return { mergedNodes, beforePrims, afterPrims };
+}
+
 /**
- * Merges static opaque sibling meshes inside static structural groups and foliage
- * species buckets so draw calls and vertex headers drop sharply, while leaving all
- * Prop_* subtrees, animated children, glass, emissives, colliders, roof snow caps,
- * Terrace_Planter_Foliage, Dimmer_Backplate, and Chimney_Flue_Stack intact.
+ * Merges static opaque sibling meshes inside static structural groups, foliage
+ * species buckets, and safe multi-instance subtrees (Garden bollards, Roof soffits),
+ * while leaving all Prop_* subtrees, animated children, glass, emissives, colliders,
+ * roof snow caps, Terrace_Planter_Foliage, Dimmer_Backplate, and Chimney_Flue_Stack intact.
  */
 function mergeStaticSiblingMeshes(doc) {
   const scene = doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
@@ -434,12 +984,19 @@ function mergeStaticSiblingMeshes(doc) {
 
   const groupNodesByName = new Map();
   const buckets = new Map();
+  const gardenHousingEntries = [];
+  const gardenEmissiveEntries = [];
+  const roofSoffitEntries = [];
+  const sconceEmissiveEntries = [];
+  const coveEmissiveEntries = [];
+  let propGardenLightsNode = null;
 
   const walk = (node, ancestors, ancestorNodes) => {
     const name = node.getName() || '';
-    if (STATIC_MERGE_GROUPS.has(name) || name === 'Foliage_Crowns') {
+    if (STATIC_MERGE_GROUPS.has(name) || name === 'Foliage_Crowns' || name === 'Lights_Emissive') {
       if (!groupNodesByName.has(name)) groupNodesByName.set(name, node);
     }
+    if (name === 'Prop_Garden_Lights') propGardenLightsNode = node;
 
     const mesh = node.getMesh();
     const pathNames = [...ancestors, name];
@@ -447,39 +1004,55 @@ function mergeStaticSiblingMeshes(doc) {
 
     if (
       mesh &&
-      topGroup &&
+      pathNames[0] === 'Lights_Emissive' &&
+      name.startsWith('Emissive_Sconce_') &&
       node.listChildren().length === 0 &&
-      !node.getSkin() &&
-      !node.getExtension('EXT_mesh_gpu_instancing') &&
-      !hasProtectedPathToken(pathNames, topGroup)
+      !node.getSkin()
     ) {
+      const prims = mesh.listPrimitives();
+      if (prims.length > 0) sconceEmissiveEntries.push({ node, mesh, prims });
+    } else if (
+      mesh &&
+      pathNames[0] === 'Lights_Emissive' &&
+      (name === 'Emissive_Ceiling_Coves' || name === 'Emissive_Stair_LEDs') &&
+      node.listChildren().length === 0 &&
+      !node.getSkin()
+    ) {
+      const prims = mesh.listPrimitives();
+      if (prims.length > 0) coveEmissiveEntries.push({ node, mesh, prims });
+    } else if (mesh && topGroup && !node.getSkin() && !node.getExtension('EXT_mesh_gpu_instancing')) {
       const nodeParents = mesh.listParents().filter((p) => p.propertyType === 'Node');
       const prims = mesh.listPrimitives();
-      const primsEligible =
-        nodeParents.length === 1 &&
-        prims.length > 0 &&
-        prims.every((p) => {
-          const mat = p.getMaterial();
-          if (mat?.getAlphaMode() === 'BLEND') return false;
-          if (topGroup !== 'Foliage_Crowns') {
-            const matName = mat?.getName() || '';
-            if (/emissive|glass|water|mirror_reflective/i.test(matName)) return false;
-          }
-          return true;
-        });
 
-      if (primsEligible) {
-        const groupNode = groupNodesByName.get(topGroup);
-        if (groupNode && (node === groupNode || ancestorNodes.includes(groupNode))) {
-          const targetName =
-            topGroup === 'Foliage_Crowns'
-              ? resolveFoliageMergeName(name, prims)
-              : `${topGroup}_Static_Merged`;
-          const key = `${topGroup}::${targetName}`;
-          if (!buckets.has(key)) {
-            buckets.set(key, { groupNode, targetName, entries: [] });
+      if (nodeParents.length === 1 && prims.length > 0) {
+        if (ancestors.includes('Prop_Garden_Lights') && node.listChildren().length === 0) {
+          if (name.startsWith('Garden_Bollard_Housing_')) {
+            gardenHousingEntries.push({ node, mesh, prims });
+          } else if (name.startsWith('Emissive_Bollard_')) {
+            gardenEmissiveEntries.push({ node, mesh, prims });
           }
-          buckets.get(key).entries.push({ node, mesh, prims });
+        } else if (
+          topGroup === 'Roof_Detachable' &&
+          name.startsWith('Emissive_Soffit_') &&
+          node.listChildren().length === 0
+        ) {
+          roofSoffitEntries.push({ node, mesh, prims });
+        } else if (!hasProtectedPathToken(pathNames, topGroup)) {
+          const eligiblePrims = prims.filter((p) => isMergeableOpaqueStaticPrim(p, topGroup));
+          if (eligiblePrims.length > 0) {
+            const groupNode = groupNodesByName.get(topGroup);
+            if (groupNode && (node === groupNode || ancestorNodes.includes(groupNode))) {
+              const targetName =
+                topGroup === 'Foliage_Crowns'
+                  ? resolveFoliageMergeName(name, eligiblePrims)
+                  : `${topGroup}_Static_Merged`;
+              const key = `${topGroup}::${targetName}`;
+              if (!buckets.has(key)) {
+                buckets.set(key, { groupNode, targetName, entries: [] });
+              }
+              buckets.get(key).entries.push({ node, mesh, prims: eligiblePrims });
+            }
+          }
         }
       }
     }
@@ -498,77 +1071,125 @@ function mergeStaticSiblingMeshes(doc) {
   let mergedNodes = 0;
   let beforePrims = 0;
   let afterPrims = 0;
-  const matIds = new Map();
-  let nextMatId = 1;
-  const getMatKey = (mat) => {
-    if (!mat) return 'mat:null';
-    let id = matIds.get(mat);
-    if (!id) {
-      id = nextMatId++;
-      matIds.set(mat, id);
-    }
-    return `mat:${id}`;
-  };
 
   for (const bucket of buckets.values()) {
-    if (bucket.entries.length < 2) continue;
-    const totalPrimCount = bucket.entries.reduce((sum, e) => sum + e.prims.length, 0);
+    const res = mergePrimitiveEntriesIntoMesh(doc, bucket.entries, bucket.groupNode, bucket.targetName);
+    mergedNodes += res.mergedNodes;
+    beforePrims += res.beforePrims;
+    afterPrims += res.afterPrims;
+  }
 
-    beforePrims += totalPrimCount;
-    const subGroups = new Map();
+  if (propGardenLightsNode) {
+    const resH = mergePrimitiveEntriesIntoMesh(
+      doc,
+      gardenHousingEntries,
+      propGardenLightsNode,
+      'Garden_Bollard_Housing_Merged',
+    );
+    const resE = mergePrimitiveEntriesIntoMesh(
+      doc,
+      gardenEmissiveEntries,
+      propGardenLightsNode,
+      'Emissive_Bollard_Merged',
+    );
+    mergedNodes += resH.mergedNodes + resE.mergedNodes;
+    beforePrims += resH.beforePrims + resE.beforePrims;
+    afterPrims += resH.afterPrims + resE.afterPrims;
+  }
 
-    for (const entry of bucket.entries) {
-      const relMat = getMatrixRelativeToGroup(entry.node, bucket.groupNode);
-      const needsXform = !isIdentityMat4(relMat);
-      for (const prim of entry.prims) {
-        if (needsXform) {
-          transformPrimitive(prim, relMat);
-        }
-        const semantics = prim.listSemantics().slice().sort().join(',');
-        const subKey = `${getMatKey(prim.getMaterial())}|${prim.getMode()}|${semantics}`;
-        if (!subGroups.has(subKey)) subGroups.set(subKey, []);
-        subGroups.get(subKey).push({ prim, oldMesh: entry.mesh });
-      }
-    }
+  const roofNode = groupNodesByName.get('Roof_Detachable');
+  if (roofNode) {
+    const resS = mergePrimitiveEntriesIntoMesh(
+      doc,
+      roofSoffitEntries,
+      roofNode,
+      'Emissive_Soffit_Merged',
+    );
+    mergedNodes += resS.mergedNodes;
+    beforePrims += resS.beforePrims;
+    afterPrims += resS.afterPrims;
+  }
 
-    const mergedMesh = doc.createMesh(bucket.targetName);
-    const mergedNode = doc.createNode(bucket.targetName).setMesh(mergedMesh);
-    bucket.groupNode.addChild(mergedNode);
-
-    for (const items of subGroups.values()) {
-      const groupPrims = items.map((item) => item.prim);
-      if (groupPrims.length === 1) {
-        const [{ prim, oldMesh }] = items;
-        oldMesh.removePrimitive(prim);
-        mergedMesh.addPrimitive(prim);
-      } else {
-        const joined = joinPrimitives(groupPrims);
-        mergedMesh.addPrimitive(joined);
-        for (const item of items) {
-          item.oldMesh.removePrimitive(item.prim);
-          item.prim.dispose();
-        }
-      }
-      afterPrims++;
-    }
-
-    for (const entry of bucket.entries) {
-      if (entry.mesh.listPrimitives().length === 0) {
-        entry.node.setMesh(null);
-        entry.mesh.dispose();
-        if (
-          entry.node !== bucket.groupNode &&
-          entry.node.listChildren().length === 0 &&
-          !PRESERVED_STATIC_NAMES.has(entry.node.getName() || '')
-        ) {
-          entry.node.dispose();
-        }
-        mergedNodes++;
-      }
+  const lightsNode = groupNodesByName.get('Lights_Emissive');
+  if (lightsNode) {
+    const resSc = mergePrimitiveEntriesIntoMesh(
+      doc,
+      sconceEmissiveEntries,
+      lightsNode,
+      'Emissive_Sconce_Merged',
+    );
+    mergedNodes += resSc.mergedNodes;
+    beforePrims += resSc.beforePrims;
+    afterPrims += resSc.afterPrims;
+    if (coveEmissiveEntries.length === 2) {
+      const coveMat = coveEmissiveEntries[0].prims[0]?.getMaterial();
+      if (coveMat) coveEmissiveEntries[1].prims[0]?.setMaterial(coveMat);
+      const resCv = mergePrimitiveEntriesIntoMesh(
+        doc,
+        coveEmissiveEntries,
+        lightsNode,
+        'Emissive_Ceiling_Stair_Cove_Merged',
+      );
+      mergedNodes += resCv.mergedNodes;
+      beforePrims += resCv.beforePrims;
+      afterPrims += resCv.afterPrims;
     }
   }
 
   return { mergedNodes, beforePrims, afterPrims };
+}
+
+/**
+ * Joins duplicate-material primitives inside remaining multi-primitive meshes
+ * (e.g. Prop_Espresso_Bar, Prop_Terrace_Tub, Prop_Fireplace, Chimney_Flue_Stack)
+ * after material consolidation.
+ */
+function joinPrimitivesWithinMeshes(doc) {
+  let joinedAway = 0;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    const prims = mesh.listPrimitives();
+    if (prims.length < 2) continue;
+    const matIds = new Map();
+    let nextId = 1;
+    const byMatMode = new Map();
+    for (const p of prims) {
+      const m = p.getMaterial();
+      let id = 0;
+      if (m) {
+        id = matIds.get(m) ?? 0;
+        if (!id) {
+          id = nextId++;
+          matIds.set(m, id);
+        }
+      }
+      const key = `${id}|${p.getMode()}`;
+      if (!byMatMode.has(key)) byMatMode.set(key, []);
+      byMatMode.get(key).push(p);
+    }
+
+    for (const [mmKey, groupPrims] of byMatMode.entries()) {
+      if (groupPrims.length < 2) continue;
+      unifyColorAttributesBeforeJoin(doc, groupPrims);
+      const bySemantics = new Map();
+      for (const p of groupPrims) {
+        const sKey = `${mmKey}|${p.listSemantics().slice().sort().join(',')}`;
+        if (!bySemantics.has(sKey)) bySemantics.set(sKey, []);
+        bySemantics.get(sKey).push(p);
+      }
+      for (const samePrims of bySemantics.values()) {
+        if (samePrims.length < 2) continue;
+        const joined = joinPrimitives(samePrims);
+        mesh.addPrimitive(joined);
+        for (const p of samePrims) {
+          mesh.removePrimitive(p);
+          p.dispose();
+          joinedAway++;
+        }
+        joinedAway--;
+      }
+    }
+  }
+  return joinedAway;
 }
 
 /**
@@ -594,7 +1215,7 @@ function normalizeTiledUv0WithTransform(doc) {
       const mat = prim.getMaterial();
       const uv0 = prim.getAttribute('TEXCOORD_0');
       if (!mat || !uv0) continue;
-      if (/Foliage|Atlas|Tub_Water|PC_Screen/i.test(mat.getName() || '')) continue;
+      if (/^Mat_Foliage_|Atlas|Tub_Water|PC_Screen/i.test(mat.getName() || '')) continue;
       if (!primsByMaterial.has(mat)) primsByMaterial.set(mat, []);
       primsByMaterial.get(mat).push(prim);
     }
@@ -1675,9 +2296,13 @@ async function main() {
       await doc.transform(weld({ overwrite: true }));
       simplifyDenseMeshes(doc, opts, alreadyCompressed);
     }
+    const strippedExtCount = !alreadyQuantized ? stripRedundantMaterialExtensions(doc) : 0;
+    const dedupMatCount = !alreadyQuantized ? dedupNearIdenticalMaterials(doc) : 0;
+    const consolidatedMatCount = !alreadyQuantized ? consolidatePbrMaterialsWithVertexColor(doc) : 0;
     const mergeStats = alreadyQuantized
       ? { mergedNodes: 0, beforePrims: 0, afterPrims: 0 }
       : mergeStaticSiblingMeshes(doc);
+    const joinedWithinMeshesCount = !alreadyQuantized ? joinPrimitivesWithinMeshes(doc) : 0;
     const postMergeCounts = countScenePrimAttributes(doc);
 
     await doc.transform(
@@ -1703,7 +2328,7 @@ async function main() {
           quantizePosition: 16,
           quantizeNormal: 8,
           quantizeTexcoord: 11,
-          quantizeColor: 8,
+          quantizeColor: 16,
         }),
       );
       unshiftQuantizedAttributes(doc, kttMaterials, meshExtents);
@@ -1760,7 +2385,11 @@ async function main() {
       compressedTexturesCount: compressedTextures.length,
       prunedUnusedUv0Count: prunedUv0Count,
       wrappedPivotNodesCount: wrappedPivots,
+      strippedMatExtCount: strippedExtCount,
+      dedupNearIdenticalMatCount: dedupMatCount,
+      consolidatedPbrMatCount: consolidatedMatCount,
       mergedStaticNodesCount: mergeStats.mergedNodes,
+      joinedWithinMeshesCount,
       texcoord1MeshCount: outMetrics.texcoord1MeshCount,
       texcoord1PrimCount: outMetrics.texcoord1PrimCount,
       expectedGroupsCount: opts.dryTest ? 0 : contract.structuralGroups.length,

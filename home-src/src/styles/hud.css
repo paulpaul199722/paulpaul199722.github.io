@@ -52,8 +52,8 @@ button,
 .hud-glass {
   position: relative;
   background: var(--surface-glass);
-  backdrop-filter: blur(var(--blur-glass)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
   border: 1px solid var(--border-glass-subtle);
   box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
 }
@@ -93,8 +93,8 @@ button,
 .is-dragging .wasd-hint,
 .is-dragging .portal-modal,
 .is-dragging .portal-modal-backdrop {
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   background: var(--surface-glass-solid);
 }
 
@@ -114,6 +114,8 @@ button,
   max-width: calc(100vw - var(--space-6));
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-pill);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   opacity: 0;
   transform: translateY(-12px);
   pointer-events: none;
@@ -125,6 +127,8 @@ button,
 .skip-links-nav:focus-within,
 .skip-links-nav.is-open,
 .webgl-fallback .skip-links-nav {
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
@@ -191,6 +195,7 @@ button,
   pointer-events: none;
   z-index: var(--z-tethers);
   overflow: visible;
+  contain: layout style;
 }
 
 .tether-line {
@@ -240,6 +245,7 @@ button,
   inset: 0;
   pointer-events: none;
   z-index: var(--z-hotspots);
+  contain: layout style;
 }
 
 /* Centered via negative half-size margins so JS translate3d(x, y, 0) stays exact */
@@ -373,6 +379,7 @@ button,
   width: max-content;
   max-width: calc(100vw - 24px);
   pointer-events: none;
+  contain: layout style;
 }
 
 .hud-pill-bar {
@@ -383,11 +390,12 @@ button,
   min-height: 40px;
   padding: 4px 8px 4px 14px;
   border-radius: var(--radius-pill);
-  background: rgba(10, 12, 16, 0.72);
-  backdrop-filter: blur(var(--blur-glass-pill)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--blur-glass-pill)) saturate(145%);
+  background: rgba(10, 12, 16, 0.76);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
+  contain: layout style;
 }
 
 .hud-status-group {
@@ -561,6 +569,7 @@ button,
   align-items: flex-end;
   gap: 8px;
   pointer-events: none;
+  contain: layout style;
 }
 
 .hud-delight-bar {
@@ -571,11 +580,12 @@ button,
   min-height: 40px;
   padding: 4px 6px;
   border-radius: var(--radius-pill);
-  background: rgba(10, 12, 16, 0.74);
-  backdrop-filter: blur(var(--blur-glass-pill)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--blur-glass-pill)) saturate(145%);
+  background: rgba(10, 12, 16, 0.76);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
+  contain: layout style;
 }
 
 .hud-delight-btn {
@@ -671,10 +681,11 @@ button,
   padding: 12px 13px;
   border-radius: 18px;
   background: rgba(10, 11, 15, 0.88);
-  backdrop-filter: blur(12px) saturate(155%);
-  -webkit-backdrop-filter: blur(12px) saturate(155%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
+  contain: layout style;
   transition:
     opacity var(--duration-fast) var(--ease-glass),
     transform var(--duration-fast) var(--ease-glass),
@@ -706,6 +717,8 @@ button,
   opacity: 1;
   visibility: visible;
   transform: translateY(0) scale(1);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
 }
 
 .discovery-popover__header {
@@ -766,6 +779,7 @@ button,
   gap: 10px;
   padding-right: 2px;
   scrollbar-width: thin;
+  contain: layout style paint;
 }
 
 .discovery-group__head {
@@ -885,8 +899,8 @@ button,
   padding: 7px 14px;
   border-radius: var(--radius-pill);
   background: rgba(10, 12, 16, 0.86);
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid var(--border-rim-cyan);
   box-shadow: var(--sheen-top), 0 10px 28px rgba(0, 0, 0, 0.56);
   color: var(--text-primary);
@@ -905,6 +919,8 @@ button,
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
 }
 
 .hud-toast__icon {
@@ -947,6 +963,7 @@ button,
   width: max-content;
   max-width: calc(100vw - 24px);
   pointer-events: none;
+  contain: layout style;
 }
 
 .hud-season-bar {
@@ -958,11 +975,12 @@ button,
   gap: 7px;
   padding: 5px 10px;
   border-radius: var(--radius-pill);
-  background: rgba(10, 12, 16, 0.74);
-  backdrop-filter: blur(var(--blur-glass-pill)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--blur-glass-pill)) saturate(145%);
+  background: rgba(10, 12, 16, 0.76);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
+  contain: layout style;
 }
 
 .season-pills {
@@ -1132,9 +1150,9 @@ button,
   gap: 7px;
   padding: 5px 10px;
   border-radius: var(--radius-pill);
-  background: rgba(10, 12, 16, 0.74);
-  backdrop-filter: blur(var(--blur-glass-pill)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--blur-glass-pill)) saturate(140%);
+  background: rgba(10, 12, 16, 0.76);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: var(--sheen-top), var(--shadow-glass);
   font-size: 11px;
@@ -1142,6 +1160,7 @@ button,
   pointer-events: auto;
   opacity: 0;
   transform: translateY(8px);
+  contain: layout style;
   transition:
     opacity var(--duration-base) var(--ease-glass),
     transform var(--duration-base) var(--ease-glass);
@@ -1163,6 +1182,8 @@ button,
 .wasd-hint.is-visible {
   opacity: 1;
   transform: translateY(0);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -1203,6 +1224,7 @@ button,
   inset: 0;
   pointer-events: none;
   z-index: var(--z-card);
+  contain: layout style;
 }
 
 .telemetry-card {
@@ -1214,9 +1236,9 @@ button,
   scrollbar-width: thin;
   padding: 13px 15px 14px;
   border-radius: 20px;
-  background: rgba(10, 11, 15, 0.84);
-  backdrop-filter: blur(12px) saturate(160%);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  background: rgba(10, 11, 15, 0.85);
+  -webkit-backdrop-filter: blur(10px) saturate(145%);
+  backdrop-filter: blur(10px) saturate(145%);
   border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -1224,6 +1246,7 @@ button,
     var(--shadow-glass);
   pointer-events: auto;
   transform-origin: center bottom;
+  contain: layout style paint;
   animation: cardMaterialize var(--duration-base) var(--ease-glass);
 }
 
@@ -1838,6 +1861,7 @@ button,
   width: max-content;
   max-width: min(560px, calc(100vw - 24px));
   pointer-events: none;
+  contain: layout style;
 }
 
 #prop-inspector-root.is-open {
@@ -1853,13 +1877,14 @@ button,
   padding: 11px 14px 12px;
   border-radius: 18px;
   background: rgba(10, 11, 15, 0.86);
-  backdrop-filter: blur(12px) saturate(155%);
-  -webkit-backdrop-filter: blur(12px) saturate(155%);
+  -webkit-backdrop-filter: blur(10px) saturate(145%);
+  backdrop-filter: blur(10px) saturate(145%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
     var(--sheen-top),
     inset 0 -1px 0 rgba(45, 212, 191, 0.16),
     0 18px 42px rgba(0, 0, 0, 0.62);
+  contain: layout style;
   animation: promptRise var(--duration-fast) var(--ease-glass);
 }
 
@@ -2032,6 +2057,7 @@ button,
   pointer-events: none;
   width: max-content;
   max-width: calc(100vw - 24px);
+  contain: layout style;
 }
 
 .prompt-pill {
@@ -2045,8 +2071,8 @@ button,
   border: 1px solid var(--border-rim-cyan);
   border-radius: var(--radius-pill);
   background: var(--surface-glass);
-  backdrop-filter: blur(var(--blur-glass-pill)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--blur-glass-pill)) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
   box-shadow:
     var(--sheen-top),
     0 12px 28px rgba(0, 0, 0, 0.56),
@@ -2056,6 +2082,7 @@ button,
   font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
+  contain: layout style;
   animation: promptRise var(--duration-fast) var(--ease-glass);
 }
 
@@ -2107,6 +2134,7 @@ button,
   bottom: calc(16px + var(--safe-bottom));
   z-index: var(--z-minimap);
   pointer-events: none;
+  contain: layout style;
   transition: bottom var(--duration-base) var(--ease-glass);
 }
 
@@ -2118,11 +2146,12 @@ button,
   padding: 8px;
   border-radius: var(--radius-md);
   background: rgba(10, 11, 15, 0.80);
-  backdrop-filter: blur(var(--blur-glass)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
   overflow: hidden;
+  contain: layout style paint;
 }
 
 .minimap-box::before {
@@ -2215,8 +2244,8 @@ button,
   place-items: center;
   padding: var(--space-4);
   background: var(--surface-scrim);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   animation: fadeBackdrop var(--duration-fast) var(--ease-glass);
 }
 
@@ -2228,10 +2257,11 @@ button,
   padding: var(--space-6);
   border-radius: var(--radius-xl);
   background: var(--surface-glass-elevated);
-  backdrop-filter: blur(var(--blur-glass-modal)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--blur-glass-modal)) saturate(145%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
   border: 1px solid var(--border-glass-strong);
   box-shadow: var(--sheen-top), var(--shadow-glass-modal);
+  contain: layout style;
   animation: modalEnter var(--duration-base) var(--ease-glass);
 }
 
@@ -2455,6 +2485,9 @@ button,
     gap: 6px;
     padding: 8px 10px;
     border-radius: var(--radius-lg);
+    background: rgba(14, 17, 23, 0.88);
+    -webkit-backdrop-filter: blur(6px) saturate(125%);
+    backdrop-filter: blur(6px) saturate(125%);
   }
 
   .hud-status-group {
@@ -2509,6 +2542,9 @@ button,
     overflow: hidden;
     opacity: 0;
     pointer-events: none;
+    background: rgba(14, 17, 23, 0.88);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     border-color: transparent;
     box-shadow: none;
     transition:
@@ -2523,6 +2559,8 @@ button,
     padding: 12px;
     opacity: 1;
     pointer-events: auto;
+    -webkit-backdrop-filter: blur(8px) saturate(135%);
+    backdrop-filter: blur(8px) saturate(135%);
     border-color: var(--border-glass-subtle);
     box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
   }
@@ -2571,7 +2609,9 @@ button,
     overflow-y: auto;
     padding: 10px 14px calc(14px + var(--safe-bottom));
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    background: rgba(10, 11, 15, 0.90);
+    background: rgba(14, 17, 23, 0.90);
+    -webkit-backdrop-filter: blur(8px) saturate(135%);
+    backdrop-filter: blur(8px) saturate(135%);
     transform: none !important;
   }
 
@@ -2596,6 +2636,7 @@ button,
 
   /* Hide desktop bezier tethers & WASD keyboard hint on narrow mobile */
   #tethers-svg {
+    display: none;
     opacity: 0;
   }
 
@@ -2607,6 +2648,13 @@ button,
   #minimap-root {
     right: max(10px, var(--safe-right));
     bottom: calc(12px + var(--safe-bottom));
+  }
+
+  .minimap-box.hud-glass,
+  .minimap-mobile-toggle.hud-glass {
+    background: rgba(14, 17, 23, 0.88);
+    -webkit-backdrop-filter: blur(6px) saturate(125%);
+    backdrop-filter: blur(6px) saturate(125%);
   }
 
   .minimap-box {
@@ -2621,6 +2669,14 @@ button,
     pointer-events: none;
   }
 
+  body.has-open-card .minimap-box.hud-glass,
+  body.has-open-card .minimap-mobile-toggle.hud-glass,
+  body.has-prop-inspector .minimap-box.hud-glass,
+  body.has-prop-inspector .minimap-mobile-toggle.hud-glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
   /* Compact bottom-left Delight Bar on mobile (zero overlap with bottom-right minimap) */
   #hud-delight {
     top: auto;
@@ -2628,6 +2684,7 @@ button,
     left: max(10px, var(--safe-left));
     bottom: calc(12px + var(--safe-bottom));
     align-items: flex-start;
+    contain: style;
     transition: opacity var(--duration-fast) var(--ease-glass);
   }
 
@@ -2637,10 +2694,19 @@ button,
     pointer-events: none;
   }
 
+  body.has-open-card .hud-delight-bar,
+  body.has-prop-inspector .hud-delight-bar {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
   .hud-delight-bar {
     min-height: 38px;
     padding: 3px 5px;
     gap: 4px;
+    background: rgba(14, 17, 23, 0.88);
+    -webkit-backdrop-filter: blur(6px) saturate(125%);
+    backdrop-filter: blur(6px) saturate(125%);
   }
 
   .hud-delight-btn {
@@ -2663,12 +2729,15 @@ button,
     width: auto;
     max-width: calc(100vw - 20px);
     max-height: 58dvh;
+    background: rgba(14, 17, 23, 0.90);
     transform: translateY(8px) scale(0.98);
     transform-origin: bottom left;
   }
 
   .discovery-popover.is-open {
     transform: translateY(0) scale(1);
+    -webkit-backdrop-filter: blur(8px) saturate(135%);
+    backdrop-filter: blur(8px) saturate(135%);
   }
 
   .discovery-item {
@@ -2689,6 +2758,9 @@ button,
     min-width: 0;
     width: 100%;
     padding: 10px 12px 12px;
+    background: rgba(14, 17, 23, 0.88);
+    -webkit-backdrop-filter: blur(8px) saturate(135%);
+    backdrop-filter: blur(8px) saturate(135%);
   }
 
   .prop-inspector__esc {
@@ -2716,10 +2788,22 @@ button,
 
   .hud-toast {
     top: calc(max(8px, var(--safe-top)) + 102px);
+    background: rgba(14, 17, 23, 0.88);
+  }
+
+  .hud-toast.is-visible {
+    -webkit-backdrop-filter: blur(6px) saturate(125%);
+    backdrop-filter: blur(6px) saturate(125%);
   }
 
   #prompt-root {
     bottom: calc(62px + var(--safe-bottom));
+  }
+
+  .prompt-pill {
+    background: rgba(14, 17, 23, 0.88);
+    -webkit-backdrop-filter: blur(6px) saturate(125%);
+    backdrop-filter: blur(6px) saturate(125%);
   }
 
   .portal-modal {
@@ -2791,8 +2875,8 @@ button,
   .wasd-hint,
   .portal-modal,
   .portal-modal-backdrop {
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     background: var(--color-obsidian-800);
   }
 }
