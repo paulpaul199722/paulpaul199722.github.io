@@ -27,6 +27,7 @@ export interface CabinNavigation {
   stopCinemaTour(): void;
   isCinemaTourActive(): boolean;
   moveToPoint(worldPoint: THREE.Vector3): void;
+  setVirtualMove(strafeX: number, forwardY: number): void;
   getPlayerPose(): { position: [number, number, number]; yaw: number; pitch: number };
   getCutawayFactor(): number;
   dispose(): void;
@@ -146,11 +147,14 @@ const ISO_MAX_DISTANCE = 36.0;
 const ORBIT_DAMPING_FACTOR = 0.065;
 const ORBIT_ROTATE_SPEED = 0.72;
 const ORBIT_ZOOM_SPEED = 0.85;
+const MOBILE_ORBIT_ROTATE_SPEED = 0.64;
+const MOBILE_ORBIT_ZOOM_SPEED = 0.72;
 
 // Close-Up Prop Inspector Camera tuning
 const PROP_INSPECT_TWEEN_DURATION = 0.65;
 const PROP_INSPECT_EXIT_DURATION = 0.58;
 const PROP_INSPECT_ROTATE_SPEED = 0.42;
+const MOBILE_PROP_INSPECT_ROTATE_SPEED = 0.4;
 const PROP_INSPECT_ZOOM_SPEED = 0.5;
 const PROP_INSPECT_AZIMUTH_DELTA = 0.42;
 const PROP_INSPECT_POLAR_DELTA = 0.28;
@@ -213,6 +217,9 @@ const EYE_HEIGHT = WALK_CONSTRAINTS.eyeHeight; // 1.62m
 const PLAYER_RADIUS = WALK_CONSTRAINTS.playerRadius; // 0.34m
 const WALK_SPEED = 2.85;
 const SPRINT_SPEED = 4.1;
+const VIRTUAL_WALK_SPEED_MULT = 1.15;
+const VIRTUAL_MOVE_WALK_CANCEL_THRESHOLD = 0.08;
+const VIRTUAL_MOVE_DEADZONE = 0.01;
 const KEY_TURN_SPEED = 1.85;
 const STEP_UP_MAX = 0.45;
 const STEP_DOWN_MAX = 1.5;
@@ -222,6 +229,11 @@ const MAX_PITCH_RAD = THREE.MathUtils.degToRad(62);
 const POINTER_DRAG_THRESHOLD_PX = 4;
 const MOUSE_LOOK_SENSITIVITY = 0.0032;
 const TOUCH_LOOK_SENSITIVITY = 0.0044;
+const TOUCH_INERTIA_DECAY = 7.5;
+const TOUCH_INERTIA_STOP_EPS = 0.02;
+const TOUCH_INERTIA_RECENT_MOVE_MS = 90;
+const TOUCH_INERTIA_MAX_YAW_VEL = 5.5;
+const TOUCH_INERTIA_MAX_PITCH_VEL = 3.2;
 const MAX_SUBSTEP_DIST = 0.12;
 const MAX_SUBSTEPS = 6;
 const COLLISION_ITERATIONS = 4;
@@ -306,6 +318,14 @@ function isEditableEventTarget(target: EventTarget | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (target.isContentEditable) return true;
   return false;
+}
+
+function isCoarsePointerDevice(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
+  );
 }
 
 function getMeshMaterials(material: THREE.Material | THREE.Material[]): THREE.Material[] {
@@ -538,12 +558,30 @@ export function createCabinNavigation(
   // -------------------------------------------------------------------------
   // 3. Configure Clamped Damped `OrbitControls`
   // -------------------------------------------------------------------------
+  let lastPointerWasTouch = false;
+  const useTouchOrbitTuning = (): boolean =>
+    lastPointerWasTouch || isCoarsePointerDevice();
+
+  const applyOrbitSpeeds = (isPropInspect: boolean): void => {
+    const touchOrbit = useTouchOrbitTuning();
+    if (isPropInspect) {
+      controls.rotateSpeed = touchOrbit
+        ? MOBILE_PROP_INSPECT_ROTATE_SPEED
+        : PROP_INSPECT_ROTATE_SPEED;
+      controls.zoomSpeed = touchOrbit
+        ? Math.min(PROP_INSPECT_ZOOM_SPEED, MOBILE_ORBIT_ZOOM_SPEED)
+        : PROP_INSPECT_ZOOM_SPEED;
+    } else {
+      controls.rotateSpeed = touchOrbit ? MOBILE_ORBIT_ROTATE_SPEED : ORBIT_ROTATE_SPEED;
+      controls.zoomSpeed = touchOrbit ? MOBILE_ORBIT_ZOOM_SPEED : ORBIT_ZOOM_SPEED;
+    }
+  };
+
   const controls = new OrbitControls(camera, domElement);
   controls.enableDamping = true;
   controls.dampingFactor = ORBIT_DAMPING_FACTOR;
   controls.enablePan = false;
-  controls.rotateSpeed = ORBIT_ROTATE_SPEED;
-  controls.zoomSpeed = ORBIT_ZOOM_SPEED;
+  applyOrbitSpeeds(false);
   controls.minPolarAngle = ISO_MIN_POLAR;
   controls.maxPolarAngle = ISO_MAX_POLAR;
   controls.minDistance = ISO_MIN_DISTANCE;
@@ -554,8 +592,7 @@ export function createCabinNavigation(
   const applyOrbitClampsForMode = (mode: ViewMode): void => {
     controls.minAzimuthAngle = -Infinity;
     controls.maxAzimuthAngle = Infinity;
-    controls.rotateSpeed = ORBIT_ROTATE_SPEED;
-    controls.zoomSpeed = ORBIT_ZOOM_SPEED;
+    applyOrbitSpeeds(false);
     if (mode === 'cutaway') {
       controls.minPolarAngle = CUTAWAY_MIN_POLAR;
       controls.maxPolarAngle = CUTAWAY_MAX_POLAR;
@@ -590,8 +627,7 @@ export function createCabinNavigation(
     );
     controls.minAzimuthAngle = scratchInspectSpherical.theta - PROP_INSPECT_AZIMUTH_DELTA;
     controls.maxAzimuthAngle = scratchInspectSpherical.theta + PROP_INSPECT_AZIMUTH_DELTA;
-    controls.rotateSpeed = PROP_INSPECT_ROTATE_SPEED;
-    controls.zoomSpeed = PROP_INSPECT_ZOOM_SPEED;
+    applyOrbitSpeeds(true);
   };
 
   /**
@@ -691,15 +727,39 @@ export function createCabinNavigation(
 
   // Input state
   const keysDown = new Set<string>();
+  const activeCanvasTouchIds = new Set<number>();
   let activePointerId: number | null = null;
   let pointerStartX = 0;
   let pointerStartY = 0;
   let pointerLastX = 0;
   let pointerLastY = 0;
   let pointerMovedPastThreshold = false;
-  let activeTouchCount = 0;
   let isDragging = false;
   let bodyDragClassActive = false;
+
+  // Virtual thumb joystick state (strafeX: +1 right, forwardY: +1 forward)
+  let virtualMoveX = 0;
+  let virtualMoveY = 0;
+
+  // Silky iOS-style touch look deceleration inertia state (rad/s)
+  let touchVelYaw = 0;
+  let touchVelPitch = 0;
+  let touchSampledVelYaw = 0;
+  let touchSampledVelPitch = 0;
+  let lastTouchMoveMs = 0;
+
+  const resetVirtualMove = (): void => {
+    virtualMoveX = 0;
+    virtualMoveY = 0;
+  };
+
+  const resetTouchLookInertia = (): void => {
+    touchVelYaw = 0;
+    touchVelPitch = 0;
+    touchSampledVelYaw = 0;
+    touchSampledVelPitch = 0;
+    lastTouchMoveMs = 0;
+  };
 
   // Live store sync throttling state
   let storeSyncAccumulator = 0;
@@ -1252,6 +1312,8 @@ export function createCabinNavigation(
     clearPropInspectStateOnly();
     cancelActiveTween(false);
     cancelWalkTarget();
+    resetVirtualMove();
+    resetTouchLookInertia();
     velocityXZ.set(0, 0);
     keysDown.clear();
     setDraggingState(false);
@@ -1314,6 +1376,8 @@ export function createCabinNavigation(
     currentMode = 'interior';
     controls.enabled = false;
     cancelWalkTarget();
+    resetVirtualMove();
+    resetTouchLookInertia();
     velocityXZ.set(0, 0);
     setDraggingState(false);
 
@@ -1372,6 +1436,8 @@ export function createCabinNavigation(
 
   const setViewMode = (mode: ViewMode): void => {
     if (disposed) return;
+    resetVirtualMove();
+    resetTouchLookInertia();
     if (cinemaTourActive) {
       stopCinemaTour();
     }
@@ -1415,11 +1481,15 @@ export function createCabinNavigation(
   };
 
   const exitToExterior = (): void => {
+    resetVirtualMove();
+    resetTouchLookInertia();
     setViewMode('isometric');
   };
 
   const flyToArea = (areaId: AreaId, enterInterior?: boolean): void => {
     if (disposed) return;
+    resetVirtualMove();
+    resetTouchLookInertia();
     if (cinemaTourActive) {
       stopCinemaTour();
     }
@@ -1526,6 +1596,8 @@ export function createCabinNavigation(
     }
 
     cancelWalkTarget();
+    resetVirtualMove();
+    resetTouchLookInertia();
     velocityXZ.set(0, 0);
     keysDown.clear();
     setDraggingState(false);
@@ -1600,6 +1672,8 @@ export function createCabinNavigation(
     }
 
     cancelWalkTarget();
+    resetVirtualMove();
+    resetTouchLookInertia();
     velocityXZ.set(0, 0);
     keysDown.clear();
     setDraggingState(false);
@@ -1682,6 +1756,7 @@ export function createCabinNavigation(
     if (disposed || currentMode !== 'interior' || inspectedProp !== null) return;
     if (!Number.isFinite(worldPoint.x) || !Number.isFinite(worldPoint.z)) return;
 
+    resetTouchLookInertia();
     if (activeTween) {
       cancelActiveTween(true);
     }
@@ -1701,6 +1776,33 @@ export function createCabinNavigation(
     walkTarget = new THREE.Vector3(clampedX, worldPoint.y, clampedZ);
     stuckWindowElapsed = 0;
     stuckAnchorXZ.set(playerFootPos.x, playerFootPos.z);
+  };
+
+  const setVirtualMove = (strafeX: number, forwardY: number): void => {
+    if (disposed) return;
+    const sx = Number.isFinite(strafeX) ? clamp(strafeX, -1, 1) : 0;
+    const fy = Number.isFinite(forwardY) ? clamp(forwardY, -1, 1) : 0;
+    const mag = Math.hypot(sx, fy);
+    if (mag > 1) {
+      virtualMoveX = sx / mag;
+      virtualMoveY = fy / mag;
+    } else {
+      virtualMoveX = sx;
+      virtualMoveY = fy;
+    }
+
+    if (
+      mag > VIRTUAL_MOVE_WALK_CANCEL_THRESHOLD &&
+      currentMode === 'interior' &&
+      inspectedProp === null &&
+      !cinemaTourActive &&
+      store.getState().portalModalProp === null
+    ) {
+      cancelWalkTarget();
+      if (activeTween) {
+        cancelActiveTween(true);
+      }
+    }
   };
 
   // -------------------------------------------------------------------------
@@ -1729,22 +1831,30 @@ export function createCabinNavigation(
   };
 
   const onOrbitEnd = (): void => {
-    if (isOrbitControlledNow() && activePointerId === null && activeTouchCount === 0) {
+    if (isOrbitControlledNow() && activePointerId === null && activeCanvasTouchIds.size === 0) {
       setDraggingState(false);
     }
   };
 
   const onPointerDown = (e: PointerEvent): void => {
-    if (disposed) return;
+    if (disposed || e.target !== domElement) return;
     if (cinemaTourActive) {
       stopCinemaTour();
     }
+    resetTouchLookInertia();
 
     const orbitActive = isOrbitControlledNow();
+    const pointerIsTouch = e.pointerType === 'touch';
+    if (pointerIsTouch !== lastPointerWasTouch) {
+      lastPointerWasTouch = pointerIsTouch;
+      if (orbitActive) {
+        applyOrbitSpeeds(inspectedProp !== null);
+      }
+    }
 
-    if (e.pointerType === 'touch') {
-      activeTouchCount += 1;
-      if (activeTouchCount >= 2 && orbitActive) {
+    if (pointerIsTouch) {
+      activeCanvasTouchIds.add(e.pointerId);
+      if (activeCanvasTouchIds.size >= 2 && orbitActive) {
         setDraggingState(true);
       }
     }
@@ -1767,7 +1877,8 @@ export function createCabinNavigation(
       return;
     }
 
-    // Interior mode (not inspecting a prop): primary mouse button or single touch drag-to-look (NO PointerLock!)
+    // Interior mode (not inspecting a prop): primary mouse button or canvas touch drag-to-look (NO PointerLock!)
+    // Tracks canvas pointerId cleanly even while another thumb holds #mobile-joystick-root.
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (activePointerId !== null) return;
 
@@ -1777,6 +1888,7 @@ export function createCabinNavigation(
     pointerLastX = e.clientX;
     pointerLastY = e.clientY;
     pointerMovedPastThreshold = false;
+    lastTouchMoveMs = pointerIsTouch ? performance.now() : 0;
   };
 
   const onPointerMove = (e: PointerEvent): void => {
@@ -1808,22 +1920,93 @@ export function createCabinNavigation(
     }
 
     if (firstPersonActive) {
-      const sens = e.pointerType === 'touch' ? TOUCH_LOOK_SENSITIVITY : MOUSE_LOOK_SENSITIVITY;
+      const isTouch = e.pointerType === 'touch';
+      const sens = isTouch ? TOUCH_LOOK_SENSITIVITY : MOUSE_LOOK_SENSITIVITY;
+      const deltaYaw = dx * sens;
+      const deltaPitch = dy * sens;
       // Natural grab-and-drag look direction: dragging right/down pulls the room right/down with the gesture
-      targetYaw = normalizeAngle(targetYaw + dx * sens);
-      targetPitch = clamp(targetPitch + dy * sens, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+      targetYaw = normalizeAngle(targetYaw + deltaYaw);
+      targetPitch = clamp(targetPitch + deltaPitch, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+
+      if (isTouch) {
+        const now = performance.now();
+        const moveMag = Math.hypot(dx, dy);
+        if (moveMag >= 0.25) {
+          const rawDtMs = lastTouchMoveMs > 0 ? now - lastTouchMoveMs : 16;
+          const moveDtSec = clamp(rawDtMs / 1000, 0.008, 0.08);
+          const instYawVel = clamp(
+            deltaYaw / moveDtSec,
+            -TOUCH_INERTIA_MAX_YAW_VEL,
+            TOUCH_INERTIA_MAX_YAW_VEL,
+          );
+          const instPitchVel = clamp(
+            deltaPitch / moveDtSec,
+            -TOUCH_INERTIA_MAX_PITCH_VEL,
+            TOUCH_INERTIA_MAX_PITCH_VEL,
+          );
+          if (touchSampledVelYaw === 0 && touchSampledVelPitch === 0) {
+            touchSampledVelYaw = instYawVel;
+            touchSampledVelPitch = instPitchVel;
+          } else {
+            const ema = clamp(1 - Math.exp(-26 * moveDtSec), 0.25, 0.72);
+            touchSampledVelYaw += (instYawVel - touchSampledVelYaw) * ema;
+            touchSampledVelPitch += (instPitchVel - touchSampledVelPitch) * ema;
+          }
+          lastTouchMoveMs = now;
+        } else if (lastTouchMoveMs > 0 && now - lastTouchMoveMs > 16) {
+          touchSampledVelYaw *= 0.5;
+          touchSampledVelPitch *= 0.5;
+        }
+      }
     }
   };
 
   const onPointerUpOrCancel = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') {
-      activeTouchCount = Math.max(0, activeTouchCount - 1);
+      activeCanvasTouchIds.delete(e.pointerId);
     }
     if (activePointerId === e.pointerId) {
+      const firstPersonActive =
+        currentMode === 'interior' && inspectedProp === null && !cinemaTourActive;
+      const canCoast =
+        e.type === 'pointerup' &&
+        e.pointerType === 'touch' &&
+        pointerMovedPastThreshold &&
+        firstPersonActive &&
+        !store.getState().reducedMotion &&
+        store.getState().portalModalProp === null &&
+        lastTouchMoveMs > 0 &&
+        performance.now() - lastTouchMoveMs < TOUCH_INERTIA_RECENT_MOVE_MS;
+
+      if (canCoast) {
+        touchVelYaw =
+          Math.abs(touchSampledVelYaw) >= TOUCH_INERTIA_STOP_EPS
+            ? clamp(
+                touchSampledVelYaw,
+                -TOUCH_INERTIA_MAX_YAW_VEL,
+                TOUCH_INERTIA_MAX_YAW_VEL,
+              )
+            : 0;
+        touchVelPitch =
+          Math.abs(touchSampledVelPitch) >= TOUCH_INERTIA_STOP_EPS
+            ? clamp(
+                touchSampledVelPitch,
+                -TOUCH_INERTIA_MAX_PITCH_VEL,
+                TOUCH_INERTIA_MAX_PITCH_VEL,
+              )
+            : 0;
+      } else {
+        touchVelYaw = 0;
+        touchVelPitch = 0;
+      }
+
+      touchSampledVelYaw = 0;
+      touchSampledVelPitch = 0;
+      lastTouchMoveMs = 0;
       activePointerId = null;
       pointerMovedPastThreshold = false;
     }
-    if (activePointerId === null && activeTouchCount === 0) {
+    if (activePointerId === null && activeCanvasTouchIds.size === 0) {
       setDraggingState(false);
     }
   };
@@ -1902,9 +2085,11 @@ export function createCabinNavigation(
 
   const clearTransientInputs = (): void => {
     keysDown.clear();
+    activeCanvasTouchIds.clear();
     activePointerId = null;
-    activeTouchCount = 0;
     pointerMovedPastThreshold = false;
+    resetVirtualMove();
+    resetTouchLookInertia();
     setDraggingState(false);
   };
 
@@ -1941,8 +2126,12 @@ export function createCabinNavigation(
   // Two-way store synchronization (viewMode, inspectingProp, cinemaTourActive)
   const unsubscribeStore = store.subscribe((state) => {
     if (syncingStore || disposed) return;
-    if (state.portalModalProp !== null && keysDown.size > 0) {
-      keysDown.clear();
+    if (state.portalModalProp !== null) {
+      if (keysDown.size > 0) {
+        keysDown.clear();
+      }
+      resetVirtualMove();
+      resetTouchLookInertia();
     }
 
     const v2 = readV2NavState(state);
@@ -2210,35 +2399,95 @@ export function createCabinNavigation(
       const eTurns = keysDown.has('KeyE') && store.getState().nearbyProp === null;
       const turnInput = (keysDown.has('KeyQ') ? 1 : 0) - (eTurns ? 1 : 0);
       if (turnInput !== 0) {
+        resetTouchLookInertia();
         targetYaw = normalizeAngle(targetYaw + turnInput * KEY_TURN_SPEED * safeDt);
       }
     }
 
-    // 2. Desired horizontal velocity (manual WASD/Arrows or mobile tap-to-move)
+    // 1b. Silky iOS-style touch look deceleration inertia
+    if (touchVelYaw !== 0 || touchVelPitch !== 0) {
+      if (reducedMotion || modalOpen || activePointerId !== null) {
+        touchVelYaw = 0;
+        touchVelPitch = 0;
+      } else {
+        targetYaw = normalizeAngle(targetYaw + touchVelYaw * safeDt);
+        const nextPitch = targetPitch + touchVelPitch * safeDt;
+        if (nextPitch >= MAX_PITCH_RAD || nextPitch <= -MAX_PITCH_RAD) {
+          targetPitch = clamp(nextPitch, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+          touchVelPitch = 0;
+        } else {
+          targetPitch = nextPitch;
+        }
+        const decay = Math.exp(-TOUCH_INERTIA_DECAY * safeDt);
+        touchVelYaw *= decay;
+        touchVelPitch *= decay;
+        if (Math.abs(touchVelYaw) < TOUCH_INERTIA_STOP_EPS) {
+          touchVelYaw = 0;
+        }
+        if (Math.abs(touchVelPitch) < TOUCH_INERTIA_STOP_EPS) {
+          touchVelPitch = 0;
+        }
+      }
+    }
+
+    // 2. Desired horizontal velocity (manual WASD/Arrows, virtual joystick, or mobile tap-to-move)
     let desiredVx = 0;
     let desiredVz = 0;
 
     if (!modalOpen) {
-      const fwdInput =
+      const keyFwd =
         (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
         (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
-      const strafeInput =
+      const keyStrafe =
         (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) -
         (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
+      const hasKeyInput = keyFwd !== 0 || keyStrafe !== 0;
 
-      if (fwdInput !== 0 || strafeInput !== 0) {
-        const inputLen = Math.hypot(fwdInput, strafeInput);
-        const normFwd = fwdInput / inputLen;
-        const normStrafe = strafeInput / inputLen;
+      const virtMag = Math.hypot(virtualMoveX, virtualMoveY);
+      if (virtMag > VIRTUAL_MOVE_WALK_CANCEL_THRESHOLD) {
+        cancelWalkTarget();
+      }
+      const hasVirtInput =
+        virtMag > (walkTarget ? VIRTUAL_MOVE_WALK_CANCEL_THRESHOLD : VIRTUAL_MOVE_DEADZONE);
 
-        const isSprinting = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
-        const speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
+      if (hasKeyInput || hasVirtInput) {
+        let moveFwd = 0;
+        let moveStrafe = 0;
+        let speed = 0;
 
-        // Forward = (sin(yaw), cos(yaw)); Right = (-cos(yaw), sin(yaw))
-        const sinY = Math.sin(yaw);
-        const cosY = Math.cos(yaw);
-        desiredVx = (sinY * normFwd - cosY * normStrafe) * speed;
-        desiredVz = (cosY * normFwd + sinY * normStrafe) * speed;
+        if (hasKeyInput && !hasVirtInput) {
+          const inputLen = Math.hypot(keyFwd, keyStrafe);
+          moveFwd = keyFwd / inputLen;
+          moveStrafe = keyStrafe / inputLen;
+          const isSprinting = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
+          speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
+        } else if (!hasKeyInput && hasVirtInput) {
+          const clampedMag = Math.min(1, virtMag);
+          moveFwd = virtualMoveY / virtMag;
+          moveStrafe = virtualMoveX / virtMag;
+          speed = clampedMag * (WALK_SPEED * VIRTUAL_WALK_SPEED_MULT);
+        } else {
+          const keyLen = Math.hypot(keyFwd, keyStrafe);
+          const combinedFwd = keyFwd / keyLen + virtualMoveY;
+          const combinedStrafe = keyStrafe / keyLen + virtualMoveX;
+          const combinedLen = Math.hypot(combinedFwd, combinedStrafe);
+          if (combinedLen > 1e-4) {
+            moveFwd = combinedFwd / combinedLen;
+            moveStrafe = combinedStrafe / combinedLen;
+            const isSprinting = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
+            const keySpeed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
+            const virtSpeed = Math.min(1, virtMag) * (WALK_SPEED * VIRTUAL_WALK_SPEED_MULT);
+            speed = Math.max(keySpeed, virtSpeed) * Math.min(1, combinedLen);
+          }
+        }
+
+        if (speed > 0) {
+          // Forward = (sin(yaw), cos(yaw)); Right = (-cos(yaw), sin(yaw))
+          const sinY = Math.sin(yaw);
+          const cosY = Math.cos(yaw);
+          desiredVx = (sinY * moveFwd - cosY * moveStrafe) * speed;
+          desiredVz = (cosY * moveFwd + sinY * moveStrafe) * speed;
+        }
       } else if (walkTarget) {
         const toX = walkTarget.x - playerFootPos.x;
         const toZ = walkTarget.z - playerFootPos.z;
@@ -2389,6 +2638,7 @@ export function createCabinNavigation(
     stopCinemaTour,
     isCinemaTourActive,
     moveToPoint,
+    setVirtualMove,
     getPlayerPose,
     getCutawayFactor,
     dispose,

@@ -45,6 +45,7 @@ export interface HudCallbacks {
   readonly onSetVinylMood?: (mood: VinylMood) => void;
   readonly onToggleCinemaTour?: () => void;
   readonly onCapturePostcard?: () => void;
+  readonly onVirtualMove?: (strafeX: number, forwardY: number) => void;
 }
 
 export type CabinHudCallbacks = HudCallbacks;
@@ -577,6 +578,8 @@ function getPropPromptLabel(propName: PropNodeName, state: CabinState): string {
 interface MountedCardRefs {
   areaId: AreaId;
   rootEl: HTMLElement;
+  sheetHandleEl: HTMLDivElement;
+  disposeSwipe: () => void;
   subNameEl: HTMLSpanElement;
   statusBadgeEl: HTMLSpanElement;
   closeBtn: HTMLButtonElement;
@@ -637,6 +640,8 @@ interface MountedCardRefs {
 interface MountedInspectorRefs {
   propName: PropNodeName;
   rootEl: HTMLDivElement;
+  sheetHandleEl: HTMLDivElement;
+  disposeSwipe: () => void;
   zoneBadgeEl: HTMLSpanElement;
   titleEl: HTMLSpanElement;
   closeBtn: HTMLButtonElement;
@@ -666,6 +671,255 @@ interface MountedInspectorRefs {
   lastEspressoShow: boolean | null;
   lastEspressoReady: boolean | null;
   lastSliderPct: number;
+}
+
+// ---------------------------------------------------------------------------
+// Native Mobile Swipe-Down-to-Dismiss Sheet Gesture Helper
+// ---------------------------------------------------------------------------
+
+interface SheetSwipeConfig {
+  readonly sheetEl: HTMLElement;
+  readonly scrollEl: HTMLElement;
+  readonly handleEl: HTMLElement | null;
+  readonly headerEl: HTMLElement | null;
+  readonly isEnabled: () => boolean;
+  readonly isReducedMotion: () => boolean;
+  readonly onDismiss: () => void;
+  readonly onDragProgress?: (ratio01: number | null) => void;
+}
+
+function attachSheetSwipeDismiss(cfg: SheetSwipeConfig): () => void {
+  const DISMISS_DISTANCE_PX = 64;
+  const DISMISS_VELOCITY_PX_MS = 0.45;
+  const DRAG_ENGAGE_HANDLE_PX = 3;
+  const DRAG_ENGAGE_BODY_PX = 8;
+
+  let activePointerId: number | null = null;
+  let startedOnHandle = false;
+  let startX = 0;
+  let startY = 0;
+  let prevY = 0;
+  let prevTime = 0;
+  let velocityY = 0;
+  let currentDy = 0;
+  let isDragging = false;
+  let springTimer: number | null = null;
+  let suppressClickUntil = 0;
+  let windowListenersAttached = false;
+
+  const clearSpringTimer = (): void => {
+    if (springTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(springTimer);
+      springTimer = null;
+    }
+  };
+
+  const detachWindowTrackers = (): void => {
+    if (!windowListenersAttached || typeof window === 'undefined') return;
+    windowListenersAttached = false;
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerCancel);
+  };
+
+  const resetInlineTransform = (): void => {
+    clearSpringTimer();
+    cfg.sheetEl.classList.remove('is-sheet-dragging');
+    cfg.sheetEl.style.transform = '';
+    cfg.sheetEl.style.transition = '';
+    cfg.onDragProgress?.(null);
+  };
+
+  const onPointerMove = (e: PointerEvent): void => {
+    if (activePointerId === null || e.pointerId !== activePointerId) return;
+    if (!cfg.isEnabled()) {
+      activePointerId = null;
+      detachWindowTrackers();
+      if (isDragging) {
+        isDragging = false;
+        resetInlineTransform();
+      }
+      return;
+    }
+
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+
+    if (!isDragging) {
+      if (!startedOnHandle && dy < -4) {
+        activePointerId = null;
+        detachWindowTrackers();
+        return;
+      }
+      if (!startedOnHandle && cfg.scrollEl.scrollTop > 1) {
+        activePointerId = null;
+        detachWindowTrackers();
+        return;
+      }
+      const threshold = startedOnHandle
+        ? DRAG_ENGAGE_HANDLE_PX
+        : DRAG_ENGAGE_BODY_PX;
+      if (dy < threshold) return;
+      if (!startedOnHandle && dy <= Math.abs(dx) * 1.1) {
+        if (Math.abs(dx) > 10) {
+          activePointerId = null;
+          detachWindowTrackers();
+        }
+        return;
+      }
+
+      isDragging = true;
+      cfg.sheetEl.classList.add('is-sheet-dragging');
+      cfg.sheetEl.style.transition = '';
+      if (!startedOnHandle) {
+        try {
+          cfg.sheetEl.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic pointer capture error
+        }
+      }
+    }
+
+    const now = performance.now();
+    const dtMs = Math.max(1, now - prevTime);
+    const instVy = (e.clientY - prevY) / dtMs;
+    velocityY = velocityY * 0.4 + instVy * 0.6;
+    prevY = e.clientY;
+    prevTime = now;
+
+    currentDy = Math.max(0, dy);
+    cfg.sheetEl.style.transform = `translate3d(0, ${Math.round(currentDy)}px, 0)`;
+    cfg.onDragProgress?.(clamp(currentDy / 240, 0, 1));
+  };
+
+  const finishDrag = (e: PointerEvent, cancelled: boolean): void => {
+    if (activePointerId === null || e.pointerId !== activePointerId) return;
+    const wasDragging = isDragging;
+    const finalDy = currentDy;
+    const finalVy = velocityY;
+    activePointerId = null;
+    isDragging = false;
+    startedOnHandle = false;
+    detachWindowTrackers();
+
+    try {
+      if (cfg.sheetEl.hasPointerCapture(e.pointerId)) {
+        cfg.sheetEl.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic capture release error
+    }
+
+    if (!wasDragging) return;
+
+    suppressClickUntil = performance.now() + 80;
+    cfg.sheetEl.classList.remove('is-sheet-dragging');
+
+    const shouldDismiss =
+      !cancelled &&
+      (finalDy > DISMISS_DISTANCE_PX ||
+        (finalDy > 16 && finalVy > DISMISS_VELOCITY_PX_MS));
+
+    if (shouldDismiss) {
+      resetInlineTransform();
+      cfg.onDismiss();
+      return;
+    }
+
+    cfg.onDragProgress?.(null);
+    if (cfg.isReducedMotion()) {
+      resetInlineTransform();
+      return;
+    }
+    cfg.sheetEl.style.transition =
+      'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+    cfg.sheetEl.style.transform = 'translate3d(0, 0, 0)';
+    clearSpringTimer();
+    if (typeof window !== 'undefined') {
+      springTimer = window.setTimeout(() => {
+        springTimer = null;
+        cfg.sheetEl.style.transform = '';
+        cfg.sheetEl.style.transition = '';
+      }, 240);
+    }
+  };
+
+  const onPointerUp = (e: PointerEvent): void => finishDrag(e, false);
+  const onPointerCancel = (e: PointerEvent): void => finishDrag(e, true);
+
+  const onPointerDown = (e: PointerEvent): void => {
+    if (!cfg.isEnabled()) return;
+    if (activePointerId !== null) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest('input, select, textarea')) return;
+
+    const onHandle = Boolean(
+      cfg.handleEl && (target === cfg.handleEl || cfg.handleEl.contains(target)),
+    );
+    const onHeader = Boolean(
+      cfg.headerEl && (target === cfg.headerEl || cfg.headerEl.contains(target)),
+    );
+    if (!onHandle && !onHeader && cfg.scrollEl.scrollTop > 1) {
+      return;
+    }
+
+    clearSpringTimer();
+    activePointerId = e.pointerId;
+    startedOnHandle = onHandle;
+    startX = e.clientX;
+    startY = e.clientY;
+    prevY = e.clientY;
+    prevTime = performance.now();
+    velocityY = 0;
+    currentDy = 0;
+    isDragging = false;
+
+    if (onHandle) {
+      try {
+        cfg.sheetEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic capture error
+      }
+    }
+
+    if (typeof window !== 'undefined' && !windowListenersAttached) {
+      windowListenersAttached = true;
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerup', onPointerUp, { passive: true });
+      window.addEventListener('pointercancel', onPointerCancel, { passive: true });
+    }
+  };
+
+  const onTouchMove = (e: TouchEvent): void => {
+    if (isDragging && e.cancelable) {
+      e.preventDefault();
+    }
+  };
+
+  const onClickCapture = (e: MouseEvent): void => {
+    if (performance.now() < suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  cfg.sheetEl.addEventListener('pointerdown', onPointerDown);
+  cfg.sheetEl.addEventListener('touchmove', onTouchMove, { passive: false });
+  cfg.sheetEl.addEventListener('click', onClickCapture, true);
+
+  return () => {
+    activePointerId = null;
+    isDragging = false;
+    detachWindowTrackers();
+    clearSpringTimer();
+    cfg.sheetEl.removeEventListener('pointerdown', onPointerDown);
+    cfg.sheetEl.removeEventListener('touchmove', onTouchMove);
+    cfg.sheetEl.removeEventListener('click', onClickCapture, true);
+    resetInlineTransform();
+  };
 }
 
 export function createCabinHud(
@@ -724,13 +978,21 @@ export function createCabinHud(
   let cachedIsMobile = isMobileViewport();
   let cachedIsTouch = isTouchDevice();
   let coarseMq: MediaQueryList | null = null;
+  let hudMounted = false;
   const onViewportResize = (): void => {
     if (disposed) return;
-    cachedIsMobile = isMobileViewport();
+    const nextIsMobile = isMobileViewport();
+    if (nextIsMobile !== cachedIsMobile) {
+      cachedIsMobile = nextIsMobile;
+      if (hudMounted) renderFromStore();
+    }
   };
   const onCoarseMqChange = (ev: MediaQueryListEvent): void => {
     if (disposed) return;
-    cachedIsTouch = ev.matches;
+    if (ev.matches !== cachedIsTouch) {
+      cachedIsTouch = ev.matches;
+      if (hudMounted) renderFromStore();
+    }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', onViewportResize, { passive: true });
@@ -754,6 +1016,12 @@ export function createCabinHud(
   let lastRootLang: Lang | null = null;
   let lastBodyHasOpenCard: boolean | null = null;
   let lastBodyHasInspector: boolean | null = null;
+  let lastBodyIsInterior: boolean | null = null;
+  let lastBodyMobileSheetOpen: boolean | null = null;
+  let lastBackdropOpen: boolean | null = null;
+  let lastViewAttrsIsMobile: boolean | null = null;
+  let lastJoystickAriaHidden: boolean | null = null;
+  let prevRenderedViewMode: ViewMode | null = null;
   let lastInspectorRootOpen: boolean | null = null;
   let lastWeatherRef: CabinState['weather'] | null = null;
   let lastViewModeBtnActive: ViewMode | null = null;
@@ -769,6 +1037,7 @@ export function createCabinHud(
   let snapViewMode: ViewMode = 'isometric';
   let snapActiveAreaId: AreaId | null = null;
   let snapOpenCardAreaId: AreaId | null = null;
+  let snapDiscoveryOpen = false;
   let snapNearbyProp: PropNodeName | null = null;
   let snapPortalModalProp: PropNodeName | null = null;
   let snapInspectingProp: PropNodeName | null = null;
@@ -897,6 +1166,322 @@ export function createCabinHud(
   };
 
   // =========================================================================
+  // 0B. MOBILE SHEET BACKDROP, INTERIOR THUMB JOYSTICK & ONBOARDING HINT
+  // =========================================================================
+
+  let mobileBackdropEl: HTMLDivElement | null = null;
+  let joystickRootEl: HTMLDivElement | null = null;
+  let joystickEl: HTMLDivElement | null = null;
+  let joystickKnobEl: HTMLDivElement | null = null;
+  let interiorHintEl: HTMLDivElement | null = null;
+  let interiorHintTimer: number | null = null;
+  let interiorHintVisible = false;
+  let interiorHintShownThisSession = false;
+
+  const dismissActiveMobileSheet = (): void => {
+    if (discoveryOpen) {
+      setDiscoveryOpen(false);
+      return;
+    }
+    if (store.getState().openCardAreaId !== null) {
+      store.setState({ openCardAreaId: null });
+      return;
+    }
+    if (readV2State(store.getState()).inspectingProp !== null) {
+      triggerInspectProp(null);
+    }
+  };
+
+  const setBackdropDragProgress = (ratio01: number | null): void => {
+    if (!mobileBackdropEl || !lastBackdropOpen) return;
+    if (ratio01 === null) {
+      if (mobileBackdropEl.style.opacity !== '') {
+        mobileBackdropEl.style.opacity = '';
+      }
+      return;
+    }
+    mobileBackdropEl.style.opacity = clamp(1 - ratio01 * 0.85, 0.15, 1).toFixed(2);
+  };
+
+  // Temporary passive canvas drag listener that dismisses the one-time interior hint
+  let hintCanvasDragActive = false;
+  let hintCanvasDownId: number | null = null;
+  let hintCanvasDownX = 0;
+  let hintCanvasDownY = 0;
+  let hintCanvasEl: HTMLElement | null = null;
+
+  const onHintCanvasDown = (e: PointerEvent): void => {
+    if (!interiorHintVisible || hintCanvasDownId !== null) return;
+    hintCanvasDownId = e.pointerId;
+    hintCanvasDownX = e.clientX;
+    hintCanvasDownY = e.clientY;
+  };
+  const onHintCanvasMove = (e: PointerEvent): void => {
+    if (!interiorHintVisible || e.pointerId !== hintCanvasDownId) return;
+    if (Math.hypot(e.clientX - hintCanvasDownX, e.clientY - hintCanvasDownY) > 10) {
+      dismissInteriorHint();
+    }
+  };
+  const onHintCanvasUp = (e: PointerEvent): void => {
+    if (e.pointerId === hintCanvasDownId) {
+      hintCanvasDownId = null;
+    }
+  };
+
+  const detachHintCanvasListeners = (): void => {
+    if (!hintCanvasDragActive || !hintCanvasEl) return;
+    hintCanvasDragActive = false;
+    hintCanvasDownId = null;
+    hintCanvasEl.removeEventListener('pointerdown', onHintCanvasDown);
+    hintCanvasEl.removeEventListener('pointermove', onHintCanvasMove);
+    hintCanvasEl.removeEventListener('pointerup', onHintCanvasUp);
+    hintCanvasEl.removeEventListener('pointercancel', onHintCanvasUp);
+    hintCanvasEl = null;
+  };
+
+  const dismissInteriorHint = (): void => {
+    if (interiorHintTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(interiorHintTimer);
+      interiorHintTimer = null;
+    }
+    detachHintCanvasListeners();
+    if (!interiorHintVisible) return;
+    interiorHintVisible = false;
+    if (interiorHintEl) {
+      interiorHintEl.classList.remove('is-visible');
+      interiorHintEl.setAttribute('aria-hidden', 'true');
+    }
+  };
+
+  const showInteriorHintOnce = (): void => {
+    if (
+      disposed ||
+      interiorHintShownThisSession ||
+      !interiorHintEl ||
+      !(cachedIsMobile || cachedIsTouch)
+    ) {
+      return;
+    }
+    interiorHintShownThisSession = true;
+    interiorHintVisible = true;
+    interiorHintEl.classList.add('is-visible');
+    interiorHintEl.setAttribute('aria-hidden', 'false');
+
+    if (typeof document !== 'undefined' && !hintCanvasDragActive) {
+      const canvas = document.getElementById('cabin-canvas');
+      if (canvas) {
+        hintCanvasEl = canvas;
+        hintCanvasDragActive = true;
+        canvas.addEventListener('pointerdown', onHintCanvasDown, { passive: true });
+        canvas.addEventListener('pointermove', onHintCanvasMove, { passive: true });
+        canvas.addEventListener('pointerup', onHintCanvasUp, { passive: true });
+        canvas.addEventListener('pointercancel', onHintCanvasUp, { passive: true });
+      }
+    }
+
+    if (interiorHintTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(interiorHintTimer);
+    }
+    if (typeof window !== 'undefined') {
+      interiorHintTimer = window.setTimeout(() => {
+        interiorHintTimer = null;
+        dismissInteriorHint();
+      }, 4200);
+    }
+  };
+
+  // Multi-Touch Floating Interior Thumb Joystick state (0 idle DOM mutations)
+  const JOYSTICK_MAX_RADIUS = 36;
+  const JOYSTICK_DEADZONE = 6;
+  let joyPointerId: number | null = null;
+  let joyActive = false;
+  let joyCenterX = 0;
+  let joyCenterY = 0;
+  let lastJoyStrafe = 0;
+  let lastJoyForward = 0;
+  let joyWindowBound = false;
+
+  const emitVirtualMove = (strafeX: number, forwardY: number): void => {
+    if (strafeX === lastJoyStrafe && forwardY === lastJoyForward) return;
+    lastJoyStrafe = strafeX;
+    lastJoyForward = forwardY;
+    callbacks.onVirtualMove?.(strafeX, forwardY);
+  };
+
+  const updateJoystickFromPoint = (clientX: number, clientY: number): void => {
+    if (!joystickKnobEl) return;
+    const dx = clientX - joyCenterX;
+    const dy = clientY - joyCenterY;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist <= JOYSTICK_DEADZONE) {
+      joystickKnobEl.style.transform = 'translate3d(0px, 0px, 0)';
+      emitVirtualMove(0, 0);
+      return;
+    }
+
+    const clampedDist = Math.min(dist, JOYSTICK_MAX_RADIUS);
+    const nx = dx / dist;
+    const ny = dy / dist;
+    const kx = Math.round(nx * clampedDist * 10) / 10;
+    const ky = Math.round(ny * clampedDist * 10) / 10;
+    const normMag = clamp(
+      (clampedDist - JOYSTICK_DEADZONE) / (JOYSTICK_MAX_RADIUS - JOYSTICK_DEADZONE),
+      0,
+      1,
+    );
+    const strafeX = clamp(nx * normMag, -1, 1);
+    const forwardY = clamp(-ny * normMag, -1, 1);
+
+    joystickKnobEl.style.transform = `translate3d(${kx}px, ${ky}px, 0)`;
+    emitVirtualMove(strafeX, forwardY);
+  };
+
+  const onJoyWindowMove = (e: PointerEvent): void => {
+    if (joyPointerId === null || e.pointerId !== joyPointerId) return;
+    e.stopPropagation();
+    updateJoystickFromPoint(e.clientX, e.clientY);
+  };
+
+  const onJoyWindowEnd = (e: PointerEvent): void => {
+    if (joyPointerId === null || e.pointerId !== joyPointerId) return;
+    resetJoystick();
+  };
+
+  const detachJoyWindowListeners = (): void => {
+    if (!joyWindowBound || typeof window === 'undefined') return;
+    joyWindowBound = false;
+    window.removeEventListener('pointermove', onJoyWindowMove);
+    window.removeEventListener('pointerup', onJoyWindowEnd);
+    window.removeEventListener('pointercancel', onJoyWindowEnd);
+  };
+
+  const resetJoystick = (): void => {
+    if (
+      joyPointerId === null &&
+      !joyActive &&
+      lastJoyStrafe === 0 &&
+      lastJoyForward === 0
+    ) {
+      return;
+    }
+    const prevId = joyPointerId;
+    joyPointerId = null;
+    joyActive = false;
+    detachJoyWindowListeners();
+
+    if (joystickEl && prevId !== null) {
+      try {
+        if (joystickEl.hasPointerCapture(prevId)) {
+          joystickEl.releasePointerCapture(prevId);
+        }
+      } catch {
+        // Ignore synthetic pointer capture release error
+      }
+    }
+    if (joystickEl) {
+      joystickEl.classList.remove('is-active');
+    }
+    if (joystickKnobEl) {
+      joystickKnobEl.style.transform = '';
+    }
+    emitVirtualMove(0, 0);
+  };
+
+  const onJoyBlur = (): void => {
+    resetJoystick();
+  };
+
+  const onJoyVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      resetJoystick();
+    }
+  };
+
+  if (overlayHost && typeof document !== 'undefined') {
+    mobileBackdropEl = document.createElement('div');
+    mobileBackdropEl.className = 'mobile-sheet-backdrop';
+    mobileBackdropEl.setAttribute('aria-hidden', 'true');
+    mobileBackdropEl.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+    mobileBackdropEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissActiveMobileSheet();
+    });
+    overlayHost.appendChild(mobileBackdropEl);
+
+    joystickRootEl = document.createElement('div');
+    joystickRootEl.id = 'mobile-joystick-root';
+    joystickRootEl.className = 'mobile-joystick-root';
+    joystickRootEl.setAttribute('aria-hidden', 'true');
+
+    joystickEl = document.createElement('div');
+    joystickEl.className = 'mobile-joystick';
+    joystickEl.setAttribute('role', 'application');
+    joystickEl.setAttribute('aria-label', '移動方向搖桿');
+
+    const joyBaseEl = document.createElement('div');
+    joyBaseEl.className = 'mobile-joystick__base';
+    joyBaseEl.setAttribute('aria-hidden', 'true');
+
+    joystickKnobEl = document.createElement('div');
+    joystickKnobEl.className = 'mobile-joystick__knob';
+    joystickKnobEl.setAttribute('aria-hidden', 'true');
+
+    joystickEl.append(joyBaseEl, joystickKnobEl);
+    joystickRootEl.appendChild(joystickEl);
+    overlayHost.appendChild(joystickRootEl);
+
+    joystickEl.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (joyPointerId !== null) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.stopPropagation();
+      if (e.cancelable) e.preventDefault();
+
+      joyPointerId = e.pointerId;
+      joyActive = true;
+      const rect = joystickEl!.getBoundingClientRect();
+      joyCenterX = rect.left + rect.width * 0.5;
+      joyCenterY = rect.top + rect.height * 0.5;
+      joystickEl!.classList.add('is-active');
+      dismissInteriorHint();
+
+      try {
+        joystickEl!.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic pointer capture error
+      }
+
+      if (typeof window !== 'undefined' && !joyWindowBound) {
+        joyWindowBound = true;
+        window.addEventListener('pointermove', onJoyWindowMove, { passive: true });
+        window.addEventListener('pointerup', onJoyWindowEnd, { passive: true });
+        window.addEventListener('pointercancel', onJoyWindowEnd, { passive: true });
+      }
+
+      updateJoystickFromPoint(e.clientX, e.clientY);
+    });
+    joystickEl.addEventListener('lostpointercapture', (e: PointerEvent) => {
+      if (joyPointerId !== null && e.pointerId === joyPointerId) {
+        resetJoystick();
+      }
+    });
+
+    interiorHintEl = document.createElement('div');
+    interiorHintEl.className = 'mobile-interior-hint';
+    interiorHintEl.setAttribute('role', 'status');
+    interiorHintEl.setAttribute('aria-live', 'polite');
+    interiorHintEl.setAttribute('aria-hidden', 'true');
+    overlayHost.appendChild(interiorHintEl);
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', onJoyBlur);
+    }
+    document.addEventListener('visibilitychange', onJoyVisibilityChange);
+  }
+
+  // =========================================================================
   // 1. TOP FLOATING TELEMETRY BAR (#hud-top)
   // =========================================================================
 
@@ -916,6 +1501,7 @@ export function createCabinHud(
   let drawerToggleBtn: HTMLButtonElement | null = null;
 
   const setDrawerOpen = (next: boolean): void => {
+    if (drawerOpen === next) return;
     drawerOpen = next;
     if (hudControlsRoot) {
       hudControlsRoot.classList.toggle('is-open', drawerOpen);
@@ -1101,6 +1687,8 @@ export function createCabinHud(
   let discoveryHintEl: HTMLParagraphElement | null = null;
   let discoveryProgressFillEl: HTMLDivElement | null = null;
   let discoveryCloseBtn: HTMLButtonElement | null = null;
+  let discoveryHandleEl: HTMLDivElement | null = null;
+  let disposeDiscoverySwipe: (() => void) | null = null;
   const discoveryGroupTitles = new Map<AreaId, HTMLSpanElement>();
   const discoveryGroupCounts = new Map<AreaId, HTMLSpanElement>();
   const discoveryItems = new Map<
@@ -1114,17 +1702,27 @@ export function createCabinHud(
     if (discoveryPopoverEl) {
       discoveryPopoverEl.classList.toggle('is-open', discoveryOpen);
       discoveryPopoverEl.setAttribute('aria-hidden', discoveryOpen ? 'false' : 'true');
+      if (!discoveryOpen) {
+        discoveryPopoverEl.classList.remove('is-sheet-dragging');
+        discoveryPopoverEl.style.transform = '';
+        discoveryPopoverEl.style.transition = '';
+      }
     }
     if (discoveryBtn) {
       discoveryBtn.setAttribute('aria-expanded', discoveryOpen ? 'true' : 'false');
       discoveryBtn.classList.toggle('is-active', discoveryOpen);
+    }
+    if (hudMounted) {
+      renderFromStore();
     }
   };
 
   const handleDiscoveryOutsidePointer = (event: PointerEvent): void => {
     if (!discoveryOpen || !delightRootEl) return;
     const target = event.target as Node | null;
-    if (target && delightRootEl.contains(target)) return;
+    if (target && (delightRootEl.contains(target) || target === mobileBackdropEl)) {
+      return;
+    }
     setDiscoveryOpen(false);
   };
 
@@ -1299,7 +1897,27 @@ export function createCabinHud(
       listBody.appendChild(groupEl);
     }
 
-    discoveryPopoverEl.append(popHeader, progressTrack, discoveryHintEl, listBody);
+    discoveryHandleEl = document.createElement('div');
+    discoveryHandleEl.className = 'sheet-drag-handle';
+    discoveryHandleEl.setAttribute('aria-hidden', 'true');
+
+    discoveryPopoverEl.append(
+      discoveryHandleEl,
+      popHeader,
+      progressTrack,
+      discoveryHintEl,
+      listBody,
+    );
+    disposeDiscoverySwipe = attachSheetSwipeDismiss({
+      sheetEl: discoveryPopoverEl,
+      scrollEl: listBody,
+      handleEl: discoveryHandleEl,
+      headerEl: popHeader,
+      isEnabled: () => cachedIsMobile && discoveryOpen,
+      isReducedMotion: () => store.getState().reducedMotion,
+      onDismiss: () => setDiscoveryOpen(false),
+      onDragProgress: setBackdropDragProgress,
+    });
     delightRootEl.append(delightBar, discoveryPopoverEl);
     overlayHost.appendChild(delightRootEl);
 
@@ -1312,6 +1930,8 @@ export function createCabinHud(
   // =========================================================================
 
   let seasonBarEl: HTMLDivElement | null = null;
+  let mobDockModesEl: HTMLDivElement | null = null;
+  const mobViewModeBtns = new Map<ViewMode, HTMLButtonElement>();
   let seasonPillsWrapEl: HTMLDivElement | null = null;
   const seasonBtns = new Map<
     SeasonName,
@@ -1331,6 +1951,25 @@ export function createCabinHud(
 
     seasonBarEl = document.createElement('div');
     seasonBarEl.className = 'hud-season-bar';
+
+    mobDockModesEl = document.createElement('div');
+    mobDockModesEl.className = 'mob-dock-modes';
+    mobDockModesEl.setAttribute('role', 'group');
+    mobDockModesEl.setAttribute('aria-label', 'View Mode');
+    mobDockModesEl.hidden = !cachedIsMobile;
+
+    for (const mode of VIEW_MODE_ORDER) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'segmented-btn mob-dock-mode-btn';
+      btn.dataset.mobViewMode = mode;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.addEventListener('click', () => {
+        callbacks.onViewModeChange(mode);
+      });
+      mobDockModesEl.appendChild(btn);
+      mobViewModeBtns.set(mode, btn);
+    }
 
     seasonPillsWrapEl = document.createElement('div');
     seasonPillsWrapEl.className = 'season-pills';
@@ -1430,7 +2069,13 @@ export function createCabinHud(
       roomBtns.set(areaId, btn);
     }
 
-    seasonBarEl.append(seasonPillsWrapEl, sliderWrap, dockDivider, roomPillsWrapEl);
+    seasonBarEl.append(
+      mobDockModesEl,
+      seasonPillsWrapEl,
+      sliderWrap,
+      dockDivider,
+      roomPillsWrapEl,
+    );
     hudControlsRoot.appendChild(seasonBarEl);
 
     // Mount desktop GTA keyboard hint on #cabin-main (not inside transformed #hud-controls)
@@ -1542,7 +2187,7 @@ export function createCabinHud(
     }
 
     const handle = document.createElement('div');
-    handle.className = 'telemetry-card__sheet-handle';
+    handle.className = 'sheet-drag-handle telemetry-card__sheet-handle';
     handle.setAttribute('aria-hidden', 'true');
 
     // Header
@@ -1679,6 +2324,8 @@ export function createCabinHud(
     const refs: MountedCardRefs = {
       areaId,
       rootEl: section,
+      sheetHandleEl: handle,
+      disposeSwipe: () => {},
       subNameEl,
       statusBadgeEl,
       closeBtn,
@@ -2139,6 +2786,19 @@ export function createCabinHud(
     if (sliderRowEl) section.appendChild(sliderRowEl);
     section.appendChild(actions);
 
+    refs.disposeSwipe = attachSheetSwipeDismiss({
+      sheetEl: section,
+      scrollEl: section,
+      handleEl: handle,
+      headerEl: header,
+      isEnabled: () => cachedIsMobile,
+      isReducedMotion: () => store.getState().reducedMotion,
+      onDismiss: () => {
+        store.setState({ openCardAreaId: null });
+      },
+      onDragProgress: setBackdropDragProgress,
+    });
+
     patchTelemetryCard(refs, state);
     return refs;
   };
@@ -2228,6 +2888,13 @@ export function createCabinHud(
 
     if (langChanged) {
       card.closeBtn.setAttribute('aria-label', zh ? '關閉資訊卡' : 'Close card');
+      card.sheetHandleEl.title = labelWithResolver(
+        t,
+        'mobile.swipeDismiss',
+        state.lang,
+        '向下滑動關閉',
+        'Swipe down to close',
+      );
       const inspectPrefix = labelWithResolver(
         t,
         'delight.inspect',
@@ -2644,6 +3311,10 @@ export function createCabinHud(
     rootEl.dataset.prop = propName;
     rootEl.setAttribute('role', 'region');
 
+    const sheetHandleEl = document.createElement('div');
+    sheetHandleEl.className = 'sheet-drag-handle';
+    sheetHandleEl.setAttribute('aria-hidden', 'true');
+
     const header = document.createElement('div');
     header.className = 'prop-inspector__header';
 
@@ -2682,6 +3353,8 @@ export function createCabinHud(
     const refs: MountedInspectorRefs = {
       propName,
       rootEl,
+      sheetHandleEl,
+      disposeSwipe: () => {},
       zoneBadgeEl,
       titleEl,
       closeBtn,
@@ -2908,7 +3581,18 @@ export function createCabinHud(
       );
     }
 
-    rootEl.append(header, body);
+    rootEl.append(sheetHandleEl, header, body);
+    refs.disposeSwipe = attachSheetSwipeDismiss({
+      sheetEl: rootEl,
+      scrollEl: rootEl,
+      handleEl: sheetHandleEl,
+      headerEl: header,
+      isEnabled: () => cachedIsMobile,
+      isReducedMotion: () => store.getState().reducedMotion,
+      onDismiss: () => {
+        triggerInspectProp(null);
+      },
+    });
     patchPropInspector(refs, state);
     return refs;
   };
@@ -2941,6 +3625,13 @@ export function createCabinHud(
       insp.closeBtn.setAttribute(
         'aria-label',
         zh ? '結束近距檢視並返回 (Esc)' : 'Exit prop inspector (Esc)',
+      );
+      insp.sheetHandleEl.title = labelWithResolver(
+        t,
+        'mobile.swipeDismiss',
+        state.lang,
+        '向下滑動關閉',
+        'Swipe down to close',
       );
     }
 
@@ -3160,6 +3851,7 @@ export function createCabinHud(
 
     if (!targetProp) {
       if (mountedInspector) {
+        mountedInspector.disposeSwipe();
         mountedInspector.rootEl.remove();
         mountedInspector = null;
       }
@@ -3176,6 +3868,7 @@ export function createCabinHud(
     }
     if (!mountedInspector || mountedInspector.propName !== targetProp) {
       if (mountedInspector) {
+        mountedInspector.disposeSwipe();
         mountedInspector.rootEl.remove();
       }
       mountedInspector = buildPropInspector(targetProp, state);
@@ -3194,13 +3887,14 @@ export function createCabinHud(
   let promptTextEl: HTMLSpanElement | null = null;
   let activePromptProp: PropNodeName | null = null;
   let lastPromptAriaLabel = '';
+  let lastPromptTouchTriggerMs = 0;
 
   const renderPrompt = (state: CabinState): void => {
     if (!promptRoot || typeof document === 'undefined') return;
 
     const ext = state as CabinState & V2StateExtras;
     const shouldHideForMobileSheet =
-      state.openCardAreaId !== null && cachedIsMobile;
+      cachedIsMobile && (state.openCardAreaId !== null || discoveryOpen);
     const targetProp =
       state.portalModalProp === null &&
       (ext.inspectingProp ?? null) === null &&
@@ -3224,14 +3918,25 @@ export function createCabinHud(
       promptBtnEl = document.createElement('button');
       promptBtnEl.type = 'button';
       promptBtnEl.className = 'prompt-pill';
-      promptBtnEl.addEventListener('click', () => {
+      promptBtnEl.addEventListener('pointerdown', (e: PointerEvent) => {
+        e.stopPropagation();
+        if (e.pointerType === 'touch' && activePromptProp) {
+          lastPromptTouchTriggerMs = performance.now();
+          callbacks.onTriggerProp(activePromptProp);
+        }
+      });
+      promptBtnEl.addEventListener('click', (e: MouseEvent) => {
+        e.stopPropagation();
+        if (performance.now() - lastPromptTouchTriggerMs < 450) {
+          return;
+        }
         if (activePromptProp) {
           callbacks.onTriggerProp(activePromptProp);
         }
       });
 
       promptKeyEl = document.createElement('span');
-      promptKeyEl.className = 'prompt-pill__key';
+      promptKeyEl.className = 'prompt-pill__key prompt-key';
       promptKeyEl.setAttribute('aria-hidden', 'true');
 
       promptTextEl = document.createElement('span');
@@ -3242,11 +3947,7 @@ export function createCabinHud(
     }
 
     activePromptProp = targetProp;
-    const keyLabel = cachedIsTouch
-      ? state.lang === 'zh'
-        ? '點擊'
-        : 'Tap'
-      : 'E';
+    const keyLabel = 'E';
     const textLabel = getPropPromptLabel(targetProp, state);
 
     if (promptKeyEl && promptKeyEl.textContent !== keyLabel) {
@@ -3255,7 +3956,10 @@ export function createCabinHud(
     if (promptTextEl && promptTextEl.textContent !== textLabel) {
       promptTextEl.textContent = textLabel;
     }
-    const nextAria = `[${keyLabel}] ${textLabel}`;
+    const nextAria =
+      cachedIsTouch || cachedIsMobile
+        ? `${labelWithResolver(t, 'mobile.tapToInteract', state.lang, '輕點互動', 'Tap to interact')} · ${textLabel}`
+        : `[${keyLabel}] ${textLabel}`;
     if (lastPromptAriaLabel !== nextAria) {
       lastPromptAriaLabel = nextAria;
       promptBtnEl.setAttribute('aria-label', nextAria);
@@ -3881,6 +4585,7 @@ export function createCabinHud(
       snapViewMode === state.viewMode &&
       snapActiveAreaId === state.activeAreaId &&
       snapOpenCardAreaId === openArea &&
+      snapDiscoveryOpen === discoveryOpen &&
       snapNearbyProp === state.nearbyProp &&
       snapPortalModalProp === state.portalModalProp &&
       snapInspectingProp === inspectingProp &&
@@ -3914,6 +4619,7 @@ export function createCabinHud(
     snapViewMode = state.viewMode;
     snapActiveAreaId = state.activeAreaId;
     snapOpenCardAreaId = openArea;
+    snapDiscoveryOpen = discoveryOpen;
     snapNearbyProp = state.nearbyProp;
     snapPortalModalProp = state.portalModalProp;
     snapInspectingProp = inspectingProp;
@@ -3936,6 +4642,11 @@ export function createCabinHud(
     snapModalWorkoutLogged = state.workoutSessionLogged;
 
     const zh = state.lang === 'zh';
+    const isInterior = state.viewMode === 'interior';
+    const hasOpenCard = openArea !== null;
+    const mobileSheetOpen =
+      cachedIsMobile && (hasOpenCard || inspectingProp !== null || discoveryOpen);
+    const mobileBackdropOpen = cachedIsMobile && (hasOpenCard || discoveryOpen);
 
     // Sync root CSS tokens & accessibility document attributes (guarded against redundant writes)
     if (typeof document !== 'undefined') {
@@ -3951,6 +4662,16 @@ export function createCabinHud(
         if (rootEl.dataset.time !== state.timeOfDay) {
           rootEl.dataset.time = state.timeOfDay;
         }
+        const metaTheme =
+          document.getElementById('meta-theme-color') ??
+          document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) {
+          const nextThemeColor =
+            state.timeOfDay === 'day' ? '#1a2230' : '#08090d';
+          if (metaTheme.getAttribute('content') !== nextThemeColor) {
+            metaTheme.setAttribute('content', nextThemeColor);
+          }
+        }
       }
       if (lastRootLang !== state.lang) {
         lastRootLang = state.lang;
@@ -3962,10 +4683,31 @@ export function createCabinHud(
           rootEl.lang = nextHtmlLang;
         }
       }
-      const hasOpenCard = openArea !== null;
       if (lastBodyHasOpenCard !== hasOpenCard) {
         lastBodyHasOpenCard = hasOpenCard;
         document.body.classList.toggle('has-open-card', hasOpenCard);
+      }
+      if (lastBodyIsInterior !== isInterior) {
+        lastBodyIsInterior = isInterior;
+        document.body.classList.toggle('is-interior-mode', isInterior);
+      }
+      if (lastBodyMobileSheetOpen !== mobileSheetOpen) {
+        lastBodyMobileSheetOpen = mobileSheetOpen;
+        document.body.classList.toggle('is-mobile-sheet-open', mobileSheetOpen);
+      }
+      if (lastBackdropOpen !== mobileBackdropOpen) {
+        lastBackdropOpen = mobileBackdropOpen;
+        if (mobileBackdropEl) {
+          mobileBackdropEl.classList.toggle('is-open', mobileBackdropOpen);
+          mobileBackdropEl.classList.toggle('is-visible', mobileBackdropOpen);
+          mobileBackdropEl.setAttribute(
+            'aria-hidden',
+            mobileBackdropOpen ? 'false' : 'true',
+          );
+          if (!mobileBackdropOpen && mobileBackdropEl.style.opacity !== '') {
+            mobileBackdropEl.style.opacity = '';
+          }
+        }
       }
     }
 
@@ -4016,10 +4758,45 @@ export function createCabinHud(
       }
     }
 
-    // Top bar: view mode buttons
+    // Top bar & Mobile Thumb Dock view mode buttons (keep active bar's data-view-mode/data-view unique!)
+    if (lastViewAttrsIsMobile !== cachedIsMobile) {
+      lastViewAttrsIsMobile = cachedIsMobile;
+      if (mobDockModesEl) {
+        mobDockModesEl.hidden = !cachedIsMobile;
+      }
+      for (const [mode, btn] of viewModeBtns) {
+        if (cachedIsMobile) {
+          delete btn.dataset.viewMode;
+          delete btn.dataset.view;
+          btn.dataset.topViewMode = mode;
+        } else {
+          btn.dataset.viewMode = mode;
+          btn.dataset.view = mode;
+          delete btn.dataset.topViewMode;
+        }
+      }
+      for (const [mode, btn] of mobViewModeBtns) {
+        if (cachedIsMobile) {
+          btn.dataset.viewMode = mode;
+          btn.dataset.view = mode;
+        } else {
+          delete btn.dataset.viewMode;
+          delete btn.dataset.view;
+        }
+      }
+    }
+
     if (lastViewModeBtnActive !== state.viewMode || langChanged) {
       lastViewModeBtnActive = state.viewMode;
       for (const [mode, btn] of viewModeBtns) {
+        const active = state.viewMode === mode;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          btn.textContent = getViewModeLabel(mode, state.lang, t);
+        }
+      }
+      for (const [mode, btn] of mobViewModeBtns) {
         const active = state.viewMode === mode;
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -4156,8 +4933,73 @@ export function createCabinHud(
 
     if (langChanged) {
       viewModeControlEl?.setAttribute('aria-label', zh ? '視角模式' : 'View Mode');
+      mobDockModesEl?.setAttribute('aria-label', zh ? '視角模式' : 'View Mode');
       seasonPillsWrapEl?.setAttribute('aria-label', zh ? '四季切換' : 'Seasons');
       roomPillsWrapEl?.setAttribute('aria-label', zh ? '快速跳轉房間' : 'Cabin Areas');
+      if (discoveryHandleEl) {
+        discoveryHandleEl.title = labelWithResolver(
+          t,
+          'mobile.swipeDismiss',
+          state.lang,
+          '向下滑動關閉',
+          'Swipe down to close',
+        );
+      }
+      if (joystickEl) {
+        joystickEl.setAttribute(
+          'aria-label',
+          labelWithResolver(
+            t,
+            'mobile.joystickAria',
+            state.lang,
+            '移動方向搖桿',
+            'Movement joystick',
+          ),
+        );
+      }
+      if (interiorHintEl) {
+        interiorHintEl.textContent = labelWithResolver(
+          t,
+          'mobile.interiorHint',
+          state.lang,
+          '左手推桿移動 · 右手滑動環視 · 輕點物件互動',
+          'Left stick to move · Drag to look · Tap objects',
+        );
+      }
+    }
+
+    // Mobile interior floating thumb joystick & one-time onboarding hint
+    const hasBlockingOverlay =
+      hasOpenCard ||
+      inspectingProp !== null ||
+      discoveryOpen ||
+      state.portalModalProp !== null;
+    const joystickInteractive =
+      isInterior && (cachedIsMobile || cachedIsTouch) && !hasBlockingOverlay;
+    if (!joystickInteractive) {
+      resetJoystick();
+    }
+    if (joystickRootEl) {
+      const nextHidden = !joystickInteractive;
+      if (lastJoystickAriaHidden !== nextHidden) {
+        lastJoystickAriaHidden = nextHidden;
+        joystickRootEl.setAttribute('aria-hidden', nextHidden ? 'true' : 'false');
+      }
+    }
+
+    if (!isInterior || hasBlockingOverlay) {
+      dismissInteriorHint();
+      if (!isInterior) {
+        prevRenderedViewMode = state.viewMode;
+      }
+    } else {
+      if (
+        prevRenderedViewMode !== 'interior' &&
+        (cachedIsMobile || cachedIsTouch)
+      ) {
+        showInteriorHintOnce();
+      }
+      prevRenderedViewMode = state.viewMode;
     }
 
     lastHudLang = state.lang;
@@ -4166,11 +5008,13 @@ export function createCabinHud(
     if (cardRoot && typeof document !== 'undefined') {
       if (!openArea) {
         if (mountedCard) {
+          mountedCard.disposeSwipe();
           mountedCard.rootEl.remove();
           mountedCard = null;
         }
       } else if (!mountedCard || mountedCard.areaId !== openArea) {
         if (mountedCard) {
+          mountedCard.disposeSwipe();
           mountedCard.rootEl.remove();
         }
         mountedCard = buildTelemetryCard(openArea, state);
@@ -4195,6 +5039,7 @@ export function createCabinHud(
   }
 
   const unsubscribe = store.subscribe(renderFromStore);
+  hudMounted = true;
   updateClockAndDate();
   renderFromStore();
 
@@ -4231,19 +5076,52 @@ export function createCabinHud(
       window.clearTimeout(toastTimer);
       toastTimer = null;
     }
+    dismissInteriorHint();
+    resetJoystick();
+    if (disposeDiscoverySwipe) {
+      disposeDiscoverySwipe();
+      disposeDiscoverySwipe = null;
+    }
+    if (mountedCard) {
+      mountedCard.disposeSwipe();
+    }
+    if (mountedInspector) {
+      mountedInspector.disposeSwipe();
+    }
     if (typeof document !== 'undefined') {
       document.removeEventListener('pointerdown', handleDiscoveryOutsidePointer, true);
-      document.body.classList.remove('has-open-card', 'has-prop-inspector');
+      document.removeEventListener('visibilitychange', onJoyVisibilityChange);
+      document.body.classList.remove(
+        'has-open-card',
+        'has-prop-inspector',
+        'is-interior-mode',
+        'is-mobile-sheet-open',
+      );
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', handleModalKeydown, true);
       window.removeEventListener('keydown', handleDiscoveryKeydown, true);
+      window.removeEventListener('blur', onJoyBlur);
     }
 
     if (hudTopRoot) hudTopRoot.textContent = '';
     if (hudControlsRoot) {
       hudControlsRoot.classList.remove('is-open');
       hudControlsRoot.textContent = '';
+    }
+    if (mobileBackdropEl) {
+      mobileBackdropEl.remove();
+      mobileBackdropEl = null;
+    }
+    if (joystickRootEl) {
+      joystickRootEl.remove();
+      joystickRootEl = null;
+      joystickEl = null;
+      joystickKnobEl = null;
+    }
+    if (interiorHintEl) {
+      interiorHintEl.remove();
+      interiorHintEl = null;
     }
     if (delightRootEl) {
       delightRootEl.remove();

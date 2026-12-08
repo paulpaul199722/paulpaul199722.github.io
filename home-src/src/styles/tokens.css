@@ -196,3 +196,29 @@
   --accent-season-soft: var(--color-season-winter-soft);
   --accent-season-border: rgba(147, 197, 253, 0.45);
 }
+
+/* --------------------------------------------------------------------------
+   Native Mobile Platform Baseline
+   -------------------------------------------------------------------------- */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+  height: 100vh;
+  height: 100dvh;
+}
+
+body,
+#cabin-main,
+#cabin-canvas,
+#hud-root {
+  height: 100vh;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+html,
+body,
+#cabin-main {
+  overflow: hidden;
+}

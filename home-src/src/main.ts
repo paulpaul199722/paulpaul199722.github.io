@@ -497,6 +497,8 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
         onCapturePostcard: () => {
           capturePostcard(true);
         },
+        onVirtualMove: (strafeX, forwardY) =>
+          activeNav.setVirtualMove(strafeX, forwardY),
       },
       { t: resolveOptionalString },
     );

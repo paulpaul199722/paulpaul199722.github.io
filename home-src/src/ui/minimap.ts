@@ -23,6 +23,7 @@ interface V2MinimapExtras {
   readonly terraceTubOn?: boolean;
   readonly wellnessMirrorMode?: 0 | 1 | 2;
   readonly stringLightsOn?: boolean;
+  readonly inspectingProp?: string | null;
 }
 
 interface ResolvedV2MinimapState {
@@ -220,6 +221,7 @@ function injectScopedStyles(): void {
 }
 
 .minimap-level-badge {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -229,15 +231,19 @@ function injectScopedStyles(): void {
   font-weight: 700;
   line-height: 1.3;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition:
     background var(--duration-fast) var(--ease-glass),
     border-color var(--duration-fast) var(--ease-glass),
     color var(--duration-fast) var(--ease-glass);
 }
 
-.minimap-level-badge:hover {
-  background: rgba(45, 212, 191, 0.22);
-  border-color: var(--color-cyan-400);
+@media (hover: hover) and (pointer: fine) {
+  .minimap-level-badge:hover {
+    background: rgba(45, 212, 191, 0.22);
+    border-color: var(--color-cyan-400);
+  }
 }
 
 .minimap-level-opt {
@@ -279,6 +285,8 @@ function injectScopedStyles(): void {
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .minimap-collapse-btn::after {
@@ -302,6 +310,8 @@ function injectScopedStyles(): void {
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .minimap-mobile-toggle::after {
@@ -376,7 +386,6 @@ function injectScopedStyles(): void {
   stroke: rgba(251, 191, 36, 0.5);
 }
 
-.minimap-room.is-lit:hover,
 .minimap-room.is-lit:focus-visible {
   fill: rgba(45, 212, 191, 0.18);
   stroke: var(--color-cyan-300);
@@ -406,10 +415,17 @@ function injectScopedStyles(): void {
   transition: fill var(--duration-fast) var(--ease-glass);
 }
 
-.minimap-terrace:hover,
-.minimap-steps:hover {
-  fill: rgba(45, 212, 191, 0.14);
-  stroke: var(--color-cyan-400);
+@media (hover: hover) and (pointer: fine) {
+  .minimap-room.is-lit:hover {
+    fill: rgba(45, 212, 191, 0.18);
+    stroke: var(--color-cyan-300);
+  }
+
+  .minimap-terrace:hover,
+  .minimap-steps:hover {
+    fill: rgba(45, 212, 191, 0.14);
+    stroke: var(--color-cyan-400);
+  }
 }
 
 .minimap-terrace.is-lit,
@@ -813,6 +829,65 @@ function injectScopedStyles(): void {
   }
 }
 
+.minimap-touch-rooms {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+}
+
+.minimap-touch-rooms::-webkit-scrollbar {
+  display: none;
+}
+
+.minimap-touch-room {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  scroll-snap-align: start;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 100ms ease-out,
+    background var(--duration-fast) var(--ease-glass),
+    border-color var(--duration-fast) var(--ease-glass),
+    color var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-touch-room:active {
+  transform: scale(0.96);
+}
+
+.minimap-touch-room.is-lit {
+  border-color: rgba(251, 191, 36, 0.36);
+  color: var(--text-primary);
+}
+
+.minimap-touch-room.is-active {
+  background: rgba(45, 212, 191, 0.18);
+  border-color: var(--color-cyan-400);
+  color: var(--color-cyan-200);
+}
+
 @media (max-width: 767px) {
   .minimap-shell .minimap-box {
     display: none;
@@ -820,9 +895,13 @@ function injectScopedStyles(): void {
 
   .minimap-shell.is-mobile-expanded .minimap-box {
     display: block;
-    width: 146px;
-    height: 146px;
-    padding: 7px;
+    width: 196px;
+    height: auto;
+    padding: 8px;
+  }
+
+  .minimap-shell.is-mobile-expanded .minimap-svg {
+    height: 148px;
   }
 
   .minimap-shell.is-mobile-expanded .minimap-collapse-btn {
@@ -838,8 +917,54 @@ function injectScopedStyles(): void {
   }
 
   body.has-open-card .minimap-box,
-  body.has-open-card .minimap-mobile-toggle {
+  body.has-open-card .minimap-mobile-toggle,
+  body.is-mobile-sheet-open .minimap-box,
+  body.is-mobile-sheet-open .minimap-mobile-toggle {
     pointer-events: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  body.is-mobile-sheet-open .minimap-shell {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .minimap-mobile-toggle {
+    min-height: 40px;
+    min-width: 56px;
+    padding: 0 12px;
+  }
+
+  .minimap-level-badge {
+    min-height: 28px;
+    padding: 2px 8px;
+  }
+
+  .minimap-level-badge::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+
+  .minimap-collapse-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 767px) and (pointer: coarse) {
+  .minimap-shell.is-mobile-expanded .minimap-touch-rooms {
+    display: flex;
+  }
+}
+
+@media (max-height: 500px) and (pointer: coarse) {
+  .minimap-shell.is-mobile-expanded .minimap-svg {
+    height: 118px;
   }
 }
 
@@ -1250,12 +1375,20 @@ export function createGtaMinimap(
     };
     const onClick = (ev: MouseEvent): void => {
       ev.stopPropagation();
+      if (mobileExpanded && typeof window !== 'undefined' && window.innerWidth < 768) {
+        mobileExpanded = false;
+        syncFromStore();
+      }
       onSelectArea(areaId, true);
     };
     const onKeyDown = (ev: KeyboardEvent): void => {
       if (ev.key === 'Enter' || ev.key === ' ') {
         ev.preventDefault();
         ev.stopPropagation();
+        if (mobileExpanded && typeof window !== 'undefined' && window.innerWidth < 768) {
+          mobileExpanded = false;
+          syncFromStore();
+        }
         onSelectArea(areaId, true);
       }
     };
@@ -1857,8 +1990,49 @@ export function createGtaMinimap(
   });
   playerGroup.append(playerCone, playerPulse, playerDot, playerArrow);
 
+  // Touch-friendly >=44px room buttons inside expanded mobile floorplan popover
+  const touchRoomsWrap = document.createElement('div');
+  touchRoomsWrap.className = 'minimap-touch-rooms';
+  touchRoomsWrap.setAttribute('role', 'group');
+  touchRoomsWrap.setAttribute(
+    'aria-label',
+    initialState.lang === 'zh' ? '房間快速跳轉' : 'Quick room jump',
+  );
+  const touchRoomBtns = {} as Record<AreaId, HTMLButtonElement>;
+
+  for (const areaId of ALL_AREA_IDS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'minimap-touch-room';
+    btn.dataset.minimapRoom = areaId;
+    const spec = ROOM_CODE_SPECS[areaId];
+    btn.textContent = initialState.lang === 'zh' ? spec.zh : spec.en;
+    btn.setAttribute('aria-label', getAreaAriaLabel(areaId, initialState.lang));
+
+    const onBtnPointerDown = (ev: PointerEvent): void => {
+      ev.stopPropagation();
+    };
+    const onBtnClick = (ev: MouseEvent): void => {
+      ev.stopPropagation();
+      if (mobileExpanded) {
+        mobileExpanded = false;
+        syncFromStore();
+      }
+      onSelectArea(areaId, true);
+    };
+    btn.addEventListener('pointerdown', onBtnPointerDown);
+    btn.addEventListener('click', onBtnClick);
+    cleanups.push(() => {
+      btn.removeEventListener('pointerdown', onBtnPointerDown);
+      btn.removeEventListener('click', onBtnClick);
+    });
+
+    touchRoomBtns[areaId] = btn;
+    touchRoomsWrap.appendChild(btn);
+  }
+
   svg.append(gfGroup, l2Group, playerGroup);
-  box.append(header, svg);
+  box.append(header, svg, touchRoomsWrap);
   shell.append(box, mobileToggleBtn);
   root.appendChild(shell);
 
@@ -1995,6 +2169,15 @@ export function createGtaMinimap(
       }
     }
 
+    if (
+      mobileExpanded &&
+      (state.openCardAreaId !== null ||
+        state.portalModalProp !== null ||
+        (ext.inspectingProp ?? null) !== null)
+    ) {
+      mobileExpanded = false;
+    }
+
     const poseMoved =
       !hasPlayerPose ||
       Math.abs(px - lastPlayerX) >= PLAYER_POS_EPSILON_M ||
@@ -2066,12 +2249,17 @@ export function createGtaMinimap(
 
       for (const areaId of ALL_AREA_IDS) {
         const spec = ROOM_CODE_SPECS[areaId];
-        roomLabels[areaId].textContent = state.lang === 'zh' ? spec.zh : spec.en;
-        roomPolygons[areaId].setAttribute(
-          'aria-label',
-          getAreaAriaLabel(areaId, state.lang),
-        );
+        const codeLabel = state.lang === 'zh' ? spec.zh : spec.en;
+        const areaAria = getAreaAriaLabel(areaId, state.lang);
+        roomLabels[areaId].textContent = codeLabel;
+        roomPolygons[areaId].setAttribute('aria-label', areaAria);
+        touchRoomBtns[areaId].textContent = codeLabel;
+        touchRoomBtns[areaId].setAttribute('aria-label', areaAria);
       }
+      touchRoomsWrap.setAttribute(
+        'aria-label',
+        state.lang === 'zh' ? '房間快速跳轉' : 'Quick room jump',
+      );
       terraceLabel.textContent =
         state.lang === 'zh' ? TERRACE_CODE.zh : TERRACE_CODE.en;
       terracePolygon.setAttribute(
@@ -2120,6 +2308,9 @@ export function createGtaMinimap(
         poly.classList.toggle('is-active', isActive);
         poly.classList.toggle('is-lit', isLit);
         roomLabels[areaId].classList.toggle('is-highlighted', isActive || isLit);
+        touchRoomBtns[areaId].classList.toggle('is-active', isActive);
+        touchRoomBtns[areaId].classList.toggle('is-lit', isLit);
+        touchRoomBtns[areaId].setAttribute('aria-pressed', isActive ? 'true' : 'false');
       }
 
       stepsPolygon.classList.toggle('is-lit', state.gardenLightsOn || v2.stringLightsOn);

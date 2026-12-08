@@ -126,6 +126,15 @@ interface HkClockSample {
 }
 
 const CLICK_DRAG_THRESHOLD_PX = 6;
+const TOUCH_TAP_DRAG_THRESHOLD_PX = 10;
+const TOUCH_HIT_ASSIST_RADIUS_PX = 30;
+const TOUCH_HIT_ASSIST_EXTERIOR_MAX_DIST = 36.0;
+const TOUCH_HIT_ASSIST_COMPACT_BOX_MAX_DIM = 1.6;
+const FLOOR_RIPPLE_DURATION = 0.55;
+const FLOOR_RIPPLE_SCALE_START = 0.55;
+const FLOOR_RIPPLE_SCALE_END = 1.85;
+const FLOOR_RIPPLE_OPACITY_START = 0.72;
+const FLOOR_RIPPLE_Y_OFFSET = 0.018;
 const DOUBLE_CLICK_WINDOW_MS = 340;
 const HOVER_THROTTLE_MS = 50;
 const PROXIMITY_THROTTLE_MS = 50;
@@ -212,6 +221,23 @@ function isEditableElement(target: EventTarget | null): boolean {
   if (target.isContentEditable) return true;
   const tag = target.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+function isCoarsePointerDevice(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
+  );
+}
+
+function isObjectVisibleInHierarchy(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
 }
 
 function isEmissiveOrGlassMaterial(mat: THREE.Material): boolean {
@@ -423,6 +449,85 @@ export function createCabinInteractions(
       }
     });
   }
+
+  // Detachable roof meshes for isometric touch-assist occlusion checks (zero overhead in interior/cutaway)
+  const roofGroup = loadedCabin.groups.Roof_Detachable;
+  const roofOcclusionTargets: THREE.Mesh[] = [];
+  if (roofGroup) {
+    roofGroup.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        roofOcclusionTargets.push(child);
+      }
+    });
+  }
+
+  // Single pre-allocated pooled 3D Floor Tap-to-Walk ripple ring (zero per-frame allocations)
+  const floorRippleGeom = new THREE.RingGeometry(0.10, 0.16, 28);
+  const floorRippleMat = new THREE.MeshBasicMaterial({
+    color: 0x67e8f9,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const floorRippleMesh = new THREE.Mesh(floorRippleGeom, floorRippleMat);
+  floorRippleMesh.name = 'Floor_Tap_Ripple';
+  floorRippleMesh.rotation.x = -Math.PI / 2;
+  floorRippleMesh.visible = false;
+  floorRippleMesh.castShadow = false;
+  floorRippleMesh.receiveShadow = false;
+  floorRippleMesh.renderOrder = 12;
+  floorRippleMesh.frustumCulled = false;
+  const floorRippleParent = loadedCabin.root.parent ?? loadedCabin.root;
+  floorRippleParent.add(floorRippleMesh);
+  let floorRippleElapsed = FLOOR_RIPPLE_DURATION;
+  let floorRippleActive = false;
+
+  const triggerFloorRipple = (worldPoint: THREE.Vector3): void => {
+    floorRippleMesh.position.set(
+      worldPoint.x,
+      worldPoint.y + FLOOR_RIPPLE_Y_OFFSET,
+      worldPoint.z,
+    );
+    floorRippleMesh.scale.setScalar(FLOOR_RIPPLE_SCALE_START);
+    floorRippleMat.opacity = FLOOR_RIPPLE_OPACITY_START;
+    floorRippleMesh.visible = true;
+    floorRippleElapsed = 0;
+    floorRippleActive = true;
+  };
+
+  const updateFloorRipple = (
+    dt: number,
+    viewMode: ViewMode,
+    reducedMotion: boolean,
+  ): void => {
+    if (!floorRippleActive) return;
+    if (viewMode !== 'interior') {
+      floorRippleActive = false;
+      floorRippleMesh.visible = false;
+      floorRippleMat.opacity = 0;
+      return;
+    }
+    const duration = reducedMotion ? FLOOR_RIPPLE_DURATION * 0.5 : FLOOR_RIPPLE_DURATION;
+    floorRippleElapsed += dt;
+    const t = clamp01(floorRippleElapsed / duration);
+    if (t >= 1) {
+      floorRippleActive = false;
+      floorRippleMesh.visible = false;
+      floorRippleMat.opacity = 0;
+      return;
+    }
+    const omt = 1 - t;
+    const easeOut = 1 - omt * omt * omt;
+    const scale = THREE.MathUtils.lerp(
+      FLOOR_RIPPLE_SCALE_START,
+      FLOOR_RIPPLE_SCALE_END,
+      easeOut,
+    );
+    floorRippleMesh.scale.setScalar(scale);
+    floorRippleMat.opacity = FLOOR_RIPPLE_OPACITY_START * (1 - t) * (1 - t * 0.35);
+  };
 
   // Cached world anchor positions for proximity detection (all 19 props, plus all 8 garden bollards).
   const propWorldAnchors = new Map<PropNodeName, THREE.Vector3[]>();
@@ -739,6 +844,10 @@ export function createCabinInteractions(
   const tmpBoxHit = new THREE.Vector3();
   const tmpProxCamPos = new THREE.Vector3();
   const tmpProxCamForward = new THREE.Vector3();
+  const tmpAssistCenter = new THREE.Vector3();
+  const tmpAssistSize = new THREE.Vector3();
+  const tmpAssistPt = new THREE.Vector3();
+  const tmpAssistDir = new THREE.Vector3();
 
   // World-space Box3 broadphase pre-cull per prop (with per-mesh bounds for multi-part props)
   const BROADPHASE_PAD_METERS: Partial<Record<PropNodeName, number>> = {
@@ -1013,14 +1122,198 @@ export function createCabinInteractions(
     origin: THREE.Vector3,
     direction: THREE.Vector3,
     distance: number,
+    wallMargin = 0.12,
   ): boolean => {
-    if (wallBlockerTargets.length === 0 || distance <= 0.16) return false;
+    if (wallBlockerTargets.length === 0 || distance <= wallMargin + 0.06) return false;
     raycaster.near = 0.05;
-    raycaster.far = Math.max(0.06, distance - 0.12);
+    raycaster.far = Math.max(0.06, distance - wallMargin);
     raycaster.set(origin, direction);
     losHits.length = 0;
     raycaster.intersectObjects(wallBlockerTargets, false, losHits);
     return losHits.length > 0;
+  };
+
+  const hasRoofBetween = (
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    distance: number,
+  ): boolean => {
+    if (
+      !roofGroup ||
+      !roofGroup.visible ||
+      roofOcclusionTargets.length === 0 ||
+      distance <= 0.24
+    ) {
+      return false;
+    }
+    raycaster.near = 0.05;
+    raycaster.far = Math.max(0.06, distance - 0.16);
+    raycaster.set(origin, direction);
+    losHits.length = 0;
+    raycaster.intersectObjects(roofOcclusionTargets, false, losHits);
+    return losHits.length > 0;
+  };
+
+  /**
+   * Screen-space NDC nearest-prop fallback (<= 30px) for effortless thumb tapping
+   * on small props when exact Box3-broadphase triangle raycast misses. Strictly
+   * prioritizes front-most non-occluded props and skips far/occluded misses.
+   */
+  const findNearestPropByTouchAssist = (
+    clientX: number,
+    clientY: number,
+    maxDistance: number,
+    checkRoofOcclusion: boolean,
+  ): PropNodeName | null => {
+    if (propBroadphaseGroups.length === 0) return null;
+    if (domRectWidth <= 0 || domRectHeight <= 0) {
+      refreshDomRect();
+      if (domRectWidth <= 0 || domRectHeight <= 0) return null;
+    }
+
+    camera.updateMatrixWorld();
+    camera.getWorldPosition(tmpCamPos);
+    camera.getWorldDirection(tmpCamForward);
+
+    const effectiveMaxDist = Number.isFinite(maxDistance)
+      ? maxDistance
+      : TOUCH_HIT_ASSIST_EXTERIOR_MAX_DIST;
+    const maxRadiusSq = TOUCH_HIT_ASSIST_RADIUS_PX * TOUCH_HIT_ASSIST_RADIUS_PX;
+    const camNear = camera.near;
+
+    let bestProp: PropNodeName | null = null;
+    let bestScore = Infinity;
+
+    for (let g = 0; g < propBroadphaseGroups.length; g += 1) {
+      const group = propBroadphaseGroups[g]!;
+      if (group.boxDirty) {
+        refreshPropBroadphase(group);
+      }
+      if (group.rootBox.isEmpty()) continue;
+
+      const isDoorway = DOORWAY_PROPS.has(group.propName);
+      const wallMargin = group.propName === 'Prop_Fireplace' ? 0.58 : 0.14;
+      const entries = group.entries;
+
+      for (let m = 0; m < entries.length; m += 1) {
+        const entry = entries[m]!;
+        const box = entry.box;
+        if (box.isEmpty() || !isObjectVisibleInHierarchy(entry.mesh)) continue;
+
+        box.getCenter(tmpAssistCenter);
+        box.getSize(tmpAssistSize);
+        const boxRadius = tmpAssistSize.length() * 0.5;
+
+        tmpAssistDir.subVectors(tmpAssistCenter, tmpCamPos);
+        const centerDist = tmpAssistDir.length();
+        if (centerDist - boxRadius > effectiveMaxDist) continue;
+
+        const forwardProj = tmpAssistDir.dot(tmpCamForward);
+        if (forwardProj + boxRadius < camNear) continue;
+
+        const minX = box.min.x;
+        const minY = box.min.y;
+        const minZ = box.min.z;
+        const maxX = box.max.x;
+        const maxY = box.max.y;
+        const maxZ = box.max.z;
+
+        let minSampleDistSq = Infinity;
+        let minSx = Infinity;
+        let maxSx = -Infinity;
+        let minSy = Infinity;
+        let maxSy = -Infinity;
+        let inFrontCorners = 0;
+
+        for (let k = 0; k <= 8; k += 1) {
+          if (k === 0) {
+            tmpAssistPt.copy(tmpAssistCenter);
+          } else {
+            const c = k - 1;
+            tmpAssistPt.set(
+              (c & 1) !== 0 ? maxX : minX,
+              (c & 2) !== 0 ? maxY : minY,
+              (c & 4) !== 0 ? maxZ : minZ,
+            );
+          }
+
+          const ptDepth =
+            (tmpAssistPt.x - tmpCamPos.x) * tmpCamForward.x +
+            (tmpAssistPt.y - tmpCamPos.y) * tmpCamForward.y +
+            (tmpAssistPt.z - tmpCamPos.z) * tmpCamForward.z;
+          if (ptDepth < camNear) continue;
+
+          tmpAssistPt.project(camera);
+          if (tmpAssistPt.z < -1 || tmpAssistPt.z > 1) continue;
+
+          const sx = domRectLeft + (tmpAssistPt.x * 0.5 + 0.5) * domRectWidth;
+          const sy = domRectTop + (-tmpAssistPt.y * 0.5 + 0.5) * domRectHeight;
+          const dx = sx - clientX;
+          const dy = sy - clientY;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < minSampleDistSq) {
+            minSampleDistSq = dSq;
+          }
+
+          if (k > 0) {
+            inFrontCorners += 1;
+            if (sx < minSx) minSx = sx;
+            if (sx > maxSx) maxSx = sx;
+            if (sy < minSy) minSy = sy;
+            if (sy > maxSy) maxSy = sy;
+          }
+        }
+
+        const maxBoxExtent = Math.max(
+          tmpAssistSize.x,
+          tmpAssistSize.y,
+          tmpAssistSize.z,
+        );
+        if (
+          inFrontCorners === 8 &&
+          maxBoxExtent <= TOUCH_HIT_ASSIST_COMPACT_BOX_MAX_DIM &&
+          maxSx - minSx < domRectWidth * 0.65 &&
+          maxSy - minSy < domRectHeight * 0.65
+        ) {
+          const clampedX =
+            clientX < minSx ? minSx : clientX > maxSx ? maxSx : clientX;
+          const clampedY =
+            clientY < minSy ? minSy : clientY > maxSy ? maxSy : clientY;
+          const rdx = clampedX - clientX;
+          const rdy = clampedY - clientY;
+          const rectDistSq = rdx * rdx + rdy * rdy;
+          if (rectDistSq < minSampleDistSq) {
+            minSampleDistSq = rectDistSq;
+          }
+        }
+
+        if (minSampleDistSq > maxRadiusSq) continue;
+
+        const pxDist = Math.sqrt(minSampleDistSq);
+        const surfaceDist = Math.max(0, centerDist - boxRadius * 0.5);
+        const score =
+          surfaceDist + (pxDist / TOUCH_HIT_ASSIST_RADIUS_PX) * 0.45;
+        if (score >= bestScore) continue;
+
+        if (!isDoorway && centerDist > 0.18) {
+          tmpAssistDir.divideScalar(centerDist);
+          if (hasWallBetween(tmpCamPos, tmpAssistDir, centerDist, wallMargin)) {
+            continue;
+          }
+          if (
+            checkRoofOcclusion &&
+            hasRoofBetween(tmpCamPos, tmpAssistDir, centerDist)
+          ) {
+            continue;
+          }
+        }
+
+        bestScore = score;
+        bestProp = group.propName;
+      }
+    }
+
+    return bestProp;
   };
 
   // -------------------------------------------------------------------------
@@ -1206,7 +1499,11 @@ export function createCabinInteractions(
       if (dist > maxDragDist) {
         maxDragDist = dist;
       }
-      if (maxDragDist >= CLICK_DRAG_THRESHOLD_PX) {
+      const dragThreshold =
+        event.pointerType === 'touch'
+          ? TOUCH_TAP_DRAG_THRESHOLD_PX
+          : CLICK_DRAG_THRESHOLD_PX;
+      if (maxDragDist >= dragThreshold) {
         hoverRayPending = false;
         setHoveredProp(null);
       }
@@ -1248,10 +1545,11 @@ export function createCabinInteractions(
 
   const onPointerUp = (event: PointerEvent): void => {
     if (disposed) return;
-    activePointers.delete(event.pointerId);
-
+    const tracked = activePointers.delete(event.pointerId);
     const wasPrimary =
       primaryPointerId !== null && event.pointerId === primaryPointerId;
+    if (!tracked && !wasPrimary) return;
+
     const wasMultiTouch = multiTouchGesture;
     const finalDist = wasPrimary
       ? Math.max(
@@ -1267,8 +1565,12 @@ export function createCabinInteractions(
       multiTouchGesture = false;
     }
 
+    const tapDragThreshold =
+      event.pointerType === 'touch'
+        ? TOUCH_TAP_DRAG_THRESHOLD_PX
+        : CLICK_DRAG_THRESHOLD_PX;
     if (!wasPrimary || wasMultiTouch || event.target !== domElement) return;
-    if (finalDist >= CLICK_DRAG_THRESHOLD_PX) return;
+    if (finalDist >= tapDragThreshold) return;
 
     const state = store.getState();
     if (state.portalModalProp !== null) return;
@@ -1278,12 +1580,20 @@ export function createCabinInteractions(
     const isInterior = state.viewMode === 'interior';
     const maxPropDist =
       isInterior && inspectingProp === null ? INTERIOR_CLICK_MAX_DIST : Infinity;
-    const hitProp = raycastPropsAtPointer(
+    let hitProp = raycastPropsAtPointer(
       event.clientX,
       event.clientY,
       maxPropDist,
       isInterior && inspectingProp === null,
     );
+    if (!hitProp && (event.pointerType === 'touch' || isCoarsePointerDevice())) {
+      hitProp = findNearestPropByTouchAssist(
+        event.clientX,
+        event.clientY,
+        maxPropDist,
+        state.viewMode === 'isometric' && inspectingProp === null,
+      );
+    }
 
     if (hitProp) {
       const now = performance.now();
@@ -1347,6 +1657,7 @@ export function createCabinInteractions(
         event.clientY,
       );
       if (floorPoint) {
+        triggerFloorRipple(floorPoint);
         callbacks.onTapFloor(floorPoint);
       }
     }
@@ -1376,9 +1687,12 @@ export function createCabinInteractions(
   };
 
   const onPointerCancel = (event: PointerEvent): void => {
+    const tracked = activePointers.delete(event.pointerId);
+    const wasPrimary = primaryPointerId === event.pointerId;
+    if (!tracked && !wasPrimary) return;
+
     hoverRayPending = false;
-    activePointers.delete(event.pointerId);
-    if (primaryPointerId === event.pointerId) {
+    if (wasPrimary) {
       primaryPointerId = null;
     }
     if (activePointers.size === 0) {
@@ -1389,6 +1703,14 @@ export function createCabinInteractions(
 
   const onPointerLeave = (): void => {
     hoverRayPending = false;
+    setHoveredProp(null);
+  };
+
+  const onWindowBlur = (): void => {
+    hoverRayPending = false;
+    activePointers.clear();
+    primaryPointerId = null;
+    multiTouchGesture = false;
     setHoveredProp(null);
   };
 
@@ -1464,10 +1786,11 @@ export function createCabinInteractions(
 
   domElement.addEventListener('pointerdown', onPointerDown);
   domElement.addEventListener('pointermove', onPointerMove);
-  domElement.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointerup', onPointerUp);
   domElement.addEventListener('dblclick', onDoubleClick);
-  domElement.addEventListener('pointercancel', onPointerCancel);
+  window.addEventListener('pointercancel', onPointerCancel);
   domElement.addEventListener('pointerleave', onPointerLeave);
+  window.addEventListener('blur', onWindowBlur);
   window.addEventListener('keydown', onKeyDown);
 
   // -------------------------------------------------------------------------
@@ -1941,6 +2264,7 @@ export function createCabinInteractions(
 
     updateProximity(state.viewMode, v2State.inspectingProp ?? null);
     updateHighlights(safeDt, safeTime, state.reducedMotion);
+    updateFloorRipple(safeDt, state.viewMode, state.reducedMotion);
   };
 
   const dispose = (): void => {
@@ -1949,16 +2273,23 @@ export function createCabinInteractions(
 
     domElement.removeEventListener('pointerdown', onPointerDown);
     domElement.removeEventListener('pointermove', onPointerMove);
-    domElement.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointerup', onPointerUp);
     domElement.removeEventListener('dblclick', onDoubleClick);
-    domElement.removeEventListener('pointercancel', onPointerCancel);
+    window.removeEventListener('pointercancel', onPointerCancel);
     domElement.removeEventListener('pointerleave', onPointerLeave);
+    window.removeEventListener('blur', onWindowBlur);
     window.removeEventListener('keydown', onKeyDown);
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', refreshDomRect);
     }
     domResizeObserver?.disconnect();
     domResizeObserver = null;
+
+    floorRippleActive = false;
+    floorRippleMesh.visible = false;
+    floorRippleMesh.parent?.remove(floorRippleMesh);
+    floorRippleGeom.dispose();
+    floorRippleMat.dispose();
 
     domElement.style.cursor = '';
     hoveredProp = null;

@@ -449,6 +449,36 @@ export const STRINGS = {
     en: 'Switch Floor Level (GF / L2)',
   },
 
+  // Native-Feel Mobile Touch UX Copy
+  'mobile.tapToInteract': {
+    zh: '輕點互動',
+    en: 'Tap to interact',
+  },
+  'mobile.interiorHint': {
+    zh: '左手推桿移動 · 右手滑動環視 · 輕點物件互動',
+    en: 'Left stick to move · Drag to look · Tap objects',
+  },
+  'mobile.swipeDismiss': {
+    zh: '向下滑動關閉',
+    en: 'Swipe down to close',
+  },
+  'mobile.joystickAria': {
+    zh: '移動方向搖桿',
+    en: 'Movement joystick',
+  },
+  'mobile.modeShortIso': {
+    zh: '全景',
+    en: 'Iso',
+  },
+  'mobile.modeShortCutaway': {
+    zh: '剖面',
+    en: 'Cut',
+  },
+  'mobile.modeShortInterior': {
+    zh: '入屋',
+    en: 'Walk',
+  },
+
   // 19 Interactive Props (Names & State-Aware Action Prompts)
   'prop.frontDoor.name': {
     zh: '正門玄關木門',
@@ -821,6 +851,18 @@ export function getViewModeLabel(mode: ViewMode, lang: Lang): string {
       return t('hud.viewMode.cutaway', lang);
     case 'interior':
       return t('hud.viewMode.interior', lang);
+  }
+}
+
+/** Returns compact localized view mode label for narrow mobile thumb docks. */
+export function getMobileViewModeShortLabel(mode: ViewMode, lang: Lang): string {
+  switch (mode) {
+    case 'isometric':
+      return t('mobile.modeShortIso', lang);
+    case 'cutaway':
+      return t('mobile.modeShortCutaway', lang);
+    case 'interior':
+      return t('mobile.modeShortInterior', lang);
   }
 }
 

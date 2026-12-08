@@ -3,8 +3,23 @@
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
-   Global Accessibility, Focus Rings & Canvas Readiness
+   Global Native Platform Baseline, Accessibility, Focus Rings & Canvas
    -------------------------------------------------------------------------- */
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+body,
+#cabin-main,
+#cabin-canvas,
+#hud-root {
+  height: 100vh;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
 
 .cabin-stage {
   font-family: var(--font-sans);
@@ -15,9 +30,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Interactive controls keep text unselectable so drags never highlight labels */
+/* Interactive controls keep text unselectable, prevent iOS callout & 300ms delay */
 button,
+a,
 [role="button"],
+input[type="range"],
 .hud-pill-bar,
 .hud-delight-bar,
 .hud-season-bar,
@@ -26,9 +43,35 @@ button,
 .prop-inspector,
 .discovery-popover,
 .minimap-box,
-.wasd-hint {
+.wasd-hint,
+.sheet-drag-handle,
+.telemetry-card__sheet-handle,
+.mobile-joystick {
+  touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Custom gesture surfaces own every touch axis */
+#cabin-canvas,
+input[type="range"],
+.hud-slider,
+.telemetry-slider,
+.season-slider,
+.sheet-drag-handle,
+.telemetry-card__sheet-handle,
+.mobile-joystick,
+.mobile-joystick__base,
+.mobile-joystick__knob {
+  touch-action: none;
+}
+
+/* Scrollable drawers & sheets keep native bounce contained */
+.mobile-drawer,
+.mobile-drawer__body {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Luminous cyan focus ring for keyboard accessibility */
@@ -92,7 +135,8 @@ button,
 .is-dragging .minimap-box,
 .is-dragging .wasd-hint,
 .is-dragging .portal-modal,
-.is-dragging .portal-modal-backdrop {
+.is-dragging .portal-modal-backdrop,
+.is-dragging .mobile-joystick__base {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background: var(--surface-glass-solid);
@@ -177,10 +221,12 @@ button,
     color var(--duration-fast) var(--ease-glass);
 }
 
-.skip-links-nav__link:hover {
-  background: rgba(45, 212, 191, 0.14);
-  border-color: var(--border-rim-cyan);
-  color: var(--color-cyan-200);
+@media (hover: hover) and (pointer: fine) {
+  .skip-links-nav__link:hover {
+    background: rgba(45, 212, 191, 0.14);
+    border-color: var(--border-rim-cyan);
+    color: var(--color-cyan-200);
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -307,13 +353,15 @@ button,
     box-shadow var(--duration-fast) var(--ease-glass);
 }
 
-.hotspot-pin:hover .hotspot-pin__halo {
-  transform: scale(1.22);
-  border-color: rgba(124, 247, 228, 0.42);
-}
+@media (hover: hover) and (pointer: fine) {
+  .hotspot-pin:hover .hotspot-pin__halo {
+    transform: scale(1.22);
+    border-color: rgba(124, 247, 228, 0.42);
+  }
 
-.hotspot-pin:hover .hotspot-pin__dot {
-  transform: scale(1.2);
+  .hotspot-pin:hover .hotspot-pin__dot {
+    transform: scale(1.2);
+  }
 }
 
 .hotspot-pin.is-active .hotspot-pin__halo {
@@ -352,18 +400,30 @@ button,
     transform var(--duration-fast) var(--ease-glass);
 }
 
-.hotspot-pin:hover .hotspot-pin__label,
 .hotspot-pin:focus-visible .hotspot-pin__label {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .hotspot-pin:hover .hotspot-pin__label {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
 /* Hide redundant floating label once the telemetry card is open for this pin */
 .hotspot-pin.is-active .hotspot-pin__label,
-.hotspot-pin.is-active:hover .hotspot-pin__label,
 .hotspot-pin.is-active:focus-visible .hotspot-pin__label {
   opacity: 0 !important;
   pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hotspot-pin.is-active:hover .hotspot-pin__label {
+    opacity: 0 !important;
+    pointer-events: none;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -478,13 +538,17 @@ button,
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background var(--duration-fast) var(--ease-glass),
+    transform 100ms ease-out,
+    background 100ms ease-out,
+    border-color 100ms ease-out,
     color var(--duration-fast) var(--ease-glass),
     box-shadow var(--duration-fast) var(--ease-glass);
 }
 
-.segmented-btn:hover {
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .segmented-btn:hover {
+    color: var(--text-primary);
+  }
 }
 
 .segmented-btn.is-active,
@@ -524,16 +588,19 @@ button,
   font-weight: 600;
   cursor: pointer;
   transition:
-    background var(--duration-fast) var(--ease-glass),
-    border-color var(--duration-fast) var(--ease-glass),
+    transform 100ms ease-out,
+    background 100ms ease-out,
+    border-color 100ms ease-out,
     color var(--duration-fast) var(--ease-glass);
 }
 
-.hud-icon-btn:hover,
-.hud-lang-btn:hover,
-.hud-drawer-toggle:hover {
-  background: rgba(255, 255, 255, 0.10);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .hud-icon-btn:hover,
+  .hud-lang-btn:hover,
+  .hud-drawer-toggle:hover {
+    background: rgba(255, 255, 255, 0.10);
+    color: var(--text-primary);
+  }
 }
 
 .hud-icon-btn.is-active,
@@ -624,9 +691,11 @@ button,
   flex-shrink: 0;
 }
 
-.hud-delight-btn:hover {
-  background: rgba(255, 255, 255, 0.11);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .hud-delight-btn:hover {
+    background: rgba(255, 255, 255, 0.11);
+    color: var(--text-primary);
+  }
 }
 
 .hud-delight-btn.is-active,
@@ -679,6 +748,8 @@ button,
   display: flex;
   flex-direction: column;
   padding: 12px 13px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   border-radius: 18px;
   background: rgba(10, 11, 15, 0.88);
   -webkit-backdrop-filter: none;
@@ -774,6 +845,8 @@ button,
 .discovery-popover__body {
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -824,15 +897,23 @@ button,
   text-align: left;
   cursor: pointer;
   transition:
-    background var(--duration-fast) var(--ease-glass),
-    border-color var(--duration-fast) var(--ease-glass),
+    transform 100ms ease-out,
+    background 100ms ease-out,
+    border-color 100ms ease-out,
     color var(--duration-fast) var(--ease-glass);
 }
 
-.discovery-item:hover {
-  background: rgba(45, 212, 191, 0.10);
-  border-color: rgba(45, 212, 191, 0.28);
-  color: var(--text-primary);
+.discovery-item:active {
+  transform: scale(0.985);
+  background: rgba(45, 212, 191, 0.14);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .discovery-item:hover {
+    background: rgba(45, 212, 191, 0.10);
+    border-color: rgba(45, 212, 191, 0.28);
+    color: var(--text-primary);
+  }
 }
 
 .discovery-item__check {
@@ -880,9 +961,11 @@ button,
   transition: opacity var(--duration-fast) var(--ease-glass);
 }
 
-.discovery-item:hover .discovery-item__inspect {
-  opacity: 0.95;
-  color: var(--color-cyan-300);
+@media (hover: hover) and (pointer: fine) {
+  .discovery-item:hover .discovery-item__inspect {
+    opacity: 0.95;
+    color: var(--color-cyan-300);
+  }
 }
 
 /* Non-Blocking Postcard Glass Toast (#hud-toast) */
@@ -1010,9 +1093,11 @@ button,
     color var(--duration-fast) var(--ease-glass);
 }
 
-.season-btn:hover {
-  color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.06);
+@media (hover: hover) and (pointer: fine) {
+  .season-btn:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.06);
+  }
 }
 
 .season-btn.is-active,
@@ -1049,7 +1134,9 @@ button,
   gap: var(--space-2);
 }
 
-.season-slider {
+.season-slider,
+.hud-slider,
+.telemetry-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 84px;
@@ -1064,14 +1151,21 @@ button,
   );
   opacity: 0.85;
   cursor: pointer;
+  touch-action: none;
   transition: opacity var(--duration-fast) var(--ease-glass);
 }
 
-.season-slider:hover {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .season-slider:hover,
+  .hud-slider:hover,
+  .telemetry-slider:hover {
+    opacity: 1;
+  }
 }
 
-.season-slider::-webkit-slider-thumb {
+.season-slider::-webkit-slider-thumb,
+.hud-slider::-webkit-slider-thumb,
+.telemetry-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 14px;
@@ -1084,12 +1178,16 @@ button,
   transition: transform var(--duration-fast) var(--ease-spring);
 }
 
-.season-slider::-webkit-slider-thumb:active {
+.season-slider::-webkit-slider-thumb:active,
+.hud-slider::-webkit-slider-thumb:active,
+.telemetry-slider::-webkit-slider-thumb:active {
   cursor: grabbing;
   transform: scale(1.15);
 }
 
-.season-slider::-moz-range-thumb {
+.season-slider::-moz-range-thumb,
+.hud-slider::-moz-range-thumb,
+.telemetry-slider::-moz-range-thumb {
   width: 14px;
   height: 14px;
   border-radius: var(--radius-pill);
@@ -1097,6 +1195,15 @@ button,
   border: 2px solid var(--accent-season);
   box-shadow: 0 0 10px rgba(0, 0, 0, 0.55);
   cursor: grab;
+}
+
+/* Desktop keeps mobile dock helpers transparent/hidden */
+.mob-dock-modes {
+  display: none;
+}
+
+.mob-dock-row {
+  display: contents;
 }
 
 /* Room quick-focus pills (used in drawer / cutaway / mobile walk-in) */
@@ -1128,9 +1235,11 @@ button,
     color var(--duration-fast) var(--ease-glass);
 }
 
-.room-pill-btn:hover {
-  color: var(--text-primary);
-  border-color: rgba(255, 255, 255, 0.16);
+@media (hover: hover) and (pointer: fine) {
+  .room-pill-btn:hover {
+    color: var(--text-primary);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
 }
 
 .room-pill-btn.is-active {
@@ -1233,6 +1342,8 @@ button,
   max-height: calc(100dvh - 144px);
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
   padding: 13px 15px 14px;
   border-radius: 20px;
@@ -1270,13 +1381,45 @@ button,
   pointer-events: none;
 }
 
+.sheet-drag-handle,
 .telemetry-card__sheet-handle {
   display: none;
+  position: relative;
   width: 36px;
   height: 4px;
   margin: 0 auto 10px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.24);
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.sheet-drag-handle::after,
+.telemetry-card__sheet-handle::after {
+  content: "";
+  position: absolute;
+  inset: -12px -32px;
+}
+
+.is-sheet-dragging,
+#card-root .telemetry-card.is-sheet-dragging,
+.discovery-popover.is-sheet-dragging,
+.prop-inspector.is-sheet-dragging {
+  transition: none !important;
+  animation: none !important;
+  will-change: transform;
+}
+
+.mobile-sheet-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-card) - 1);
+  background: rgba(4, 5, 8, 0.56);
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  transition: opacity var(--duration-fast) var(--ease-glass);
 }
 
 .telemetry-card__header {
@@ -1326,9 +1469,11 @@ button,
   inset: -8px;
 }
 
-.telemetry-card__close:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .telemetry-card__close:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text-primary);
+  }
 }
 
 .telemetry-metrics {
@@ -1558,10 +1703,12 @@ button,
     color var(--duration-fast) var(--ease-glass);
 }
 
-.telemetry-btn:hover,
-.telemetry-portal-link:hover {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.22);
+@media (hover: hover) and (pointer: fine) {
+  .telemetry-btn:hover,
+  .telemetry-portal-link:hover {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.22);
+  }
 }
 
 .telemetry-btn.is-active,
@@ -1577,8 +1724,10 @@ button,
   color: var(--color-cyan-200);
 }
 
-.telemetry-portal-link--primary:hover {
-  background: rgba(45, 212, 191, 0.24);
+@media (hover: hover) and (pointer: fine) {
+  .telemetry-portal-link--primary:hover {
+    background: rgba(45, 212, 191, 0.24);
+  }
 }
 
 /* v2 Enriched Area Card Controls (3-Stage Hearth, Mood Chips, Espresso, Clock, Mirror, Inspect) */
@@ -1633,10 +1782,12 @@ button,
   inset: -4px;
 }
 
-.telemetry-inspect-btn:hover {
-  background: rgba(45, 212, 191, 0.14);
-  border-color: var(--border-rim-cyan);
-  color: var(--color-cyan-200);
+@media (hover: hover) and (pointer: fine) {
+  .telemetry-inspect-btn:hover {
+    background: rgba(45, 212, 191, 0.14);
+    border-color: var(--border-rim-cyan);
+    color: var(--color-cyan-200);
+  }
 }
 
 .telemetry-action-split {
@@ -1707,9 +1858,11 @@ button,
     box-shadow var(--duration-fast) var(--ease-glass);
 }
 
-.telemetry-seg-btn:hover {
-  color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.06);
+@media (hover: hover) and (pointer: fine) {
+  .telemetry-seg-btn:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.06);
+  }
 }
 
 .telemetry-seg-btn.is-active {
@@ -1780,9 +1933,11 @@ button,
     color var(--duration-fast) var(--ease-glass);
 }
 
-.telemetry-chip-btn:hover {
-  background: rgba(255, 255, 255, 0.09);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .telemetry-chip-btn:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--text-primary);
+  }
 }
 
 .telemetry-chip-btn.is-active {
@@ -1966,9 +2121,11 @@ button,
     border-color var(--duration-fast) var(--ease-glass);
 }
 
-.prop-inspector__close:hover {
-  background: rgba(255, 255, 255, 0.13);
-  border-color: rgba(255, 255, 255, 0.22);
+@media (hover: hover) and (pointer: fine) {
+  .prop-inspector__close:hover {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.22);
+  }
 }
 
 .prop-inspector__esc {
@@ -2086,9 +2243,11 @@ button,
   animation: promptRise var(--duration-fast) var(--ease-glass);
 }
 
-.prompt-pill:hover {
-  background: var(--surface-glass-hover);
-  border-color: var(--color-cyan-300);
+@media (hover: hover) and (pointer: fine) {
+  .prompt-pill:hover {
+    background: var(--surface-glass-hover);
+    border-color: var(--color-cyan-300);
+  }
 }
 
 .prompt-pill__key {
@@ -2206,10 +2365,16 @@ button,
   transition: fill var(--duration-fast) var(--ease-glass);
 }
 
-.minimap-room:hover,
 .minimap-room.is-active {
   fill: rgba(45, 212, 191, 0.16);
   stroke: var(--color-cyan-400);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .minimap-room:hover {
+    fill: rgba(45, 212, 191, 0.16);
+    stroke: var(--color-cyan-400);
+  }
 }
 
 .minimap-player-dot {
@@ -2254,6 +2419,8 @@ button,
   width: min(520px, 100%);
   max-height: min(86dvh, 640px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: var(--space-6);
   border-radius: var(--radius-xl);
   background: var(--surface-glass-elevated);
@@ -2332,9 +2499,11 @@ button,
   inset: -6px;
 }
 
-.portal-modal__close:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .portal-modal__close:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text-primary);
+  }
 }
 
 .portal-modal__desc {
@@ -2367,10 +2536,12 @@ button,
     transform var(--duration-fast) var(--ease-glass);
 }
 
-.portal-app-card:hover {
-  background: rgba(45, 212, 191, 0.10);
-  border-color: var(--border-rim-cyan);
-  transform: translateY(-2px);
+@media (hover: hover) and (pointer: fine) {
+  .portal-app-card:hover {
+    background: rgba(45, 212, 191, 0.10);
+    border-color: var(--border-rim-cyan);
+    transform: translateY(-2px);
+  }
 }
 
 .portal-app-card__name {
@@ -2407,12 +2578,75 @@ button,
   background: rgba(255, 255, 255, 0.06);
   color: var(--text-primary);
   transition:
-    background var(--duration-fast) var(--ease-glass),
-    border-color var(--duration-fast) var(--ease-glass);
+    transform 100ms ease-out,
+    background 100ms ease-out,
+    border-color 100ms ease-out,
+    color var(--duration-fast) var(--ease-glass);
 }
 
-.portal-modal__btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+/* Shared Native Tactile Press Feedback (beats per-component transitions cleanly) */
+.skip-links-nav__link,
+.segmented-btn,
+.hud-icon-btn,
+.hud-lang-btn,
+.hud-drawer-toggle,
+.hud-delight-btn,
+.season-btn,
+.room-pill-btn,
+.telemetry-card__close,
+.telemetry-btn,
+.telemetry-portal-link,
+.telemetry-inspect-btn,
+.telemetry-seg-btn,
+.telemetry-chip-btn,
+.prop-inspector__close,
+.prompt-pill,
+.portal-modal__close,
+.portal-modal__btn,
+.minimap-mobile-toggle,
+.minimap-level-badge,
+.minimap-collapse-btn {
+  transition:
+    transform 100ms ease-out,
+    background 100ms ease-out,
+    border-color 100ms ease-out,
+    color var(--duration-fast) var(--ease-glass),
+    box-shadow var(--duration-fast) var(--ease-glass);
+}
+
+.skip-links-nav__link:active,
+.segmented-btn:active,
+.hud-icon-btn:active,
+.hud-lang-btn:active,
+.hud-drawer-toggle:active,
+.hud-delight-btn:active,
+.season-btn:active,
+.room-pill-btn:active,
+.telemetry-card__close:active,
+.telemetry-btn:active,
+.telemetry-portal-link:active,
+.telemetry-inspect-btn:active,
+.telemetry-seg-btn:active,
+.telemetry-chip-btn:active,
+.prop-inspector__close:active,
+.prompt-pill:active,
+.portal-modal__close:active,
+.portal-modal__btn:active,
+.minimap-mobile-toggle:active,
+.minimap-level-badge:active,
+.minimap-collapse-btn:active {
+  transform: scale(0.96);
+}
+
+.hotspot-pin:active .hotspot-pin__halo,
+.hotspot-pin:active .hotspot-pin__dot {
+  transform: scale(0.9);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .portal-modal__btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
 }
 
 .portal-modal__btn--primary {
@@ -2421,8 +2655,10 @@ button,
   color: var(--color-obsidian-950);
 }
 
-.portal-modal__btn--primary:hover {
-  background: linear-gradient(135deg, var(--color-amber-400), var(--color-amber-500));
+@media (hover: hover) and (pointer: fine) {
+  .portal-modal__btn--primary:hover {
+    background: linear-gradient(135deg, var(--color-amber-400), var(--color-amber-500));
+  }
 }
 
 @keyframes fadeBackdrop {
@@ -2465,8 +2701,214 @@ button,
 }
 
 /* --------------------------------------------------------------------------
-   Mobile Responsive (< 768px): Zero Overflow at 375px, Compact Top Bar,
-   Collapsible Season/Room Drawer, and Bottom-Sheet Telemetry Card
+   Mobile Interior Floating Thumb Joystick & Onboarding Hint
+   -------------------------------------------------------------------------- */
+
+#mobile-joystick-root {
+  display: none;
+  position: fixed;
+  left: max(16px, var(--safe-left));
+  bottom: calc(118px + var(--safe-bottom));
+  z-index: calc(var(--z-hud) + 2);
+  pointer-events: none;
+  contain: layout style;
+  transition:
+    opacity var(--duration-fast) var(--ease-glass),
+    transform var(--duration-fast) var(--ease-glass);
+}
+
+.mobile-joystick {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.mobile-joystick__base,
+.mobile-joystick__knob {
+  grid-area: 1 / 1;
+}
+
+.mobile-joystick__base {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  background: rgba(10, 12, 18, 0.56);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 28px rgba(0, 0, 0, 0.48);
+  touch-action: none;
+  transition:
+    border-color var(--duration-fast) var(--ease-glass),
+    box-shadow var(--duration-fast) var(--ease-glass),
+    background var(--duration-fast) var(--ease-glass);
+}
+
+/* Subtle directional chevron ticks around ring */
+.mobile-joystick__base::before {
+  content: "";
+  position: absolute;
+  inset: 10px;
+  border-radius: var(--radius-pill);
+  border: 1px dashed rgba(255, 255, 255, 0.10);
+  pointer-events: none;
+}
+
+.mobile-joystick__base::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translateX(-50%) rotate(45deg);
+  border-top: 1.5px solid rgba(255, 255, 255, 0.30);
+  border-left: 1.5px solid rgba(255, 255, 255, 0.30);
+  pointer-events: none;
+}
+
+.mobile-joystick.is-active .mobile-joystick__base,
+.mobile-joystick__base.is-active {
+  background: rgba(12, 16, 24, 0.72);
+  border-color: rgba(45, 212, 191, 0.54);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 22px rgba(45, 212, 191, 0.24),
+    0 12px 28px rgba(0, 0, 0, 0.56);
+}
+
+.mobile-joystick__knob {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  background: radial-gradient(
+    circle at 35% 30%,
+    rgba(255, 255, 255, 0.30) 0%,
+    rgba(24, 30, 42, 0.94) 68%,
+    rgba(10, 12, 18, 0.98) 100%
+  );
+  border: 1.5px solid rgba(94, 234, 212, 0.56);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    0 0 14px rgba(45, 212, 191, 0.30),
+    0 6px 16px rgba(0, 0, 0, 0.58);
+  pointer-events: none;
+  touch-action: none;
+  will-change: transform;
+  transition:
+    transform 160ms var(--ease-spring),
+    border-color var(--duration-fast) var(--ease-glass),
+    box-shadow var(--duration-fast) var(--ease-glass);
+}
+
+.mobile-joystick.is-active .mobile-joystick__knob,
+.mobile-joystick__base.is-active .mobile-joystick__knob {
+  transition:
+    border-color var(--duration-fast) var(--ease-glass),
+    box-shadow var(--duration-fast) var(--ease-glass);
+  border-color: var(--color-cyan-300);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.32),
+    0 0 18px rgba(45, 212, 191, 0.52),
+    0 6px 16px rgba(0, 0, 0, 0.62);
+}
+
+.mobile-interior-hint {
+  display: none;
+  position: fixed;
+  left: 50%;
+  bottom: calc(234px + var(--safe-bottom));
+  transform: translateX(-50%) translateY(6px);
+  z-index: calc(var(--z-hud) + 1);
+  max-width: calc(100vw - 24px);
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(10, 12, 18, 0.86);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
+  border: 1px solid rgba(45, 212, 191, 0.30);
+  box-shadow: var(--sheen-top), 0 10px 26px rgba(0, 0, 0, 0.54);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-base) var(--ease-glass),
+    transform var(--duration-base) var(--ease-glass),
+    visibility var(--duration-base) linear;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  body.is-interior-mode #mobile-joystick-root {
+    display: block;
+  }
+
+  body.is-interior-mode.is-mobile-sheet-open #mobile-joystick-root,
+  body.is-interior-mode.has-open-card #mobile-joystick-root,
+  body.is-interior-mode.has-prop-inspector #mobile-joystick-root {
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.92);
+  }
+
+  body.is-interior-mode .mobile-interior-hint {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  body.is-interior-mode .mobile-interior-hint.is-visible {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  body.is-interior-mode.is-mobile-sheet-open .mobile-interior-hint,
+  body.is-interior-mode.has-open-card .mobile-interior-hint,
+  body.is-interior-mode.has-prop-inspector .mobile-interior-hint {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .prompt-pill__key {
+    display: none;
+  }
+
+  .prompt-pill {
+    min-height: 44px;
+    padding: 8px 18px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    border-color: rgba(45, 212, 191, 0.52);
+    box-shadow:
+      var(--sheen-top),
+      0 12px 28px rgba(0, 0, 0, 0.58),
+      0 0 22px rgba(45, 212, 191, 0.28);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Mobile Responsive (< 768px): One-Handed Thumb Dock, Ultra-Slim Top Pill,
+   Zero Overflow at 360px & 375px, Swipe-Dismiss Bottom Sheets
    -------------------------------------------------------------------------- */
 
 @media (max-width: 767px) {
@@ -2475,16 +2917,17 @@ button,
     left: max(8px, var(--safe-left));
     right: max(8px, var(--safe-right));
     width: auto;
-    max-width: 100%;
+    max-width: calc(100vw - 16px);
     transform: none;
   }
 
   .hud-pill-bar {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: space-between;
     gap: 6px;
-    padding: 8px 10px;
-    border-radius: var(--radius-lg);
+    min-height: 40px;
+    padding: 4px 8px 4px 12px;
+    border-radius: var(--radius-pill);
     background: rgba(14, 17, 23, 0.88);
     -webkit-backdrop-filter: blur(6px) saturate(125%);
     backdrop-filter: blur(6px) saturate(125%);
@@ -2492,112 +2935,166 @@ button,
 
   .hud-status-group {
     gap: var(--space-2);
+    min-width: 0;
+    overflow: hidden;
   }
 
-  .hud-date {
-    display: none;
-  }
-
-  .hud-divider {
-    display: none;
-  }
-
-  .segmented-control {
-    order: 3;
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .segmented-btn {
-    flex: 1 1 0;
-    min-height: 34px;
-    padding: 4px 6px;
-    font-size: 12px;
-  }
-
+  .hud-date,
+  .hud-divider,
+  #hud-top .segmented-control,
   .hud-drawer-toggle {
-    display: inline-flex;
+    display: none;
   }
 
-  /* Collapsible Season / Room Drawer on Mobile */
+  .hud-utility-group {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .hud-icon-btn,
+  .hud-lang-btn {
+    min-width: 34px;
+    min-height: 34px;
+    height: 34px;
+    padding: 0 8px;
+  }
+
+  /* Always-Visible 2-Row Bottom Thumb Dock */
   #hud-controls {
-    top: calc(max(8px, var(--safe-top)) + 106px);
-    bottom: auto;
+    top: auto;
+    bottom: max(8px, var(--safe-bottom));
     left: max(8px, var(--safe-left));
     right: max(8px, var(--safe-right));
     width: auto;
-    max-width: 100%;
+    max-width: calc(100vw - 16px);
     transform: none;
+    transition:
+      opacity var(--duration-fast) var(--ease-glass),
+      transform var(--duration-fast) var(--ease-glass);
+  }
+
+  body.is-mobile-sheet-open #hud-controls,
+  body.has-open-card #hud-controls,
+  body.has-prop-inspector #hud-controls {
+    opacity: 0;
+    pointer-events: none;
+    transform: translate3d(0, 12px, 0);
   }
 
   .hud-season-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-3);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+    max-height: none;
+    padding: 6px 8px;
     border-radius: var(--radius-lg);
-    padding: 12px;
-    max-height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    overflow: hidden;
-    opacity: 0;
-    pointer-events: none;
-    background: rgba(14, 17, 23, 0.88);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    border-color: transparent;
-    box-shadow: none;
-    transition:
-      max-height var(--duration-base) var(--ease-glass),
-      opacity var(--duration-fast) var(--ease-glass),
-      padding var(--duration-base) var(--ease-glass);
-  }
-
-  .hud-season-bar.is-open,
-  #hud-controls.is-open .hud-season-bar {
-    max-height: 340px;
-    padding: 12px;
+    overflow: visible;
     opacity: 1;
     pointer-events: auto;
+    background: rgba(12, 15, 21, 0.88);
     -webkit-backdrop-filter: blur(8px) saturate(135%);
     backdrop-filter: blur(8px) saturate(135%);
-    border-color: var(--border-glass-subtle);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
   }
 
-  .season-pills {
+  body.is-mobile-sheet-open .hud-season-bar,
+  body.has-open-card .hud-season-bar,
+  body.has-prop-inspector .hud-season-bar {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .mob-dock-modes {
+    grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+    width: 100%;
+    padding: 3px;
+    border-radius: var(--radius-pill);
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .mob-dock-modes .segmented-btn,
+  .mob-dock-mode-btn {
+    min-height: 32px;
+    padding: 4px 6px;
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mob-dock-row {
+    display: contents;
+  }
+
+  .hud-season-bar .season-slider-wrap,
+  .hud-season-bar .hud-divider {
+    display: none;
+  }
+
+  .season-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
   }
 
   .season-btn {
     justify-content: center;
-    min-height: 36px;
+    min-height: 34px;
     padding: 4px 6px;
-  }
-
-  .season-slider-wrap {
-    width: 100%;
-  }
-
-  .season-slider {
-    width: 100%;
-    height: 8px;
+    font-size: 11px;
+    gap: 3px;
   }
 
   .room-pills {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x proximity;
+    touch-action: pan-x;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 10px;
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%);
+  }
+
+  .room-pills::-webkit-scrollbar {
+    display: none;
   }
 
   .room-pill-btn {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
     justify-content: center;
-    min-height: 36px;
+    min-height: 34px;
+    padding: 4px 9px;
+    font-size: 11.5px;
   }
 
-  /* Open telemetry card docks cleanly as sleek full-width bottom sheet */
+  .mobile-sheet-backdrop {
+    display: block;
+  }
+
+  body.is-mobile-sheet-open .mobile-sheet-backdrop,
+  .mobile-sheet-backdrop.is-open,
+  .mobile-sheet-backdrop.is-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* Open telemetry card docks cleanly as sleek full-width swipeable bottom sheet */
   #card-root .telemetry-card {
     top: auto !important;
     right: 0 !important;
@@ -2605,14 +3102,16 @@ button,
     left: 0 !important;
     width: 100%;
     max-width: 100%;
-    max-height: 55dvh;
+    max-height: 58dvh;
     overflow-y: auto;
-    padding: 10px 14px calc(14px + var(--safe-bottom));
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px 14px calc(16px + var(--safe-bottom));
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    background: rgba(14, 17, 23, 0.90);
+    background: rgba(14, 17, 23, 0.92);
     -webkit-backdrop-filter: blur(8px) saturate(135%);
     backdrop-filter: blur(8px) saturate(135%);
-    transform: none !important;
+    transform: translate3d(0, 0, 0);
   }
 
   /* Prevent bright 3D pins bleeding through mobile bottom-sheet telemetry text */
@@ -2622,6 +3121,7 @@ button,
     transition: opacity var(--duration-fast) var(--ease-glass);
   }
 
+  .sheet-drag-handle,
   .telemetry-card__sheet-handle {
     display: block;
   }
@@ -2644,10 +3144,13 @@ button,
     display: none !important;
   }
 
-  /* Compact corner radar & prompt spacing on mobile */
+  /* Compact corner radar right above bottom Thumb Dock (zero overlap) */
   #minimap-root {
     right: max(10px, var(--safe-right));
-    bottom: calc(12px + var(--safe-bottom));
+    bottom: calc(110px + var(--safe-bottom));
+    transition:
+      opacity var(--duration-fast) var(--ease-glass),
+      bottom var(--duration-base) var(--ease-glass);
   }
 
   .minimap-box.hud-glass,
@@ -2663,12 +3166,15 @@ button,
     padding: 6px;
   }
 
+  body.is-mobile-sheet-open #minimap-root,
   body.has-open-card #minimap-root,
   body.has-prop-inspector #minimap-root {
     opacity: 0;
     pointer-events: none;
   }
 
+  body.is-mobile-sheet-open .minimap-box.hud-glass,
+  body.is-mobile-sheet-open .minimap-mobile-toggle.hud-glass,
   body.has-open-card .minimap-box.hud-glass,
   body.has-open-card .minimap-mobile-toggle.hud-glass,
   body.has-prop-inspector .minimap-box.hud-glass,
@@ -2677,13 +3183,13 @@ button,
     backdrop-filter: none;
   }
 
-  /* Compact bottom-left Delight Bar on mobile (zero overlap with bottom-right minimap) */
+  /* Compact top-right Delight Bar below status bar (zero overlap with dock, minimap or joystick) */
   #hud-delight {
-    top: auto;
-    right: auto;
-    left: max(10px, var(--safe-left));
-    bottom: calc(12px + var(--safe-bottom));
-    align-items: flex-start;
+    top: calc(max(8px, var(--safe-top)) + 52px);
+    right: max(8px, var(--safe-right));
+    left: auto;
+    bottom: auto;
+    align-items: flex-end;
     contain: style;
     transition: opacity var(--duration-fast) var(--ease-glass);
   }
@@ -2701,7 +3207,7 @@ button,
   }
 
   .hud-delight-bar {
-    min-height: 38px;
+    min-height: 36px;
     padding: 3px 5px;
     gap: 4px;
     background: rgba(14, 17, 23, 0.88);
@@ -2710,9 +3216,9 @@ button,
   }
 
   .hud-delight-btn {
-    min-width: 36px;
-    min-height: 36px;
-    height: 36px;
+    min-width: 34px;
+    min-height: 34px;
+    height: 34px;
     padding: 0 8px;
   }
 
@@ -2723,19 +3229,23 @@ button,
   .discovery-popover {
     position: fixed;
     top: auto;
-    right: max(10px, var(--safe-right));
-    left: max(10px, var(--safe-left));
-    bottom: calc(58px + var(--safe-bottom));
-    width: auto;
-    max-width: calc(100vw - 20px);
-    max-height: 58dvh;
-    background: rgba(14, 17, 23, 0.90);
-    transform: translateY(8px) scale(0.98);
-    transform-origin: bottom left;
+    right: 0;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 60dvh;
+    padding: 10px 14px calc(16px + var(--safe-bottom));
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    background: rgba(14, 17, 23, 0.92);
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    transform: translate3d(0, 18px, 0);
+    transform-origin: center bottom;
   }
 
   .discovery-popover.is-open {
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0);
     -webkit-backdrop-filter: blur(8px) saturate(135%);
     backdrop-filter: blur(8px) saturate(135%);
   }
@@ -2746,19 +3256,19 @@ button,
 
   /* Mobile Close-Up Prop Inspector Pill */
   #prop-inspector-root {
-    left: max(10px, var(--safe-left));
-    right: max(10px, var(--safe-right));
-    bottom: calc(12px + var(--safe-bottom));
+    left: max(8px, var(--safe-left));
+    right: max(8px, var(--safe-right));
+    bottom: max(8px, var(--safe-bottom));
     width: auto;
-    max-width: calc(100vw - 20px);
+    max-width: calc(100vw - 16px);
     transform: none;
   }
 
   .prop-inspector {
     min-width: 0;
     width: 100%;
-    padding: 10px 12px 12px;
-    background: rgba(14, 17, 23, 0.88);
+    padding: 10px 12px calc(12px + var(--safe-bottom));
+    background: rgba(14, 17, 23, 0.90);
     -webkit-backdrop-filter: blur(8px) saturate(135%);
     backdrop-filter: blur(8px) saturate(135%);
   }
@@ -2787,7 +3297,7 @@ button,
   }
 
   .hud-toast {
-    top: calc(max(8px, var(--safe-top)) + 102px);
+    top: calc(max(8px, var(--safe-top)) + 52px);
     background: rgba(14, 17, 23, 0.88);
   }
 
@@ -2797,11 +3307,20 @@ button,
   }
 
   #prompt-root {
-    bottom: calc(62px + var(--safe-bottom));
+    bottom: calc(114px + var(--safe-bottom));
+  }
+
+  body.is-interior-mode #prompt-root {
+    bottom: calc(230px + var(--safe-bottom));
+  }
+
+  body.is-mobile-sheet-open #prompt-root {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .prompt-pill {
-    background: rgba(14, 17, 23, 0.88);
+    background: rgba(14, 17, 23, 0.90);
     -webkit-backdrop-filter: blur(6px) saturate(125%);
     backdrop-filter: blur(6px) saturate(125%);
   }
@@ -2811,8 +3330,14 @@ button,
   }
 }
 
-/* Coarse pointer touch-target comfort */
+/* Coarse pointer touch-target comfort & generous range slider hit area */
 @media (pointer: coarse) {
+  input:not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
   .hotspot-pin {
     width: 48px;
     height: 48px;
@@ -2844,6 +3369,172 @@ button,
   .prop-inspector__close {
     min-height: 36px;
   }
+
+  .season-slider,
+  .hud-slider,
+  .telemetry-slider {
+    touch-action: none;
+    height: 40px;
+    border-top: 17px solid transparent;
+    border-bottom: 17px solid transparent;
+    box-sizing: border-box;
+    background-clip: padding-box !important;
+    border-radius: var(--radius-pill);
+  }
+
+  .season-slider::-webkit-slider-thumb,
+  .hud-slider::-webkit-slider-thumb,
+  .telemetry-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
+
+  .season-slider::-moz-range-thumb,
+  .hud-slider::-moz-range-thumb,
+  .telemetry-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* Landscape Phone Guard (e.g. 812x375 / 667x375) */
+@media (max-height: 500px) and (pointer: coarse) {
+  #hud-top {
+    top: max(6px, var(--safe-top));
+    left: max(10px, var(--safe-left));
+    right: auto;
+    width: max-content;
+    max-width: calc(100vw - 168px);
+    transform: none;
+  }
+
+  .hud-pill-bar {
+    min-height: 34px;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 3px 8px 3px 12px;
+  }
+
+  .hud-pill-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .segmented-btn {
+    min-height: 26px;
+    padding: 2px 8px;
+  }
+
+  .hud-icon-btn,
+  .hud-lang-btn {
+    min-height: 28px;
+    height: 28px;
+  }
+
+  #hud-delight {
+    top: max(6px, var(--safe-top));
+    right: max(10px, var(--safe-right));
+  }
+
+  .hud-delight-bar {
+    min-height: 34px;
+    padding: 3px 5px;
+  }
+
+  .hud-delight-btn {
+    min-height: 28px;
+    height: 28px;
+    padding: 0 7px;
+  }
+
+  .hud-delight-btn__label {
+    display: none;
+  }
+
+  #hud-controls {
+    bottom: max(6px, var(--safe-bottom));
+    max-width: calc(100vw - 24px);
+  }
+
+  .hud-season-bar {
+    padding: 4px 8px;
+    gap: 5px;
+  }
+
+  .hud-season-bar .season-slider-wrap {
+    display: none;
+  }
+
+  .season-btn,
+  .room-pill-btn {
+    min-height: 30px;
+    padding: 2px 7px;
+  }
+
+  #minimap-root {
+    right: max(10px, var(--safe-right));
+    bottom: calc(60px + var(--safe-bottom));
+  }
+
+  .minimap-box {
+    width: 112px;
+    height: 112px;
+    padding: 6px;
+  }
+
+  #mobile-joystick-root {
+    left: max(14px, var(--safe-left));
+    bottom: calc(60px + var(--safe-bottom));
+  }
+
+  .mobile-joystick,
+  .mobile-joystick__base {
+    width: 88px;
+    height: 88px;
+  }
+
+  .mobile-joystick__knob {
+    width: 38px;
+    height: 38px;
+  }
+
+  #prompt-root,
+  body.is-interior-mode #prompt-root {
+    bottom: calc(54px + var(--safe-bottom));
+  }
+
+  .prompt-pill {
+    min-height: 36px;
+    padding: 6px 14px;
+  }
+
+  .mobile-interior-hint {
+    bottom: auto;
+    top: calc(max(6px, var(--safe-top)) + 44px);
+  }
+
+  #card-root .telemetry-card,
+  .telemetry-card {
+    max-height: calc(100dvh - 72px);
+    padding: 10px 14px calc(10px + var(--safe-bottom));
+  }
+
+  .discovery-popover {
+    max-height: calc(100dvh - 72px);
+  }
+
+  #prop-inspector-root {
+    bottom: max(6px, var(--safe-bottom));
+  }
+
+  .portal-modal {
+    max-height: calc(100dvh - 20px);
+    padding: var(--space-4);
+  }
+
+  .hud-toast {
+    top: calc(max(6px, var(--safe-top)) + 42px);
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -2858,6 +3549,10 @@ button,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  :active {
+    transform: none !important;
   }
 }
 
@@ -2874,7 +3569,9 @@ button,
   .minimap-box,
   .wasd-hint,
   .portal-modal,
-  .portal-modal-backdrop {
+  .portal-modal-backdrop,
+  .mobile-joystick__base,
+  .mobile-interior-hint {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--color-obsidian-800);
@@ -2892,7 +3589,9 @@ button,
   .discovery-popover,
   .hud-toast,
   .minimap-box,
-  .portal-modal {
+  .portal-modal,
+  .mobile-joystick__base,
+  .mobile-interior-hint {
     background: var(--color-obsidian-900);
     border-color: rgba(255, 255, 255, 0.34);
   }

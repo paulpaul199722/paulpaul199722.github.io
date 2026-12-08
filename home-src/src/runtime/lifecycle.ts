@@ -756,48 +756,86 @@ export function createRuntimeLifecycle(
   skipLinksNav?.addEventListener('keydown', onSkipNavKeyDown);
   skipLinksNav?.addEventListener('focusout', onSkipNavFocusOut);
 
+  let lastDomLang: Lang | null = null;
+  let lastDomSeason: CabinState['season'] | null = null;
+  let lastDomTimeOfDay: CabinState['timeOfDay'] | null = null;
+  let lastHasOpenCard: boolean | null = null;
+  let lastCanvasEl: HTMLCanvasElement | null = null;
+  let lastCanvasLang: Lang | null = null;
+  let lastFallbackLang: Lang | null = null;
+  let lastFallbackContextLost: boolean | null = null;
+
   const syncDomFromState = (): void => {
     if (typeof document === 'undefined') return;
     const state = store.getState();
     const html = document.documentElement;
 
-    html.lang = state.lang === 'zh' ? 'zh-Hant-HK' : 'en';
-    html.dataset.lang = state.lang;
-    html.dataset.season = state.season;
-    html.dataset.time = state.timeOfDay;
-    document.body?.classList.toggle('has-open-card', state.openCardAreaId !== null);
+    if (lastDomSeason !== state.season) {
+      lastDomSeason = state.season;
+      html.dataset.season = state.season;
+    }
+    if (lastDomTimeOfDay !== state.timeOfDay) {
+      lastDomTimeOfDay = state.timeOfDay;
+      html.dataset.time = state.timeOfDay;
+    }
+    const hasOpenCard = state.openCardAreaId !== null;
+    if (lastHasOpenCard !== hasOpenCard) {
+      lastHasOpenCard = hasOpenCard;
+      document.body?.classList.toggle('has-open-card', hasOpenCard);
+    }
 
     const targetCanvas =
       canvas ?? (document.getElementById('cabin-canvas') as HTMLCanvasElement | null);
-    targetCanvas?.setAttribute('aria-label', t('hud.canvasAria', state.lang));
-
-    if (skipLinksNav) {
-      skipLinksNav.setAttribute('aria-label', t('skipLinks.ariaLabel', state.lang));
-      if (skipLinksTitle) {
-        skipLinksTitle.textContent = t('skipLinks.title', state.lang);
-      }
-      if (injectedSkipLink) {
-        injectedSkipLink.textContent = t('skipLinks.skipTo3d', state.lang);
-      }
-      const supportLink = skipLinksNav.querySelector<HTMLAnchorElement>(
-        'a[href="/support/"]',
-      );
-      if (supportLink) {
-        supportLink.textContent = t('skipLinks.support', state.lang);
-      }
+    if (targetCanvas && (lastCanvasEl !== targetCanvas || lastCanvasLang !== state.lang)) {
+      lastCanvasEl = targetCanvas;
+      lastCanvasLang = state.lang;
+      targetCanvas.setAttribute('aria-label', t('hud.canvasAria', state.lang));
     }
 
-    const { preloader, statusEl, fallbackCopy } = getPreloaderElements();
-    if (preloader) {
-      preloader.setAttribute('aria-label', t('preloader.ariaLabel', state.lang));
+    if (lastDomLang !== state.lang) {
+      lastDomLang = state.lang;
+      html.lang = state.lang === 'zh' ? 'zh-Hant-HK' : 'en';
+      html.dataset.lang = state.lang;
+
+      if (skipLinksNav) {
+        skipLinksNav.setAttribute('aria-label', t('skipLinks.ariaLabel', state.lang));
+        if (skipLinksTitle) {
+          skipLinksTitle.textContent = t('skipLinks.title', state.lang);
+        }
+        if (injectedSkipLink) {
+          injectedSkipLink.textContent = t('skipLinks.skipTo3d', state.lang);
+        }
+        const supportLink = skipLinksNav.querySelector<HTMLAnchorElement>(
+          'a[href="/support/"]',
+        );
+        if (supportLink) {
+          supportLink.textContent = t('skipLinks.support', state.lang);
+        }
+      }
+
+      const { preloader, statusEl } = getPreloaderElements();
+      if (preloader) {
+        preloader.setAttribute('aria-label', t('preloader.ariaLabel', state.lang));
+      }
+      if (statusEl && !hasCustomPreloaderStatus && !hasRevealedCanvas) {
+        statusEl.textContent = t('preloader.preparing', state.lang);
+      }
     }
-    if (statusEl && !hasCustomPreloaderStatus && !hasRevealedCanvas) {
-      statusEl.textContent = t('preloader.preparing', state.lang);
-    }
-    if (fallbackCopy && (contextLost || document.body?.classList.contains('webgl-fallback'))) {
-      fallbackCopy.textContent = contextLost
-        ? t('fallback.webglContextLost', state.lang)
-        : t('fallback.webglUnavailable', state.lang);
+
+    const isFallbackVisible =
+      contextLost || Boolean(document.body?.classList.contains('webgl-fallback'));
+    if (
+      isFallbackVisible &&
+      (lastFallbackLang !== state.lang || lastFallbackContextLost !== contextLost)
+    ) {
+      const { fallbackCopy } = getPreloaderElements();
+      if (fallbackCopy) {
+        lastFallbackLang = state.lang;
+        lastFallbackContextLost = contextLost;
+        fallbackCopy.textContent = contextLost
+          ? t('fallback.webglContextLost', state.lang)
+          : t('fallback.webglUnavailable', state.lang);
+      }
     }
   };
 
