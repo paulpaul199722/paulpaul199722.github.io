@@ -1,19 +1,37 @@
 import * as THREE from 'three';
-import {
+import type {
   BloomEffect,
   EffectComposer,
   EffectPass,
   RenderPass,
   ToneMappingEffect,
-  ToneMappingMode,
   VignetteEffect,
 } from 'postprocessing';
+
+type PostprocessingModule = typeof import('./postprocessingVendor');
+
+let cachedPostModule: PostprocessingModule | null = null;
+let postModulePromise: Promise<PostprocessingModule> | null = null;
+
+function loadPostprocessingModule(): Promise<PostprocessingModule> {
+  if (cachedPostModule) {
+    return Promise.resolve(cachedPostModule);
+  }
+  if (!postModulePromise) {
+    postModulePromise = import('./postprocessingVendor').then((mod) => {
+      cachedPostModule = mod;
+      return mod;
+    });
+  }
+  return postModulePromise;
+}
 
 export type PostQualityTier = 'high' | 'balanced' | 'low';
 
 export interface PostPipelineOptions {
   readonly isMobile?: boolean;
   readonly initialTier?: PostQualityTier;
+  readonly singlePass?: boolean;
   readonly exposure?: number;
   readonly bloomIntensity?: number;
   readonly bloomThreshold?: number;
@@ -34,10 +52,11 @@ export interface PostTuningParams {
 }
 
 export interface PostPipeline {
-  readonly composer: EffectComposer;
-  readonly bloomEffect: BloomEffect;
-  readonly toneMappingEffect: ToneMappingEffect;
-  readonly vignetteEffect: VignetteEffect;
+  readonly composer: EffectComposer | null;
+  readonly bloomEffect: BloomEffect | null;
+  readonly toneMappingEffect: ToneMappingEffect | null;
+  readonly vignetteEffect: VignetteEffect | null;
+  ensureReady(): Promise<void>;
   render(dt?: number): void;
   resize(width: number, height: number): void;
   setTuning(tuning: PostTuningParams): void;
@@ -47,6 +66,8 @@ export interface PostPipeline {
   getPerfTier(): PostQualityTier;
   getBloomLevels(): number;
   isBloomEnabled(): boolean;
+  setSinglePass(enabled: boolean): void;
+  isSinglePass(): boolean;
   setBypass(bypass: boolean): void;
   isBypassed(): boolean;
   dispose(): void;
@@ -110,74 +131,55 @@ export function createPostPipeline(
   let currentIsMobile = opts?.isMobile ?? false;
   let currentTier: PostQualityTier =
     opts?.initialTier ?? (currentIsMobile ? 'balanced' : 'high');
-  const initialConfig = resolveTierConfig(
-    currentTier,
-    currentIsMobile,
-    supportsWebGL2,
-  );
+  let singlePass = opts?.singlePass ?? false;
+  let bypassed = false;
+  let disposed = false;
 
-  // Post-processing handles AgX tone mapping after selective HDR bloom.
-  renderer.toneMapping = THREE.NoToneMapping;
-  renderer.toneMappingExposure = opts?.exposure ?? DEFAULT_EXPOSURE;
+  let currentExposure = opts?.exposure ?? DEFAULT_EXPOSURE;
+  let currentBloomIntensity = opts?.bloomIntensity ?? DEFAULT_BLOOM_INTENSITY;
+  let currentBloomThreshold = opts?.bloomThreshold ?? DEFAULT_BLOOM_THRESHOLD;
+  let currentBloomSmoothing = opts?.bloomSmoothing ?? DEFAULT_BLOOM_SMOOTHING;
+  let currentBloomRadius = opts?.bloomRadius ?? DEFAULT_BLOOM_RADIUS;
+  let currentVignetteOffset = opts?.vignetteOffset ?? DEFAULT_VIGNETTE_OFFSET;
+  let currentVignetteDarkness = opts?.vignetteDarkness ?? DEFAULT_VIGNETTE_DARKNESS;
 
-  const composer = new EffectComposer(renderer, {
-    frameBufferType: THREE.HalfFloatType,
-    multisampling: initialConfig.multisampling,
-  });
-  composer.autoRenderToScreen = false;
+  let lastWidth = 0;
+  let lastHeight = 0;
+  const tmpSize = new THREE.Vector2();
 
-  const renderPass = new RenderPass(scene, camera);
-  renderPass.renderToScreen = false;
-
-  const bloomEffect = new BloomEffect({
-    mipmapBlur: true,
-    luminanceThreshold: opts?.bloomThreshold ?? DEFAULT_BLOOM_THRESHOLD,
-    luminanceSmoothing: opts?.bloomSmoothing ?? DEFAULT_BLOOM_SMOOTHING,
-    intensity: opts?.bloomIntensity ?? DEFAULT_BLOOM_INTENSITY,
-    radius: opts?.bloomRadius ?? DEFAULT_BLOOM_RADIUS,
-    levels: initialConfig.bloomLevels > 0 ? initialConfig.bloomLevels : 4,
-    resolutionScale: initialConfig.bloomResolutionScale,
-  });
-  // Scale luminance extraction down before mipmap blur to cut fill-rate 4x-8x cleanly.
-  bloomEffect.luminancePass.resolution.scale =
-    initialConfig.luminanceResolutionScale;
-
-  const toneMappingEffect = new ToneMappingEffect({
-    mode: ToneMappingMode.AGX,
-  });
-
-  const vignetteEffect = new VignetteEffect({
-    offset: opts?.vignetteOffset ?? DEFAULT_VIGNETTE_OFFSET,
-    darkness: opts?.vignetteDarkness ?? DEFAULT_VIGNETTE_DARKNESS,
-  });
-
-  // Single merged EffectPass: linear HDR Bloom -> AgX Tone Mapping -> subtle Vignette.
-  const effectPass = new EffectPass(
-    camera,
-    bloomEffect,
-    toneMappingEffect,
-    vignetteEffect,
-  );
-  effectPass.renderToScreen = true;
-
-  composer.addPass(renderPass);
-  composer.addPass(effectPass);
-
-  // Lazily allocated bloom-free pass for 'low' tier: preserves AgX Tone Mapping + Vignette with 0 bloom passes.
+  // Lazily loaded post-processing resources: ZERO static import & ZERO FBO allocation in Eco single-pass!
+  let postMod: PostprocessingModule | null = cachedPostModule;
+  let composer: EffectComposer | null = null;
+  let renderPass: RenderPass | null = null;
+  let bloomEffect: BloomEffect | null = null;
+  let toneMappingEffect: ToneMappingEffect | null = null;
+  let vignetteEffect: VignetteEffect | null = null;
+  let effectPass: EffectPass | null = null;
   let lowToneMappingEffect: ToneMappingEffect | null = null;
   let lowVignetteEffect: VignetteEffect | null = null;
   let lowEffectPass: EffectPass | null = null;
+  let bloomEnabled = false;
+  let composerInitPromise: Promise<void> | null = null;
 
-  const ensureLowEffectPass = (): EffectPass => {
+  const syncRendererToneMapping = (): void => {
+    const directSinglePass = singlePass || bypassed || composer === null;
+    renderer.toneMapping = directSinglePass
+      ? THREE.AgXToneMapping
+      : THREE.NoToneMapping;
+    renderer.toneMappingExposure = currentExposure;
+  };
+
+  const ensureLowEffectPass = (): EffectPass | null => {
+    if (!composer || !postMod) return null;
     if (lowEffectPass) return lowEffectPass;
-    lowToneMappingEffect = new ToneMappingEffect({
-      mode: ToneMappingMode.AGX,
+    lowToneMappingEffect = new postMod.ToneMappingEffect({
+      mode: postMod.ToneMappingMode.AGX,
     });
-    lowVignetteEffect = new VignetteEffect({
-      offset: vignetteEffect.offset,
-      darkness: vignetteEffect.darkness,
+    lowVignetteEffect = new postMod.VignetteEffect({
+      offset: currentVignetteOffset,
+      darkness: currentVignetteDarkness,
     });
-    lowEffectPass = new EffectPass(
+    lowEffectPass = new postMod.EffectPass(
       camera,
       lowToneMappingEffect,
       lowVignetteEffect,
@@ -188,23 +190,9 @@ export function createPostPipeline(
     return lowEffectPass;
   };
 
-  let bloomEnabled = initialConfig.bloomEnabled;
-  if (!bloomEnabled) {
-    const lowPass = ensureLowEffectPass();
-    effectPass.enabled = false;
-    lowPass.enabled = true;
-  }
-
-  let bypassed = false;
-  let disposed = false;
-
-  const setQuality = (tier: PostQualityTier, isMobile?: boolean): void => {
-    if (disposed) return;
-    const nextIsMobile = isMobile ?? currentIsMobile;
-    currentTier = tier;
-    currentIsMobile = nextIsMobile;
-
-    const cfg = resolveTierConfig(tier, nextIsMobile, supportsWebGL2);
+  const applyTierToComposer = (): void => {
+    if (!composer || !bloomEffect || !effectPass) return;
+    const cfg = resolveTierConfig(currentTier, currentIsMobile, supportsWebGL2);
     if (composer.multisampling !== cfg.multisampling) {
       composer.multisampling = cfg.multisampling;
     }
@@ -231,50 +219,197 @@ export function createPostPipeline(
     } else {
       const lowPass = ensureLowEffectPass();
       effectPass.enabled = false;
-      lowPass.enabled = true;
+      if (lowPass) {
+        lowPass.enabled = true;
+      }
     }
+  };
+
+  const buildComposerFromModule = (mod: PostprocessingModule): void => {
+    if (disposed || composer) return;
+    postMod = mod;
+
+    const initialConfig = resolveTierConfig(
+      currentTier,
+      currentIsMobile,
+      supportsWebGL2,
+    );
+
+    composer = new mod.EffectComposer(renderer, {
+      frameBufferType: THREE.HalfFloatType,
+      multisampling: initialConfig.multisampling,
+    });
+    composer.autoRenderToScreen = false;
+
+    renderPass = new mod.RenderPass(scene, camera);
+    renderPass.renderToScreen = false;
+
+    bloomEffect = new mod.BloomEffect({
+      mipmapBlur: true,
+      luminanceThreshold: currentBloomThreshold,
+      luminanceSmoothing: currentBloomSmoothing,
+      intensity: currentBloomIntensity,
+      radius: currentBloomRadius,
+      levels: initialConfig.bloomLevels > 0 ? initialConfig.bloomLevels : 4,
+      resolutionScale: initialConfig.bloomResolutionScale,
+    });
+    // Scale luminance extraction down before mipmap blur to cut fill-rate 4x-8x cleanly.
+    bloomEffect.luminancePass.resolution.scale =
+      initialConfig.luminanceResolutionScale;
+
+    toneMappingEffect = new mod.ToneMappingEffect({
+      mode: mod.ToneMappingMode.AGX,
+    });
+
+    vignetteEffect = new mod.VignetteEffect({
+      offset: currentVignetteOffset,
+      darkness: currentVignetteDarkness,
+    });
+
+    // Single merged EffectPass: linear HDR Bloom -> AgX Tone Mapping -> subtle Vignette.
+    effectPass = new mod.EffectPass(
+      camera,
+      bloomEffect,
+      toneMappingEffect,
+      vignetteEffect,
+    );
+    effectPass.renderToScreen = true;
+
+    composer.addPass(renderPass);
+    composer.addPass(effectPass);
+
+    applyTierToComposer();
+
+    if (lastWidth > 0 && lastHeight > 0) {
+      composer.setSize(lastWidth, lastHeight, false);
+    } else {
+      renderer.getSize(tmpSize);
+      if (tmpSize.x > 0 && tmpSize.y > 0) {
+        composer.setSize(Math.floor(tmpSize.x), Math.floor(tmpSize.y), false);
+      }
+    }
+
+    syncRendererToneMapping();
+  };
+
+  const ensureComposerAsync = (): Promise<void> => {
+    if (disposed || singlePass || bypassed) {
+      return Promise.resolve();
+    }
+    if (composer) {
+      applyTierToComposer();
+      syncRendererToneMapping();
+      return Promise.resolve();
+    }
+    if (cachedPostModule) {
+      buildComposerFromModule(cachedPostModule);
+      return Promise.resolve();
+    }
+    if (!composerInitPromise) {
+      composerInitPromise = loadPostprocessingModule()
+        .then((mod) => {
+          composerInitPromise = null;
+          if (disposed || singlePass || bypassed) {
+            syncRendererToneMapping();
+            return;
+          }
+          buildComposerFromModule(mod);
+        })
+        .catch((err) => {
+          composerInitPromise = null;
+          console.warn('[postprocessing] Failed to lazy-load postprocessing module:', err);
+          syncRendererToneMapping();
+        });
+    }
+    return composerInitPromise;
+  };
+
+  // Initial sync: native AgX until composer is loaded (or permanently in singlePass mode).
+  syncRendererToneMapping();
+  if (!singlePass) {
+    void ensureComposerAsync();
+  }
+
+  const ensureReady = (): Promise<void> => {
+    if (disposed || singlePass || bypassed) {
+      return Promise.resolve();
+    }
+    return ensureComposerAsync();
+  };
+
+  const setQuality = (tier: PostQualityTier, isMobile?: boolean): void => {
+    if (disposed) return;
+    const nextIsMobile = isMobile ?? currentIsMobile;
+    currentTier = tier;
+    currentIsMobile = nextIsMobile;
+
+    // Do NOT download or allocate composer when running in true 0-offscreen single-pass mode.
+    if (!composer) return;
+    applyTierToComposer();
   };
 
   const setTuning = (tuning: PostTuningParams): void => {
     if (tuning.exposure !== undefined) {
-      renderer.toneMappingExposure = tuning.exposure;
+      currentExposure = tuning.exposure;
+      renderer.toneMappingExposure = currentExposure;
     }
     if (tuning.bloomIntensity !== undefined) {
-      bloomEffect.intensity = tuning.bloomIntensity;
+      currentBloomIntensity = tuning.bloomIntensity;
+      if (bloomEffect) bloomEffect.intensity = currentBloomIntensity;
     }
     if (tuning.bloomThreshold !== undefined) {
-      bloomEffect.luminanceMaterial.threshold = tuning.bloomThreshold;
-    }
-    if (tuning.bloomSmoothing !== undefined) {
-      bloomEffect.luminanceMaterial.smoothing = tuning.bloomSmoothing;
-    }
-    if (tuning.bloomRadius !== undefined) {
-      bloomEffect.mipmapBlurPass.radius = tuning.bloomRadius;
-    }
-    if (tuning.vignetteOffset !== undefined) {
-      vignetteEffect.offset = tuning.vignetteOffset;
-      if (lowVignetteEffect) {
-        lowVignetteEffect.offset = tuning.vignetteOffset;
+      currentBloomThreshold = tuning.bloomThreshold;
+      if (bloomEffect) {
+        bloomEffect.luminanceMaterial.threshold = currentBloomThreshold;
       }
     }
+    if (tuning.bloomSmoothing !== undefined) {
+      currentBloomSmoothing = tuning.bloomSmoothing;
+      if (bloomEffect) {
+        bloomEffect.luminanceMaterial.smoothing = currentBloomSmoothing;
+      }
+    }
+    if (tuning.bloomRadius !== undefined) {
+      currentBloomRadius = tuning.bloomRadius;
+      if (bloomEffect) {
+        bloomEffect.mipmapBlurPass.radius = currentBloomRadius;
+      }
+    }
+    if (tuning.vignetteOffset !== undefined) {
+      currentVignetteOffset = tuning.vignetteOffset;
+      if (vignetteEffect) vignetteEffect.offset = currentVignetteOffset;
+      if (lowVignetteEffect) lowVignetteEffect.offset = currentVignetteOffset;
+    }
     if (tuning.vignetteDarkness !== undefined) {
-      vignetteEffect.darkness = tuning.vignetteDarkness;
+      currentVignetteDarkness = tuning.vignetteDarkness;
+      if (vignetteEffect) vignetteEffect.darkness = currentVignetteDarkness;
       if (lowVignetteEffect) {
-        lowVignetteEffect.darkness = tuning.vignetteDarkness;
+        lowVignetteEffect.darkness = currentVignetteDarkness;
       }
     }
   };
 
+  const setSinglePass = (enabled: boolean): void => {
+    if (disposed) return;
+    singlePass = enabled;
+    if (!singlePass && !bypassed) {
+      void ensureComposerAsync();
+    }
+    syncRendererToneMapping();
+  };
+
   const setBypass = (bypass: boolean): void => {
+    if (disposed) return;
     bypassed = bypass;
-    renderer.toneMapping = bypass
-      ? THREE.AgXToneMapping
-      : THREE.NoToneMapping;
+    if (!singlePass && !bypassed) {
+      void ensureComposerAsync();
+    }
+    syncRendererToneMapping();
   };
 
   const render = (dt?: number): void => {
     if (disposed) return;
-    if (bypassed) {
+    if (singlePass || bypassed || !composer) {
       renderer.render(scene, camera);
     } else {
       composer.render(dt);
@@ -285,28 +420,49 @@ export function createPostPipeline(
     if (disposed) return;
     const safeWidth = Math.max(1, Math.floor(width));
     const safeHeight = Math.max(1, Math.floor(height));
+    lastWidth = safeWidth;
+    lastHeight = safeHeight;
+    if (!composer) return;
     composer.setSize(safeWidth, safeHeight, false);
   };
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
-    bloomEffect.dispose();
-    toneMappingEffect.dispose();
-    vignetteEffect.dispose();
-    effectPass.dispose();
+    bloomEffect?.dispose();
+    toneMappingEffect?.dispose();
+    vignetteEffect?.dispose();
+    effectPass?.dispose();
     lowToneMappingEffect?.dispose();
     lowVignetteEffect?.dispose();
     lowEffectPass?.dispose();
-    renderPass.dispose();
-    composer.dispose();
+    renderPass?.dispose();
+    composer?.dispose();
+    bloomEffect = null;
+    toneMappingEffect = null;
+    vignetteEffect = null;
+    effectPass = null;
+    lowToneMappingEffect = null;
+    lowVignetteEffect = null;
+    lowEffectPass = null;
+    renderPass = null;
+    composer = null;
   };
 
   return {
-    composer,
-    bloomEffect,
-    toneMappingEffect,
-    vignetteEffect,
+    get composer() {
+      return composer;
+    },
+    get bloomEffect() {
+      return bloomEffect;
+    },
+    get toneMappingEffect() {
+      return toneMappingEffect;
+    },
+    get vignetteEffect() {
+      return vignetteEffect;
+    },
+    ensureReady,
     render,
     resize,
     setTuning,
@@ -315,10 +471,15 @@ export function createPostPipeline(
     getQuality: () => currentTier,
     getPerfTier: () => currentTier,
     getBloomLevels: () =>
-      bypassed || !bloomEnabled ? 0 : bloomEffect.mipmapBlurPass.levels,
-    isBloomEnabled: () => !bypassed && bloomEnabled,
+      singlePass || bypassed || !composer || !bloomEnabled || !bloomEffect
+        ? 0
+        : bloomEffect.mipmapBlurPass.levels,
+    isBloomEnabled: () =>
+      !singlePass && !bypassed && composer !== null && bloomEnabled,
+    setSinglePass,
+    isSinglePass: () => singlePass,
     setBypass,
-    isBypassed: () => bypassed,
+    isBypassed: () => singlePass || bypassed,
     dispose,
   };
 }

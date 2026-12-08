@@ -11,6 +11,7 @@ export type SeasonName = 'spring' | 'summer' | 'autumn' | 'winter';
 export type ViewMode = 'isometric' | 'cutaway' | 'interior';
 export type TimeOfDay = 'night' | 'day';
 export type Lang = 'zh' | 'en';
+export type QualityMode = 'eco' | 'ultra';
 export type HearthStage = 0 | 1 | 2;
 export type VinylMood = 'hearth' | 'rain' | 'lofi';
 export type MirrorHaloMode = 0 | 1 | 2;
@@ -87,6 +88,7 @@ export interface CabinState {
   focusedProp: PropNodeName | null;
   nearbyProp: PropNodeName | null;
   lang: Lang;
+  qualityMode: QualityMode;
   audioEnabled: boolean;
   reducedMotion: boolean;
   portalModalProp: PropNodeName | null;
@@ -140,6 +142,7 @@ export interface CabinStore {
   setSeason(season: SeasonName, opts?: { autoSynced?: boolean }): void;
   setSeasonContinuous(value: number): void;
   setTimeOfDay(timeOfDay: TimeOfDay): void;
+  setQualityMode(mode: QualityMode): void;
   setViewMode(viewMode: ViewMode, areaId?: AreaId | null): void;
   setHearthStage(stage: HearthStage): void;
   setVinylMood(mood: VinylMood): void;
@@ -170,6 +173,7 @@ export const SEASON_INDEX_BY_NAME: Readonly<Record<SeasonName, number>> = {
 
 const DIMMER_CYCLE_STEPS = [0.88, 0.52, 0.2, 0] as const;
 const DISCOVERED_PROPS_STORAGE_KEY = 'nordic_cabin_discovered_v2';
+const QUALITY_MODE_STORAGE_KEY = 'nordic_cabin_quality_v1';
 const ESPRESSO_BREW_DURATION_S = 5.5;
 const ESPRESSO_WARM_STEAM_FLOOR = 0.25;
 const ESPRESSO_STEAM_DECAY_TAU_S = 15.0; // ~45s to settle gently near warm floor
@@ -302,7 +306,53 @@ function detectReducedMotion(): boolean {
 
 function detectInitialIsMobile(): boolean {
   if (typeof window === 'undefined') return false;
-  return window.innerWidth <= 768;
+  if (window.innerWidth <= 768) return true;
+  if (typeof window.matchMedia === 'function') {
+    try {
+      return (
+        window.matchMedia('(pointer: coarse)').matches &&
+        window.innerWidth <= 1024
+      );
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function normalizeQualityMode(value: unknown): QualityMode | null {
+  if (value === 'eco' || value === 'ultra') return value;
+  return null;
+}
+
+function resolveInitialQualityMode(): QualityMode {
+  if (typeof window !== 'undefined') {
+    try {
+      const queryRaw = new URLSearchParams(window.location.search).get('quality');
+      const fromQuery = normalizeQualityMode(queryRaw?.trim().toLowerCase());
+      if (fromQuery) return fromQuery;
+    } catch {
+      // Ignore malformed URL search parameters.
+    }
+    try {
+      const saved = normalizeQualityMode(
+        window.localStorage?.getItem(QUALITY_MODE_STORAGE_KEY),
+      );
+      if (saved) return saved;
+    } catch {
+      // Ignore localStorage access restrictions.
+    }
+  }
+  return detectInitialIsMobile() ? 'eco' : 'ultra';
+}
+
+function saveQualityMode(mode: QualityMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage?.setItem(QUALITY_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
 }
 
 /** Returns Hong Kong / Northern Hemisphere meteorological season for a Date. */
@@ -585,6 +635,7 @@ function createInitialState(): CabinState {
     focusedProp: null,
     nearbyProp: null,
     lang: 'zh',
+    qualityMode: resolveInitialQualityMode(),
     audioEnabled: false,
     reducedMotion: detectReducedMotion(),
     portalModalProp: null,
@@ -665,6 +716,10 @@ function normalizeInitialState(overrides?: Partial<CabinState>): CabinState {
     }
   }
 
+  if (overrides.qualityMode !== undefined) {
+    merged.qualityMode =
+      normalizeQualityMode(overrides.qualityMode) ?? base.qualityMode;
+  }
   merged.vinylMood = normalizeVinylMood(merged.vinylMood);
   merged.wellnessMirrorMode = normalizeMirrorHaloMode(merged.wellnessMirrorMode);
   merged.espressoBrewProgress = clamp(merged.espressoBrewProgress, 0, 1);
@@ -778,6 +833,10 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       merged.hearthStage = nextOn ? (state.hearthStage > 0 ? state.hearthStage : 2) : 0;
     }
 
+    if (Object.prototype.hasOwnProperty.call(patch, 'qualityMode')) {
+      merged.qualityMode =
+        normalizeQualityMode(merged.qualityMode) ?? state.qualityMode;
+    }
     if (Object.prototype.hasOwnProperty.call(patch, 'vinylMood')) {
       merged.vinylMood = normalizeVinylMood(merged.vinylMood);
     }
@@ -849,6 +908,13 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
 
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
     setState({ timeOfDay });
+  };
+
+  const setQualityMode = (mode: QualityMode): void => {
+    const next: QualityMode = normalizeQualityMode(mode) ?? 'ultra';
+    saveQualityMode(next);
+    if (state.qualityMode === next) return;
+    setState({ qualityMode: next });
   };
 
   const setViewMode = (viewMode: ViewMode, areaId?: AreaId | null): void => {
@@ -1587,6 +1653,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     setSeason,
     setSeasonContinuous,
     setTimeOfDay,
+    setQualityMode,
     setViewMode,
     setHearthStage,
     setVinylMood,

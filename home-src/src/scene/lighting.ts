@@ -5,6 +5,12 @@ import type { EmissiveCategory, LoadedCabin } from './cabinLoader.ts';
 
 export type LightingPerfTier = 'high' | 'balanced' | 'low';
 
+export interface LightingRigOptions {
+  readonly isMobile?: boolean;
+  readonly qualityMode?: 'eco' | 'ultra';
+  readonly singlePass?: boolean;
+}
+
 export interface LightingFrameParams {
   readonly time: number;
   readonly seasonValue: number;
@@ -18,6 +24,8 @@ export interface LightingFrameParams {
   readonly blindsOpen: number;
   readonly cutawayFactor: number;
   readonly isMobile: boolean;
+  readonly qualityMode?: 'eco' | 'ultra';
+  readonly singlePass?: boolean;
   readonly hearthStage?: 0 | 1 | 2;
   readonly atriumPendantOn?: boolean;
   readonly espressoBrewing?: boolean;
@@ -45,6 +53,12 @@ export interface LightingRig {
   update(params: LightingFrameParams): void;
   setQuality(isMobile: boolean, perfTier?: LightingPerfTier): void;
   setPerfTier(tier: LightingPerfTier): void;
+  setRenderMode(opts: {
+    qualityMode: 'eco' | 'ultra';
+    isMobile: boolean;
+    singlePass: boolean;
+  }): void;
+  getActivePointLightCount(): number;
   requestShadowUpdate(): void;
   dispose(): void;
 }
@@ -138,6 +152,8 @@ void main() {
   col = clamp(col, vec3(0.0), vec3(mix(0.78, 0.94, uDayFactor)));
 
   gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -387,6 +403,8 @@ void main() {
 
   vec3 mistColor = mix(uBaseColor, uApexColor, smoothstep(0.15, 0.95, y));
   gl_FragColor = vec4(mistColor, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -413,10 +431,9 @@ function createVolumetricLightCones(
   loadedCabin.root.updateMatrixWorld(true);
 
   const soffitPositions: THREE.Vector3[] = [];
-  if (loadedCabin.emissives.soffit.length > 0) {
+  if (loadedCabin.emissives.soffit.length > 1) {
     for (const mesh of loadedCabin.emissives.soffit) {
-      const pos = new THREE.Vector3();
-      mesh.getWorldPosition(pos);
+      const pos = computeMeshWorldCenter(mesh, new THREE.Vector3());
       soffitPositions.push(pos);
     }
   } else {
@@ -428,10 +445,9 @@ function createVolumetricLightCones(
   }
 
   const sconcePositions: THREE.Vector3[] = [];
-  if (loadedCabin.emissives.sconces.length > 0) {
+  if (loadedCabin.emissives.sconces.length >= 3) {
     for (const mesh of loadedCabin.emissives.sconces) {
-      const pos = new THREE.Vector3();
-      mesh.getWorldPosition(pos);
+      const pos = computeMeshWorldCenter(mesh, new THREE.Vector3());
       sconcePositions.push(pos);
     }
   } else {
@@ -533,6 +549,345 @@ function createVolumetricLightCones(
     dispose: () => {
       coneGeo.dispose();
       coneMat.dispose();
+    },
+  };
+}
+
+const SINGLE_PASS_HALO_VERTEX_SHADER = /* glsl */ `
+attribute vec4 aHaloMeta;
+
+uniform vec4 uGroupDriveA; // x=hearth, y=bollard, z=stringBulbs, w=sconces
+uniform vec2 uGroupDriveB; // x=atriumPendant, y=deckLantern
+
+varying vec2 vUv;
+varying float vIntensity;
+varying float vColorMix;
+
+void main() {
+  vUv = uv;
+  float groupId = aHaloMeta.x;
+  float radius = aHaloMeta.y;
+  vColorMix = aHaloMeta.z;
+  float weight = aHaloMeta.w;
+
+  float groupDrive = uGroupDriveA.x;
+  if (groupId > 4.5) {
+    groupDrive = uGroupDriveB.y;
+  } else if (groupId > 3.5) {
+    groupDrive = uGroupDriveB.x;
+  } else if (groupId > 2.5) {
+    groupDrive = uGroupDriveA.w;
+  } else if (groupId > 1.5) {
+    groupDrive = uGroupDriveA.z;
+  } else if (groupId > 0.5) {
+    groupDrive = uGroupDriveA.y;
+  }
+
+  vIntensity = groupDrive * weight;
+  if (vIntensity <= 0.002) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  vec3 centerWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  vec3 toCam = cameraPosition - centerWorld;
+  float camDist = max(length(toCam), 0.001);
+  vec3 viewDir = toCam / camDist;
+
+  // Pull billboard slightly toward camera (6cm) so bulb/sconce mesh never self-occludes halo
+  // while solid walls, roof, and trees still depth-occlude it accurately.
+  vec3 billboardCenter = centerWorld + viewDir * min(0.075, camDist * 0.12);
+  vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  float effRadius = radius * (0.86 + 0.18 * clamp(groupDrive, 0.0, 1.4));
+
+  vec3 worldPos = billboardCenter + (camRight * position.x + camUp * position.y) * effRadius;
+  gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+}
+`;
+
+const SINGLE_PASS_HALO_FRAGMENT_SHADER = /* glsl */ `
+uniform vec3 uWarmAmber;
+uniform vec3 uFireAmber;
+
+varying vec2 vUv;
+varying float vIntensity;
+varying float vColorMix;
+
+void main() {
+  if (vIntensity <= 0.002) discard;
+  vec2 p = vUv * 2.0 - 1.0;
+  float r2 = dot(p, p);
+  if (r2 >= 1.0) discard;
+
+  // Dual-lobe optical bloom PSF: warm core + silky exponential outer halo with clean edge feather.
+  float edgeFeather = smoothstep(1.0, 0.42, r2);
+  float radial = (exp(-r2 * 6.8) * 0.62 + exp(-r2 * 2.35) * 0.38) * edgeFeather;
+  float alpha = min(0.48, radial * vIntensity);
+  if (alpha <= 0.001) discard;
+
+  vec3 col = mix(uWarmAmber, uFireAmber, vColorMix);
+  gl_FragColor = vec4(col, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+interface SinglePassGlowHalos {
+  readonly mesh: THREE.InstancedMesh;
+  readonly uniforms: {
+    readonly uWarmAmber: { value: THREE.Color };
+    readonly uFireAmber: { value: THREE.Color };
+    readonly uGroupDriveA: { value: THREE.Vector4 };
+    readonly uGroupDriveB: { value: THREE.Vector2 };
+  };
+  dispose(): void;
+}
+
+function computeMeshWorldCenter(
+  mesh: THREE.Mesh,
+  target: THREE.Vector3,
+): THREE.Vector3 {
+  const geom = mesh.geometry;
+  if (geom) {
+    if (!geom.boundingBox) {
+      geom.computeBoundingBox();
+    }
+    if (geom.boundingBox && !geom.boundingBox.isEmpty()) {
+      geom.boundingBox.getCenter(target);
+      target.applyMatrix4(mesh.matrixWorld);
+      return target;
+    }
+  }
+  return mesh.getWorldPosition(target);
+}
+
+function extractMergedBulbCentroids(
+  mesh: THREE.Mesh,
+  clusterRadiusMeters = 0.14,
+): THREE.Vector3[] {
+  const posAttr = mesh.geometry?.getAttribute('position');
+  if (!posAttr || posAttr.count === 0) {
+    return [computeMeshWorldCenter(mesh, new THREE.Vector3())];
+  }
+
+  const radiusSq = clusterRadiusMeters * clusterRadiusMeters;
+  const mw = mesh.matrixWorld;
+  const v = new THREE.Vector3();
+  const clusters: Array<{
+    sumX: number;
+    sumY: number;
+    sumZ: number;
+    cx: number;
+    cy: number;
+    cz: number;
+    count: number;
+  }> = [];
+
+  for (let i = 0; i < posAttr.count; i += 1) {
+    v.fromBufferAttribute(posAttr, i).applyMatrix4(mw);
+    let matched = false;
+    for (let c = 0; c < clusters.length; c += 1) {
+      const cl = clusters[c]!;
+      const dx = v.x - cl.cx;
+      const dy = v.y - cl.cy;
+      const dz = v.z - cl.cz;
+      if (dx * dx + dy * dy + dz * dz <= radiusSq) {
+        cl.sumX += v.x;
+        cl.sumY += v.y;
+        cl.sumZ += v.z;
+        cl.count += 1;
+        const inv = 1 / cl.count;
+        cl.cx = cl.sumX * inv;
+        cl.cy = cl.sumY * inv;
+        cl.cz = cl.sumZ * inv;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      clusters.push({
+        sumX: v.x,
+        sumY: v.y,
+        sumZ: v.z,
+        cx: v.x,
+        cy: v.y,
+        cz: v.z,
+        count: 1,
+      });
+    }
+  }
+
+  return clusters.map((cl) => new THREE.Vector3(cl.cx, cl.cy, cl.cz));
+}
+
+/**
+ * 1-draw-call GPU-billboarded radial Additive Glow Halo layer shown ONLY in single-pass
+ * (Mobile/Eco) mode where `BloomEffect` is bypassed, restoring dreamy nighttime optical
+ * halos around fireplace flames, bollards, Edison string bulbs, sconces & pendant/lantern.
+ */
+function createSinglePassGlowHalos(
+  loadedCabin: LoadedCabin,
+): SinglePassGlowHalos {
+  loadedCabin.root.updateMatrixWorld(true);
+
+  interface HaloSpec {
+    readonly pos: THREE.Vector3;
+    readonly groupId: number;
+    readonly radius: number;
+    readonly colorMix: number;
+    readonly weight: number;
+  }
+
+  const specs: HaloSpec[] = [];
+
+  // 0: Fireplace flames / hearth
+  if (loadedCabin.emissives.flames.length > 0) {
+    const p = computeMeshWorldCenter(
+      loadedCabin.emissives.flames[0]!,
+      new THREE.Vector3(),
+    );
+    p.x += 0.14;
+    specs.push({ pos: p, groupId: 0, radius: 0.95, colorMix: 1.0, weight: 0.34 });
+  } else {
+    specs.push({
+      pos: new THREE.Vector3(-3.50, 0.96, 0.50),
+      groupId: 0,
+      radius: 0.95,
+      colorMix: 1.0,
+      weight: 0.34,
+    });
+  }
+
+  // 1: Garden bollards (8 exact contract positions; works whether merged or separate)
+  if (loadedCabin.emissives.bollard.length > 1) {
+    for (const bollardMesh of loadedCabin.emissives.bollard) {
+      const p = computeMeshWorldCenter(bollardMesh, new THREE.Vector3());
+      specs.push({ pos: p, groupId: 1, radius: 0.48, colorMix: 0.05, weight: 0.32 });
+    }
+  } else {
+    for (const bollard of CABIN_ARCHITECTURE.gardenBollards) {
+      specs.push({
+        pos: new THREE.Vector3(bollard.position[0], bollard.lampY, bollard.position[2]),
+        groupId: 1,
+        radius: 0.48,
+        colorMix: 0.05,
+        weight: 0.32,
+      });
+    }
+  }
+
+  // 2: Edison ST58 string bulbs (~1.25x boosted scale & warmth for crisp Mobile Eco sparkle).
+  // Supports both separate bulb nodes and batched single-mesh `Emissive_String_Bulb_Merged`.
+  if (loadedCabin.emissives.stringBulbs.length === 1) {
+    const mergedBulbCenters = extractMergedBulbCentroids(
+      loadedCabin.emissives.stringBulbs[0]!,
+      0.14,
+    );
+    for (const p of mergedBulbCenters) {
+      specs.push({ pos: p, groupId: 2, radius: 0.40, colorMix: 0.18, weight: 0.28 });
+    }
+  } else {
+    for (const bulbMesh of loadedCabin.emissives.stringBulbs) {
+      const p = computeMeshWorldCenter(bulbMesh, new THREE.Vector3());
+      specs.push({ pos: p, groupId: 2, radius: 0.40, colorMix: 0.18, weight: 0.28 });
+    }
+  }
+
+  // 3: Architectural exterior up/down wall sconces
+  if (loadedCabin.emissives.sconces.length >= 3) {
+    for (const sconceMesh of loadedCabin.emissives.sconces) {
+      const p = computeMeshWorldCenter(sconceMesh, new THREE.Vector3());
+      specs.push({ pos: p, groupId: 3, radius: 0.56, colorMix: 0.05, weight: 0.24 });
+    }
+  } else {
+    for (const pos of FALLBACK_SCONCE_POSITIONS) {
+      specs.push({
+        pos: new THREE.Vector3(pos[0], pos[1], pos[2] + 0.04),
+        groupId: 3,
+        radius: 0.56,
+        colorMix: 0.05,
+        weight: 0.24,
+      });
+    }
+  }
+
+  // 4: Atrium pendant chandelier
+  if (loadedCabin.emissives.atriumPendant.length > 0) {
+    const p = computeMeshWorldCenter(
+      loadedCabin.emissives.atriumPendant[0]!,
+      new THREE.Vector3(),
+    );
+    specs.push({ pos: p, groupId: 4, radius: 0.78, colorMix: 0.0, weight: 0.18 });
+  }
+
+  // 5: Deck hurricane lantern
+  if (loadedCabin.emissives.deckLantern.length > 0) {
+    const p = computeMeshWorldCenter(
+      loadedCabin.emissives.deckLantern[0]!,
+      new THREE.Vector3(),
+    );
+    specs.push({ pos: p, groupId: 5, radius: 0.38, colorMix: 0.22, weight: 0.24 });
+  }
+
+  const count = Math.max(1, specs.length);
+  const quadGeo = new THREE.PlaneGeometry(1, 1);
+  const metaArray = new Float32Array(count * 4);
+  const metaAttr = new THREE.InstancedBufferAttribute(metaArray, 4);
+  quadGeo.setAttribute('aHaloMeta', metaAttr);
+
+  const uniforms = {
+    uWarmAmber: { value: new THREE.Color('#ffbe66') },
+    uFireAmber: { value: new THREE.Color('#ff7a29') },
+    uGroupDriveA: { value: new THREE.Vector4(1, 1, 1, 1) },
+    uGroupDriveB: { value: new THREE.Vector2(1, 1) },
+  };
+
+  const haloMat = new THREE.ShaderMaterial({
+    name: 'Mat_SinglePass_Glow_Halos',
+    vertexShader: SINGLE_PASS_HALO_VERTEX_SHADER,
+    fragmentShader: SINGLE_PASS_HALO_FRAGMENT_SHADER,
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: true,
+  });
+
+  const mesh = new THREE.InstancedMesh(quadGeo, haloMat, count);
+  mesh.name = 'SinglePass_Glow_Halos';
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 4;
+  mesh.visible = false;
+
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < specs.length; i += 1) {
+    const s = specs[i]!;
+    dummy.position.copy(s.pos);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    metaArray[i * 4] = s.groupId;
+    metaArray[i * 4 + 1] = s.radius;
+    metaArray[i * 4 + 2] = s.colorMix;
+    metaArray[i * 4 + 3] = s.weight;
+  }
+
+  mesh.count = specs.length;
+  mesh.instanceMatrix.needsUpdate = true;
+  metaAttr.needsUpdate = true;
+
+  return {
+    mesh,
+    uniforms,
+    dispose: () => {
+      quadGeo.dispose();
+      haloMat.dispose();
     },
   };
 }
@@ -1435,6 +1790,9 @@ function collectEmissiveMaterials(
           // Disable per-material tone mapping ONLY on HDR bloom cores so intensities > 1.05
           // cleanly drive selective BloomEffect, while PC monitors stay tone-mapped & crisp.
           mat.toneMapped = cat === 'pcScreen';
+          if (mat.transparent) {
+            mat.forceSinglePass = true;
+          }
           const baseColor = mat.color.clone();
           // Muted smoked-glass / frosted-diffuser tone when a fixture is switched OFF.
           const offColor =
@@ -1537,7 +1895,14 @@ export function createLightingRig(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
   loadedCabin: LoadedCabin,
+  options?: LightingRigOptions,
 ): LightingRig {
+  const initialIsMobileOpt = options?.isMobile ?? false;
+  const initialQualityModeOpt: 'eco' | 'ultra' =
+    options?.qualityMode ?? (initialIsMobileOpt ? 'eco' : 'ultra');
+  const initialSinglePassOpt =
+    options?.singlePass ?? initialQualityModeOpt === 'eco';
+
   const group = new THREE.Group();
   group.name = 'Cabin_Lighting_Rig';
   scene.add(group);
@@ -1581,7 +1946,7 @@ export function createLightingRig(
     uniforms: backdropUniforms,
     depthWrite: false,
     depthTest: false,
-    toneMapped: false,
+    toneMapped: true,
   });
   const backdropMesh = new THREE.Mesh(backdropGeo, backdropMat);
   backdropMesh.name = 'Backdrop_Void';
@@ -1622,50 +1987,29 @@ export function createLightingRig(
   hemiLight.name = 'Light_Hemisphere_Fill';
   group.add(hemiLight);
 
-  // --- 4. Lightweight Non-Shadow Interior Fill PointLights (ZERO PointLight Shadows!) ---
-  // (a) Living hearth flickering 1950K firelight (just in front of firebox mouth)
+  // --- 4. Dynamic PointLight Budget (ZERO PointLight Shadows! Real GLSL NUM_POINT_LIGHTS reduction) ---
+  // Ultra (Desktop): 3 core PointLights (`hearthLight`, `livingStudyLight`, `loftLight`).
+  // Eco (Mobile default): 1 core PointLight (`hearthLight` ONLY — `livingStudyLight` & `loftLight` detached from scene graph).
+  // (a) Living hearth flickering 1950K firelight (always attached; broadened gently in 1-light Eco mode)
   const hearthLight = new THREE.PointLight(0xff6616, 8.0, 9.4, 2);
   hearthLight.name = 'Light_Interior_Hearth';
   hearthLight.position.set(-3.22, 1.04, 0.50);
   hearthLight.castShadow = false;
   group.add(hearthLight);
 
-  // (b) Living/Study/Wellness warm 2500K molten-gold interior fill
-  const livingStudyLight = new THREE.PointLight(0xff9c42, 8.4, 13.2, 2);
+  // (b) Living/Study/Wellness warm 2500K molten-gold interior fill (attached ONLY in Ultra 3-light mode)
+  const livingStudyLight = new THREE.PointLight(0xff9c42, 8.6, 14.5, 2);
   livingStudyLight.name = 'Light_Interior_LivingStudy';
   livingStudyLight.position.set(0.55, 2.55, 0.18);
   livingStudyLight.castShadow = false;
-  group.add(livingStudyLight);
 
-  // (b2) Study architect desk lamp localized fill
-  const deskLampLight = new THREE.PointLight(0xffb25c, 4.4, 5.8, 2);
-  deskLampLight.name = 'Light_Interior_DeskLamp';
-  deskLampLight.position.set(3.52, 1.56, -1.96);
-  deskLampLight.castShadow = false;
-  group.add(deskLampLight);
-
-  // (c) Loft 2550K bedside/loft warm interior fill
-  const loftLight = new THREE.PointLight(0xffa248, 7.6, 10.5, 2);
+  // (c) Loft 2550K bedside/loft warm interior fill (attached ONLY in Ultra 3-light mode)
+  const loftLight = new THREE.PointLight(0xffa248, 7.8, 11.8, 2);
   loftLight.name = 'Light_Interior_Loft';
   loftLight.position.set(2.15, 4.48, -1.25);
   loftLight.castShadow = false;
-  group.add(loftLight);
 
-  // (d) Upper roof terrace warm accent
-  const terraceLight = new THREE.PointLight(0xffa754, 3.4, 6.8, 2);
-  terraceLight.name = 'Light_Exterior_Terrace';
-  terraceLight.position.set(-2.75, 4.22, -1.55);
-  terraceLight.castShadow = false;
-  group.add(terraceLight);
-
-  // (e) Subtle non-shadow 2200K deck accent pool for Edison festoon string lights (ZERO PointLight shadows!)
-  const stringLightsFill = new THREE.PointLight(0xffaa4d, 2.8, 9.2, 2);
-  stringLightsFill.name = 'Light_Exterior_StringLights';
-  stringLightsFill.position.set(0.35, 2.38, 3.55);
-  stringLightsFill.castShadow = false;
-  group.add(stringLightsFill);
-
-  // --- 5. Garden Bollard Additive Light Pools (all 8 bollards) ---
+  // --- 5. Garden Bollard Additive Light Pools (1-draw-call InstancedMesh across all 8 bollards!) ---
   const bollardPoolTex = createBollardPoolTexture();
   const bollardPoolGeo = new THREE.PlaneGeometry(1.85, 1.85);
   const bollardPoolMat = new THREE.MeshBasicMaterial({
@@ -1682,27 +2026,37 @@ export function createLightingRig(
     toneMapped: false,
   });
 
-  const bollardPoolsGroup = new THREE.Group();
-  bollardPoolsGroup.name = 'Garden_Bollard_Pools';
-  const bollardPoolMeshes: THREE.Mesh[] = [];
-  for (const bollard of CABIN_ARCHITECTURE.gardenBollards) {
-    const poolMesh = new THREE.Mesh(bollardPoolGeo, bollardPoolMat);
-    poolMesh.name = `Pool_${bollard.id}`;
-    poolMesh.rotation.x = -Math.PI * 0.5;
-    poolMesh.position.set(
+  const bollardSpecs = CABIN_ARCHITECTURE.gardenBollards;
+  const bollardPoolsCount = Math.max(1, bollardSpecs.length);
+  const bollardPoolsMesh = new THREE.InstancedMesh(
+    bollardPoolGeo,
+    bollardPoolMat,
+    bollardPoolsCount,
+  );
+  bollardPoolsMesh.name = 'Garden_Bollard_Pools';
+  bollardPoolsMesh.castShadow = false;
+  bollardPoolsMesh.receiveShadow = false;
+  bollardPoolsMesh.frustumCulled = false;
+  bollardPoolsMesh.renderOrder = 2;
+  bollardPoolsMesh.count = bollardSpecs.length;
+
+  const bollardPoolDummy = new THREE.Object3D();
+  bollardPoolDummy.rotation.set(-Math.PI * 0.5, 0, 0);
+  for (let i = 0; i < bollardSpecs.length; i += 1) {
+    const bollard = bollardSpecs[i]!;
+    bollardPoolDummy.position.set(
       bollard.position[0],
       bollard.position[1] + 0.045,
       bollard.position[2],
     );
-    poolMesh.castShadow = false;
-    poolMesh.receiveShadow = false;
-    poolMesh.renderOrder = 2;
-    bollardPoolsGroup.add(poolMesh);
-    bollardPoolMeshes.push(poolMesh);
+    bollardPoolDummy.scale.set(1, 1, 1);
+    bollardPoolDummy.updateMatrix();
+    bollardPoolsMesh.setMatrixAt(i, bollardPoolDummy.matrix);
   }
-  group.add(bollardPoolsGroup);
+  bollardPoolsMesh.instanceMatrix.needsUpdate = true;
+  group.add(bollardPoolsMesh);
 
-  // --- 6. Plinth Base Soft Contact Shadow Plane (`Y = -0.955`) ---
+  // --- 6. Plinth Base Soft Contact Shadow Plane (`Y = -0.955`, 1-instance InstancedMesh shares basic+instancing program) ---
   const contactShadowTex = createPlinthContactShadowTexture();
   const contactShadowGeo = new THREE.PlaneGeometry(23.5, 22.5);
   const contactShadowMat = new THREE.MeshBasicMaterial({
@@ -1712,13 +2066,22 @@ export function createLightingRig(
     opacity: 0.72,
     depthWrite: false,
   });
-  const contactShadowMesh = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  const contactShadowMesh = new THREE.InstancedMesh(
+    contactShadowGeo,
+    contactShadowMat,
+    1,
+  );
   contactShadowMesh.name = 'Plinth_Contact_Shadow';
-  contactShadowMesh.rotation.x = -Math.PI * 0.5;
-  contactShadowMesh.position.set(0, -0.955, 0);
   contactShadowMesh.castShadow = false;
   contactShadowMesh.receiveShadow = false;
+  contactShadowMesh.frustumCulled = false;
   contactShadowMesh.renderOrder = -10;
+  bollardPoolDummy.position.set(0, -0.955, 0);
+  bollardPoolDummy.rotation.set(-Math.PI * 0.5, 0, 0);
+  bollardPoolDummy.scale.set(1, 1, 1);
+  bollardPoolDummy.updateMatrix();
+  contactShadowMesh.setMatrixAt(0, bollardPoolDummy.matrix);
+  contactShadowMesh.instanceMatrix.needsUpdate = true;
   group.add(contactShadowMesh);
 
     // --- 7. Live Staggered 3Hz Study PC Dual Dashboards, Mirror IBL Default & Categorized HDR Emissives ---
@@ -1740,6 +2103,10 @@ export function createLightingRig(
   // --- 8. Single-InstancedMesh Soft Volumetric Soffit & Sconce Mist Cones ---
   const volumetricCones = createVolumetricLightCones(loadedCabin);
   group.add(volumetricCones.mesh);
+
+  // --- 9. Single-Pass 1-Draw-Call Radial Additive Glow Halos (visible ONLY when singlePass === true) ---
+  const glowHalos = createSinglePassGlowHalos(loadedCabin);
+  group.add(glowHalos.mesh);
 
   // --- Pre-allocated Seasonal & Day/Night Palettes (zero per-frame allocations!) ---
   const nightBackdrops: Record<'spring' | 'summer' | 'autumn' | 'winter', BackdropPalette> = {
@@ -1862,9 +2229,12 @@ export function createLightingRig(
     winter: 0,
   };
 
-  // Quality, perf tier & smart on-demand shadow update tracking state
-  let currentIsMobile = false;
-  let currentPerfTier: LightingPerfTier = 'high';
+  // Quality, render mode, perf tier & smart on-demand shadow update tracking state
+  let currentIsMobile = initialIsMobileOpt;
+  let currentQualityMode: 'eco' | 'ultra' = initialQualityModeOpt;
+  let currentSinglePass = initialSinglePassOpt;
+  let currentPerfTier: LightingPerfTier = initialIsMobileOpt ? 'balanced' : 'high';
+  let activePointLightCount = 1;
   let initialized = false;
   let lastTime = 0;
   let deskFactor = 1.0;
@@ -1925,8 +2295,60 @@ export function createLightingRig(
     }
   };
 
+  const applyPointLightBudget = (): void => {
+    const useThreeLights = currentQualityMode === 'ultra';
+    if (useThreeLights) {
+      if (livingStudyLight.parent !== group) {
+        group.add(livingStudyLight);
+      }
+      if (loftLight.parent !== group) {
+        group.add(loftLight);
+      }
+      hearthLight.distance = 9.4;
+      activePointLightCount = 3;
+    } else {
+      if (livingStudyLight.parent === group) {
+        group.remove(livingStudyLight);
+      }
+      if (loftLight.parent === group) {
+        group.remove(loftLight);
+      }
+      hearthLight.distance = 13.5;
+      activePointLightCount = 1;
+    }
+  };
+
+  const applyEmissiveToneMappingMode = (): void => {
+    const categories = Object.keys(emissiveMaterials) as EmissiveCategory[];
+    for (let c = 0; c < categories.length; c += 1) {
+      const cat = categories[c]!;
+      const targetToneMapped = currentSinglePass ? true : cat === 'pcScreen';
+      const entries = emissiveMaterials[cat];
+      for (let i = 0; i < entries.length; i += 1) {
+        const mat = entries[i]!.material;
+        if (mat.toneMapped !== targetToneMapped) {
+          mat.toneMapped = targetToneMapped;
+          mat.needsUpdate = true;
+        }
+      }
+    }
+    if (bollardPoolMat.toneMapped !== currentSinglePass) {
+      bollardPoolMat.toneMapped = currentSinglePass;
+      bollardPoolMat.needsUpdate = true;
+    }
+  };
+
+  const calibrateEmissive = (rawIntensity: number): number => {
+    const clamped = Math.max(0, rawIntensity);
+    if (!currentSinglePass) return clamped;
+    // Smooth rational AgX filament calibration: prevents harsh neon-yellow clipping without BloomEffect
+    // while keeping warm golden saturation rich across all fixtures.
+    return (clamped * 2.8) / (clamped + 2.2);
+  };
+
   const applyShadowQuality = (): void => {
-    const useCompactShadow = currentIsMobile || currentPerfTier === 'low';
+    const useCompactShadow =
+      currentIsMobile || currentQualityMode === 'eco' || currentPerfTier === 'low';
     const targetSize = useCompactShadow ? 1024 : 2048;
     if (
       keyLight.shadow.mapSize.x !== targetSize ||
@@ -1945,6 +2367,39 @@ export function createLightingRig(
       renderer.shadowMap.needsUpdate = true;
     }
   };
+
+  // Apply initial PointLight budget, emissive toneMapped flags & shadow resolution before first compile!
+  applyPointLightBudget();
+  applyEmissiveToneMappingMode();
+  applyShadowQuality();
+  glowHalos.mesh.visible = currentSinglePass;
+
+  const setRenderMode = (opts: {
+    qualityMode: 'eco' | 'ultra';
+    isMobile: boolean;
+    singlePass: boolean;
+  }): void => {
+    const lightBudgetChanged = opts.qualityMode !== currentQualityMode;
+    const singlePassChanged = opts.singlePass !== currentSinglePass;
+    const shadowChanged =
+      opts.isMobile !== currentIsMobile || lightBudgetChanged;
+    currentQualityMode = opts.qualityMode;
+    currentIsMobile = opts.isMobile;
+    currentSinglePass = opts.singlePass;
+
+    if (lightBudgetChanged) {
+      applyPointLightBudget();
+    }
+    if (singlePassChanged) {
+      applyEmissiveToneMappingMode();
+      glowHalos.mesh.visible = currentSinglePass;
+    }
+    if (shadowChanged) {
+      applyShadowQuality();
+    }
+  };
+
+  const getActivePointLightCount = (): number => activePointLightCount;
 
   const setQuality = (isMobile: boolean, perfTier?: LightingPerfTier): void => {
     const nextTier = perfTier ?? currentPerfTier;
@@ -1980,6 +2435,13 @@ export function createLightingRig(
 
     let dt = 0;
     if (!initialized) {
+      if (params.qualityMode !== undefined || params.singlePass !== undefined) {
+        setRenderMode({
+          qualityMode: params.qualityMode ?? currentQualityMode,
+          isMobile: params.isMobile,
+          singlePass: params.singlePass ?? currentSinglePass,
+        });
+      }
       setQuality(params.isMobile, params.perfTier);
       deskFactor = params.deskLampOn ? 1 : 0;
       bedsideFactor = params.bedsideLampOn ? 1 : 0;
@@ -1993,6 +2455,17 @@ export function createLightingRig(
       initialized = true;
     } else {
       if (
+        (params.qualityMode !== undefined &&
+          params.qualityMode !== currentQualityMode) ||
+        (params.singlePass !== undefined &&
+          params.singlePass !== currentSinglePass)
+      ) {
+        setRenderMode({
+          qualityMode: params.qualityMode ?? currentQualityMode,
+          isMobile: params.isMobile,
+          singlePass: params.singlePass ?? currentSinglePass,
+        });
+      } else if (
         params.isMobile !== currentIsMobile ||
         (params.perfTier !== undefined && params.perfTier !== currentPerfTier)
       ) {
@@ -2181,6 +2654,9 @@ export function createLightingRig(
       const roofPosY = roofDetachableGroup ? roofDetachableGroup.position.y : 0;
       const roofVisible = roofDetachableGroup ? roofDetachableGroup.visible : true;
       const blindSlatRotX = firstBlindSlat ? firstBlindSlat.rotation.x : 0;
+      if (Math.abs(blindSlatRotX - lastBlindSlatRotX) > 1e-4) {
+        loadedCabin.syncBlindSlats();
+      }
 
       const shadowStateChanged =
         shadowBootFramesRemaining > 0 ||
@@ -2284,57 +2760,86 @@ export function createLightingRig(
     const hearthFlickerNorm = clamp01((hearthFlicker - 0.82) / 0.38);
 
     const hearthLightDrive = 0.38 * hearthEmberCurve + 0.62 * hearth;
-    hearthLight.intensity =
-      hearthLightDrive * 8.0 * hearthFlicker * (1.0 - 0.45 * day);
-    tmpColorA.copy(hearthEmberDeep).lerp(hearthCoreWarm, hearthFlameCurve);
-    hearthLight.color
-      .copy(tmpColorA)
-      .lerp(hearthCoreHot, hearthFlickerNorm * (0.35 + 0.65 * hearthFlameCurve));
-    hearthLight.position.set(
-      -3.22 + 0.04 * flickerAmp * Math.sin(t * 9.1),
-      1.04 + 0.03 * flickerAmp * Math.sin(t * 11.4 + 0.7),
-      0.50 + 0.03 * flickerAmp * Math.cos(t * 8.3),
-    );
+    if (activePointLightCount === 1) {
+      // Eco 1-PointLight mode: hearthLight anchors the cabin's dynamic warm illumination,
+      // gently blending dimmer/lamp warmth so the interior remains lush even if hearth is damped.
+      const interiorFallback =
+        (dimmer * 2.2 + atriumPendantFactor * 0.45 + deskFactor * 0.35 + bedsideFactor * 0.35) *
+        nightBoost *
+        (1.0 + cutaway * 0.22);
+      hearthLight.intensity =
+        hearthLightDrive * 8.8 * hearthFlicker * (1.0 - 0.42 * day) + interiorFallback;
+      const fireShare = clamp01(hearthLightDrive * 1.15);
+      tmpColorA.copy(hearthEmberDeep).lerp(hearthCoreWarm, hearthFlameCurve);
+      tmpColorB.copy(tmpColorA).lerp(
+        hearthCoreHot,
+        hearthFlickerNorm * (0.35 + 0.65 * hearthFlameCurve),
+      );
+      hearthLight.color.setHex(0xffa048).lerp(tmpColorB, fireShare);
+      hearthLight.position.set(
+        THREE.MathUtils.lerp(-0.4, -2.75, fireShare) +
+          0.04 * flickerAmp * fireShare * Math.sin(t * 9.1),
+        THREE.MathUtils.lerp(2.15, 1.18, fireShare) +
+          0.03 * flickerAmp * fireShare * Math.sin(t * 11.4 + 0.7),
+        THREE.MathUtils.lerp(0.32, 0.50, fireShare) +
+          0.03 * flickerAmp * fireShare * Math.cos(t * 8.3),
+      );
+    } else {
+      hearthLight.intensity =
+        hearthLightDrive * 8.0 * hearthFlicker * (1.0 - 0.45 * day);
+      tmpColorA.copy(hearthEmberDeep).lerp(hearthCoreWarm, hearthFlameCurve);
+      hearthLight.color
+        .copy(tmpColorA)
+        .lerp(hearthCoreHot, hearthFlickerNorm * (0.35 + 0.65 * hearthFlameCurve));
+      hearthLight.position.set(
+        -3.22 + 0.04 * flickerAmp * Math.sin(t * 9.1),
+        1.04 + 0.03 * flickerAmp * Math.sin(t * 11.4 + 0.7),
+        0.50 + 0.03 * flickerAmp * Math.cos(t * 8.3),
+      );
 
-    // Living/Study/Wellness warm 2500K molten-gold fill (dimmer + atrium pendant + hearth warmth)
-    livingStudyLight.intensity =
-      (dimmer * 7.6 + atriumPendantFactor * 1.15 + hearthLightDrive * 1.15) *
-      nightBoost *
-      (1.0 + cutaway * 0.28);
+      // Living/Study/Wellness warm 2500K molten-gold fill (gently compensates removed deskLampLight & stringLightsFill)
+      livingStudyLight.intensity =
+        (dimmer * 7.8 +
+          atriumPendantFactor * 1.2 +
+          hearthLightDrive * 1.15 +
+          deskFactor * 1.15 +
+          stringLightsFactor * 0.45) *
+        nightBoost *
+        (1.0 + cutaway * 0.28);
 
-    // Study desk lamp localized fill
-    deskLampLight.intensity = deskFactor * 4.4 * (1.0 - 0.48 * day);
+      // Loft warm 2550K fill (bedside lamp + dimmer + gentle compensation for removed terraceLight)
+      const loftDrive = dimmer * 0.42 + bedsideFactor * 0.58;
+      const blindsCozyBoost = 1.0 + (1.0 - blinds) * 0.12;
+      loftLight.intensity =
+        (loftDrive * 7.8 + tubFactor * 0.65) *
+        nightBoost *
+        blindsCozyBoost *
+        (1.0 + cutaway * 0.28);
+    }
 
-    // Loft warm 2550K fill (bedside lamp + dimmer, subtly cozied by blinds)
-    const loftDrive = dimmer * 0.42 + bedsideFactor * 0.58;
-    const blindsCozyBoost = 1.0 + (1.0 - blinds) * 0.12;
-    loftLight.intensity =
-      loftDrive * 7.6 * nightBoost * blindsCozyBoost * (1.0 + cutaway * 0.28);
-
-    // Upper roof terrace warm accent (dimmer + NW Hinoki soaking tub submerged glow)
-    terraceLight.intensity =
-      (dimmer * 2.25 + tubFactor * 1.65) *
-      (1.0 - 0.72 * day) *
-      (1.0 - 0.35 * cutaway);
-
-    // Front deck 2200K Edison string lights warm accent pool (non-shadow, softened on mobile)
-    const stringFillBase = params.isMobile ? 2.1 : 2.8;
-    stringLightsFill.intensity =
-      stringLightsFactor * stringFillBase * (1.0 - 0.76 * day);
-
-    // --- F. Garden Bollard Additive Ground Pools & Plinth Contact Shadow ---
+    // --- F. Garden Bollard Additive Ground Pools (1 InstancedMesh) & Plinth Contact Shadow ---
     const bollardNightScale = 1.0 - 0.82 * day;
     const poolOpacity = bollardFactor * 0.58 * bollardNightScale;
     bollardPoolMat.opacity = poolOpacity;
-    bollardPoolsGroup.visible = poolOpacity > 0.008;
+    bollardPoolsMesh.visible = poolOpacity > 0.008 && bollardSpecs.length > 0;
 
-    if (bollardPoolsGroup.visible) {
+    if (bollardPoolsMesh.visible) {
       const poolScale = 0.86 + 0.14 * bollardFactor;
-      for (let i = 0; i < bollardPoolMeshes.length; i += 1) {
+      bollardPoolDummy.rotation.set(-Math.PI * 0.5, 0, 0);
+      for (let i = 0; i < bollardSpecs.length; i += 1) {
+        const bollard = bollardSpecs[i]!;
         const pulse = 1.0 + 0.015 * Math.sin(t * 1.4 + i * 0.9);
         const s = poolScale * pulse;
-        bollardPoolMeshes[i]!.scale.set(s, s, 1);
+        bollardPoolDummy.position.set(
+          bollard.position[0],
+          bollard.position[1] + 0.045,
+          bollard.position[2],
+        );
+        bollardPoolDummy.scale.set(s, s, 1);
+        bollardPoolDummy.updateMatrix();
+        bollardPoolsMesh.setMatrixAt(i, bollardPoolDummy.matrix);
       }
+      bollardPoolsMesh.instanceMatrix.needsUpdate = true;
     }
 
     contactShadowMat.opacity = THREE.MathUtils.lerp(0.68, 0.84, day);
@@ -2356,7 +2861,7 @@ export function createLightingRig(
     // 3-stage hearth: stage 0 = off, stage 1 (0.46) = warm embers + dim low flame, stage 2 (1.0) = roaring
     setCategoryIntensity(
       emissiveMaterials.hearth,
-      hearthEmberCurve * 3.55 * emberPulse * fireDayAtten,
+      calibrateEmissive(hearthEmberCurve * 3.55 * emberPulse * fireDayAtten),
     );
     const flamesVisible = hearth > 0.01;
     for (let i = 0; i < loadedCabin.emissives.flames.length; i += 1) {
@@ -2364,59 +2869,59 @@ export function createLightingRig(
     }
     setCategoryIntensity(
       emissiveMaterials.flames,
-      hearthFlameCurve * 4.15 * flamePulse * fireDayAtten,
+      calibrateEmissive(hearthFlameCurve * 4.15 * flamePulse * fireDayAtten),
       hearthFlameCurve,
     );
 
     const roofCutawayDim = 1.0 - 0.58 * cutaway;
     setCategoryIntensity(
       emissiveMaterials.soffit,
-      dimmer * 3.45 * archDayAtten * roofCutawayDim,
+      calibrateEmissive(dimmer * 3.45 * archDayAtten * roofCutawayDim),
       dimmer,
     );
     // Illuminated wide cantilevered entry steps (Emissive_Step_LED_Deck/Upper/Lower):
     // 2350K warm amber HDR calibration (~1.235 rec709 lum @ 2.85 night -> subtle selective bloom, zero whiteout).
     setCategoryIntensity(
       emissiveMaterials.stepLed,
-      dimmer * 2.85 * archDayAtten,
+      calibrateEmissive(dimmer * 2.85 * archDayAtten),
       dimmer,
     );
     setCategoryIntensity(
       emissiveMaterials.cove,
-      dimmer * 2.85 * archDayAtten,
+      calibrateEmissive(dimmer * 2.85 * archDayAtten),
       dimmer,
     );
     setCategoryIntensity(
       emissiveMaterials.dimmerHalo,
-      (0.32 + 0.68 * dimmer) * 2.35 * indicatorDayAtten,
+      calibrateEmissive((0.32 + 0.68 * dimmer) * 2.35 * indicatorDayAtten),
       0.32 + 0.68 * dimmer,
     );
     setCategoryIntensity(
       emissiveMaterials.floorLamp,
-      dimmer * 2.95 * lampDayAtten,
+      calibrateEmissive(dimmer * 2.95 * lampDayAtten),
       dimmer,
     );
 
     const lanternDrive = Math.max(bollardFactor * 0.9, dimmer * 0.65);
     setCategoryIntensity(
       emissiveMaterials.deckLantern,
-      lanternDrive * 2.65 * candlePulse * archDayAtten,
+      calibrateEmissive(lanternDrive * 2.65 * candlePulse * archDayAtten),
       lanternDrive,
     );
 
     setCategoryIntensity(
       emissiveMaterials.bollard,
-      bollardFactor * 4.9 * archDayAtten,
+      calibrateEmissive(bollardFactor * 4.9 * archDayAtten),
       bollardFactor,
     );
     setCategoryIntensity(
       emissiveMaterials.deskLamp,
-      deskFactor * 3.15 * lampDayAtten,
+      calibrateEmissive(deskFactor * 3.15 * lampDayAtten),
       deskFactor,
     );
     setCategoryIntensity(
       emissiveMaterials.bedsideLamp,
-      bedsideFactor * 2.95 * lampDayAtten,
+      calibrateEmissive(bedsideFactor * 2.95 * lampDayAtten),
       bedsideFactor,
     );
 
@@ -2426,7 +2931,7 @@ export function createLightingRig(
       1.85 * (0.45 + 0.55 * dimmer) * THREE.MathUtils.lerp(1.0, 0.58, day);
     setCategoryIntensity(
       emissiveMaterials.atriumPendant,
-      THREE.MathUtils.lerp(0.04, atriumTargetOn, atriumPendantFactor),
+      calibrateEmissive(THREE.MathUtils.lerp(0.04, atriumTargetOn, atriumPendantFactor)),
       atriumPendantFactor,
     );
 
@@ -2439,21 +2944,21 @@ export function createLightingRig(
       setCategoryColorAndIntensity(
         emissiveMaterials.espressoLed,
         tmpColorA,
-        brewIntensity,
+        calibrateEmissive(brewIntensity),
         1.0,
       );
     } else if (params.espressoCupReady) {
       setCategoryColorAndIntensity(
         emissiveMaterials.espressoLed,
         espressoReadyColor,
-        1.6 * espressoDayAtten,
+        calibrateEmissive(1.6 * espressoDayAtten),
         1.0,
       );
     } else {
       setCategoryColorAndIntensity(
         emissiveMaterials.espressoLed,
         espressoIdleColor,
-        0.9 * espressoDayAtten,
+        calibrateEmissive(0.9 * espressoDayAtten),
         0.85,
       );
     }
@@ -2461,7 +2966,7 @@ export function createLightingRig(
     // 3. Hinoki Soaking Tub Underwater LED: submerged warm 2400K amber (2.3 night / 0.9 day, 0 when off)
     setCategoryIntensity(
       emissiveMaterials.tubLed,
-      THREE.MathUtils.lerp(2.3, 0.9, day) * tubFactor,
+      calibrateEmissive(THREE.MathUtils.lerp(2.3, 0.9, day) * tubFactor),
       tubFactor,
     );
 
@@ -2474,7 +2979,7 @@ export function createLightingRig(
     setCategoryColorAndIntensity(
       emissiveMaterials.wellnessHalo,
       tmpColorB,
-      THREE.MathUtils.lerp(haloNightPeak, haloDayPeak, day) * wellnessHaloFactor,
+      calibrateEmissive(THREE.MathUtils.lerp(haloNightPeak, haloDayPeak, day) * wellnessHaloFactor),
       wellnessHaloFactor,
     );
 
@@ -2482,7 +2987,7 @@ export function createLightingRig(
     const stringTargetOn = THREE.MathUtils.lerp(3.0, 1.15, day);
     setCategoryIntensity(
       emissiveMaterials.stringBulbs,
-      THREE.MathUtils.lerp(0.02, stringTargetOn, stringLightsFactor),
+      calibrateEmissive(THREE.MathUtils.lerp(0.02, stringTargetOn, stringLightsFactor)),
       stringLightsFactor,
     );
 
@@ -2493,14 +2998,14 @@ export function createLightingRig(
       0.09 * Math.sin(t * 11.7 + 2.1);
     setCategoryIntensity(
       emissiveMaterials.mantelCandles,
-      mantelFlicker * THREE.MathUtils.lerp(1.0, 0.52, day),
+      calibrateEmissive(mantelFlicker * THREE.MathUtils.lerp(1.0, 0.52, day)),
       1.0,
     );
 
     // 7. Architectural Up/Down Wall Sconces: 2.4 night / 0.5 day when gardenLightsOn
     setCategoryIntensity(
       emissiveMaterials.sconces,
-      THREE.MathUtils.lerp(2.4, 0.5, day) * bollardFactor,
+      calibrateEmissive(THREE.MathUtils.lerp(2.4, 0.5, day) * bollardFactor),
       bollardFactor,
     );
 
@@ -2515,20 +3020,20 @@ export function createLightingRig(
     setCategoryColorAndIntensity(
       emissiveMaterials.pillLed,
       tmpColorC,
-      (params.pillTakenToday ? 1.85 : 2.25) * pillPulse * indicatorDayAtten,
+      calibrateEmissive((params.pillTakenToday ? 1.85 : 2.25) * pillPulse * indicatorDayAtten),
     );
 
     const weatherPulse = 1.0 + 0.1 * Math.sin(t * 2.2 + 1.0);
     setCategoryIntensity(
       emissiveMaterials.weatherRing,
-      2.45 * weatherPulse * indicatorDayAtten,
+      calibrateEmissive(2.45 * weatherPulse * indicatorDayAtten),
     );
 
     const vinylDrive = params.vinylPlaying === false ? 0.45 : 1.0;
     const vinylPulse = 1.0 + 0.06 * Math.sin(t * 2.6 + 0.4);
     setCategoryIntensity(
       emissiveMaterials.vinylLed,
-      2.3 * vinylDrive * vinylPulse * indicatorDayAtten,
+      calibrateEmissive(2.3 * vinylDrive * vinylPulse * indicatorDayAtten),
     );
 
     // --- H. Whisper-Soft Volumetric Soffit & Wall Sconce Mist Cones (1 InstancedMesh, alpha <= 0.06) ---
@@ -2543,6 +3048,30 @@ export function createLightingRig(
     volumetricCones.uniforms.uSconceAlpha.value = sconceConeAlpha;
     volumetricCones.mesh.visible =
       soffitConeAlpha > 0.002 || sconceConeAlpha > 0.002;
+
+    // --- I. Single-Pass Radial Additive Glow Halos (1 draw call, visible ONLY when singlePass === true) ---
+    if (currentSinglePass) {
+      const haloNight = 1.0 - 0.76 * day;
+      const hFire = hearthFlameCurve * flamePulse * (1.0 - 0.56 * day);
+      const hBollard = bollardFactor * haloNight;
+      const hString = stringLightsFactor * haloNight;
+      const hSconce = bollardFactor * haloNight * (0.35 + 0.65 * dimmer);
+      const hPendant =
+        atriumPendantFactor * (0.45 + 0.55 * dimmer) * (1.0 - 0.62 * day);
+      const hLantern = lanternDrive * candlePulse * haloNight;
+
+      glowHalos.uniforms.uGroupDriveA.value.set(hFire, hBollard, hString, hSconce);
+      glowHalos.uniforms.uGroupDriveB.value.set(hPendant, hLantern);
+      glowHalos.mesh.visible =
+        hFire > 0.01 ||
+        hBollard > 0.01 ||
+        hString > 0.01 ||
+        hSconce > 0.01 ||
+        hPendant > 0.01 ||
+        hLantern > 0.01;
+    } else if (glowHalos.mesh.visible) {
+      glowHalos.mesh.visible = false;
+    }
   };
 
   const dispose = (): void => {
@@ -2554,16 +3083,19 @@ export function createLightingRig(
     }
     envRenderTarget.dispose();
 
+    glowHalos.dispose();
     volumetricCones.dispose();
     studyPcDashboards.dispose();
 
     backdropGeo.dispose();
     backdropMat.dispose();
 
+    bollardPoolsMesh.dispose();
     bollardPoolGeo.dispose();
     bollardPoolMat.dispose();
     bollardPoolTex.dispose();
 
+    contactShadowMesh.dispose();
     contactShadowGeo.dispose();
     contactShadowMat.dispose();
     contactShadowTex.dispose();
@@ -2583,6 +3115,8 @@ export function createLightingRig(
     update,
     setQuality,
     setPerfTier,
+    setRenderMode,
+    getActivePointLightCount,
     requestShadowUpdate,
     dispose,
   };

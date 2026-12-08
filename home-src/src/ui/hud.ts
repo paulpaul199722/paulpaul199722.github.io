@@ -12,6 +12,7 @@ import {
   type CabinState,
   type CabinStore,
   type Lang,
+  type QualityMode,
   type SeasonName,
   type ViewMode,
 } from '../state/cabinStore';
@@ -46,6 +47,8 @@ export interface HudCallbacks {
   readonly onToggleCinemaTour?: () => void;
   readonly onCapturePostcard?: () => void;
   readonly onVirtualMove?: (strafeX: number, forwardY: number) => void;
+  readonly onQualityModeToggle?: () => void;
+  readonly onQualityModeChange?: (mode: QualityMode) => void;
 }
 
 export type CabinHudCallbacks = HudCallbacks;
@@ -440,6 +443,12 @@ const SVG_CAMERA =
 
 const SVG_CHECK =
   '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+const SVG_QUALITY_ECO =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5h6.8L10 22l9.5-11.5h-6.8L13 2Z"/></svg>';
+
+const SVG_QUALITY_ULTRA =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 14.3 9.7 21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3L12 3Z"/></svg>';
 
 // ---------------------------------------------------------------------------
 // Bilingual Helpers (with optional external `t` resolver override)
@@ -964,6 +973,7 @@ export function createCabinHud(
   let lastHudLang: Lang | null = null;
   let lastTimeOfDayRendered: CabinState['timeOfDay'] | null = null;
   let lastAudioRendered: boolean | null = null;
+  let lastQualityModeRendered: QualityMode | null = null;
   let lastTourActiveRendered: boolean | null = null;
   let lastDiscoveredPropsRef: readonly PropNodeName[] | null = null;
   let lastDiscoveredPropsLen = -1;
@@ -1014,6 +1024,7 @@ export function createCabinHud(
   let lastRootSeason: SeasonName | null = null;
   let lastRootTime: CabinState['timeOfDay'] | null = null;
   let lastRootLang: Lang | null = null;
+  let lastRootQuality: QualityMode | null = null;
   let lastBodyHasOpenCard: boolean | null = null;
   let lastBodyHasInspector: boolean | null = null;
   let lastBodyIsInterior: boolean | null = null;
@@ -1032,6 +1043,7 @@ export function createCabinHud(
   // Top-level scalar dirty-check snapshot for O(1) idle exits in hud.update()
   let hasHudRenderSnap = false;
   let snapLang: Lang = 'zh';
+  let snapQualityMode: QualityMode = 'ultra';
   let snapSeason: SeasonName = 'autumn';
   let snapTimeOfDay: CabinState['timeOfDay'] = 'night';
   let snapViewMode: ViewMode = 'isometric';
@@ -1495,6 +1507,9 @@ export function createCabinHud(
   const viewModeBtns = new Map<ViewMode, HTMLButtonElement>();
   let timeToggleBtn: HTMLButtonElement | null = null;
   let audioToggleBtn: HTMLButtonElement | null = null;
+  let qualityToggleBtn: HTMLButtonElement | null = null;
+  let qualityIconEl: HTMLSpanElement | null = null;
+  let qualityLabelEl: HTMLSpanElement | null = null;
   let langToggleBtn: HTMLButtonElement | null = null;
   let langZhSpan: HTMLSpanElement | null = null;
   let langEnSpan: HTMLSpanElement | null = null;
@@ -1628,6 +1643,34 @@ export function createCabinHud(
       callbacks.onAudioToggle();
     });
 
+    qualityToggleBtn = document.createElement('button');
+    qualityToggleBtn.type = 'button';
+    qualityToggleBtn.className = 'hud-quality-btn';
+    qualityToggleBtn.dataset.action = 'toggle-quality';
+    qualityToggleBtn.dataset.qualityToggle = 'true';
+    qualityToggleBtn.setAttribute('aria-pressed', 'false');
+
+    qualityIconEl = document.createElement('span');
+    qualityIconEl.className = 'hud-quality-btn__icon';
+    qualityIconEl.setAttribute('aria-hidden', 'true');
+    qualityIconEl.innerHTML = SVG_QUALITY_ECO;
+
+    qualityLabelEl = document.createElement('span');
+    qualityLabelEl.className = 'hud-quality-btn__label';
+
+    qualityToggleBtn.append(qualityIconEl, qualityLabelEl);
+    qualityToggleBtn.addEventListener('click', () => {
+      const nextMode: QualityMode =
+        store.getState().qualityMode === 'ultra' ? 'eco' : 'ultra';
+      if (callbacks.onQualityModeChange) {
+        callbacks.onQualityModeChange(nextMode);
+      } else if (callbacks.onQualityModeToggle) {
+        callbacks.onQualityModeToggle();
+      } else {
+        store.setQualityMode(nextMode);
+      }
+    });
+
     langToggleBtn = document.createElement('button');
     langToggleBtn.type = 'button';
     langToggleBtn.className = 'hud-lang-btn';
@@ -1661,6 +1704,7 @@ export function createCabinHud(
     utilityGroup.append(
       timeToggleBtn,
       audioToggleBtn,
+      qualityToggleBtn,
       langToggleBtn,
       drawerToggleBtn,
     );
@@ -4580,6 +4624,7 @@ export function createCabinHud(
     if (
       hasHudRenderSnap &&
       snapLang === state.lang &&
+      snapQualityMode === state.qualityMode &&
       snapSeason === state.season &&
       snapTimeOfDay === state.timeOfDay &&
       snapViewMode === state.viewMode &&
@@ -4614,6 +4659,7 @@ export function createCabinHud(
 
     hasHudRenderSnap = true;
     snapLang = state.lang;
+    snapQualityMode = state.qualityMode;
     snapSeason = state.season;
     snapTimeOfDay = state.timeOfDay;
     snapViewMode = state.viewMode;
@@ -4681,6 +4727,12 @@ export function createCabinHud(
         const nextHtmlLang = zh ? 'zh-Hant-HK' : 'en';
         if (rootEl.lang !== nextHtmlLang) {
           rootEl.lang = nextHtmlLang;
+        }
+      }
+      if (lastRootQuality !== state.qualityMode) {
+        lastRootQuality = state.qualityMode;
+        if (rootEl.dataset.quality !== state.qualityMode) {
+          rootEl.dataset.quality = state.qualityMode;
         }
       }
       if (lastBodyHasOpenCard !== hasOpenCard) {
@@ -4847,6 +4899,42 @@ export function createCabinHud(
           : 'Play Ambient Soundscape';
       audioToggleBtn.setAttribute('aria-label', label);
       audioToggleBtn.title = label;
+    }
+
+    if (
+      qualityToggleBtn &&
+      (lastQualityModeRendered !== state.qualityMode || langChanged)
+    ) {
+      const isUltra = state.qualityMode === 'ultra';
+      if (lastQualityModeRendered !== state.qualityMode && qualityIconEl) {
+        qualityIconEl.innerHTML = isUltra ? SVG_QUALITY_ULTRA : SVG_QUALITY_ECO;
+      }
+      lastQualityModeRendered = state.qualityMode;
+      qualityToggleBtn.classList.toggle('is-active', isUltra);
+      qualityToggleBtn.classList.toggle('is-eco', !isUltra);
+      qualityToggleBtn.dataset.qualityMode = state.qualityMode;
+      qualityToggleBtn.setAttribute('aria-pressed', isUltra ? 'true' : 'false');
+      if (qualityLabelEl) {
+        const nextLabel = labelWithResolver(
+          t,
+          isUltra ? 'hud.qualityUltra' : 'hud.qualityEco',
+          state.lang,
+          isUltra ? '精細' : '流暢',
+          isUltra ? 'Ultra' : 'Eco',
+        );
+        if (qualityLabelEl.textContent !== nextLabel) {
+          qualityLabelEl.textContent = nextLabel;
+        }
+      }
+      const aria = labelWithResolver(
+        t,
+        'hud.qualityAria',
+        state.lang,
+        '切換畫質模式（流暢／精細）',
+        'Toggle graphics quality (Eco / Ultra)',
+      );
+      qualityToggleBtn.setAttribute('aria-label', aria);
+      qualityToggleBtn.title = aria;
     }
 
     if (langChanged && langToggleBtn && langZhSpan && langEnSpan) {

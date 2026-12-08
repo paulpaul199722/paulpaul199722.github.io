@@ -45,6 +45,11 @@ export interface PropAnimNodes {
   readonly pcScreenRight: THREE.Mesh | null;
 }
 
+export interface LoadCabinOptions {
+  readonly isMobile?: boolean;
+  readonly qualityMode?: 'eco' | 'ultra';
+}
+
 export interface LoadedCabin {
   readonly gltf: GLTF;
   readonly root: THREE.Group;
@@ -57,6 +62,17 @@ export interface LoadedCabin {
   readonly mirrorMeshes: readonly THREE.Mesh[];
   readonly uv1MeshCount: number;
   readonly shadowCasterCount: number;
+  readonly assetVariant: 'mobile' | 'desktop';
+  readonly lightmapVariant: 'mobile-webp' | 'webp' | 'png';
+  readonly physicalDowngradedCount: number;
+  readonly blindInstanced: boolean;
+  updateLod(
+    viewMode: 'isometric' | 'cutaway' | 'interior',
+    cameraDistance: number,
+    inspectingProp: PropNodeName | null,
+  ): number;
+  getLodCulledCount(): number;
+  syncBlindSlats(): void;
   dispose(): void;
 }
 
@@ -177,6 +193,86 @@ function isTubWaterMesh(mesh: THREE.Mesh): boolean {
   }
   return hasMaterialName(mesh, (name) => name === 'Mat_Terrace_Tub_Water');
 }
+
+function isProtectedPhysicalMaterial(mat: THREE.Material): boolean {
+  const name = mat.name || '';
+  return (
+    name === 'Mat_Glass_Arch' ||
+    name.startsWith('Mat_Glass_') ||
+    name === 'Mat_Int_Glass_Carafe' ||
+    name === 'Mat_Mirror_Reflective' ||
+    name.startsWith('Mat_Mirror_Reflective__') ||
+    name === 'Mat_Terrace_Tub_Water'
+  );
+}
+
+/**
+ * Converts non-glass, non-mirror, non-water `THREE.MeshPhysicalMaterial` instances
+ * into lightweight `THREE.MeshStandardMaterial` (cached 1:1 per source UUID) to
+ * eliminate unnecessary WebGL2 Physical/Clearcoat/Sheen/Specular shader permutations.
+ */
+function downgradePhysicalMaterialCached(
+  mat: THREE.Material,
+  cache: Map<string, THREE.MeshStandardMaterial>,
+  replacedOriginals: Set<THREE.Material>,
+): THREE.Material {
+  if (!(mat instanceof THREE.MeshPhysicalMaterial)) return mat;
+  if (isProtectedPhysicalMaterial(mat)) return mat;
+
+  const existing = cache.get(mat.uuid);
+  if (existing) return existing;
+
+  const std = new THREE.MeshStandardMaterial({
+    name: mat.name,
+    color: mat.color.clone(),
+    map: mat.map,
+    normalMap: mat.normalMap,
+    normalScale: mat.normalScale.clone(),
+    normalMapType: mat.normalMapType,
+    roughness: mat.roughness,
+    roughnessMap: mat.roughnessMap,
+    metalness: mat.metalness,
+    metalnessMap: mat.metalnessMap,
+    aoMap: mat.aoMap,
+    aoMapIntensity: mat.aoMapIntensity,
+    emissive: mat.emissive.clone(),
+    emissiveMap: mat.emissiveMap,
+    emissiveIntensity: mat.emissiveIntensity,
+    vertexColors: mat.vertexColors,
+    side: mat.side,
+    alphaTest: mat.alphaTest,
+    transparent: mat.transparent,
+    opacity: mat.opacity,
+    alphaMap: mat.alphaMap,
+    depthWrite: mat.depthWrite,
+    depthTest: mat.depthTest,
+    envMapIntensity: mat.envMapIntensity,
+    flatShading: mat.flatShading,
+    fog: mat.fog,
+    toneMapped: mat.toneMapped,
+    forceSinglePass: mat.transparent ? true : mat.forceSinglePass,
+  });
+  Object.assign(std.userData, mat.userData);
+
+  cache.set(mat.uuid, std);
+  replacedOriginals.add(mat);
+  return std;
+}
+
+const MICRO_INTERIOR_LOD_NODE_NAMES: readonly string[] = [
+  'Prop_Espresso_Bar',
+  'Prop_Vinyl_Player',
+  'Prop_Wall_Clock',
+  'Prop_Dumbbells',
+  'Prop_Pill_Box',
+  'Prop_Main_Dimmer',
+  'Dimmer_Backplate',
+  'Prop_Wellness_Mirror',
+  'Emissive_Dimmer_Halo',
+];
+
+const LOD_HIDE_DISTANCE = 11.2;
+const LOD_SHOW_DISTANCE = 10.4;
 
 /**
  * Finds the exact named pivot `Object3D` for an animated child node (e.g.
@@ -640,29 +736,99 @@ function shouldMeshCastDirectionalShadow(
   return true;
 }
 
-function loadLightmapWithFallback(
-  textureLoader: THREE.TextureLoader,
-  webpUrl: string,
-  pngUrl: string,
+interface LoadedGlbResult {
+  readonly gltf: GLTF;
+  readonly variant: 'mobile' | 'desktop';
+}
+
+function loadGlbWithFallback(
+  gltfLoader: GLTFLoader,
+  preferMobile: boolean,
+  mobileUrl: string,
+  desktopUrl: string,
   onProgress: (ratio: number) => void,
-): Promise<THREE.Texture> {
+): Promise<LoadedGlbResult> {
   const handleProgress = (event: ProgressEvent<EventTarget>): void => {
     if (event.lengthComputable && event.total > 0) {
       onProgress(Math.min(1, event.loaded / event.total));
     }
   };
 
-  return textureLoader.loadAsync(webpUrl, handleProgress).catch(() => {
-    onProgress(0);
-    return textureLoader.loadAsync(pngUrl, handleProgress);
-  });
+  if (preferMobile) {
+    return gltfLoader
+      .loadAsync(mobileUrl, handleProgress)
+      .then((gltf): LoadedGlbResult => ({ gltf, variant: 'mobile' }))
+      .catch(() => {
+        onProgress(0);
+        return gltfLoader
+          .loadAsync(desktopUrl, handleProgress)
+          .then((gltf): LoadedGlbResult => ({ gltf, variant: 'desktop' }));
+      });
+  }
+
+  return gltfLoader
+    .loadAsync(desktopUrl, handleProgress)
+    .then((gltf): LoadedGlbResult => ({ gltf, variant: 'desktop' }));
+}
+
+interface LoadedLightmapResult {
+  readonly texture: THREE.Texture;
+  readonly variant: 'mobile-webp' | 'webp' | 'png';
+}
+
+function loadLightmapWithFallback(
+  textureLoader: THREE.TextureLoader,
+  preferMobile: boolean,
+  mobileWebpUrl: string,
+  webpUrl: string,
+  pngUrl: string,
+  onProgress: (ratio: number) => void,
+): Promise<LoadedLightmapResult> {
+  const handleProgress = (event: ProgressEvent<EventTarget>): void => {
+    if (event.lengthComputable && event.total > 0) {
+      onProgress(Math.min(1, event.loaded / event.total));
+    }
+  };
+
+  const loadDesktopChain = (): Promise<LoadedLightmapResult> =>
+    textureLoader
+      .loadAsync(webpUrl, handleProgress)
+      .then((texture): LoadedLightmapResult => ({ texture, variant: 'webp' }))
+      .catch(() => {
+        onProgress(0);
+        return textureLoader
+          .loadAsync(pngUrl, handleProgress)
+          .then((texture): LoadedLightmapResult => ({ texture, variant: 'png' }));
+      });
+
+  if (preferMobile) {
+    return textureLoader
+      .loadAsync(mobileWebpUrl, handleProgress)
+      .then((texture): LoadedLightmapResult => ({ texture, variant: 'mobile-webp' }))
+      .catch(() => {
+        onProgress(0);
+        return loadDesktopChain();
+      });
+  }
+
+  return loadDesktopChain();
 }
 
 export async function loadCabinAssets(
   baseUrl?: string,
   onProgress?: (ratio: number) => void,
+  options?: LoadCabinOptions,
 ): Promise<LoadedCabin> {
-  const glbUrl = resolveAssetUrl('models/nordic_cabin.glb', baseUrl);
+  const preferMobileAssets =
+    options?.qualityMode === 'eco' ||
+    (options?.qualityMode === undefined && options?.isMobile === true);
+
+  const mobileGlbUrl = resolveAssetUrl('models/nordic_cabin_mobile.glb', baseUrl);
+  const desktopGlbUrl = resolveAssetUrl('models/nordic_cabin.glb', baseUrl);
+  const mobileLightmapWebpUrl = resolveAssetUrl(
+    'textures/cabin_lightmap_mobile.webp',
+    baseUrl,
+  );
   const lightmapWebpUrl = resolveAssetUrl('textures/cabin_lightmap.webp', baseUrl);
   const lightmapPngUrl = resolveAssetUrl('textures/cabin_lightmap.png', baseUrl);
 
@@ -681,15 +847,21 @@ export async function loadCabinAssets(
 
   const textureLoader = new THREE.TextureLoader();
 
-  const [gltf, lightmapTexture] = await Promise.all([
-    gltfLoader.loadAsync(glbUrl, (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        glbRatio = Math.min(1, event.loaded / event.total);
+  const [glbResult, lightmapResult] = await Promise.all([
+    loadGlbWithFallback(
+      gltfLoader,
+      preferMobileAssets,
+      mobileGlbUrl,
+      desktopGlbUrl,
+      (ratio) => {
+        glbRatio = ratio;
         emitProgress();
-      }
-    }),
+      },
+    ),
     loadLightmapWithFallback(
       textureLoader,
+      preferMobileAssets,
+      mobileLightmapWebpUrl,
       lightmapWebpUrl,
       lightmapPngUrl,
       (ratio) => {
@@ -698,6 +870,11 @@ export async function loadCabinAssets(
       },
     ),
   ]);
+
+  const gltf = glbResult.gltf;
+  const assetVariant = glbResult.variant;
+  const lightmapTexture = lightmapResult.texture;
+  const lightmapVariant = lightmapResult.variant;
 
   glbRatio = 1;
   texRatio = 1;
@@ -818,10 +995,12 @@ export async function loadCabinAssets(
   const mirrorMeshes: THREE.Mesh[] = [];
   const mirrorMeshSet = new Set<THREE.Mesh>();
   const categoryMaterialCache = new Map<string, THREE.Material>();
+  const physicalToStandardCache = new Map<string, THREE.MeshStandardMaterial>();
+  const replacedPhysicalMaterials = new Set<THREE.Material>();
   const shadowBoundsScratch = new THREE.Box3();
   let shadowCasterCount = 0;
 
-  // Apply structural visibility & selective directional shadow flags per CABIN_LAYOUT.structuralGroups.
+  // Apply structural visibility, runtime Physical->Standard downgrade & selective directional shadow flags.
   for (const groupName of STRUCTURAL_GROUP_NAMES) {
     const groupObj = groups[groupName];
     const spec = CABIN_LAYOUT.structuralGroups[groupName];
@@ -833,12 +1012,42 @@ export async function loadCabinAssets(
     groupObj.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
 
-      const emissiveCat = classifyEmissiveMesh(child);
       const isTubWater = isTubWaterMesh(child);
       const isReflectiveMirror = isReflectiveMirrorMesh(child);
       const isCleanPropGlass = isCleanPropGlassMesh(child);
       const isStairBalustrade = isStairBalustradeGlassMesh(child);
       const isGlass = isGlassMesh(child, inGlassGroup);
+
+      // Runtime Physical-to-Standard downgrade (cached 1:1 per source UUID) for every non-glass,
+      // non-mirror, non-water material so zero accidental Physical shader permutations compile.
+      if (!isTubWater && !isReflectiveMirror && !inGlassGroup && !isCleanPropGlass && !isStairBalustrade) {
+        if (Array.isArray(child.material)) {
+          let changed = false;
+          const nextMats = child.material.map((mat) => {
+            const next = downgradePhysicalMaterialCached(
+              mat,
+              physicalToStandardCache,
+              replacedPhysicalMaterials,
+            );
+            if (next !== mat) changed = true;
+            return next;
+          });
+          if (changed) {
+            child.material = nextMats;
+          }
+        } else if (!isGlass && child.material) {
+          const next = downgradePhysicalMaterialCached(
+            child.material,
+            physicalToStandardCache,
+            replacedPhysicalMaterials,
+          );
+          if (next !== child.material) {
+            child.material = next;
+          }
+        }
+      }
+
+      const emissiveCat = classifyEmissiveMesh(child);
 
       if (isTubWater) {
         // Terrace_Tub_Water uses a custom UV0 animated water shader and must never bind UV1 lightmap.
@@ -870,9 +1079,14 @@ export async function loadCabinAssets(
           emissives[resolvedCat].push(child);
           emissiveMeshes.push(child);
         }
-        // Emissive meshes NEVER cast or receive shadows.
+        // Emissive meshes NEVER cast or receive shadows; avoid double-pass transparent flames.
         child.castShadow = false;
         child.receiveShadow = false;
+        for (const mat of getMaterials(child.material)) {
+          if (mat.transparent) {
+            mat.forceSinglePass = true;
+          }
+        }
       } else if (isGlass) {
         // Window glass panes, stair/mezzanine/terrace balustrades, Espresso_Glass_Carafe,
         // Deck_Lantern_Glass & door glass primitives NEVER cast or receive shadows.
@@ -887,21 +1101,249 @@ export async function loadCabinAssets(
           }
         }
       } else {
-        const castsShadow = shouldMeshCastDirectionalShadow(
-          child,
-          groupName,
-          groupObj,
-          spec.castShadow,
-          shadowBoundsScratch,
-        );
+        const isSheerTransparentStatic =
+          groupName === 'Cabin_Static' &&
+          getMaterials(child.material).every((m) => m.transparent);
+        const castsShadow = isSheerTransparentStatic
+          ? false
+          : shouldMeshCastDirectionalShadow(
+              child,
+              groupName,
+              groupObj,
+              spec.castShadow,
+              shadowBoundsScratch,
+            );
         child.castShadow = castsShadow;
-        child.receiveShadow = spec.receiveShadow;
+        child.receiveShadow = isSheerTransparentStatic ? false : spec.receiveShadow;
+        if (isSheerTransparentStatic) {
+          for (const mat of getMaterials(child.material)) {
+            mat.forceSinglePass = true;
+          }
+        }
         if (castsShadow) {
           shadowCasterCount += 1;
         }
       }
     });
   }
+
+  // Dispose replaced Physical material wrappers (shared textures stay live on MeshStandardMaterial).
+  const physicalDowngradedCount = physicalToStandardCache.size;
+  for (const oldMat of replacedPhysicalMaterials) {
+    oldMat.dispose();
+  }
+  replacedPhysicalMaterials.clear();
+
+  // 1-Draw-Call Instanced Blind Slats under Prop_Loft_Blinds (keeps Blind_Slat_* pivots intact for interactions.ts).
+  interface BlindSlatBinding {
+    readonly pivot: THREE.Object3D;
+    readonly mesh: THREE.Mesh;
+  }
+  let blindInstanced = false;
+  let blindInstancedMesh: THREE.InstancedMesh | null = null;
+  let blindBindings: BlindSlatBinding[] = [];
+  let blindLastRotX = new Float32Array(0);
+  let blindLastPosY = new Float32Array(0);
+  const blindScratchInstMat = new THREE.Matrix4();
+  const blindScratchParentInv = new THREE.Matrix4();
+  const blindsRoot = props.Prop_Loft_Blinds ?? null;
+
+  if (blindsRoot && blindSlatsList.length >= 4) {
+    const pairs: BlindSlatBinding[] = [];
+    for (let i = 0; i < blindSlatsList.length; i += 1) {
+      const pivot = blindSlatsList[i]!;
+      let slatMesh: THREE.Mesh | null = null;
+      if (pivot instanceof THREE.Mesh) {
+        slatMesh = pivot;
+      } else {
+        pivot.traverse((obj) => {
+          if (!slatMesh && obj instanceof THREE.Mesh) {
+            slatMesh = obj;
+          }
+        });
+      }
+      if (slatMesh) {
+        pairs.push({ pivot, mesh: slatMesh });
+      }
+    }
+
+    if (pairs.length >= 4) {
+      const canonical = pairs[Math.floor(pairs.length / 2)]!.mesh;
+      const canonicalPosAttr = canonical.geometry?.getAttribute('position');
+      const canonicalPosCount = canonicalPosAttr ? canonicalPosAttr.count : 0;
+      const canonicalMat = !Array.isArray(canonical.material)
+        ? canonical.material
+        : null;
+
+      const allCompatible =
+        canonicalPosCount > 0 &&
+        canonicalMat !== null &&
+        pairs.every(({ mesh }) => {
+          if (Array.isArray(mesh.material) || !mesh.geometry) return false;
+          const posAttr = mesh.geometry.getAttribute('position');
+          if (!posAttr || posAttr.count !== canonicalPosCount) return false;
+          return (
+            mesh.material === canonicalMat ||
+            (Boolean(mesh.material.name) && mesh.material.name === canonicalMat.name)
+          );
+        });
+
+      if (allCompatible && canonicalMat) {
+        blindInstancedMesh = new THREE.InstancedMesh(
+          canonical.geometry,
+          canonicalMat,
+          pairs.length,
+        );
+        blindInstancedMesh.name = 'Loft_Blinds_Slats_Instanced';
+        blindInstancedMesh.castShadow = true;
+        blindInstancedMesh.receiveShadow = true;
+        blindInstancedMesh.frustumCulled = false;
+        blindsRoot.add(blindInstancedMesh);
+
+        for (let i = 0; i < pairs.length; i += 1) {
+          const { mesh } = pairs[i]!;
+          if (mesh.castShadow) {
+            shadowCasterCount = Math.max(0, shadowCasterCount - 1);
+          }
+          mesh.visible = false;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+        }
+        shadowCasterCount += 1;
+
+        blindBindings = pairs;
+        blindLastRotX = new Float32Array(pairs.length);
+        blindLastPosY = new Float32Array(pairs.length);
+        blindLastRotX.fill(NaN);
+        blindLastPosY.fill(NaN);
+        blindInstanced = true;
+      }
+    }
+  }
+
+  const syncBlindSlats = (): void => {
+    if (!blindInstancedMesh || !blindsRoot || blindBindings.length === 0) return;
+
+    let dirty = false;
+    for (let i = 0; i < blindBindings.length; i += 1) {
+      const pivot = blindBindings[i]!.pivot;
+      const rx = pivot.rotation.x;
+      const py = pivot.position.y;
+      const prevRx = blindLastRotX[i]!;
+      const prevPy = blindLastPosY[i]!;
+      if (
+        Number.isNaN(prevRx) ||
+        Math.abs(rx - prevRx) > 1e-6 ||
+        Math.abs(py - prevPy) > 1e-6
+      ) {
+        dirty = true;
+        break;
+      }
+    }
+    if (!dirty) return;
+
+    let computedWorldFallback = false;
+    for (let i = 0; i < blindBindings.length; i += 1) {
+      const { pivot, mesh } = blindBindings[i]!;
+      if (pivot.parent === blindsRoot) {
+        pivot.updateMatrix();
+        if (mesh === pivot) {
+          blindScratchInstMat.copy(pivot.matrix);
+        } else if (mesh.parent === pivot) {
+          mesh.updateMatrix();
+          blindScratchInstMat.multiplyMatrices(pivot.matrix, mesh.matrix);
+        } else {
+          if (!computedWorldFallback) {
+            blindsRoot.updateMatrixWorld(true);
+            blindScratchParentInv.copy(blindsRoot.matrixWorld).invert();
+            computedWorldFallback = true;
+          }
+          mesh.updateWorldMatrix(true, false);
+          blindScratchInstMat.multiplyMatrices(
+            blindScratchParentInv,
+            mesh.matrixWorld,
+          );
+        }
+      } else {
+        if (!computedWorldFallback) {
+          blindsRoot.updateMatrixWorld(true);
+          blindScratchParentInv.copy(blindsRoot.matrixWorld).invert();
+          computedWorldFallback = true;
+        }
+        mesh.updateWorldMatrix(true, false);
+        blindScratchInstMat.multiplyMatrices(blindScratchParentInv, mesh.matrixWorld);
+      }
+
+      blindInstancedMesh.setMatrixAt(i, blindScratchInstMat);
+      blindLastRotX[i] = pivot.rotation.x;
+      blindLastPosY[i] = pivot.position.y;
+    }
+
+    blindInstancedMesh.instanceMatrix.needsUpdate = true;
+  };
+
+  if (blindInstanced) {
+    syncBlindSlats();
+    blindInstancedMesh?.computeBoundingBox();
+    blindInstancedMesh?.computeBoundingSphere();
+  }
+
+  // Exterior Far-View Interior Micro-Prop LOD Culling (zero per-frame heap allocations, hysteresis [10.4, 11.2]).
+  const microInteriorRoots: THREE.Object3D[] = [];
+  const microInteriorRootSet = new Set<THREE.Object3D>();
+  let microInteriorMeshCount = 0;
+
+  for (let i = 0; i < MICRO_INTERIOR_LOD_NODE_NAMES.length; i += 1) {
+    const nodeName = MICRO_INTERIOR_LOD_NODE_NAMES[i]!;
+    const found =
+      (props as Record<string, THREE.Object3D | undefined>)[nodeName] ??
+      root.getObjectByName(nodeName);
+    if (!found || microInteriorRootSet.has(found)) continue;
+    microInteriorRootSet.add(found);
+    microInteriorRoots.push(found);
+  }
+
+  const countedLodMeshes = new Set<THREE.Mesh>();
+  for (let i = 0; i < microInteriorRoots.length; i += 1) {
+    microInteriorRoots[i]!.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.visible && !countedLodMeshes.has(obj)) {
+        countedLodMeshes.add(obj);
+        microInteriorMeshCount += 1;
+      }
+    });
+  }
+
+  let lodMicroCulled = false;
+  let lodCulledCount = 0;
+
+  const setMicroInteriorCulled = (cull: boolean): void => {
+    if (cull === lodMicroCulled) return;
+    lodMicroCulled = cull;
+    const nextVisible = !cull;
+    for (let i = 0; i < microInteriorRoots.length; i += 1) {
+      microInteriorRoots[i]!.visible = nextVisible;
+    }
+    lodCulledCount = cull ? microInteriorMeshCount : 0;
+  };
+
+  const updateLod = (
+    viewMode: 'isometric' | 'cutaway' | 'interior',
+    cameraDistance: number,
+    inspectingProp: PropNodeName | null,
+  ): number => {
+    if (viewMode !== 'isometric' || inspectingProp !== null) {
+      setMicroInteriorCulled(false);
+      return lodCulledCount;
+    }
+    if (!lodMicroCulled && cameraDistance > LOD_HIDE_DISTANCE) {
+      setMicroInteriorCulled(true);
+    } else if (lodMicroCulled && cameraDistance < LOD_SHOW_DISTANCE) {
+      setMicroInteriorCulled(false);
+    }
+    return lodCulledCount;
+  };
+
+  const getLodCulledCount = (): number => lodCulledCount;
 
   // Explicitly ensure Col_Walkable stays hidden at runtime.
   groups.Col_Walkable.visible = false;
@@ -926,6 +1368,8 @@ export async function loadCabinAssets(
 
     lightmapTexture.dispose();
     disposedTextures.add(lightmapTexture);
+
+    blindInstancedMesh?.dispose();
 
     root.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
@@ -963,6 +1407,13 @@ export async function loadCabinAssets(
     mirrorMeshes,
     uv1MeshCount,
     shadowCasterCount,
+    assetVariant,
+    lightmapVariant,
+    physicalDowngradedCount,
+    blindInstanced,
+    updateLod,
+    getLodCulledCount,
+    syncBlindSlats,
     dispose,
   };
 }

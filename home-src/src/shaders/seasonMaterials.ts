@@ -22,6 +22,8 @@ export interface SeasonShaderParams {
   stringLightsGlow?: number;
   isMobile?: boolean;
   perfTier?: SeasonPerfTier;
+  readonly qualityMode?: 'eco' | 'ultra';
+  readonly singleLightBoost?: number;
 }
 
 export type SeasonMaterialsUpdateParams = SeasonShaderParams;
@@ -29,6 +31,7 @@ export type SeasonMaterialsUpdateParams = SeasonShaderParams;
 export interface ApplySeasonMaterialsOptions {
   readonly isMobile?: boolean;
   readonly perfTier?: SeasonPerfTier;
+  readonly qualityMode?: 'eco' | 'ultra';
 }
 
 export interface SeasonDebugStats {
@@ -48,6 +51,7 @@ export interface SeasonMaterialsController {
   update(params: SeasonMaterialsUpdateParams): void;
   setQuality(isMobile: boolean, perfTier?: SeasonPerfTier): void;
   setPerfTier(tier: SeasonPerfTier): void;
+  setQualityMode(mode: 'eco' | 'ultra', isMobile?: boolean): void;
   getDebugStats(): SeasonDebugStats;
   dispose(): void;
 }
@@ -71,6 +75,7 @@ interface SharedSeasonUniforms {
   uFireplaceGlow: { value: number };
   uGardenGlow: { value: number };
   uBlindsOpen: { value: number };
+  uSingleLightBoost: { value: number };
   uSkyBounceColor: { value: THREE.Color };
   uSkyBounceStrength: { value: number };
   uWarmSpillColor: { value: THREE.Color };
@@ -960,6 +965,7 @@ function patchStaticMaterial(
   mat: THREE.MeshStandardMaterial,
   lightmapTex: THREE.Texture,
   uniforms: SharedSeasonUniforms,
+  neutralRoughnessTex: THREE.DataTexture,
 ): void {
   if (mat.userData.__seasonStaticPatched) return;
   mat.userData.__seasonStaticPatched = true;
@@ -967,6 +973,17 @@ function patchStaticMaterial(
   // Bind Cycles RGB lightmap on channel 1 (`uv1` / glTF `TEXCOORD_1`)
   mat.lightMap = lightmapTex;
   mat.lightMapIntensity = 0.0;
+
+  // Avoid double-pass transparent shader split & extra draw call on thin sheer drapery.
+  if (mat.transparent) {
+    mat.forceSinglePass = true;
+  }
+
+  // Unify normalMap-only static materials (e.g. `Mat_Bark_Birch`) with the shared `mr+nm+uv1`
+  // WebGL program using a 1x1 white linear roughnessMap (`roughness * 1.0 === roughness`, 0 visual change).
+  if (mat.normalMap && !mat.roughnessMap && !mat.map) {
+    mat.roughnessMap = neutralRoughnessTex;
+  }
 
   // Preserve authentic matte volcanic rough-hewn basalt masonry without plastic specular glare.
   if (mat.name === 'Mat_Basalt_Stone' || mat.name === 'Mat_Basalt_Charcoal') {
@@ -977,8 +994,7 @@ function patchStaticMaterial(
     }
   }
 
-  const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
-  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-season-static-v3`;
+  mat.customProgramCacheKey = () => 'nordic-season-static-v4';
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -994,6 +1010,7 @@ function patchStaticMaterial(
     shader.uniforms.uFireplaceGlow = uniforms.uFireplaceGlow;
     shader.uniforms.uGardenGlow = uniforms.uGardenGlow;
     shader.uniforms.uBlindsOpen = uniforms.uBlindsOpen;
+    shader.uniforms.uSingleLightBoost = uniforms.uSingleLightBoost;
     shader.uniforms.uSkyBounceColor = uniforms.uSkyBounceColor;
     shader.uniforms.uSkyBounceStrength = uniforms.uSkyBounceStrength;
     shader.uniforms.uWarmSpillColor = uniforms.uWarmSpillColor;
@@ -1051,6 +1068,7 @@ uniform float uInteriorWarmth;
 uniform float uFireplaceGlow;
 uniform float uGardenGlow;
 uniform float uBlindsOpen;
+uniform float uSingleLightBoost;
 uniform vec3 uSkyBounceColor;
 uniform float uSkyBounceStrength;
 uniform vec3 uWarmSpillColor;
@@ -1207,7 +1225,10 @@ if ( uWinterWeight > 0.004 ) {
   float fireplaceTerm = uFireplaceGlow * ( 0.45 + 2.05 * hearthProximity );
   float gardenTerm = uGardenGlow * ( 0.18 + 1.55 * max( yardDist, seasonExtMask * 0.55 ) );
   float stringLightsTerm = uStringLightsGlow * deckStringZone * 0.42;
-  float totalSpillEnergy = ( interiorTerm + fireplaceTerm + gardenTerm + stringLightsTerm ) * daySpillDamp;
+  // In Eco 1-PointLight mode (uSingleLightBoost ~0.24), gently enrich baked Cycles UV2 Channel B warm spill
+  // so interior cedar walls, floor, loft, and deck spill stay richly wrapped in 2500K golden warmth.
+  float singleLightMult = 1.0 + uSingleLightBoost * mix( 1.28, 0.72, seasonExtMask );
+  float totalSpillEnergy = ( interiorTerm + fireplaceTerm + gardenTerm + stringLightsTerm ) * singleLightMult * daySpillDamp;
 
   float hearthColorMix = clamp( uFireplaceGlow * hearthProximity * 0.62, 0.0, 0.65 );
   vec3 spillTint = mix( uWarmSpillColor, uHearthSpillColor, hearthColorMix );
@@ -1273,8 +1294,7 @@ function patchFoliageMaterial(
   const speciesUniform = { value: species };
   const deciduousUniform = { value: isDeciduous };
 
-  const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
-  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-season-foliage-v3`;
+  mat.customProgramCacheKey = () => 'nordic-season-foliage-v4';
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -1587,7 +1607,7 @@ function createFoliageDepthMaterial(
   const speciesUniform = { value: species };
   const deciduousUniform = { value: isDeciduous };
 
-  depthMat.customProgramCacheKey = () => 'nordic-season-foliage-depth-v2';
+  depthMat.customProgramCacheKey = () => 'nordic-season-foliage-depth-v4';
   depthMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uSeason = uniforms.uSeason;
@@ -1678,9 +1698,10 @@ function patchSnowOverlayMaterial(
   mat.transparent = true;
   mat.opacity = 0.0;
   mat.depthWrite = false;
+  mat.side = THREE.FrontSide;
+  mat.forceSinglePass = true;
 
-  const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
-  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-season-snowcap-v2`;
+  mat.customProgramCacheKey = () => 'nordic-season-snowcap-v4';
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -1804,9 +1825,10 @@ function createRefinedGlassMaterial(
     envMapIntensity: 0.36,
     depthWrite: false,
     side: THREE.DoubleSide,
+    forceSinglePass: true,
   });
 
-  mat.customProgramCacheKey = () => 'nordic-glass-fresnel-v2b';
+  mat.customProgramCacheKey = () => 'nordic-glass-fresnel-v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGlassBaseOpacity = uniforms.uGlassBaseOpacity;
     shader.uniforms.uGlassFresnelBoost = uniforms.uGlassFresnelBoost;
@@ -1884,9 +1906,10 @@ function createStairBalustradeGlassMaterial(
     envMapIntensity: 0.58,
     depthWrite: false,
     side: THREE.DoubleSide,
+    forceSinglePass: true,
   });
 
-  mat.customProgramCacheKey = () => 'nordic-glass-stair-balustrade-v3';
+  mat.customProgramCacheKey = () => 'nordic-glass-stair-balustrade-v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uDayFactor = uniforms.uDayFactor;
     shader.uniforms.uInteriorWarmth = uniforms.uInteriorWarmth;
@@ -1994,8 +2017,7 @@ function patchReflectiveMirrorMaterial(
     mat.reflectivity = 1.0;
   }
 
-  const prevCacheKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
-  mat.customProgramCacheKey = () => `${prevCacheKey}|nordic-mirror-reflective-v3b`;
+  mat.customProgramCacheKey = () => 'nordic-mirror-reflective-v4';
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -2141,9 +2163,10 @@ function createExteriorWindowGlassMaterial(
     envMapIntensity: 0.36,
     depthWrite: false,
     side: THREE.DoubleSide,
+    forceSinglePass: true,
   });
 
-  mat.customProgramCacheKey = () => 'nordic-glass-exterior-weather-v3';
+  mat.customProgramCacheKey = () => 'nordic-glass-exterior-weather-v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uDayFactor = uniforms.uDayFactor;
@@ -2573,9 +2596,12 @@ export function applySeasonMaterials(
   opts?: ApplySeasonMaterialsOptions,
 ): SeasonMaterialsController {
   let currentIsMobile = opts?.isMobile ?? false;
+  let currentQualityMode: 'eco' | 'ultra' =
+    opts?.qualityMode ?? (currentIsMobile ? 'eco' : 'ultra');
   let currentPerfTier: SeasonPerfTier =
     opts?.perfTier ?? (currentIsMobile ? 'balanced' : 'high');
-  const initialAlphaToCoverage = !currentIsMobile && currentPerfTier !== 'low';
+  const initialAlphaToCoverage =
+    currentQualityMode === 'ultra' && !currentIsMobile && currentPerfTier !== 'low';
 
   // Ensure exact world matrices (including KHR_mesh_quantization node scales) before geometry analysis
   root.updateWorldMatrix(true, true);
@@ -2605,6 +2631,7 @@ export function applySeasonMaterials(
     uFireplaceGlow: { value: 1.0 },
     uGardenGlow: { value: 1.0 },
     uBlindsOpen: { value: 1.0 },
+    uSingleLightBoost: { value: currentQualityMode === 'eco' ? 0.24 : 0.0 },
     uSkyBounceColor: { value: NIGHT_SKY_BOUNCE.clone() },
     uSkyBounceStrength: { value: NIGHT_SKY_STRENGTH },
     uWarmSpillColor: { value: WARM_SPILL_COLOR.clone() },
@@ -2612,6 +2639,21 @@ export function applySeasonMaterials(
     uGlassBaseOpacity: { value: 0.045 },
     uGlassFresnelBoost: { value: 0.24 },
   };
+
+  // Shared 1x1 white linear texture so normalMap-only static materials (e.g. Tree_Trunks `Mat_Bark_Birch`)
+  // merge into the existing `mr+nm+uv1` shader program with zero visual change (`roughness * 1.0 === roughness`).
+  const neutralRoughnessTex = new THREE.DataTexture(
+    new Uint8Array([255, 255, 255, 255]),
+    1,
+    1,
+    THREE.RGBAFormat,
+  );
+  neutralRoughnessTex.name = 'Season_Neutral_Roughness_1x1';
+  neutralRoughnessTex.colorSpace = THREE.NoColorSpace;
+  neutralRoughnessTex.minFilter = THREE.NearestFilter;
+  neutralRoughnessTex.magFilter = THREE.NearestFilter;
+  neutralRoughnessTex.generateMipmaps = false;
+  neutralRoughnessTex.needsUpdate = true;
 
   const glassMat = createRefinedGlassMaterial(sharedUniforms);
   const stairGlassMat = createStairBalustradeGlassMaterial(sharedUniforms);
@@ -2807,7 +2849,7 @@ export function applySeasonMaterials(
           !isGlassMaterial(m) &&
           !isEmissiveOrSkippedMaterial(m)
         ) {
-          patchStaticMaterial(m, lightmapTex, sharedUniforms);
+          patchStaticMaterial(m, lightmapTex, sharedUniforms, neutralRoughnessTex);
           patchedAny = true;
         }
       }
@@ -2826,7 +2868,8 @@ export function applySeasonMaterials(
   let lastMirrorDayFactor = -1;
 
   const syncFoliageAlphaToCoverage = (): void => {
-    const enableA2C = !currentIsMobile && currentPerfTier !== 'low';
+    const enableA2C =
+      currentQualityMode === 'ultra' && !currentIsMobile && currentPerfTier !== 'low';
     for (const mat of foliageMaterials) {
       if (mat.alphaToCoverage !== enableA2C) {
         mat.alphaToCoverage = enableA2C;
@@ -2850,10 +2893,22 @@ export function applySeasonMaterials(
     syncFoliageAlphaToCoverage();
   };
 
+  const setQualityMode = (mode: 'eco' | 'ultra', isMobileNext?: boolean): void => {
+    if (disposed) return;
+    currentQualityMode = mode;
+    if (isMobileNext !== undefined) {
+      currentIsMobile = isMobileNext;
+    }
+    sharedUniforms.uSingleLightBoost.value = mode === 'eco' ? 0.24 : 0.0;
+    syncFoliageAlphaToCoverage();
+  };
+
   const update = (params: SeasonMaterialsUpdateParams): void => {
     if (disposed) return;
 
-    if (
+    if (params.qualityMode !== undefined && params.qualityMode !== currentQualityMode) {
+      setQualityMode(params.qualityMode, params.isMobile);
+    } else if (
       (params.isMobile !== undefined && params.isMobile !== currentIsMobile) ||
       (params.perfTier !== undefined && params.perfTier !== currentPerfTier)
     ) {
@@ -2886,6 +2941,12 @@ export function applySeasonMaterials(
     sharedUniforms.uFireplaceGlow.value = Math.max(0, params.fireplaceGlow);
     sharedUniforms.uGardenGlow.value = Math.max(0, params.gardenGlow);
     sharedUniforms.uBlindsOpen.value = clamp01(params.blindsOpen);
+    sharedUniforms.uSingleLightBoost.value =
+      params.singleLightBoost !== undefined
+        ? Math.max(0, params.singleLightBoost)
+        : currentQualityMode === 'eco'
+          ? 0.24
+          : 0.0;
 
     // Cyclic seasonal daylight sky bounce color & strength blended with cool night twilight
     const idxA = Math.floor(seasonWrapped) % 4;
@@ -3006,6 +3067,7 @@ export function applySeasonMaterials(
       mat.dispose();
     }
     createdMaterials.length = 0;
+    neutralRoughnessTex.dispose();
     snowOverlayMaterials.clear();
     snowOverlayMeshes.length = 0;
     mirrorMeshes.length = 0;
@@ -3016,6 +3078,7 @@ export function applySeasonMaterials(
     update,
     setQuality,
     setPerfTier,
+    setQualityMode,
     getDebugStats,
     dispose,
   };

@@ -154,6 +154,18 @@ export const STRINGS = {
     zh: '切換語言：繁體中文 / English',
     en: 'Switch Language: English / 繁體中文',
   },
+  'hud.qualityEco': {
+    zh: '流暢',
+    en: 'Eco',
+  },
+  'hud.qualityUltra': {
+    zh: '精細',
+    en: 'Ultra',
+  },
+  'hud.qualityAria': {
+    zh: '切換畫質模式（流暢／精細）',
+    en: 'Toggle graphics quality (Eco / Ultra)',
+  },
   'hud.drawer.open': {
     zh: '季節與房間',
     en: 'Seasons & Rooms',

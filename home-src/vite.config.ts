@@ -33,6 +33,11 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/]three-mesh-bvh[\\/]/,
               priority: 20,
             },
+            {
+              name: 'cabin-shaders',
+              test: /[\\/]src[\\/]shaders[\\/]/,
+              priority: 15,
+            },
           ],
         },
       },

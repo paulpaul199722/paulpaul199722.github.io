@@ -2,15 +2,27 @@ import type * as THREE from 'three';
 import type { AreaId } from '../scene/cabinContract';
 import type { LightingRig } from '../scene/lighting';
 import type { PostPipeline, PostQualityTier } from '../scene/postprocessing';
-import type { CabinState, CabinStore, Lang, ViewMode } from '../state/cabinStore';
+import type {
+  CabinState,
+  CabinStore,
+  Lang,
+  QualityMode,
+  ViewMode,
+} from '../state/cabinStore';
 import { t } from '../i18n/strings';
 
 export type PerfTier = PostQualityTier;
 
+export type LifecyclePostPipeline = Omit<PostPipeline, 'composer'> & {
+  readonly composer: PostPipeline['composer'] | null;
+  setSinglePass?: (enabled: boolean) => void;
+  isSinglePass?: () => boolean;
+};
+
 export interface RenderTargetsPatch {
   readonly canvas?: HTMLCanvasElement | null;
   readonly renderer?: THREE.WebGLRenderer | null;
-  readonly postPipeline?: PostPipeline | null;
+  readonly postPipeline?: LifecyclePostPipeline | null;
   readonly lightingRig?: LightingRig | null;
   readonly onResize?: (width: number, height: number, dpr: number) => void;
 }
@@ -19,7 +31,7 @@ export interface RuntimeLifecycleOptions {
   readonly store: CabinStore;
   readonly canvas?: HTMLCanvasElement | null;
   readonly renderer?: THREE.WebGLRenderer | null;
-  readonly postPipeline?: PostPipeline | null;
+  readonly postPipeline?: LifecyclePostPipeline | null;
   readonly lightingRig?: LightingRig | null;
   readonly onFrame?: (dt: number, elapsedSeconds: number) => void;
   readonly onResize?: (width: number, height: number, dpr: number) => void;
@@ -31,6 +43,8 @@ export interface RuntimeLifecycleOptions {
   readonly onEscapeInspect?: () => void;
   readonly onToggleCinemaTour?: () => void;
   readonly onPerfTierChange?: (tier: PerfTier, isMobile: boolean) => void;
+  readonly onQualityModeChange?: (mode: QualityMode, isMobile: boolean) => void;
+  readonly shouldStayAwake?: () => boolean;
   readonly mobileBreakpointPx?: number;
   readonly fpsThreshold?: number;
   readonly enablePostBypassFallback?: boolean;
@@ -54,6 +68,11 @@ export interface RuntimeLifecycle {
   getEmaFrameMs(): number;
   getPerfTier(): PerfTier;
   setPerfTier(tier: PerfTier): void;
+  getQualityMode(): QualityMode;
+  setQualityMode(mode: QualityMode): void;
+  notifyActivity(): void;
+  isIdleThrottled(): boolean;
+  getTargetFps(): 30 | 60;
   isMobileViewport(): boolean;
   isPaused(): boolean;
   isContextLost(): boolean;
@@ -89,6 +108,16 @@ const MAX_UPGRADE_ATTEMPTS = 2;
 const TIER_CHANGE_COOLDOWN_MS = 4000;
 const BYPASS_FALLBACK_FRAME_MS = 45.0;
 const BYPASS_FALLBACK_SUSTAIN_MS = 3000;
+const IDLE_THROTTLE_MS = 2500;
+const IDLE_MIN_FRAME_INTERVAL_MS = 32.5;
+const IDLE_WAKE_WARMUP_FRAMES = 6;
+
+function nowTimestamp(): number {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+}
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -96,20 +125,26 @@ function clamp01(value: number): number {
 }
 
 /**
- * Computes capped devicePixelRatio for the active performance tier:
- * - Desktop: `1.5` ('high'), `1.25` ('balanced'), `1.0` ('low')
- * - Mobile: `1.35` ('balanced' default / 'high'), `1.0` ('low')
+ * Computes capped devicePixelRatio for the active performance tier & quality mode:
+ * - Eco mode: capped at `1.25` (or `1.0` when tier === `'low'`)
+ * - Ultra Desktop: `1.5` ('high'), `1.25` ('balanced'), `1.0` ('low')
+ * - Ultra Mobile: `1.35` ('balanced' / 'high'), `1.0` ('low')
  */
 export function computeCappedDpr(
   isMobile: boolean,
   devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio : 1,
   tier?: PerfTier,
+  qualityMode?: QualityMode,
 ): number {
   const safeDpr =
     Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
-  const resolvedTier: PerfTier = tier ?? (isMobile ? 'balanced' : 'high');
+  const resolvedTier: PerfTier =
+    tier ?? (qualityMode === 'eco' || isMobile ? 'balanced' : 'high');
   if (resolvedTier === 'low') {
     return 1.0;
+  }
+  if (qualityMode === 'eco') {
+    return Math.max(1, Math.min(safeDpr, 1.25));
   }
   const maxAllowed = isMobile ? 1.35 : resolvedTier === 'high' ? 1.5 : 1.25;
   return Math.max(1, Math.min(safeDpr, maxAllowed));
@@ -289,7 +324,7 @@ export function createRuntimeLifecycle(
       ? (document.getElementById('cabin-canvas') as HTMLCanvasElement | null)
       : null);
   let renderer: THREE.WebGLRenderer | null = options.renderer ?? null;
-  let postPipeline: PostPipeline | null = options.postPipeline ?? null;
+  let postPipeline: LifecyclePostPipeline | null = options.postPipeline ?? null;
   let lightingRig: LightingRig | null = options.lightingRig ?? null;
   let onFrame = options.onFrame ?? null;
   let onResize = options.onResize ?? null;
@@ -301,8 +336,10 @@ export function createRuntimeLifecycle(
   let hasRevealedCanvas = false;
   let hasCustomPreloaderStatus = false;
   let rafId: number | null = null;
-  let lastTimeMs: number | null = null;
+  let lastRenderedMs: number | null = null;
   let elapsedSeconds = 0;
+  let lastActivityMs = nowTimestamp();
+  let idleThrottled = false;
 
   // Viewport & Adaptive DPR state
   const detectIsMobile = (): boolean => {
@@ -320,9 +357,12 @@ export function createRuntimeLifecycle(
   };
 
   let isMobile = detectIsMobile();
-  let perfTier: PerfTier = isMobile ? 'balanced' : 'high';
+  let qualityMode: QualityMode = store.getState().qualityMode;
+  let appliedQualityMode: QualityMode = qualityMode;
+  let perfTier: PerfTier =
+    qualityMode === 'eco' || isMobile ? 'balanced' : 'high';
   let hasPerfDowngraded = false;
-  let currentDpr = computeCappedDpr(isMobile, undefined, perfTier);
+  let currentDpr = computeCappedDpr(isMobile, undefined, perfTier, qualityMode);
   let resizeQueued = false;
 
   // Rolling 45-frame Exponential Moving Average (EMA) frame-time governor (zero allocation)
@@ -353,9 +393,46 @@ export function createRuntimeLifecycle(
 
   const getEmaFrameMs = (): number => (emaInitialized ? emaFrameMs : 1000 / 60);
 
+  const notifyActivity = (): void => {
+    if (disposed) return;
+    lastActivityMs = nowTimestamp();
+    if (idleThrottled) {
+      idleThrottled = false;
+      warmupRemaining = Math.max(warmupRemaining, IDLE_WAKE_WARMUP_FRAMES);
+    }
+  };
+
   const syncRenderQuality = (): void => {
-    postPipeline?.setPerfTier(perfTier, isMobile);
-    lightingRig?.setQuality(isMobile || perfTier !== 'high');
+    const postCompat = postPipeline as
+      | (PostPipeline & { setSinglePass?: (enabled: boolean) => void })
+      | null;
+    if (qualityMode === 'eco') {
+      postCompat?.setSinglePass?.(true);
+    } else {
+      postCompat?.setSinglePass?.(false);
+      postPipeline?.setPerfTier(perfTier, isMobile);
+    }
+    const lightingCompat = lightingRig as
+      | (LightingRig & {
+          setRenderMode?: (opts: {
+            qualityMode: QualityMode;
+            isMobile: boolean;
+            singlePass: boolean;
+          }) => void;
+        })
+      | null;
+    if (typeof lightingCompat?.setRenderMode === 'function') {
+      lightingCompat.setRenderMode({
+        qualityMode,
+        isMobile,
+        singlePass: qualityMode === 'eco',
+      });
+    } else {
+      lightingRig?.setQuality(
+        isMobile || qualityMode === 'eco' || perfTier !== 'high',
+        perfTier,
+      );
+    }
     options.onPerfTierChange?.(perfTier, isMobile);
   };
 
@@ -379,13 +456,18 @@ export function createRuntimeLifecycle(
       isMobile = nextMobile;
       if (isMobile && perfTier === 'high') {
         perfTier = 'balanced';
-      } else if (!isMobile && !hasPerfDowngraded && perfTier === 'balanced') {
+      } else if (
+        !isMobile &&
+        qualityMode === 'ultra' &&
+        !hasPerfDowngraded &&
+        perfTier === 'balanced'
+      ) {
         perfTier = 'high';
       }
       tierOrDeviceChanged = true;
     }
 
-    currentDpr = computeCappedDpr(isMobile, undefined, perfTier);
+    currentDpr = computeCappedDpr(isMobile, undefined, perfTier, qualityMode);
     if (tierOrDeviceChanged) {
       syncRenderQuality();
     }
@@ -407,16 +489,22 @@ export function createRuntimeLifecycle(
   ): void => {
     if (disposed) return;
     const clampedTier: PerfTier =
-      fromGovernor && isMobile && nextTier === 'high' ? 'balanced' : nextTier;
+      fromGovernor && (isMobile || qualityMode === 'eco') && nextTier === 'high'
+        ? 'balanced'
+        : nextTier;
     const changed = clampedTier !== perfTier;
     perfTier = clampedTier;
     if (isDowngrade) {
       hasPerfDowngraded = true;
     }
-    if (perfTier !== 'low' && postPipeline?.isBypassed()) {
+    if (
+      qualityMode === 'ultra' &&
+      perfTier !== 'low' &&
+      postPipeline?.isBypassed()
+    ) {
       postPipeline.setBypass(false);
     }
-    currentDpr = computeCappedDpr(isMobile, undefined, perfTier);
+    currentDpr = computeCappedDpr(isMobile, undefined, perfTier, qualityMode);
     if (changed || !fromGovernor) {
       syncRenderQuality();
       applyRendererSize();
@@ -427,6 +515,32 @@ export function createRuntimeLifecycle(
 
   const setPerfTier = (tier: PerfTier): void => {
     setPerfTierInternal(tier, false, false);
+  };
+
+  const applyQualityModeTransition = (nextMode: QualityMode): void => {
+    if (disposed || appliedQualityMode === nextMode) return;
+    appliedQualityMode = nextMode;
+    qualityMode = nextMode;
+    hasPerfDowngraded = false;
+    upgradeAttempts = 0;
+    perfTier = nextMode === 'eco' || isMobile ? 'balanced' : 'high';
+    if (nextMode === 'ultra' && postPipeline?.isBypassed()) {
+      postPipeline.setBypass(false);
+    }
+    currentDpr = computeCappedDpr(isMobile, undefined, perfTier, qualityMode);
+    syncRenderQuality();
+    applyRendererSize();
+    options.onQualityModeChange?.(qualityMode, isMobile);
+    resetFpsTracker(RESUME_WARMUP_FRAMES);
+    cooldownRemainingMs = TIER_CHANGE_COOLDOWN_MS;
+  };
+
+  const setQualityMode = (mode: QualityMode): void => {
+    if (disposed) return;
+    const next: QualityMode = mode === 'eco' ? 'eco' : 'ultra';
+    notifyActivity();
+    store.setQualityMode(next);
+    applyQualityModeTransition(next);
   };
 
   const recordFramePerformance = (rawDtMs: number): void => {
@@ -482,8 +596,8 @@ export function createRuntimeLifecycle(
         setPerfTierInternal('low', true, true);
         return;
       }
-      // Conservative step-up on Desktop with wide hysteresis & hard cap (never oscillates)
-      if (!isMobile && upgradeAttempts < MAX_UPGRADE_ATTEMPTS) {
+      // Conservative step-up on Desktop Ultra with wide hysteresis & hard cap (never oscillates)
+      if (!isMobile && qualityMode === 'ultra' && upgradeAttempts < MAX_UPGRADE_ATTEMPTS) {
         if (emaFrameMs < UPGRADE_FRAME_MS) {
           recoveryMs += rawDtMs;
           if (recoveryMs >= UPGRADE_SUSTAIN_MS) {
@@ -498,7 +612,12 @@ export function createRuntimeLifecycle(
     }
 
     // perfTier === 'low': preserve AgX + Vignette; only full-bypass under extreme choke
-    if (enablePostBypassFallback && postPipeline && !postPipeline.isBypassed()) {
+    if (
+      qualityMode === 'ultra' &&
+      enablePostBypassFallback &&
+      postPipeline &&
+      !postPipeline.isBypassed()
+    ) {
       if (emaFrameMs > BYPASS_FALLBACK_FRAME_MS) {
         bypassPressureMs += rawDtMs;
         if (bypassPressureMs >= BYPASS_FALLBACK_SUSTAIN_MS) {
@@ -532,7 +651,7 @@ export function createRuntimeLifecycle(
       cancelAnimationFrame(rafId);
       rafId = null;
     }
-    lastTimeMs = null;
+    lastRenderedMs = null;
   };
 
   const canRunLoop = (): boolean => {
@@ -545,14 +664,40 @@ export function createRuntimeLifecycle(
     rafId = null;
     if (!canRunLoop()) return;
 
+    const stayAwake = Boolean(options.shouldStayAwake?.());
+    if (stayAwake) {
+      lastActivityMs = nowMs;
+      if (idleThrottled) {
+        idleThrottled = false;
+        warmupRemaining = Math.max(warmupRemaining, IDLE_WAKE_WARMUP_FRAMES);
+      }
+    } else if (!idleThrottled && nowMs - lastActivityMs >= IDLE_THROTTLE_MS) {
+      idleThrottled = true;
+    }
+
+    if (
+      idleThrottled &&
+      lastRenderedMs !== null &&
+      nowMs - lastRenderedMs < IDLE_MIN_FRAME_INTERVAL_MS
+    ) {
+      if (canRunLoop() && typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(tick);
+      }
+      return;
+    }
+
     const rawDtMs =
-      lastTimeMs === null ? 1000 / 60 : Math.max(0.1, nowMs - lastTimeMs);
-    lastTimeMs = nowMs;
+      lastRenderedMs === null
+        ? 1000 / 60
+        : Math.max(0.1, nowMs - lastRenderedMs);
+    lastRenderedMs = nowMs;
 
     const dt = Math.min(rawDtMs / 1000, MAX_DT_SECONDS);
     elapsedSeconds += dt;
 
-    recordFramePerformance(rawDtMs);
+    if (!idleThrottled) {
+      recordFramePerformance(rawDtMs);
+    }
     onFrame?.(dt, elapsedSeconds);
 
     if (canRunLoop() && typeof requestAnimationFrame === 'function') {
@@ -563,7 +708,7 @@ export function createRuntimeLifecycle(
   const scheduleLoop = (): void => {
     if (!canRunLoop() || rafId !== null) return;
     if (typeof requestAnimationFrame !== 'function') return;
-    lastTimeMs = null;
+    lastRenderedMs = null;
     rafId = requestAnimationFrame(tick);
   };
 
@@ -617,7 +762,8 @@ export function createRuntimeLifecycle(
     if (document.hidden) {
       cancelLoop();
     } else {
-      lastTimeMs = null;
+      lastRenderedMs = null;
+      notifyActivity();
       resetFpsTracker(RESUME_WARMUP_FRAMES);
       scheduleLoop();
     }
@@ -628,7 +774,8 @@ export function createRuntimeLifecycle(
   };
 
   const onPageShow = (): void => {
-    lastTimeMs = null;
+    lastRenderedMs = null;
+    notifyActivity();
     resetFpsTracker(RESUME_WARMUP_FRAMES);
     scheduleLoop();
   };
@@ -757,6 +904,7 @@ export function createRuntimeLifecycle(
   skipLinksNav?.addEventListener('focusout', onSkipNavFocusOut);
 
   let lastDomLang: Lang | null = null;
+  let lastDomQuality: QualityMode | null = null;
   let lastDomSeason: CabinState['season'] | null = null;
   let lastDomTimeOfDay: CabinState['timeOfDay'] | null = null;
   let lastHasOpenCard: boolean | null = null;
@@ -765,10 +913,135 @@ export function createRuntimeLifecycle(
   let lastFallbackLang: Lang | null = null;
   let lastFallbackContextLost: boolean | null = null;
 
+  // Non-passive activity tracking snapshot (ignores weather polling & area telemetry drift)
+  const initActState = store.getState();
+  let hasActivitySnapshot = false;
+  let actSeason = initActState.season;
+  let actTargetSeason = initActState.targetSeasonValue;
+  let actTimeOfDay = initActState.timeOfDay;
+  let actViewMode = initActState.viewMode;
+  let actActiveAreaId = initActState.activeAreaId;
+  let actOpenCardAreaId = initActState.openCardAreaId;
+  let actFocusedProp = initActState.focusedProp;
+  let actPortalModalProp = initActState.portalModalProp;
+  let actInspectingProp = initActState.inspectingProp;
+  let actCinemaTour = initActState.cinemaTourActive;
+  let actLang = initActState.lang;
+  let actQualityMode = initActState.qualityMode;
+  let actAudioEnabled = initActState.audioEnabled;
+  let actFrontDoor = initActState.frontDoorOpen;
+  let actPatioDoor = initActState.patioDoorOpen;
+  let actHearthStage = initActState.hearthStage;
+  let actDimmer = initActState.mainLightDimmer;
+  let actVinylMood = initActState.vinylMood;
+  let actDeskLamp = initActState.deskLampOn;
+  let actBlinds = initActState.loftBlindsOpen;
+  let actBedsideLamp = initActState.bedsideLampOn;
+  let actGardenLights = initActState.gardenLightsOn;
+  let actPillTaken = initActState.pillTakenToday;
+  let actWorkoutLogged = initActState.workoutSessionLogged;
+  let actAtriumPendant = initActState.atriumPendantOn;
+  let actEspressoBrewing = initActState.espressoBrewing;
+  let actClockSweep = initActState.clockSmoothSweep;
+  let actTerraceTub = initActState.terraceTubOn;
+  let actMirrorMode = initActState.wellnessMirrorMode;
+  let actStringLights = initActState.stringLightsOn;
+  let actPlayerX = initActState.playerPos[0];
+  let actPlayerY = initActState.playerPos[1];
+  let actPlayerZ = initActState.playerPos[2];
+  let actPlayerYaw = initActState.playerYaw;
+
   const syncDomFromState = (): void => {
-    if (typeof document === 'undefined') return;
     const state = store.getState();
+
+    const nonPassiveChanged =
+      hasActivitySnapshot &&
+      (actSeason !== state.season ||
+        actTargetSeason !== state.targetSeasonValue ||
+        actTimeOfDay !== state.timeOfDay ||
+        actViewMode !== state.viewMode ||
+        actActiveAreaId !== state.activeAreaId ||
+        actOpenCardAreaId !== state.openCardAreaId ||
+        actFocusedProp !== state.focusedProp ||
+        actPortalModalProp !== state.portalModalProp ||
+        actInspectingProp !== state.inspectingProp ||
+        actCinemaTour !== state.cinemaTourActive ||
+        actLang !== state.lang ||
+        actQualityMode !== state.qualityMode ||
+        actAudioEnabled !== state.audioEnabled ||
+        actFrontDoor !== state.frontDoorOpen ||
+        actPatioDoor !== state.patioDoorOpen ||
+        actHearthStage !== state.hearthStage ||
+        actDimmer !== state.mainLightDimmer ||
+        actVinylMood !== state.vinylMood ||
+        actDeskLamp !== state.deskLampOn ||
+        actBlinds !== state.loftBlindsOpen ||
+        actBedsideLamp !== state.bedsideLampOn ||
+        actGardenLights !== state.gardenLightsOn ||
+        actPillTaken !== state.pillTakenToday ||
+        actWorkoutLogged !== state.workoutSessionLogged ||
+        actAtriumPendant !== state.atriumPendantOn ||
+        actEspressoBrewing !== state.espressoBrewing ||
+        actClockSweep !== state.clockSmoothSweep ||
+        actTerraceTub !== state.terraceTubOn ||
+        actMirrorMode !== state.wellnessMirrorMode ||
+        actStringLights !== state.stringLightsOn ||
+        Math.abs(actPlayerX - state.playerPos[0]) > 1e-4 ||
+        Math.abs(actPlayerY - state.playerPos[1]) > 1e-4 ||
+        Math.abs(actPlayerZ - state.playerPos[2]) > 1e-4 ||
+        Math.abs(actPlayerYaw - state.playerYaw) > 1e-4);
+
+    hasActivitySnapshot = true;
+    actSeason = state.season;
+    actTargetSeason = state.targetSeasonValue;
+    actTimeOfDay = state.timeOfDay;
+    actViewMode = state.viewMode;
+    actActiveAreaId = state.activeAreaId;
+    actOpenCardAreaId = state.openCardAreaId;
+    actFocusedProp = state.focusedProp;
+    actPortalModalProp = state.portalModalProp;
+    actInspectingProp = state.inspectingProp;
+    actCinemaTour = state.cinemaTourActive;
+    actLang = state.lang;
+    actQualityMode = state.qualityMode;
+    actAudioEnabled = state.audioEnabled;
+    actFrontDoor = state.frontDoorOpen;
+    actPatioDoor = state.patioDoorOpen;
+    actHearthStage = state.hearthStage;
+    actDimmer = state.mainLightDimmer;
+    actVinylMood = state.vinylMood;
+    actDeskLamp = state.deskLampOn;
+    actBlinds = state.loftBlindsOpen;
+    actBedsideLamp = state.bedsideLampOn;
+    actGardenLights = state.gardenLightsOn;
+    actPillTaken = state.pillTakenToday;
+    actWorkoutLogged = state.workoutSessionLogged;
+    actAtriumPendant = state.atriumPendantOn;
+    actEspressoBrewing = state.espressoBrewing;
+    actClockSweep = state.clockSmoothSweep;
+    actTerraceTub = state.terraceTubOn;
+    actMirrorMode = state.wellnessMirrorMode;
+    actStringLights = state.stringLightsOn;
+    actPlayerX = state.playerPos[0];
+    actPlayerY = state.playerPos[1];
+    actPlayerZ = state.playerPos[2];
+    actPlayerYaw = state.playerYaw;
+
+    if (nonPassiveChanged) {
+      notifyActivity();
+    }
+
+    if (appliedQualityMode !== state.qualityMode) {
+      applyQualityModeTransition(state.qualityMode);
+    }
+
+    if (typeof document === 'undefined') return;
     const html = document.documentElement;
+
+    if (lastDomQuality !== state.qualityMode) {
+      lastDomQuality = state.qualityMode;
+      html.dataset.quality = state.qualityMode;
+    }
 
     if (lastDomSeason !== state.season) {
       lastDomSeason = state.season;
@@ -1025,6 +1298,12 @@ export function createRuntimeLifecycle(
     window.addEventListener('resize', queueResize, { passive: true });
     window.visualViewport?.addEventListener('resize', queueResize, { passive: true });
     window.addEventListener('keydown', onWindowKeyDown);
+    window.addEventListener('pointerdown', notifyActivity, { passive: true, capture: true });
+    window.addEventListener('pointermove', notifyActivity, { passive: true, capture: true });
+    window.addEventListener('wheel', notifyActivity, { passive: true, capture: true });
+    window.addEventListener('touchstart', notifyActivity, { passive: true, capture: true });
+    window.addEventListener('touchmove', notifyActivity, { passive: true, capture: true });
+    window.addEventListener('keydown', notifyActivity, { passive: true, capture: true });
   }
 
   // Public API implementation
@@ -1065,6 +1344,7 @@ export function createRuntimeLifecycle(
     }
     running = true;
     manuallyPaused = false;
+    notifyActivity();
     applyRendererSize();
     scheduleLoop();
   };
@@ -1083,6 +1363,7 @@ export function createRuntimeLifecycle(
   const resume = (): void => {
     if (disposed) return;
     manuallyPaused = false;
+    notifyActivity();
     resetFpsTracker(RESUME_WARMUP_FRAMES);
     scheduleLoop();
   };
@@ -1096,6 +1377,7 @@ export function createRuntimeLifecycle(
 
   const instanceRevealCanvas = (): void => {
     hasRevealedCanvas = true;
+    notifyActivity();
     revealCanvas(canvas);
   };
 
@@ -1138,6 +1420,12 @@ export function createRuntimeLifecycle(
       window.removeEventListener('resize', queueResize);
       window.visualViewport?.removeEventListener('resize', queueResize);
       window.removeEventListener('keydown', onWindowKeyDown);
+      window.removeEventListener('pointerdown', notifyActivity, true);
+      window.removeEventListener('pointermove', notifyActivity, true);
+      window.removeEventListener('wheel', notifyActivity, true);
+      window.removeEventListener('touchstart', notifyActivity, true);
+      window.removeEventListener('touchmove', notifyActivity, true);
+      window.removeEventListener('keydown', notifyActivity, true);
     }
 
     if (reducedMotionMq) {
@@ -1172,6 +1460,11 @@ export function createRuntimeLifecycle(
     getEmaFrameMs,
     getPerfTier: () => perfTier,
     setPerfTier,
+    getQualityMode: () => qualityMode,
+    setQualityMode,
+    notifyActivity,
+    isIdleThrottled: () => idleThrottled,
+    getTargetFps: () => (idleThrottled ? 30 : 60),
     isMobileViewport: () => isMobile,
     isPaused: () => manuallyPaused || contextLost || (typeof document !== 'undefined' && document.hidden),
     isContextLost: () => contextLost,

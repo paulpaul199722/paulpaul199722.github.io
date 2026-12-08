@@ -569,6 +569,7 @@ input[type="range"],
 }
 
 .hud-icon-btn,
+.hud-quality-btn,
 .hud-lang-btn,
 .hud-drawer-toggle {
   position: relative;
@@ -586,6 +587,8 @@ input[type="range"],
   font-family: inherit;
   font-size: var(--text-xs);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     transform 100ms ease-out,
@@ -594,8 +597,25 @@ input[type="range"],
     color var(--duration-fast) var(--ease-glass);
 }
 
+.hud-quality-btn {
+  padding: 0 9px;
+}
+
+.hud-quality-btn__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hud-quality-btn__label {
+  white-space: nowrap;
+  line-height: 1;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .hud-icon-btn:hover,
+  .hud-quality-btn:hover,
   .hud-lang-btn:hover,
   .hud-drawer-toggle:hover {
     background: rgba(255, 255, 255, 0.10);
@@ -605,15 +625,24 @@ input[type="range"],
 
 .hud-icon-btn.is-active,
 .hud-icon-btn[aria-pressed="true"],
+.hud-quality-btn.is-active,
+.hud-quality-btn[aria-pressed="true"],
 .hud-drawer-toggle[aria-expanded="true"] {
   background: rgba(245, 158, 11, 0.16);
   border-color: var(--border-rim-amber);
   color: var(--color-amber-300);
 }
 
-.hud-icon-btn svg {
-  width: 15px;
-  height: 15px;
+.hud-quality-btn.is-eco {
+  background: rgba(45, 212, 191, 0.12);
+  border-color: rgba(45, 212, 191, 0.28);
+  color: var(--color-cyan-200);
+}
+
+.hud-icon-btn svg,
+.hud-quality-btn svg {
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
 }
 
@@ -2588,6 +2617,7 @@ input[type="range"],
 .skip-links-nav__link,
 .segmented-btn,
 .hud-icon-btn,
+.hud-quality-btn,
 .hud-lang-btn,
 .hud-drawer-toggle,
 .hud-delight-btn,
@@ -2617,6 +2647,7 @@ input[type="range"],
 .skip-links-nav__link:active,
 .segmented-btn:active,
 .hud-icon-btn:active,
+.hud-quality-btn:active,
 .hud-lang-btn:active,
 .hud-drawer-toggle:active,
 .hud-delight-btn:active,
@@ -2924,19 +2955,30 @@ input[type="range"],
   .hud-pill-bar {
     flex-wrap: nowrap;
     justify-content: space-between;
-    gap: 6px;
+    gap: 4px;
     min-height: 40px;
-    padding: 4px 8px 4px 12px;
+    padding: 3px 6px 3px 10px;
     border-radius: var(--radius-pill);
-    background: rgba(14, 17, 23, 0.88);
-    -webkit-backdrop-filter: blur(6px) saturate(125%);
-    backdrop-filter: blur(6px) saturate(125%);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.92) 0%, rgba(10, 12, 18, 0.88) 100%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
   }
 
   .hud-status-group {
-    gap: var(--space-2);
+    gap: 6px;
     min-width: 0;
     overflow: hidden;
+  }
+
+  .hud-weather {
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .hud-clock {
+    font-size: 12px;
   }
 
   .hud-date,
@@ -2948,15 +2990,28 @@ input[type="range"],
 
   .hud-utility-group {
     flex-shrink: 0;
-    gap: 4px;
+    gap: 3px;
   }
 
   .hud-icon-btn,
   .hud-lang-btn {
     min-width: 34px;
-    min-height: 34px;
-    height: 34px;
+    min-height: 36px;
+    height: 36px;
+    padding: 0 7px;
+  }
+
+  .hud-lang-btn {
+    font-size: 11px;
+  }
+
+  .hud-quality-btn {
+    min-width: 0;
+    min-height: 36px;
+    height: 36px;
     padding: 0 8px;
+    gap: 3px;
+    font-size: 11px;
   }
 
   /* Always-Visible 2-Row Bottom Thumb Dock */
@@ -2992,11 +3047,11 @@ input[type="range"],
     overflow: visible;
     opacity: 1;
     pointer-events: auto;
-    background: rgba(12, 15, 21, 0.88);
-    -webkit-backdrop-filter: blur(8px) saturate(135%);
-    backdrop-filter: blur(8px) saturate(135%);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: var(--sheen-top), var(--sheen-bottom), var(--shadow-glass);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.92) 0%, rgba(10, 12, 18, 0.88) 100%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
   }
 
   body.is-mobile-sheet-open .hud-season-bar,
@@ -3108,9 +3163,11 @@ input[type="range"],
     -webkit-overflow-scrolling: touch;
     padding: 10px 14px calc(16px + var(--safe-bottom));
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    background: rgba(14, 17, 23, 0.92);
-    -webkit-backdrop-filter: blur(8px) saturate(135%);
-    backdrop-filter: blur(8px) saturate(135%);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.95) 0%, rgba(10, 12, 18, 0.92) 100%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
     transform: translate3d(0, 0, 0);
   }
 
@@ -3155,9 +3212,11 @@ input[type="range"],
 
   .minimap-box.hud-glass,
   .minimap-mobile-toggle.hud-glass {
-    background: rgba(14, 17, 23, 0.88);
-    -webkit-backdrop-filter: blur(6px) saturate(125%);
-    backdrop-filter: blur(6px) saturate(125%);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.92) 0%, rgba(10, 12, 18, 0.88) 100%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
   }
 
   .minimap-box {
@@ -3210,9 +3269,11 @@ input[type="range"],
     min-height: 36px;
     padding: 3px 5px;
     gap: 4px;
-    background: rgba(14, 17, 23, 0.88);
-    -webkit-backdrop-filter: blur(6px) saturate(125%);
-    backdrop-filter: blur(6px) saturate(125%);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.92) 0%, rgba(10, 12, 18, 0.88) 100%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
   }
 
   .hud-delight-btn {
@@ -3237,7 +3298,9 @@ input[type="range"],
     max-height: 60dvh;
     padding: 10px 14px calc(16px + var(--safe-bottom));
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    background: rgba(14, 17, 23, 0.92);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.95) 0%, rgba(10, 12, 18, 0.92) 100%);
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
     transform: translate3d(0, 18px, 0);
@@ -3246,8 +3309,8 @@ input[type="range"],
 
   .discovery-popover.is-open {
     transform: translate3d(0, 0, 0);
-    -webkit-backdrop-filter: blur(8px) saturate(135%);
-    backdrop-filter: blur(8px) saturate(135%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   .discovery-item {
@@ -3268,9 +3331,11 @@ input[type="range"],
     min-width: 0;
     width: 100%;
     padding: 10px 12px calc(12px + var(--safe-bottom));
-    background: rgba(14, 17, 23, 0.90);
-    -webkit-backdrop-filter: blur(8px) saturate(135%);
-    backdrop-filter: blur(8px) saturate(135%);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.95) 0%, rgba(10, 12, 18, 0.92) 100%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
   }
 
   .prop-inspector__esc {
@@ -3298,12 +3363,14 @@ input[type="range"],
 
   .hud-toast {
     top: calc(max(8px, var(--safe-top)) + 52px);
-    background: rgba(14, 17, 23, 0.88);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.92) 0%, rgba(10, 12, 18, 0.88) 100%);
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
   }
 
   .hud-toast.is-visible {
-    -webkit-backdrop-filter: blur(6px) saturate(125%);
-    backdrop-filter: blur(6px) saturate(125%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   #prompt-root {
@@ -3320,9 +3387,11 @@ input[type="range"],
   }
 
   .prompt-pill {
-    background: rgba(14, 17, 23, 0.90);
-    -webkit-backdrop-filter: blur(6px) saturate(125%);
-    backdrop-filter: blur(6px) saturate(125%);
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.92) 0%, rgba(10, 12, 18, 0.88) 100%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
   }
 
   .portal-modal {
@@ -3345,12 +3414,14 @@ input[type="range"],
   }
 
   .hud-icon-btn,
+  .hud-quality-btn,
   .hud-lang-btn,
   .hud-drawer-toggle {
     min-height: 36px;
   }
 
   .hud-icon-btn::after,
+  .hud-quality-btn::after,
   .hud-lang-btn::after,
   .hud-drawer-toggle::after {
     content: "";
@@ -3426,9 +3497,15 @@ input[type="range"],
   }
 
   .hud-icon-btn,
+  .hud-quality-btn,
   .hud-lang-btn {
     min-height: 28px;
     height: 28px;
+  }
+
+  .hud-quality-btn {
+    padding: 0 7px;
+    font-size: 11px;
   }
 
   #hud-delight {
@@ -3535,6 +3612,155 @@ input[type="range"],
   .hud-toast {
     top: calc(max(6px, var(--safe-top)) + 42px);
   }
+}
+
+/* --------------------------------------------------------------------------
+   iOS Safari WebGL Compositor Optimization:
+   Disable backdrop-filter on all persistent mobile/coarse HUD chrome with
+   layered dark obsidian glass surfaces; allow max 1 active modal/sheet to
+   use subtle blur(6px) ONLY in mobile Ultra mode; disable all backdrop-filter
+   everywhere when html[data-quality="eco"].
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 767px), (pointer: coarse) {
+  #hud-top,
+  #hud-delight,
+  #hud-controls,
+  #mobile-joystick-root,
+  #prompt-root,
+  .portal-modal-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .hud-glass,
+  .hud-pill-bar,
+  .hud-top-bar,
+  .hud-pill,
+  .hud-delight-bar,
+  #mobile-thumb-dock,
+  #hud-view-modes,
+  #hud-season-bar,
+  #hud-areas-rail,
+  .hud-season-bar,
+  #hud-minimap,
+  .minimap-box,
+  .minimap-box.hud-glass,
+  .minimap-mobile-toggle,
+  .minimap-mobile-toggle.hud-glass,
+  .mobile-interior-hint,
+  .mobile-interior-hint.is-visible,
+  .hotspot-pill,
+  .hotspot-pin__label,
+  .mobile-joystick__base,
+  .prop-prompt,
+  .prompt-pill,
+  .hud-toast,
+  .hud-toast.is-visible,
+  .wasd-hint,
+  .wasd-hint.is-visible,
+  .skip-links-nav,
+  .skip-links-nav:focus-within,
+  .skip-links-nav.is-open,
+  .webgl-fallback .skip-links-nav {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.92) 0%, rgba(10, 12, 18, 0.88) 100%);
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
+  }
+
+  .telemetry-card,
+  #card-root .telemetry-card,
+  .prop-inspector,
+  .discovery-popover,
+  .discovery-popover.is-open,
+  .portal-modal,
+  #portal-modal .portal-dialog {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: linear-gradient(180deg, rgba(16, 19, 27, 0.95) 0%, rgba(10, 12, 18, 0.92) 100%);
+    border: 1px solid rgba(255, 224, 178, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
+  }
+
+  /* At most ONE active modal/sheet may use subtle blur(6px) when Mobile Ultra is chosen */
+  html[data-quality="ultra"] #card-root .telemetry-card,
+  html[data-quality="ultra"] .telemetry-card,
+  html[data-quality="ultra"] #prop-inspector-root .prop-inspector,
+  html[data-quality="ultra"] .portal-modal,
+  html[data-quality="ultra"] #portal-modal .portal-dialog {
+    background: rgba(13, 16, 23, 0.86);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+}
+
+html[data-quality="eco"] #hud-top,
+html[data-quality="eco"] #hud-delight,
+html[data-quality="eco"] #hud-controls,
+html[data-quality="eco"] #mobile-joystick-root,
+html[data-quality="eco"] #prompt-root,
+html[data-quality="eco"] #prop-inspector-root,
+html[data-quality="eco"] .portal-modal-backdrop {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-quality="eco"] .portal-modal-backdrop {
+  background: rgba(4, 5, 8, 0.78);
+}
+
+html[data-quality="eco"] .hud-glass,
+html[data-quality="eco"] .hud-pill-bar,
+html[data-quality="eco"] .hud-top-bar,
+html[data-quality="eco"] .hud-pill,
+html[data-quality="eco"] .hud-delight-bar,
+html[data-quality="eco"] #mobile-thumb-dock,
+html[data-quality="eco"] #hud-view-modes,
+html[data-quality="eco"] #hud-season-bar,
+html[data-quality="eco"] #hud-areas-rail,
+html[data-quality="eco"] .hud-season-bar,
+html[data-quality="eco"] #hud-minimap,
+html[data-quality="eco"] .minimap-box,
+html[data-quality="eco"] .minimap-box.hud-glass,
+html[data-quality="eco"] .minimap-mobile-toggle,
+html[data-quality="eco"] .minimap-mobile-toggle.hud-glass,
+html[data-quality="eco"] .mobile-interior-hint,
+html[data-quality="eco"] .mobile-interior-hint.is-visible,
+html[data-quality="eco"] .hotspot-pill,
+html[data-quality="eco"] .hotspot-pin__label,
+html[data-quality="eco"] .mobile-joystick__base,
+html[data-quality="eco"] .prop-prompt,
+html[data-quality="eco"] .prompt-pill,
+html[data-quality="eco"] .hud-toast,
+html[data-quality="eco"] .hud-toast.is-visible,
+html[data-quality="eco"] .wasd-hint,
+html[data-quality="eco"] .wasd-hint.is-visible,
+html[data-quality="eco"] .skip-links-nav,
+html[data-quality="eco"] .skip-links-nav:focus-within,
+html[data-quality="eco"] .skip-links-nav.is-open,
+html[data-quality="eco"] .webgl-fallback .skip-links-nav {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(180deg, rgba(16, 19, 27, 0.92) 0%, rgba(10, 12, 18, 0.88) 100%);
+  border: 1px solid rgba(255, 224, 178, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
+}
+
+html[data-quality="eco"] #card-root .telemetry-card,
+html[data-quality="eco"] .telemetry-card,
+html[data-quality="eco"] #prop-inspector-root .prop-inspector,
+html[data-quality="eco"] .prop-inspector,
+html[data-quality="eco"] .discovery-popover,
+html[data-quality="eco"] .discovery-popover.is-open,
+html[data-quality="eco"] .portal-modal,
+html[data-quality="eco"] #portal-modal .portal-dialog {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(180deg, rgba(16, 19, 27, 0.95) 0%, rgba(10, 12, 18, 0.92) 100%);
+  border: 1px solid rgba(255, 224, 178, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass-modal);
 }
 
 /* --------------------------------------------------------------------------
