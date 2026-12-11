@@ -2,13 +2,21 @@
   "schemaVersion": "1.0.0",
   "name": "Kyoto Arashiyama Sanctuary Art Enrichment Pipeline",
   "pipeline": {
+    "conceptsDir": "blender/concepts",
     "platesDir": "blender/art_pipeline/plates",
+    "pbrDir": "blender/textures/pbr",
     "atlasPath": "blender/textures/Sanctuary_Art_Atlas.png",
     "uvManifestPath": "blender/textures/sanctuary_art_uv.json",
     "blenderBinary": "/Applications/Blender.app/Contents/MacOS/Blender",
     "blenderScript": "blender/export_japan_world.py",
     "rawGlbPath": "blender/japan_sanctuary_raw.glb",
     "optimizeScript": "scripts/optimize-japan-glb.mjs"
+  },
+  "concepts": {
+    "master_lighting_bible.png": {
+      "description": "Approved Kyoto blue-hour twilight Lighting Bible north-star visual reference",
+      "sourceBrainFile": "/Users/paul/.gemini/antigravity/brain/62e8b6c2-90fe-4ab0-bf1a-3bc662cc50c8/master_lighting_bible_1796998853127.jpg"
+    }
   },
   "atlas": {
     "filename": "Sanctuary_Art_Atlas.png",
@@ -46,6 +54,118 @@
       "description": "Top 50%: Indigo Aizome linen + Seigaiha wave border; Bottom 50%: Sumi-e misty Arashiyama mountains & crescent moon ink scroll",
       "sourceBrainFile": "/Users/paul/.gemini/antigravity/brain/62e8b6c2-90fe-4ab0-bf1a-3bc662cc50c8/raw_noren_scroll_1796988991545.jpg",
       "tiles": ["noren_tea", "noren_onsen", "tokonoma_scroll"]
+    },
+    "kyoto_moss_stone.png": {
+      "description": "Top 50%: Kyoto velvety temple moss earth; Bottom 50%: Weathered Kyoto mossy granite",
+      "sourceBrainFile": "/Users/paul/.gemini/antigravity/brain/62e8b6c2-90fe-4ab0-bf1a-3bc662cc50c8/raw_kyoto_moss_stone_1796998853865.jpg",
+      "pbrTextures": ["Japan_Moss_Albedo.png", "Japan_Granite_Albedo.png"]
+    },
+    "lacquer_cedar_tile.png": {
+      "description": "Q1 TL: Aged vermilion urushi lacquer; Q2 TR: Aged Sugi/Hinoki cedar planks; Q3 BL: Ibushi Kawara ceramic roof tiles; Q4 BR: Kyoto Moso bamboo stalks",
+      "sourceBrainFile": "/Users/paul/.gemini/antigravity/brain/62e8b6c2-90fe-4ab0-bf1a-3bc662cc50c8/raw_lacquer_cedar_tile_1796998854362.jpg",
+      "pbrTextures": [
+        "Japan_Lacquer_Albedo.png",
+        "Japan_Cedar_Albedo.png",
+        "Japan_Kawara_Albedo.png",
+        "Japan_Bamboo_Albedo.png"
+      ]
+    }
+  },
+  "pbrConfig": {
+    "width": 512,
+    "height": 512,
+    "mobileWidth": 256,
+    "mobileHeight": 256,
+    "webpBudgets": {
+      "desktopMaxKb": 45,
+      "desktopMaxBytes": 46080,
+      "desktopQualities": [86, 80, 74, 68, 62, 56, 50],
+      "mobileMaxKb": 18,
+      "mobileMaxBytes": 18432,
+      "mobileQualities": [80, 74, 68, 62, 56, 50]
+    }
+  },
+  "pbrTextures": {
+    "Japan_Moss_Albedo.png": {
+      "plate": "kyoto_moss_stone.png",
+      "description": "Kyoto velvety temple moss earth (top 50%, 8px split trim + 48px seamless cross-feather)",
+      "extractRect": [263, 6, 498, 498],
+      "targetSize": [450, 450],
+      "blendPx": [48, 48],
+      "seamless": {
+        "lowFreqSigma": 56,
+        "lowFreqStrength": 0.68,
+        "jitter": 0.24,
+        "preserveVariance": true
+      }
+    },
+    "Japan_Granite_Albedo.png": {
+      "plate": "kyoto_moss_stone.png",
+      "description": "Weathered Kyoto mossy granite (bottom 50%, 8px split trim + 48px seamless cross-feather)",
+      "extractRect": [263, 520, 498, 498],
+      "targetSize": [450, 450],
+      "blendPx": [48, 48],
+      "seamless": {
+        "lowFreqSigma": 56,
+        "lowFreqStrength": 0.60,
+        "jitter": 0.24,
+        "preserveVariance": true
+      }
+    },
+    "Japan_Lacquer_Albedo.png": {
+      "plate": "lacquer_cedar_tile.png",
+      "description": "Aged Kyoto vermilion urushi wood lacquer (Q1 TL, >=10px split trim + 24px seamless wrap)",
+      "extractRect": [10, 10, 492, 492],
+      "targetSize": [468, 468],
+      "blendPx": [24, 24],
+      "seamless": {
+        "lowFreqSigma": 52,
+        "lowFreqStrength": 0.94,
+        "rowLevelStrength": 0.90,
+        "colEndpointStrength": 1.0,
+        "jitter": 0.16,
+        "preserveVariance": true
+      }
+    },
+    "Japan_Cedar_Albedo.png": {
+      "plate": "lacquer_cedar_tile.png",
+      "description": "Oiled warm aged Sugi/Hinoki cedar planks (Q2 TR, 5 phase-locked planks + 24px seamless wrap)",
+      "extractRect": [542, 34, 450, 450],
+      "targetSize": [426, 426],
+      "blendPx": [24, 24],
+      "seamless": {
+        "rowLevelStrength": 0.92,
+        "colEndpointStrength": 0.95,
+        "jitter": 0.0,
+        "preserveVariance": false
+      }
+    },
+    "Japan_Kawara_Albedo.png": {
+      "plate": "lacquer_cedar_tile.png",
+      "description": "Smoked-silver Ibushi Kawara curved ceramic roof tiles (Q3 BL, 8x8 phase-locked tiles + 24px seamless wrap)",
+      "extractRect": [28, 528, 433, 434],
+      "targetSize": [409, 410],
+      "blendPx": [24, 24],
+      "seamless": {
+        "lowFreqSigma": 78,
+        "lowFreqStrength": 0.65,
+        "rowLevelStrength": 0.65,
+        "colEndpointStrength": 0.80,
+        "jitter": 0.0,
+        "preserveVariance": false
+      }
+    },
+    "Japan_Bamboo_Albedo.png": {
+      "plate": "lacquer_cedar_tile.png",
+      "description": "Natural Kyoto Moso bamboo stalks (Q4 BR, 14 phase-locked culms + seamless wrap)",
+      "extractRect": [558, 539, 418, 421],
+      "targetSize": [397, 405],
+      "blendPx": [20, 16],
+      "seamless": {
+        "colEndpointStrength": 1.0,
+        "jitter": 0.0,
+        "preserveVariance": false
+      }
     }
   },
   "tiles": {

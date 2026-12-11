@@ -4,7 +4,8 @@
  *
  * Reads `home-src/blender/art_manifest.json` as the single source of truth and executes:
  *   Step 1: Composites `Sanctuary_Art_Atlas.png` (1024x1024 RGB) + `sanctuary_art_uv.json`
- *           and validates simulated Desktop 1024px WebP (< 180 KB) & Mobile 512px WebP (< 80 KB).
+ *           and generates seamless tileable `512x512` RGB PBR textures in `blender/textures/pbr/`,
+ *           validating Desktop/Mobile simulated WebP budgets.
  *   Step 2 (unless --atlas-only): Runs headless Blender 5.3 `export_japan_world.py`.
  *   Step 3 (unless --atlas-only): Runs `optimize-japan-glb.mjs --profile both --json`
  *           and cleans up temporary `japan_sanctuary_raw.glb`.
@@ -180,19 +181,28 @@ function validateManifestTiles(manifest) {
   }
 }
 
-async function ensurePlatesPresent(sharp, manifest, platesDir, syncPlates) {
-  fs.mkdirSync(platesDir, { recursive: true });
-  for (const [plateName, meta] of Object.entries(manifest.plates || {})) {
-    const dst = path.join(platesDir, plateName);
-    const shouldWrite = !fs.existsSync(dst) || syncPlates;
-    if (!shouldWrite) continue;
+async function syncAssetEntries(sharp, entries, targetDir, label, forceSync) {
+  if (!entries || Object.keys(entries).length === 0) return;
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const [assetName, meta] of Object.entries(entries)) {
+    const dst = path.join(targetDir, assetName);
+    if (fs.existsSync(dst) && !forceSync) continue;
     const rawSrc = meta.sourceBrainFile;
     if (rawSrc && fs.existsSync(rawSrc)) {
       await sharp(rawSrc).removeAlpha().png({ compressionLevel: 9 }).toFile(dst);
-      console.log(`[enrich] Synced plate ${plateName} <- ${rawSrc}`);
+      console.log(`[enrich] Synced ${label} ${assetName} <- ${rawSrc}`);
     } else if (!fs.existsSync(dst)) {
-      throw new Error(`Missing plate ${dst} and no fallback sourceBrainFile found`);
+      throw new Error(`Missing ${label} ${dst} and no fallback sourceBrainFile found`);
     }
+  }
+}
+
+async function ensureSourcesPresent(sharp, manifest, syncPlates) {
+  const platesDir = resolveManifestPath(manifest.pipeline.platesDir);
+  await syncAssetEntries(sharp, manifest.plates, platesDir, 'plate', syncPlates);
+  if (manifest.concepts && manifest.pipeline.conceptsDir) {
+    const conceptsDir = resolveManifestPath(manifest.pipeline.conceptsDir);
+    await syncAssetEntries(sharp, manifest.concepts, conceptsDir, 'concept', syncPlates);
   }
 }
 
@@ -605,6 +615,257 @@ async function runAtlasStage(sharp, manifest) {
   }
 }
 
+function clampByte(val) {
+  return val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+}
+
+function computeChannelMean(buf, pixelCount) {
+  const mean = [0, 0, 0];
+  for (let i = 0; i < pixelCount; i++) {
+    const base = i * 3;
+    mean[0] += buf[base];
+    mean[1] += buf[base + 1];
+    mean[2] += buf[base + 2];
+  }
+  return [mean[0] / pixelCount, mean[1] / pixelCount, mean[2] / pixelCount];
+}
+
+/** Subtract large-radius Gaussian macro-shading drift while keeping local texture detail crisp. */
+async function equalizeLowFrequencyShading(sharp, srcBytes, w, h, sigma, strength) {
+  if (!sigma || !strength || strength <= 0) {
+    return Float32Array.from(srcBytes);
+  }
+  const { data: blurred } = await sharp(srcBytes, { raw: { width: w, height: h, channels: 3 } })
+    .blur(sigma)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const mean = computeChannelMean(srcBytes, w * h);
+  const out = new Float32Array(w * h * 3);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = srcBytes[i] - strength * (blurred[i] - mean[i % 3]);
+  }
+  return out;
+}
+
+/** Remove slow top-to-bottom illumination falloff across rows while preserving plank/stalk variation. */
+function equalizeVerticalRows(work, w, h, strength) {
+  if (!strength || strength <= 0) return;
+  const rowMeans = [new Float32Array(h), new Float32Array(h), new Float32Array(h)];
+  const global = [0, 0, 0];
+  for (let y = 0; y < h; y++) {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 3;
+      r += work[idx];
+      g += work[idx + 1];
+      b += work[idx + 2];
+    }
+    rowMeans[0][y] = r / w;
+    rowMeans[1][y] = g / w;
+    rowMeans[2][y] = b / w;
+    global[0] += rowMeans[0][y];
+    global[1] += rowMeans[1][y];
+    global[2] += rowMeans[2][y];
+  }
+  global[0] /= h;
+  global[1] /= h;
+  global[2] /= h;
+
+  const radius = 64;
+  for (let c = 0; c < 3; c++) {
+    for (let y = 0; y < h; y++) {
+      let sum = 0;
+      let count = 0;
+      for (let k = -radius; k <= radius; k++) {
+        sum += rowMeans[c][Math.max(0, Math.min(h - 1, y + k))];
+        count++;
+      }
+      const delta = strength * (sum / count - global[c]);
+      for (let x = 0; x < w; x++) {
+        work[(y * w + x) * 3 + c] -= delta;
+      }
+    }
+  }
+}
+
+/** Linearly match each column's top and bottom blend bands so vertical grain wraps without a tonal step. */
+function matchVerticalEndpointsPerColumn(work, w, h, targetH, blendY, strength) {
+  if (!strength || strength <= 0 || blendY <= 0) return;
+  for (let x = 0; x < w; x++) {
+    for (let c = 0; c < 3; c++) {
+      let topAvg = 0;
+      let botAvg = 0;
+      for (let dy = 0; dy < blendY; dy++) {
+        topAvg += work[(dy * w + x) * 3 + c];
+        botAvg += work[((targetH + dy) * w + x) * 3 + c];
+      }
+      topAvg /= blendY;
+      botAvg /= blendY;
+      const diff = (botAvg - topAvg) * strength;
+      const mid = (targetH + blendY - 1) * 0.5;
+      for (let y = 0; y < h; y++) {
+        work[(y * w + x) * 3 + c] -= diff * ((y - mid) / targetH);
+      }
+    }
+  }
+}
+
+function computeSeamlessBlendParams(pos, blendPx, orthoPos, orthoPeriod, phaseOffset, jitter, preserveVariance) {
+  const wave = jitter
+    ? jitter *
+      (0.55 * Math.sin((2 * Math.PI * 3 * orthoPos) / orthoPeriod + phaseOffset) +
+        0.30 * Math.cos((2 * Math.PI * 7 * orthoPos) / orthoPeriod + phaseOffset + 1.2) +
+        0.15 * Math.sin((2 * Math.PI * 11 * orthoPos) / orthoPeriod + phaseOffset - 0.4))
+    : 0;
+  const u = (pos + 0.5) / blendPx;
+  const t = Math.max(0, Math.min(1, u + wave * Math.sin(Math.PI * u)));
+  const alpha = t * t * (3 - 2 * t);
+  const gain = preserveVariance
+    ? Math.min(1.38, 1 / Math.sqrt((1 - alpha) * (1 - alpha) + alpha * alpha))
+    : 1.0;
+  return { alpha, gain };
+}
+
+/** Build a periodic X/Y wrapped RGB buffer using smoothstep crossfade over `blendX`/`blendY`. */
+function synthesizeSeamlessRgbBuffer(work, srcW, srcH, targetW, targetH, blendX, blendY, opts = {}) {
+  const jitter = Number(opts.jitter ?? 0);
+  const preserveVariance = Boolean(opts.preserveVariance);
+  const mean = preserveVariance ? computeChannelMean(work, srcW * srcH) : [0, 0, 0];
+
+  const tmpX = new Float32Array(targetW * srcH * 3);
+  for (let y = 0; y < srcH; y++) {
+    for (let x = 0; x < targetW; x++) {
+      const dstIdx = (y * targetW + x) * 3;
+      if (x < blendX) {
+        const { alpha, gain } = computeSeamlessBlendParams(x, blendX, y, targetH, 0.7, jitter, preserveVariance);
+        const iLeft = (y * srcW + x) * 3;
+        const iRight = (y * srcW + x + targetW) * 3;
+        for (let c = 0; c < 3; c++) {
+          const blended = (1 - alpha) * (work[iRight + c] - mean[c]) + alpha * (work[iLeft + c] - mean[c]);
+          tmpX[dstIdx + c] = mean[c] + blended * gain;
+        }
+      } else {
+        const iSrc = (y * srcW + x) * 3;
+        tmpX[dstIdx] = work[iSrc];
+        tmpX[dstIdx + 1] = work[iSrc + 1];
+        tmpX[dstIdx + 2] = work[iSrc + 2];
+      }
+    }
+  }
+
+  const out = Buffer.alloc(targetW * targetH * 3);
+  for (let y = 0; y < targetH; y++) {
+    for (let x = 0; x < targetW; x++) {
+      const dstIdx = (y * targetW + x) * 3;
+      if (y < blendY) {
+        const { alpha, gain } = computeSeamlessBlendParams(y, blendY, x, targetW, 1.4, jitter, preserveVariance);
+        const iTop = (y * targetW + x) * 3;
+        const iBot = ((y + targetH) * targetW + x) * 3;
+        for (let c = 0; c < 3; c++) {
+          const blended = (1 - alpha) * (tmpX[iBot + c] - mean[c]) + alpha * (tmpX[iTop + c] - mean[c]);
+          out[dstIdx + c] = clampByte(mean[c] + blended * gain);
+        }
+      } else {
+        const iSrc = (y * targetW + x) * 3;
+        out[dstIdx] = clampByte(tmpX[iSrc]);
+        out[dstIdx + 1] = clampByte(tmpX[iSrc + 1]);
+        out[dstIdx + 2] = clampByte(tmpX[iSrc + 2]);
+      }
+    }
+  }
+  return out;
+}
+
+async function runPbrTexturesStage(sharp, manifest) {
+  const entries = Object.entries(manifest.pbrTextures || {});
+  if (entries.length === 0) return;
+
+  const platesDir = resolveManifestPath(manifest.pipeline.platesDir);
+  const pbrDir = resolveManifestPath(manifest.pipeline.pbrDir || 'blender/textures/pbr');
+  const cfg = manifest.pbrConfig || {};
+  const outW = Number(cfg.width ?? 512);
+  const outH = Number(cfg.height ?? 512);
+  const mobDim = Number(cfg.mobileWidth ?? 256);
+  const budgets = cfg.webpBudgets || {};
+  const desktopQualities = budgets.desktopQualities || [86, 80, 74, 68, 62, 56, 50];
+  const desktopMaxBytes = budgets.desktopMaxBytes || 46080;
+  const mobileQualities = budgets.mobileQualities || [80, 74, 68, 62, 56, 50];
+  const mobileMaxBytes = budgets.mobileMaxBytes || 18432;
+
+  fs.mkdirSync(pbrDir, { recursive: true });
+
+  for (const [filename, spec] of entries) {
+    const platePath = path.join(platesDir, spec.plate);
+    if (!fs.existsSync(platePath)) {
+      throw new Error(`Missing source plate "${platePath}" required by PBR texture "${filename}"`);
+    }
+    const [left, top, extractW, extractH] = spec.extractRect;
+    const [targetW, targetH] = spec.targetSize;
+    const [blendX, blendY] = spec.blendPx;
+    if (targetW + blendX > extractW || targetH + blendY > extractH) {
+      throw new Error(`Invalid PBR blend bounds on "${filename}": ${targetW}+${blendX} vs ${extractW}`);
+    }
+
+    const { data, info } = await sharp(platePath)
+      .extract({ left, top, width: extractW, height: extractH })
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const sCfg = spec.seamless || {};
+    const work = await equalizeLowFrequencyShading(
+      sharp,
+      data,
+      info.width,
+      info.height,
+      Number(sCfg.lowFreqSigma ?? 0),
+      Number(sCfg.lowFreqStrength ?? 0),
+    );
+    equalizeVerticalRows(work, info.width, info.height, Number(sCfg.rowLevelStrength ?? 0));
+    matchVerticalEndpointsPerColumn(
+      work,
+      info.width,
+      info.height,
+      targetH,
+      blendY,
+      Number(sCfg.colEndpointStrength ?? 0),
+    );
+
+    const seamlessRaw = synthesizeSeamlessRgbBuffer(
+      work,
+      info.width,
+      info.height,
+      targetW,
+      targetH,
+      blendX,
+      blendY,
+      sCfg,
+    );
+    const outPath = path.join(pbrDir, filename);
+    await sharp(seamlessRaw, { raw: { width: targetW, height: targetH, channels: 3 } })
+      .resize(outW, outH, { kernel: 'lanczos3' })
+      .removeAlpha()
+      .png({ compressionLevel: 9 })
+      .toFile(outPath);
+
+    const pngBytes = fs.statSync(outPath).size;
+    const desktopSim = await simulateWebpTier(sharp, outPath, outW, desktopQualities, desktopMaxBytes);
+    const mobileSim = await simulateWebpTier(sharp, outPath, mobDim, mobileQualities, mobileMaxBytes);
+
+    console.log(
+      `[enrich] PBR ${filename} (${outW}x${outH}, ${(pngBytes / 1024).toFixed(1)} KB PNG) | ` +
+        `DT ${outW}px WebP: ${desktopSim.kb.toFixed(1)} KB @ q=${desktopSim.quality} (${desktopSim.pass ? 'PASS' : 'FAIL'}) | ` +
+        `MB ${mobDim}px WebP: ${mobileSim.kb.toFixed(1)} KB @ q=${mobileSim.quality} (${mobileSim.pass ? 'PASS' : 'FAIL'})`,
+    );
+
+    if (!desktopSim.pass || !mobileSim.pass) {
+      throw new Error(`PBR WebP budget exceeded for "${filename}" (< 45 KB Desktop / < 18 KB Mobile)`);
+    }
+  }
+}
+
 function runBlenderStep(manifest, skipRenders) {
   const configured = manifest.pipeline.blenderBinary || DEFAULT_BLENDER_BINARY;
   const blenderBin = fs.existsSync(configured)
@@ -681,10 +942,10 @@ async function main() {
 
   const manifest = JSON.parse(fs.readFileSync(opts.manifest, 'utf8'));
   const sharp = await loadSharp();
-  const platesDir = resolveManifestPath(manifest.pipeline.platesDir);
 
-  await ensurePlatesPresent(sharp, manifest, platesDir, opts.syncPlates);
+  await ensureSourcesPresent(sharp, manifest, opts.syncPlates);
   await runAtlasStage(sharp, manifest);
+  await runPbrTexturesStage(sharp, manifest);
 
   if (!opts.atlasOnly) {
     runBlenderStep(manifest, opts.skipRenders);
