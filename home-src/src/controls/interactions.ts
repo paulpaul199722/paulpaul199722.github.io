@@ -6,8 +6,16 @@ import {
   type AreaId,
   type PropNodeName,
 } from '../scene/cabinContract';
+import {
+  COLLECTIBLE_CRANES,
+  JAPAN_PROPS,
+  type JapanPropNodeName,
+  type JapanSfxKind,
+} from '../scene/japanContract';
 import type { LoadedCabin } from '../scene/cabinLoader';
+import type { LoadedJapanWorld } from '../scene/japanWorld';
 import type { CabinState, CabinStore, ViewMode } from '../state/cabinStore';
+import type { GameStore } from '../state/gameStore';
 
 export type InteractionSfxKind =
   | 'click'
@@ -21,7 +29,8 @@ export type InteractionSfxKind =
   | 'chime'
   | 'shutter'
   | 'blinds'
-  | 'mirror_touch';
+  | 'mirror_touch'
+  | JapanSfxKind;
 
 export interface InteractionCallbacks {
   onEnterArea?: (areaId: AreaId) => void;
@@ -31,6 +40,12 @@ export interface InteractionCallbacks {
   onTapFloor?: (worldPoint: THREE.Vector3) => void;
   readonly onPlaySfx?: (kind: InteractionSfxKind) => void;
   readonly onInspectProp?: (propName: PropNodeName) => void;
+}
+
+export interface InteractionExtras {
+  readonly japanWorld?: LoadedJapanWorld | null;
+  readonly gameStore?: GameStore | null;
+  readonly onNearbyJapanPropChange?: (prop: JapanPropNodeName | null) => void;
 }
 
 interface V2InteractStateExtras {
@@ -67,6 +82,9 @@ export interface CabinInteractions {
   triggerProp(propName: PropNodeName): void;
   getHoveredProp(): PropNodeName | null;
   getNearbyProp(): PropNodeName | null;
+  getNearbyJapanProp(): JapanPropNodeName | null;
+  triggerJapanProp(propName: JapanPropNodeName): void;
+  triggerNearby(): boolean;
   dispose(): void;
 }
 
@@ -96,12 +114,44 @@ interface PropBroadphaseGroup {
   boxDirty: boolean;
 }
 
+interface JapanPropBroadphaseGroup {
+  readonly propName: JapanPropNodeName;
+  readonly rootBox: THREE.Box3;
+  readonly entries: MeshBroadphaseEntry[];
+  readonly padMeters: number;
+  boxDirty: boolean;
+}
+
+interface CraneRaycastGroup {
+  readonly index: number;
+  readonly node: THREE.Object3D;
+  readonly meshes: readonly THREE.Mesh[];
+}
+
 interface PropHighlightTrack {
   readonly propName: PropNodeName;
   readonly entries: readonly HighlightMaterialEntry[];
   readonly tint: THREE.Color;
   weight: number;
   dirty: boolean;
+}
+
+interface JapanPropHighlightTrack {
+  readonly propName: JapanPropNodeName;
+  readonly entries: readonly HighlightMaterialEntry[];
+  readonly tint: THREE.Color;
+  weight: number;
+  dirty: boolean;
+}
+
+type RaycastTargetKind = 'none' | 'cabin' | 'japan' | 'crane';
+
+interface RaycastTargetHit {
+  kind: RaycastTargetKind;
+  cabinProp: PropNodeName | null;
+  japanProp: JapanPropNodeName | null;
+  craneIndex: number;
+  distance: number;
 }
 
 interface BlindSlatRecord {
@@ -140,9 +190,16 @@ const HOVER_THROTTLE_MS = 50;
 const PROXIMITY_THROTTLE_MS = 50;
 const PROXIMITY_JUMP_BYPASS_SQ = 0.04;
 const INTERIOR_CLICK_MAX_DIST = 9.0;
+const JAPAN_INTERIOR_CLICK_MAX_DIST = 18.0;
 const INTERIOR_FLOOR_MAX_DIST = 18.0;
+const JAPAN_INTERIOR_FLOOR_MAX_DIST = 28.0;
 const PROXIMITY_MIN_RADIUS = 2.35;
 const PROXIMITY_MAX_VERTICAL_DELTA = 1.65;
+const JAPAN_PROXIMITY_MAX_VERTICAL_DELTA = 3.2;
+const JAPAN_PROXIMITY_FACING_BONUS = 0.45;
+const CRANE_COLLECT_XZ_RADIUS_SQ = 1.85 * 1.85;
+const CRANE_COLLECT_MAX_DY = 2.2;
+const CRANE_RAY_BROADPHASE_RADIUS_SQ = 0.78 * 0.78;
 const PROXIMITY_MIN_FACING_DOT = -0.15;
 const PROXIMITY_FACING_BONUS = 0.85;
 const WALKABLE_MIN_NORMAL_Y = 0.45;
@@ -195,6 +252,51 @@ const DOORWAY_PROPS = new Set<PropNodeName>([
 
 const WARM_AMBER_HIGHLIGHT = new THREE.Color('#f59e0b');
 const CYAN_MINT_HIGHLIGHT = new THREE.Color('#2dd4bf');
+
+const JAPAN_AUX_MESH_TO_PROP: ReadonlyArray<
+  readonly [string, JapanPropNodeName]
+> = [
+  ['Emissive_JP_Lantern_Torii_L', 'Prop_Torii_Gate'],
+  ['Emissive_JP_Lantern_Torii_R', 'Prop_Torii_Gate'],
+  ['Emissive_JP_Vending_Display', 'Prop_Vending_Machine'],
+  ['Emissive_JP_Lantern_Jizo', 'Prop_Jizo_Shrine'],
+  ['Emissive_JP_Chochin', 'Prop_Tea_Pavilion'],
+  ['Emissive_JP_Lantern_Inari_L', 'Prop_Inari_Shrine'],
+  ['Emissive_JP_Lantern_Inari_R', 'Prop_Inari_Shrine'],
+  ['Emissive_JP_Lantern_Onsen', 'Prop_Onsen_Pool'],
+  ['Emissive_JP_Onsen_Glow', 'Prop_Onsen_Pool'],
+  ['Japan_Onsen_Water', 'Prop_Onsen_Pool'],
+];
+
+function isCraneAlreadyCollected(
+  collected: readonly number[],
+  index: number,
+): boolean {
+  for (let i = 0; i < collected.length; i += 1) {
+    if (collected[i] === index) return true;
+  }
+  return false;
+}
+
+function isJapanNonHighlightableMaterial(mat: THREE.Material): boolean {
+  if (isEmissiveOrGlassMaterial(mat)) return true;
+  if (mat instanceof THREE.MeshStandardMaterial) {
+    if (mat.emissiveIntensity > 0.2 || mat.alphaTest > 0) return true;
+  }
+  const lower = (mat.name || '').toLowerCase();
+  return (
+    lower.includes('sakura') ||
+    lower.includes('blossom') ||
+    lower.includes('maple') ||
+    lower.includes('momiji') ||
+    lower.includes('bamboo') ||
+    lower.includes('pine') ||
+    lower.includes('foliage') ||
+    lower.includes('water') ||
+    lower.includes('glass') ||
+    lower.includes('emissive')
+  );
+}
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -266,7 +368,7 @@ function isEmissiveOrGlassMaterial(mat: THREE.Material): boolean {
  */
 function cloneMaterialPreservingShaders(
   source: THREE.MeshStandardMaterial,
-  propName: PropNodeName,
+  propName: string,
 ): THREE.MeshStandardMaterial {
   const cloned = source.clone();
   cloned.name = `${source.name || 'PropMat'}__${propName}`;
@@ -289,13 +391,22 @@ export function createCabinInteractions(
   loadedCabin: LoadedCabin,
   store: CabinStore,
   callbacks?: InteractionCallbacks,
+  extras?: InteractionExtras,
 ): CabinInteractions {
+  const japanWorld = extras?.japanWorld ?? null;
+  const gameStore = extras?.gameStore ?? null;
+  const onNearbyJapanPropChange = extras?.onNearbyJapanPropChange;
+
   let disposed = false;
   let hoveredProp: PropNodeName | null = null;
   let nearbyProp: PropNodeName | null = null;
+  let hoveredJapanProp: JapanPropNodeName | null = null;
+  let nearbyJapanProp: JapanPropNodeName | null = null;
+  let hoveredCraneIndex: number | null = null;
 
-  // Ensure static world matrices (including invisible Col_Walkable) are up to date.
+  // Ensure static world matrices (including invisible Col_Walkable & Japanese colliders) are up to date.
   loadedCabin.root.updateWorldMatrix(true, true);
+  japanWorld?.root.updateWorldMatrix(true, true);
 
   // -------------------------------------------------------------------------
   // 1. Prop Raycast Lookup, Cached World Anchors & Highlight Material Clones
@@ -431,7 +542,152 @@ export function createCabinInteractions(
     });
   }
 
-  // Walkable floor + wall blocker meshes inside invisible Col_Walkable.
+  // 1b. Japanese Sanctuary 8 Landmarks + 8 Collectible Origami Cranes
+  const japanPropMeshToName = new Map<THREE.Object3D, JapanPropNodeName>();
+  const japanPropMeshesByName = new Map<JapanPropNodeName, THREE.Mesh[]>();
+  const registeredJapanRaycastMeshes = new Set<THREE.Mesh>();
+  const japanHighlightTrackList: JapanPropHighlightTrack[] = [];
+  const craneMeshToIndex = new Map<THREE.Object3D, number>();
+  const craneRaycastGroups: CraneRaycastGroup[] = [];
+
+  const registerJapanRaycastMesh = (
+    mesh: THREE.Mesh,
+    propName: JapanPropNodeName,
+  ): void => {
+    if (registeredJapanRaycastMeshes.has(mesh)) return;
+    registeredJapanRaycastMeshes.add(mesh);
+    japanPropMeshToName.set(mesh, propName);
+    let list = japanPropMeshesByName.get(propName);
+    if (!list) {
+      list = [];
+      japanPropMeshesByName.set(propName, list);
+    }
+    list.push(mesh);
+  };
+
+  if (japanWorld) {
+    for (const spec of JAPAN_PROPS) {
+      const propName = spec.nodeName;
+      const propObj = japanWorld.props[propName];
+      const perPropCloneCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+      const propHighlightEntries: HighlightMaterialEntry[] = [];
+      const seenEntries = new Set<THREE.MeshStandardMaterial>();
+
+      if (propObj) {
+        propObj.traverse((child) => {
+          if (!(child instanceof THREE.Mesh)) return;
+          if (child.name.startsWith('Col_')) return;
+          registerJapanRaycastMesh(child, propName);
+
+          // Never mutate HDR emissives, water shaders, glass, or seasonal foliage materials
+          if (
+            child.name.startsWith('Emissive_') ||
+            child.name === 'Japan_Onsen_Water' ||
+            child.name === 'Japan_Koi_Pond_Water' ||
+            (child.parent && child.parent.name.startsWith('Emissive_'))
+          ) {
+            return;
+          }
+
+          const originalMat = child.material;
+          const cloneIfHighlightable = (mat: THREE.Material): THREE.Material => {
+            if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
+            if (isJapanNonHighlightableMaterial(mat)) return mat;
+
+            let cloned = perPropCloneCache.get(mat);
+            if (!cloned) {
+              cloned = cloneMaterialPreservingShaders(mat, propName);
+              perPropCloneCache.set(mat, cloned);
+              clonedMaterialsToDispose.push(cloned);
+            }
+
+            if (!seenEntries.has(cloned)) {
+              seenEntries.add(cloned);
+              const origEmissive = cloned.emissive.clone();
+              const origEmissiveIntensity = cloned.emissiveIntensity;
+              const hasOrigEmissive =
+                origEmissive.r + origEmissive.g + origEmissive.b > 1e-5 &&
+                origEmissiveIntensity > 1e-5;
+              const origEmissiveScaled = origEmissive
+                .clone()
+                .multiplyScalar(origEmissiveIntensity);
+              propHighlightEntries.push({
+                material: cloned,
+                origEmissive,
+                origEmissiveIntensity,
+                hasOrigEmissive,
+                origEmissiveScaled,
+              });
+            }
+            return cloned;
+          };
+
+          if (Array.isArray(originalMat)) {
+            let replacedAny = false;
+            const nextMats = originalMat.map((mat) => {
+              const next = cloneIfHighlightable(mat);
+              if (next !== mat) replacedAny = true;
+              return next;
+            });
+            if (replacedAny) {
+              originalMaterials.push({ mesh: child, material: originalMat });
+              child.material = nextMats;
+            }
+          } else if (originalMat) {
+            const next = cloneIfHighlightable(originalMat);
+            if (next !== originalMat) {
+              originalMaterials.push({ mesh: child, material: originalMat });
+              child.material = next;
+            }
+          }
+        });
+      }
+
+      japanHighlightTrackList.push({
+        propName,
+        entries: propHighlightEntries,
+        tint:
+          propName === 'Prop_Onsen_Pool'
+            ? CYAN_MINT_HIGHLIGHT
+            : WARM_AMBER_HIGHLIGHT,
+        weight: 0,
+        dirty: false,
+      });
+    }
+
+    // Auxiliary clickable emissive & water meshes under Japan_Emissive / Japan_Water (zero material mutation)
+    for (let i = 0; i < JAPAN_AUX_MESH_TO_PROP.length; i += 1) {
+      const [auxName, propName] = JAPAN_AUX_MESH_TO_PROP[i]!;
+      const auxObj = japanWorld.root.getObjectByName(auxName);
+      if (!auxObj) continue;
+      auxObj.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          registerJapanRaycastMesh(child, propName);
+        }
+      });
+    }
+
+    // Register Collectible_Crane_0..7 meshes for direct click/tap pickup
+    for (let i = 0; i < COLLECTIBLE_CRANES.length; i += 1) {
+      const craneNode = japanWorld.root.getObjectByName(`Collectible_Crane_${i}`);
+      if (!craneNode) continue;
+      const craneMeshes: THREE.Mesh[] = [];
+      craneNode.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        craneMeshToIndex.set(child, i);
+        craneMeshes.push(child);
+      });
+      if (craneMeshes.length > 0) {
+        craneRaycastGroups.push({
+          index: i,
+          node: craneNode,
+          meshes: craneMeshes,
+        });
+      }
+    }
+  }
+
+  // Walkable floor + wall blocker meshes inside invisible Col_Walkable + Col_Japan_Floors.
   const floorMeshes = new Set<THREE.Mesh>();
   const walkableRaycastTargets: THREE.Mesh[] = [];
   const wallBlockerTargets: THREE.Mesh[] = [];
@@ -448,6 +704,22 @@ export function createCabinInteractions(
         wallBlockerTargets.push(child);
       }
     });
+  }
+
+  if (japanWorld) {
+    for (let i = 0; i < japanWorld.floorColliderMeshes.length; i += 1) {
+      const floorMesh = japanWorld.floorColliderMeshes[i]!;
+      if (!floorMeshes.has(floorMesh)) {
+        floorMeshes.add(floorMesh);
+        walkableRaycastTargets.push(floorMesh);
+      }
+    }
+    for (let i = 0; i < japanWorld.blockerColliderMeshes.length; i += 1) {
+      const blockerMesh = japanWorld.blockerColliderMeshes[i]!;
+      if (!floorMeshes.has(blockerMesh)) {
+        walkableRaycastTargets.push(blockerMesh);
+      }
+    }
   }
 
   // Detachable roof meshes for isometric touch-assist occlusion checks (zero overhead in interior/cutaway)
@@ -848,6 +1120,21 @@ export function createCabinInteractions(
   const tmpAssistSize = new THREE.Vector3();
   const tmpAssistPt = new THREE.Vector3();
   const tmpAssistDir = new THREE.Vector3();
+  const tmpCraneCenter = new THREE.Vector3();
+  const scratchRayTarget: RaycastTargetHit = {
+    kind: 'none',
+    cabinProp: null,
+    japanProp: null,
+    craneIndex: -1,
+    distance: Infinity,
+  };
+  const scratchAssistTarget: RaycastTargetHit = {
+    kind: 'none',
+    cabinProp: null,
+    japanProp: null,
+    craneIndex: -1,
+    distance: Infinity,
+  };
 
   // World-space Box3 broadphase pre-cull per prop (with per-mesh bounds for multi-part props)
   const BROADPHASE_PAD_METERS: Partial<Record<PropNodeName, number>> = {
@@ -879,8 +1166,16 @@ export function createCabinInteractions(
 
   const propBroadphaseGroups: PropBroadphaseGroup[] = [];
   const broadphaseByProp = new Map<PropNodeName, PropBroadphaseGroup>();
+  const japanBroadphaseGroups: JapanPropBroadphaseGroup[] = [];
 
-  const refreshPropBroadphase = (group: PropBroadphaseGroup): void => {
+  const JAPAN_BROADPHASE_PAD_METERS: Partial<Record<JapanPropNodeName, number>> = {
+    Prop_Shishi_Odoshi: 0.28,
+    Prop_Inari_Shrine: 0.28,
+  };
+
+  const refreshPropBroadphase = (
+    group: PropBroadphaseGroup | JapanPropBroadphaseGroup,
+  ): void => {
     group.rootBox.makeEmpty();
     for (let i = 0; i < group.entries.length; i += 1) {
       const entry = group.entries[i]!;
@@ -917,6 +1212,32 @@ export function createCabinInteractions(
     };
     propBroadphaseGroups.push(group);
     broadphaseByProp.set(propName, group);
+  }
+
+  if (japanWorld) {
+    japanWorld.root.updateMatrixWorld(true);
+    for (const [propName, meshes] of japanPropMeshesByName) {
+      if (meshes.length === 0) continue;
+      const padMeters = JAPAN_BROADPHASE_PAD_METERS[propName] ?? 0.08;
+      const entries: MeshBroadphaseEntry[] = new Array(meshes.length);
+      const rootBox = new THREE.Box3();
+      for (let i = 0; i < meshes.length; i += 1) {
+        const mesh = meshes[i]!;
+        const box = new THREE.Box3();
+        computeMeshWorldBox(mesh, box, padMeters);
+        if (!box.isEmpty()) {
+          rootBox.union(box);
+        }
+        entries[i] = { mesh, box };
+      }
+      japanBroadphaseGroups.push({
+        propName,
+        rootBox,
+        entries,
+        padMeters,
+        boxDirty: false,
+      });
+    }
   }
 
   const markPropBroadphaseDirty = (propName: PropNodeName): void => {
@@ -975,10 +1296,41 @@ export function createCabinInteractions(
   let lastProxPatioOffset = patioSlideOffset;
   let lastProxUpdateMs = 0;
 
-  const setHoveredProp = (next: PropNodeName | null): void => {
-    if (hoveredProp === next) return;
-    hoveredProp = next;
-    domElement.style.cursor = next ? 'pointer' : '';
+  const isGameModalOpen = (): boolean => {
+    if (!gameStore) return false;
+    const gs = gameStore.getState();
+    return gs.passportOpen || gs.omikujiModalOpen;
+  };
+
+  const setNearbyJapanProp = (next: JapanPropNodeName | null): void => {
+    if (nearbyJapanProp === next) return;
+    nearbyJapanProp = next;
+    onNearbyJapanPropChange?.(next);
+  };
+
+  const setHoverTarget = (
+    nextCabin: PropNodeName | null,
+    nextJapan: JapanPropNodeName | null,
+    nextCrane: number | null,
+  ): void => {
+    if (
+      hoveredProp === nextCabin &&
+      hoveredJapanProp === nextJapan &&
+      hoveredCraneIndex === nextCrane
+    ) {
+      return;
+    }
+    hoveredProp = nextCabin;
+    hoveredJapanProp = nextJapan;
+    hoveredCraneIndex = nextCrane;
+    domElement.style.cursor =
+      nextCabin !== null || nextJapan !== null || nextCrane !== null
+        ? 'pointer'
+        : '';
+  };
+
+  const clearHoverTarget = (): void => {
+    setHoverTarget(null, null, null);
   };
 
   const computeNdcFromClient = (clientX: number, clientY: number): boolean => {
@@ -993,25 +1345,48 @@ export function createCabinInteractions(
     return true;
   };
 
-  const raycastPropsAtPointer = (
+  const raycastTargetAtPointer = (
     clientX: number,
     clientY: number,
-    maxDistance: number,
+    cabinMaxDistance: number,
+    japanMaxDistance: number,
     checkInteriorWallOcclusion: boolean,
-  ): PropNodeName | null => {
-    if (propBroadphaseGroups.length === 0) return null;
-    if (!computeNdcFromClient(clientX, clientY)) return null;
+  ): RaycastTargetHit => {
+    scratchRayTarget.kind = 'none';
+    scratchRayTarget.cabinProp = null;
+    scratchRayTarget.japanProp = null;
+    scratchRayTarget.craneIndex = -1;
+    scratchRayTarget.distance = Infinity;
+
+    if (
+      propBroadphaseGroups.length === 0 &&
+      japanBroadphaseGroups.length === 0 &&
+      craneRaycastGroups.length === 0
+    ) {
+      return scratchRayTarget;
+    }
+    if (!computeNdcFromClient(clientX, clientY)) return scratchRayTarget;
+
+    const rayMaxDistance =
+      !Number.isFinite(cabinMaxDistance) || !Number.isFinite(japanMaxDistance)
+        ? Infinity
+        : Math.max(cabinMaxDistance, japanMaxDistance);
 
     raycaster.near = 0;
-    raycaster.far = maxDistance;
+    raycaster.far = rayMaxDistance;
     raycaster.setFromCamera(pointerNdc, camera);
 
-    const maxDistanceSq = Number.isFinite(maxDistance)
-      ? maxDistance * maxDistance
+    const cabinMaxDistSq = Number.isFinite(cabinMaxDistance)
+      ? cabinMaxDistance * cabinMaxDistance
+      : Infinity;
+    const japanMaxDistSq = Number.isFinite(japanMaxDistance)
+      ? japanMaxDistance * japanMaxDistance
       : Infinity;
     const ray = raycaster.ray;
 
     candidateMeshes.length = 0;
+
+    // 1. Cabin 19 props broadphase
     for (let g = 0; g < propBroadphaseGroups.length; g += 1) {
       const group = propBroadphaseGroups[g]!;
       if (group.boxDirty) {
@@ -1021,8 +1396,8 @@ export function createCabinInteractions(
         continue;
       }
       if (
-        maxDistanceSq < Infinity &&
-        tmpBoxHit.distanceToSquared(ray.origin) > maxDistanceSq
+        cabinMaxDistSq < Infinity &&
+        tmpBoxHit.distanceToSquared(ray.origin) > cabinMaxDistSq
       ) {
         continue;
       }
@@ -1035,8 +1410,8 @@ export function createCabinInteractions(
           const entry = entries[m]!;
           if (!ray.intersectBox(entry.box, tmpBoxHit)) continue;
           if (
-            maxDistanceSq < Infinity &&
-            tmpBoxHit.distanceToSquared(ray.origin) > maxDistanceSq
+            cabinMaxDistSq < Infinity &&
+            tmpBoxHit.distanceToSquared(ray.origin) > cabinMaxDistSq
           ) {
             continue;
           }
@@ -1045,38 +1420,168 @@ export function createCabinInteractions(
       }
     }
 
-    if (candidateMeshes.length === 0) return null;
+    // 2. Japanese 8 landmarks broadphase
+    for (let g = 0; g < japanBroadphaseGroups.length; g += 1) {
+      const group = japanBroadphaseGroups[g]!;
+      if (group.boxDirty) {
+        refreshPropBroadphase(group);
+      }
+      if (!ray.intersectBox(group.rootBox, tmpBoxHit)) {
+        continue;
+      }
+      if (
+        japanMaxDistSq < Infinity &&
+        tmpBoxHit.distanceToSquared(ray.origin) > japanMaxDistSq
+      ) {
+        continue;
+      }
+
+      const entries = group.entries;
+      if (entries.length === 1) {
+        candidateMeshes.push(entries[0]!.mesh);
+      } else {
+        for (let m = 0; m < entries.length; m += 1) {
+          const entry = entries[m]!;
+          if (!ray.intersectBox(entry.box, tmpBoxHit)) continue;
+          if (
+            japanMaxDistSq < Infinity &&
+            tmpBoxHit.distanceToSquared(ray.origin) > japanMaxDistSq
+          ) {
+            continue;
+          }
+          candidateMeshes.push(entry.mesh);
+        }
+      }
+    }
+
+    // 3. Uncollected Origami Paper Cranes sphere broadphase
+    if (japanWorld && craneRaycastGroups.length > 0) {
+      const collectedCranes = gameStore ? gameStore.getState().collectedCranes : null;
+      const worldPositions = japanWorld.cranePositions;
+      for (let i = 0; i < craneRaycastGroups.length; i += 1) {
+        const cGroup = craneRaycastGroups[i]!;
+        if (
+          collectedCranes &&
+          isCraneAlreadyCollected(collectedCranes, cGroup.index)
+        ) {
+          continue;
+        }
+        if (!isObjectVisibleInHierarchy(cGroup.node)) continue;
+        const pos =
+          worldPositions[cGroup.index] ?? COLLECTIBLE_CRANES[cGroup.index]!.position;
+        tmpCraneCenter.set(pos[0], pos[1], pos[2]);
+        if (
+          japanMaxDistSq < Infinity &&
+          tmpCraneCenter.distanceToSquared(ray.origin) >
+            (japanMaxDistance + 0.85) * (japanMaxDistance + 0.85)
+        ) {
+          continue;
+        }
+        if (ray.distanceSqToPoint(tmpCraneCenter) > CRANE_RAY_BROADPHASE_RADIUS_SQ) {
+          continue;
+        }
+        for (let m = 0; m < cGroup.meshes.length; m += 1) {
+          const mesh = cGroup.meshes[m]!;
+          mesh.updateWorldMatrix(true, false);
+          candidateMeshes.push(mesh);
+        }
+      }
+    }
+
+    if (candidateMeshes.length === 0) return scratchRayTarget;
 
     rayHits.length = 0;
     raycaster.intersectObjects(candidateMeshes, false, rayHits);
 
     for (let i = 0; i < rayHits.length; i += 1) {
       const hit = rayHits[i]!;
-      const mapped = propMeshToName.get(hit.object);
-      if (!mapped) continue;
 
-      if (
-        checkInteriorWallOcclusion &&
-        !DOORWAY_PROPS.has(mapped) &&
-        wallBlockerTargets.length > 0 &&
-        hit.distance > 0.18
-      ) {
-        // Recessed firebox interior sits up to ~0.52m behind its front Col_Walls blocker plane.
-        const wallMargin = mapped === 'Prop_Fireplace' ? 0.58 : 0.12;
-        if (hit.distance > wallMargin + 0.06) {
+      const mappedCabin = propMeshToName.get(hit.object);
+      if (mappedCabin) {
+        if (hit.distance > cabinMaxDistance) continue;
+
+        if (
+          checkInteriorWallOcclusion &&
+          !DOORWAY_PROPS.has(mappedCabin) &&
+          wallBlockerTargets.length > 0 &&
+          hit.distance > 0.18
+        ) {
+          // Recessed firebox interior sits up to ~0.52m behind its front Col_Walls blocker plane.
+          const wallMargin = mappedCabin === 'Prop_Fireplace' ? 0.58 : 0.12;
+          if (hit.distance > wallMargin + 0.06) {
+            raycaster.near = 0.05;
+            raycaster.far = hit.distance - wallMargin;
+            losHits.length = 0;
+            raycaster.intersectObjects(wallBlockerTargets, false, losHits);
+            if (losHits.length > 0) {
+              continue;
+            }
+          }
+        }
+
+        scratchRayTarget.kind = 'cabin';
+        scratchRayTarget.cabinProp = mappedCabin;
+        scratchRayTarget.distance = hit.distance;
+        return scratchRayTarget;
+      }
+
+      const mappedCrane = craneMeshToIndex.get(hit.object);
+      if (mappedCrane !== undefined) {
+        if (hit.distance > japanMaxDistance) continue;
+        if (!isObjectVisibleInHierarchy(hit.object)) continue;
+        if (
+          gameStore &&
+          isCraneAlreadyCollected(gameStore.getState().collectedCranes, mappedCrane)
+        ) {
+          continue;
+        }
+
+        if (
+          checkInteriorWallOcclusion &&
+          wallBlockerTargets.length > 0 &&
+          hit.distance > 0.24
+        ) {
           raycaster.near = 0.05;
-          raycaster.far = hit.distance - wallMargin;
+          raycaster.far = hit.distance - 0.12;
           losHits.length = 0;
           raycaster.intersectObjects(wallBlockerTargets, false, losHits);
           if (losHits.length > 0) {
             continue;
           }
         }
+
+        scratchRayTarget.kind = 'crane';
+        scratchRayTarget.craneIndex = mappedCrane;
+        scratchRayTarget.distance = hit.distance;
+        return scratchRayTarget;
       }
 
-      return mapped;
+      const mappedJapan = japanPropMeshToName.get(hit.object);
+      if (mappedJapan) {
+        if (hit.distance > japanMaxDistance) continue;
+        if (!isObjectVisibleInHierarchy(hit.object)) continue;
+
+        if (
+          checkInteriorWallOcclusion &&
+          wallBlockerTargets.length > 0 &&
+          hit.distance > 0.24
+        ) {
+          raycaster.near = 0.05;
+          raycaster.far = hit.distance - 0.12;
+          losHits.length = 0;
+          raycaster.intersectObjects(wallBlockerTargets, false, losHits);
+          if (losHits.length > 0) {
+            continue;
+          }
+        }
+
+        scratchRayTarget.kind = 'japan';
+        scratchRayTarget.japanProp = mappedJapan;
+        scratchRayTarget.distance = hit.distance;
+        return scratchRayTarget;
+      }
     }
-    return null;
+    return scratchRayTarget;
   };
 
   const raycastWalkableFloorAtPointer = (
@@ -1090,7 +1595,7 @@ export function createCabinInteractions(
     if (!targets) return null;
 
     raycaster.near = 0.05;
-    raycaster.far = INTERIOR_FLOOR_MAX_DIST;
+    raycaster.far = japanWorld ? JAPAN_INTERIOR_FLOOR_MAX_DIST : INTERIOR_FLOOR_MAX_DIST;
     raycaster.setFromCamera(pointerNdc, camera);
     rayHits.length = 0;
     raycaster.intersectObjects(targets, false, rayHits);
@@ -1156,34 +1661,51 @@ export function createCabinInteractions(
 
   /**
    * Screen-space NDC nearest-prop fallback (<= 30px) for effortless thumb tapping
-   * on small props when exact Box3-broadphase triangle raycast misses. Strictly
-   * prioritizes front-most non-occluded props and skips far/occluded misses.
+   * on small cabin props, Japanese landmarks, and origami cranes when exact
+   * Box3-broadphase triangle raycast misses. Strictly prioritizes front-most
+   * non-occluded targets and skips far/occluded misses.
    */
-  const findNearestPropByTouchAssist = (
+  const findNearestTargetByTouchAssist = (
     clientX: number,
     clientY: number,
-    maxDistance: number,
+    cabinMaxDistance: number,
+    japanMaxDistance: number,
     checkRoofOcclusion: boolean,
-  ): PropNodeName | null => {
-    if (propBroadphaseGroups.length === 0) return null;
+  ): RaycastTargetHit => {
+    scratchAssistTarget.kind = 'none';
+    scratchAssistTarget.cabinProp = null;
+    scratchAssistTarget.japanProp = null;
+    scratchAssistTarget.craneIndex = -1;
+    scratchAssistTarget.distance = Infinity;
+
+    if (
+      propBroadphaseGroups.length === 0 &&
+      japanBroadphaseGroups.length === 0 &&
+      craneRaycastGroups.length === 0
+    ) {
+      return scratchAssistTarget;
+    }
     if (domRectWidth <= 0 || domRectHeight <= 0) {
       refreshDomRect();
-      if (domRectWidth <= 0 || domRectHeight <= 0) return null;
+      if (domRectWidth <= 0 || domRectHeight <= 0) return scratchAssistTarget;
     }
 
     camera.updateMatrixWorld();
     camera.getWorldPosition(tmpCamPos);
     camera.getWorldDirection(tmpCamForward);
 
-    const effectiveMaxDist = Number.isFinite(maxDistance)
-      ? maxDistance
+    const effectiveCabinMaxDist = Number.isFinite(cabinMaxDistance)
+      ? cabinMaxDistance
       : TOUCH_HIT_ASSIST_EXTERIOR_MAX_DIST;
+    const effectiveJapanMaxDist = Number.isFinite(japanMaxDistance)
+      ? japanMaxDistance
+      : TOUCH_HIT_ASSIST_EXTERIOR_MAX_DIST * 1.4;
     const maxRadiusSq = TOUCH_HIT_ASSIST_RADIUS_PX * TOUCH_HIT_ASSIST_RADIUS_PX;
     const camNear = camera.near;
 
-    let bestProp: PropNodeName | null = null;
     let bestScore = Infinity;
 
+    // 1. Cabin 19 props touch-assist (exact legacy scoring)
     for (let g = 0; g < propBroadphaseGroups.length; g += 1) {
       const group = propBroadphaseGroups[g]!;
       if (group.boxDirty) {
@@ -1206,7 +1728,7 @@ export function createCabinInteractions(
 
         tmpAssistDir.subVectors(tmpAssistCenter, tmpCamPos);
         const centerDist = tmpAssistDir.length();
-        if (centerDist - boxRadius > effectiveMaxDist) continue;
+        if (centerDist - boxRadius > effectiveCabinMaxDist) continue;
 
         const forwardProj = tmpAssistDir.dot(tmpCamForward);
         if (forwardProj + boxRadius < camNear) continue;
@@ -1309,11 +1831,156 @@ export function createCabinInteractions(
         }
 
         bestScore = score;
-        bestProp = group.propName;
+        scratchAssistTarget.kind = 'cabin';
+        scratchAssistTarget.cabinProp = group.propName;
+        scratchAssistTarget.japanProp = null;
+        scratchAssistTarget.craneIndex = -1;
+        scratchAssistTarget.distance = surfaceDist;
       }
     }
 
-    return bestProp;
+    // 2. Uncollected Origami Paper Cranes touch-assist (effortless thumb pickup)
+    if (japanWorld && craneRaycastGroups.length > 0) {
+      const collectedCranes = gameStore ? gameStore.getState().collectedCranes : null;
+      const worldPositions = japanWorld.cranePositions;
+      for (let i = 0; i < craneRaycastGroups.length; i += 1) {
+        const cGroup = craneRaycastGroups[i]!;
+        if (
+          collectedCranes &&
+          isCraneAlreadyCollected(collectedCranes, cGroup.index)
+        ) {
+          continue;
+        }
+        if (!isObjectVisibleInHierarchy(cGroup.node)) continue;
+
+        const pos =
+          worldPositions[cGroup.index] ?? COLLECTIBLE_CRANES[cGroup.index]!.position;
+        tmpAssistCenter.set(pos[0], pos[1], pos[2]);
+        tmpAssistDir.subVectors(tmpAssistCenter, tmpCamPos);
+        const centerDist = tmpAssistDir.length();
+        if (centerDist > effectiveJapanMaxDist) continue;
+        const forwardProj = tmpAssistDir.dot(tmpCamForward);
+        if (forwardProj < camNear) continue;
+
+        tmpAssistPt.copy(tmpAssistCenter).project(camera);
+        if (tmpAssistPt.z < -1 || tmpAssistPt.z > 1) continue;
+
+        const sx = domRectLeft + (tmpAssistPt.x * 0.5 + 0.5) * domRectWidth;
+        const sy = domRectTop + (-tmpAssistPt.y * 0.5 + 0.5) * domRectHeight;
+        const dx = sx - clientX;
+        const dy = sy - clientY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > maxRadiusSq) continue;
+
+        const pxDist = Math.sqrt(dSq);
+        const score = centerDist + (pxDist / TOUCH_HIT_ASSIST_RADIUS_PX) * 0.45;
+        if (score >= bestScore) continue;
+
+        if (centerDist > 0.24) {
+          tmpAssistDir.divideScalar(centerDist);
+          if (hasWallBetween(tmpCamPos, tmpAssistDir, centerDist, 0.14)) {
+            continue;
+          }
+        }
+
+        bestScore = score;
+        scratchAssistTarget.kind = 'crane';
+        scratchAssistTarget.cabinProp = null;
+        scratchAssistTarget.japanProp = null;
+        scratchAssistTarget.craneIndex = cGroup.index;
+        scratchAssistTarget.distance = centerDist;
+      }
+    }
+
+    // 3. Japanese 8 Landmarks touch-assist
+    for (let g = 0; g < japanBroadphaseGroups.length; g += 1) {
+      const group = japanBroadphaseGroups[g]!;
+      if (group.boxDirty) {
+        refreshPropBroadphase(group);
+      }
+      if (group.rootBox.isEmpty()) continue;
+
+      const entries = group.entries;
+      for (let m = 0; m < entries.length; m += 1) {
+        const entry = entries[m]!;
+        const box = entry.box;
+        if (box.isEmpty() || !isObjectVisibleInHierarchy(entry.mesh)) continue;
+
+        box.getCenter(tmpAssistCenter);
+        box.getSize(tmpAssistSize);
+        const boxRadius = tmpAssistSize.length() * 0.5;
+
+        tmpAssistDir.subVectors(tmpAssistCenter, tmpCamPos);
+        const centerDist = tmpAssistDir.length();
+        if (centerDist - boxRadius > effectiveJapanMaxDist) continue;
+
+        const forwardProj = tmpAssistDir.dot(tmpCamForward);
+        if (forwardProj + boxRadius < camNear) continue;
+
+        const minX = box.min.x;
+        const minY = box.min.y;
+        const minZ = box.min.z;
+        const maxX = box.max.x;
+        const maxY = box.max.y;
+        const maxZ = box.max.z;
+
+        let minSampleDistSq = Infinity;
+        for (let k = 0; k <= 8; k += 1) {
+          if (k === 0) {
+            tmpAssistPt.copy(tmpAssistCenter);
+          } else {
+            const c = k - 1;
+            tmpAssistPt.set(
+              (c & 1) !== 0 ? maxX : minX,
+              (c & 2) !== 0 ? maxY : minY,
+              (c & 4) !== 0 ? maxZ : minZ,
+            );
+          }
+
+          const ptDepth =
+            (tmpAssistPt.x - tmpCamPos.x) * tmpCamForward.x +
+            (tmpAssistPt.y - tmpCamPos.y) * tmpCamForward.y +
+            (tmpAssistPt.z - tmpCamPos.z) * tmpCamForward.z;
+          if (ptDepth < camNear) continue;
+
+          tmpAssistPt.project(camera);
+          if (tmpAssistPt.z < -1 || tmpAssistPt.z > 1) continue;
+
+          const sx = domRectLeft + (tmpAssistPt.x * 0.5 + 0.5) * domRectWidth;
+          const sy = domRectTop + (-tmpAssistPt.y * 0.5 + 0.5) * domRectHeight;
+          const dx = sx - clientX;
+          const dy = sy - clientY;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < minSampleDistSq) {
+            minSampleDistSq = dSq;
+          }
+        }
+
+        if (minSampleDistSq > maxRadiusSq) continue;
+
+        const pxDist = Math.sqrt(minSampleDistSq);
+        const surfaceDist = Math.max(0, centerDist - boxRadius * 0.5);
+        const score =
+          surfaceDist + (pxDist / TOUCH_HIT_ASSIST_RADIUS_PX) * 0.45;
+        if (score >= bestScore) continue;
+
+        if (centerDist > 0.24) {
+          tmpAssistDir.divideScalar(centerDist);
+          if (hasWallBetween(tmpCamPos, tmpAssistDir, centerDist, 0.14)) {
+            continue;
+          }
+        }
+
+        bestScore = score;
+        scratchAssistTarget.kind = 'japan';
+        scratchAssistTarget.cabinProp = null;
+        scratchAssistTarget.japanProp = group.propName;
+        scratchAssistTarget.craneIndex = -1;
+        scratchAssistTarget.distance = surfaceDist;
+      }
+    }
+
+    return scratchAssistTarget;
   };
 
   // -------------------------------------------------------------------------
@@ -1453,6 +2120,105 @@ export function createCabinInteractions(
     }
   };
 
+  const collectCraneByIndex = (index: number): boolean => {
+    if (disposed || !gameStore) return false;
+    const wasFestivalUnlocked = gameStore.getState().matsuriFestivalUnlocked;
+    const collected = gameStore.collectCrane(index);
+    if (!collected) return false;
+    japanWorld?.triggerCraneBurst(index);
+    callbacks?.onPlaySfx?.('crane_collect');
+    if (!wasFestivalUnlocked && gameStore.getState().matsuriFestivalUnlocked) {
+      callbacks?.onPlaySfx?.('matsuri_fanfare');
+    }
+    return true;
+  };
+
+  const triggerJapanProp = (propName: JapanPropNodeName): void => {
+    if (disposed) return;
+
+    const wasFestivalUnlocked = gameStore
+      ? gameStore.getState().matsuriFestivalUnlocked
+      : false;
+
+    switch (propName) {
+      case 'Prop_Torii_Gate':
+        gameStore?.toggleLanterns();
+        callbacks?.onPlaySfx?.('stamp_hanko');
+        break;
+
+      case 'Prop_Vending_Machine':
+        gameStore?.dispenseVendingDrink();
+        callbacks?.onPlaySfx?.('vending_clunk');
+        break;
+
+      case 'Prop_Jizo_Shrine':
+        gameStore?.offerJizoBlessing();
+        callbacks?.onPlaySfx?.('stamp_hanko');
+        break;
+
+      case 'Prop_Tea_Pavilion':
+        gameStore?.triggerMatchaBrew();
+        callbacks?.onPlaySfx?.('matcha_whisk');
+        break;
+
+      case 'Prop_Shishi_Odoshi':
+        japanWorld?.triggerShishiClack();
+        gameStore?.triggerShishiClack();
+        callbacks?.onPlaySfx?.('shishi_clack');
+        break;
+
+      case 'Prop_Inari_Shrine':
+        japanWorld?.triggerSuzuBell();
+        gameStore?.drawOmikuji();
+        callbacks?.onPlaySfx?.('suzu_bell');
+        break;
+
+      case 'Prop_Ema_Board':
+        gameStore?.hangEma();
+        callbacks?.onPlaySfx?.('stamp_hanko');
+        break;
+
+      case 'Prop_Onsen_Pool':
+        gameStore?.soakOnsen();
+        callbacks?.onPlaySfx?.('onsen_splash');
+        break;
+
+      default: {
+        const exhaustive: never = propName;
+        return exhaustive;
+      }
+    }
+
+    if (
+      gameStore &&
+      !wasFestivalUnlocked &&
+      gameStore.getState().matsuriFestivalUnlocked
+    ) {
+      callbacks?.onPlaySfx?.('matsuri_fanfare');
+    }
+  };
+
+  const triggerNearby = (): boolean => {
+    if (disposed) return false;
+    const state = store.getState();
+    const v2State = readV2InteractState(state);
+    const inspectingProp = v2State.inspectingProp ?? null;
+
+    if (state.viewMode === 'interior' && inspectingProp === null) {
+      updateProximity(state.viewMode, inspectingProp, true);
+    }
+
+    if (nearbyJapanProp !== null) {
+      triggerJapanProp(nearbyJapanProp);
+      return true;
+    }
+    if (nearbyProp !== null) {
+      triggerProp(nearbyProp);
+      return true;
+    }
+    return false;
+  };
+
   // -------------------------------------------------------------------------
   // 5. DOM Pointer & Keyboard Event Listeners
   // -------------------------------------------------------------------------
@@ -1461,7 +2227,13 @@ export function createCabinInteractions(
     v2State: CabinState & V2InteractStateExtras,
   ): boolean => {
     if (activePointers.size > 0 || primaryPointerId !== null) return true;
-    if (state.portalModalProp !== null || v2State.cinemaTourActive) return true;
+    if (
+      state.portalModalProp !== null ||
+      v2State.cinemaTourActive ||
+      isGameModalOpen()
+    ) {
+      return true;
+    }
     if (typeof document !== 'undefined' && document.body.classList.contains('is-dragging')) {
       return true;
     }
@@ -1477,7 +2249,7 @@ export function createCabinInteractions(
     if (activePointers.size > 1) {
       multiTouchGesture = true;
       primaryPointerId = null;
-      setHoveredProp(null);
+      clearHoverTarget();
       return;
     }
 
@@ -1505,7 +2277,7 @@ export function createCabinInteractions(
           : CLICK_DRAG_THRESHOLD_PX;
       if (maxDragDist >= dragThreshold) {
         hoverRayPending = false;
-        setHoveredProp(null);
+        clearHoverTarget();
       }
       return;
     }
@@ -1513,7 +2285,7 @@ export function createCabinInteractions(
     // Skip hover raycasts on touch, pointer button drag, OrbitControls drag, or off-canvas targets.
     if (event.target !== domElement) {
       hoverRayPending = false;
-      setHoveredProp(null);
+      clearHoverTarget();
       return;
     }
 
@@ -1525,16 +2297,20 @@ export function createCabinInteractions(
     ) {
       hoverRayPending = false;
       if (activePointers.size > 0 || (event.buttons & 0x1f) !== 0) {
-        setHoveredProp(null);
+        clearHoverTarget();
       }
       return;
     }
 
     const state = store.getState();
     const v2State = readV2InteractState(state);
-    if (state.portalModalProp !== null || v2State.cinemaTourActive) {
+    if (
+      state.portalModalProp !== null ||
+      v2State.cinemaTourActive ||
+      isGameModalOpen()
+    ) {
       hoverRayPending = false;
-      setHoveredProp(null);
+      clearHoverTarget();
       return;
     }
 
@@ -1573,29 +2349,52 @@ export function createCabinInteractions(
     if (finalDist >= tapDragThreshold) return;
 
     const state = store.getState();
-    if (state.portalModalProp !== null) return;
+    if (state.portalModalProp !== null || isGameModalOpen()) return;
     const v2State = readV2InteractState(state);
     const inspectingProp = v2State.inspectingProp ?? null;
 
     const isInterior = state.viewMode === 'interior';
-    const maxPropDist =
+    const cabinMaxDist =
       isInterior && inspectingProp === null ? INTERIOR_CLICK_MAX_DIST : Infinity;
-    let hitProp = raycastPropsAtPointer(
+    const japanMaxDist =
+      isInterior && inspectingProp === null ? JAPAN_INTERIOR_CLICK_MAX_DIST : Infinity;
+
+    let hit = raycastTargetAtPointer(
       event.clientX,
       event.clientY,
-      maxPropDist,
+      cabinMaxDist,
+      japanMaxDist,
       isInterior && inspectingProp === null,
     );
-    if (!hitProp && (event.pointerType === 'touch' || isCoarsePointerDevice())) {
-      hitProp = findNearestPropByTouchAssist(
+    if (
+      hit.kind === 'none' &&
+      (event.pointerType === 'touch' || isCoarsePointerDevice())
+    ) {
+      hit = findNearestTargetByTouchAssist(
         event.clientX,
         event.clientY,
-        maxPropDist,
+        cabinMaxDist,
+        japanMaxDist,
         state.viewMode === 'isometric' && inspectingProp === null,
       );
     }
 
-    if (hitProp) {
+    if (hit.kind === 'crane' && hit.craneIndex >= 0) {
+      lastPropClickName = null;
+      lastPropClickMs = 0;
+      collectCraneByIndex(hit.craneIndex);
+      return;
+    }
+
+    if (hit.kind === 'japan' && hit.japanProp !== null) {
+      lastPropClickName = null;
+      lastPropClickMs = 0;
+      triggerJapanProp(hit.japanProp);
+      return;
+    }
+
+    if (hit.kind === 'cabin' && hit.cabinProp !== null) {
+      const hitProp = hit.cabinProp;
       const now = performance.now();
 
       // Shift+Click OR rapid Double-Click/Double-Tap on a 3D prop launches Close-Up Prop Inspector!
@@ -1646,7 +2445,7 @@ export function createCabinInteractions(
     lastPropClickName = null;
     lastPropClickMs = 0;
 
-    // Mobile & desktop effortless tap-to-walk on walkable floors in interior mode.
+    // Mobile & desktop effortless tap-to-walk on walkable floors across Cabin & 36m×34m Sanctuary.
     if (
       state.viewMode === 'interior' &&
       inspectingProp === null &&
@@ -1668,22 +2467,25 @@ export function createCabinInteractions(
     if (performance.now() - lastInspectTriggerMs < DOUBLE_CLICK_WINDOW_MS + 60) return;
 
     const state = store.getState();
-    if (state.portalModalProp !== null) return;
+    if (state.portalModalProp !== null || isGameModalOpen()) return;
     const v2State = readV2InteractState(state);
     const inspectingProp = v2State.inspectingProp ?? null;
     const isInterior = state.viewMode === 'interior';
-    const maxPropDist =
+    const cabinMaxDist =
       isInterior && inspectingProp === null ? INTERIOR_CLICK_MAX_DIST : Infinity;
-    const hitProp = raycastPropsAtPointer(
+    const japanMaxDist =
+      isInterior && inspectingProp === null ? JAPAN_INTERIOR_CLICK_MAX_DIST : Infinity;
+    const hit = raycastTargetAtPointer(
       event.clientX,
       event.clientY,
-      maxPropDist,
+      cabinMaxDist,
+      japanMaxDist,
       isInterior && inspectingProp === null,
     );
-    if (!hitProp) return;
+    if (hit.kind !== 'cabin' || hit.cabinProp === null) return;
 
     event.preventDefault();
-    invokeInspectProp(hitProp);
+    invokeInspectProp(hit.cabinProp);
   };
 
   const onPointerCancel = (event: PointerEvent): void => {
@@ -1698,12 +2500,12 @@ export function createCabinInteractions(
     if (activePointers.size === 0) {
       multiTouchGesture = false;
     }
-    setHoveredProp(null);
+    clearHoverTarget();
   };
 
   const onPointerLeave = (): void => {
     hoverRayPending = false;
-    setHoveredProp(null);
+    clearHoverTarget();
   };
 
   const onWindowBlur = (): void => {
@@ -1711,7 +2513,7 @@ export function createCabinInteractions(
     activePointers.clear();
     primaryPointerId = null;
     multiTouchGesture = false;
-    setHoveredProp(null);
+    clearHoverTarget();
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -1730,16 +2532,18 @@ export function createCabinInteractions(
     }
 
     const state = store.getState();
-    if (state.portalModalProp !== null) return;
+    if (state.portalModalProp !== null || isGameModalOpen()) return;
     const v2State = readV2InteractState(state);
     const inspectingProp = v2State.inspectingProp ?? null;
 
+    if (state.viewMode === 'interior' && inspectingProp === null) {
+      if (triggerNearby()) {
+        event.preventDefault();
+      }
+      return;
+    }
+
     if (
-      state.viewMode === 'interior' &&
-      inspectingProp === null
-    ) {
-      updateProximity(state.viewMode, inspectingProp, true);
-    } else if (
       state.viewMode !== 'interior' &&
       inspectingProp === null &&
       hoverRayPending &&
@@ -1747,19 +2551,34 @@ export function createCabinInteractions(
     ) {
       hoverRayPending = false;
       lastHoverRaycastMs = performance.now();
-      setHoveredProp(
-        raycastPropsAtPointer(
-          pendingHoverClientX,
-          pendingHoverClientY,
-          Infinity,
-          false,
-        ),
+      const hit = raycastTargetAtPointer(
+        pendingHoverClientX,
+        pendingHoverClientY,
+        Infinity,
+        Infinity,
+        false,
+      );
+      setHoverTarget(
+        hit.kind === 'cabin' ? hit.cabinProp : null,
+        hit.kind === 'japan' ? hit.japanProp : null,
+        hit.kind === 'crane' ? hit.craneIndex : null,
       );
     }
 
-    const targetProp =
-      inspectingProp ??
-      (state.viewMode === 'interior' ? nearbyProp : hoveredProp);
+    if (inspectingProp === null) {
+      if (hoveredCraneIndex !== null) {
+        event.preventDefault();
+        collectCraneByIndex(hoveredCraneIndex);
+        return;
+      }
+      if (hoveredJapanProp !== null) {
+        event.preventDefault();
+        triggerJapanProp(hoveredJapanProp);
+        return;
+      }
+    }
+
+    const targetProp = inspectingProp ?? hoveredProp;
     if (!targetProp) return;
 
     event.preventDefault();
@@ -1809,6 +2628,7 @@ export function createCabinInteractions(
       if (nearbyProp !== null) {
         nearbyProp = null;
       }
+      setNearbyJapanProp(null);
       if (store.getState().nearbyProp !== null) {
         store.setState({ nearbyProp: null });
       }
@@ -1897,6 +2717,70 @@ export function createCabinInteractions(
     if (store.getState().nearbyProp !== bestProp) {
       store.setState({ nearbyProp: bestProp });
     }
+
+    // Proximity detection across the 8 Japanese Sanctuary landmarks (zero heap allocations)
+    let bestJapanProp: JapanPropNodeName | null = null;
+    if (japanWorld) {
+      let bestJapanScore = Infinity;
+      const px = tmpCamPos.x;
+      const py = tmpCamPos.y;
+      const pz = tmpCamPos.z;
+
+      for (let i = 0; i < JAPAN_PROPS.length; i += 1) {
+        const spec = JAPAN_PROPS[i]!;
+        const ax = spec.position[0];
+        const ay = spec.position[1];
+        const az = spec.position[2];
+
+        const dy = Math.abs(py - ay);
+        if (dy > JAPAN_PROXIMITY_MAX_VERTICAL_DELTA) continue;
+
+        const dx = ax - px;
+        const dz = az - pz;
+        const distXZSq = dx * dx + dz * dz;
+        const maxRadius = spec.interactionRadius;
+        if (distXZSq > maxRadius * maxRadius) continue;
+
+        const distXZ = Math.sqrt(distXZSq);
+        let facingDot = 0;
+        if (distXZ > 1e-4) {
+          facingDot =
+            (dx * tmpCamForward.x + dz * tmpCamForward.z) / distXZ;
+        }
+        const score = distXZ - Math.max(0, facingDot) * JAPAN_PROXIMITY_FACING_BONUS;
+        if (score >= bestJapanScore) continue;
+
+        bestJapanScore = score;
+        bestJapanProp = spec.nodeName;
+      }
+    }
+
+    setNearbyJapanProp(bestJapanProp);
+  };
+
+  const updateCraneCollection = (viewMode: ViewMode): void => {
+    if (viewMode !== 'interior' || !gameStore || !japanWorld) return;
+    const collected = gameStore.getState().collectedCranes;
+    const craneCount = COLLECTIBLE_CRANES.length;
+    if (collected.length >= craneCount) return;
+
+    const playerPos = store.getState().playerPos;
+    const px = playerPos[0];
+    const py = playerPos[1];
+    const pz = playerPos[2];
+    const worldPositions = japanWorld.cranePositions;
+
+    for (let i = 0; i < craneCount; i += 1) {
+      if (isCraneAlreadyCollected(collected, i)) continue;
+      const pos = worldPositions[i] ?? COLLECTIBLE_CRANES[i]!.position;
+      const dx = pos[0] - px;
+      const dz = pos[2] - pz;
+      if (dx * dx + dz * dz > CRANE_COLLECT_XZ_RADIUS_SQ) continue;
+      if (Math.abs(pos[1] - py) > CRANE_COLLECT_MAX_DY) continue;
+      if (collectCraneByIndex(i)) {
+        return;
+      }
+    }
   };
 
   const updateHighlights = (
@@ -1904,7 +2788,13 @@ export function createCabinInteractions(
     elapsedTime: number,
     reducedMotion: boolean,
   ): void => {
-    if (!hasActiveHighlights && hoveredProp === null && nearbyProp === null) {
+    if (
+      !hasActiveHighlights &&
+      hoveredProp === null &&
+      nearbyProp === null &&
+      hoveredJapanProp === null &&
+      nearbyJapanProp === null
+    ) {
       return;
     }
 
@@ -1939,6 +2829,49 @@ export function createCabinInteractions(
         track.dirty = true;
         anyActive = true;
         const glowBoost = pulse * track.weight;
+        for (let i = 0; i < track.entries.length; i += 1) {
+          const entry = track.entries[i]!;
+          if (entry.hasOrigEmissive) {
+            entry.material.emissive.setRGB(
+              entry.origEmissiveScaled.r + track.tint.r * glowBoost,
+              entry.origEmissiveScaled.g + track.tint.g * glowBoost,
+              entry.origEmissiveScaled.b + track.tint.b * glowBoost,
+            );
+            entry.material.emissiveIntensity = 1.0;
+          } else {
+            entry.material.emissive.copy(track.tint);
+            entry.material.emissiveIntensity = glowBoost;
+          }
+        }
+      }
+    }
+
+    for (let t = 0; t < japanHighlightTrackList.length; t += 1) {
+      const track = japanHighlightTrackList[t]!;
+      if (track.entries.length === 0) continue;
+
+      const isActive =
+        track.propName === hoveredJapanProp || track.propName === nearbyJapanProp;
+      const targetWeight = isActive ? 1 : 0;
+
+      if (track.weight === 0 && targetWeight === 0 && !track.dirty) {
+        continue;
+      }
+
+      track.weight = dampValue(track.weight, targetWeight, 12.0, dt, reducedMotion);
+
+      if (track.weight <= 0.002 && targetWeight === 0) {
+        track.weight = 0;
+        track.dirty = false;
+        for (let i = 0; i < track.entries.length; i += 1) {
+          const entry = track.entries[i]!;
+          entry.material.emissive.copy(entry.origEmissive);
+          entry.material.emissiveIntensity = entry.origEmissiveIntensity;
+        }
+      } else {
+        track.dirty = true;
+        anyActive = true;
+        const glowBoost = pulse * 0.72 * track.weight;
         for (let i = 0; i < track.entries.length; i += 1) {
           const entry = track.entries[i]!;
           if (entry.hasOrigEmissive) {
@@ -2241,8 +3174,12 @@ export function createCabinInteractions(
 
     if (isHoverBlocked(state, v2State)) {
       hoverRayPending = false;
-      if (hoveredProp !== null) {
-        setHoveredProp(null);
+      if (
+        hoveredProp !== null ||
+        hoveredJapanProp !== null ||
+        hoveredCraneIndex !== null
+      ) {
+        clearHoverTarget();
       }
     } else if (hoverRayPending) {
       const now = performance.now();
@@ -2251,19 +3188,29 @@ export function createCabinInteractions(
         lastHoverRaycastMs = now;
         const inspectingProp = v2State.inspectingProp ?? null;
         const isInterior = state.viewMode === 'interior';
-        const maxDist =
+        const cabinMaxDist =
           isInterior && inspectingProp === null ? INTERIOR_CLICK_MAX_DIST : Infinity;
-        const hitProp = raycastPropsAtPointer(
+        const japanMaxDist =
+          isInterior && inspectingProp === null
+            ? JAPAN_INTERIOR_CLICK_MAX_DIST
+            : Infinity;
+        const hit = raycastTargetAtPointer(
           pendingHoverClientX,
           pendingHoverClientY,
-          maxDist,
+          cabinMaxDist,
+          japanMaxDist,
           isInterior && inspectingProp === null,
         );
-        setHoveredProp(hitProp);
+        setHoverTarget(
+          hit.kind === 'cabin' ? hit.cabinProp : null,
+          hit.kind === 'japan' ? hit.japanProp : null,
+          hit.kind === 'crane' ? hit.craneIndex : null,
+        );
       }
     }
 
     updateProximity(state.viewMode, v2State.inspectingProp ?? null);
+    updateCraneCollection(state.viewMode);
     updateHighlights(safeDt, safeTime, state.reducedMotion);
     updateFloorRipple(safeDt, state.viewMode, state.reducedMotion);
   };
@@ -2295,9 +3242,12 @@ export function createCabinInteractions(
     domElement.style.cursor = '';
     hoveredProp = null;
     nearbyProp = null;
+    hoveredJapanProp = null;
+    hoveredCraneIndex = null;
+    setNearbyJapanProp(null);
 
     // Restore original shared materials on meshes before disposing our isolated clones
-    // (textures stay intact and owned by loadedCabin.dispose()).
+    // (textures stay intact and owned by loadedCabin.dispose() / japanWorld.dispose()).
     for (let i = 0; i < originalMaterials.length; i += 1) {
       const rec = originalMaterials[i]!;
       rec.mesh.material = rec.material;
@@ -2315,6 +3265,9 @@ export function createCabinInteractions(
     triggerProp,
     getHoveredProp: () => hoveredProp,
     getNearbyProp: () => nearbyProp,
+    getNearbyJapanProp: () => nearbyJapanProp,
+    triggerJapanProp,
+    triggerNearby,
     dispose,
   };
 }

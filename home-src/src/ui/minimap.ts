@@ -8,12 +8,33 @@ import {
   type Vec2Tuple,
   type Vec3Tuple,
 } from '../scene/cabinContract';
+import {
+  COLLECTIBLE_CRANES,
+  JAPAN_ESTATE_BOUNDS,
+  JAPAN_MINIMAP_SPEC,
+  JAPAN_TERRAIN_FEATURES,
+  JAPAN_ZONES,
+  JAPAN_ZONES_BY_ID,
+  KOI_POND_SPEC,
+  ONSEN_POOL_SPEC,
+  isInsideCabinCutout,
+  worldXZToJapanMinimapUV,
+  type JapanZoneId,
+} from '../scene/japanContract';
 import type { CabinState, CabinStore, Lang, ViewMode } from '../state/cabinStore';
+import type { GameStore } from '../state/gameStore';
+
+export interface GtaMinimapOptions {
+  readonly gameStore?: GameStore | null;
+  readonly onSelectJapanZone?: (zoneId: JapanZoneId, enterPlay?: boolean) => void;
+}
 
 export interface GtaMinimapController {
   update(): void;
   dispose(): void;
 }
+
+type MinimapScope = 'cabin' | 'estate';
 
 interface V2MinimapExtras {
   readonly hearthStage?: 0 | 1 | 2;
@@ -141,10 +162,59 @@ const TERRACE_CODE = {
 
 const GF_AREA_IDS: readonly AreaId[] = ['living', 'study', 'wellness', 'deck'];
 const ALL_AREA_IDS: readonly AreaId[] = ['living', 'study', 'wellness', 'loft', 'deck'];
+const JAPAN_ZONE_ORDER: readonly JapanZoneId[] = [
+  'torii_plaza',
+  'zen_garden',
+  'inari_shrine',
+  'onsen_grove',
+];
+
+interface JapanZoneLabelSpec {
+  readonly zh: string;
+  readonly en: string;
+  readonly posXZ: Vec2Tuple;
+}
+
+const JAPAN_ZONE_LABEL_SPECS: Readonly<Record<JapanZoneId, JapanZoneLabelSpec>> = {
+  torii_plaza: { zh: '鳥居', en: 'TORII', posXZ: [-4.2, 13.5] },
+  zen_garden: { zh: '茶庭', en: 'ZEN', posXZ: [12.6, -2.6] },
+  inari_shrine: { zh: '神社', en: 'INARI', posXZ: [11.5, -13.2] },
+  onsen_grove: { zh: '秘湯', en: 'ONSEN', posXZ: [-12.6, -3.2] },
+};
 
 function toSvgPt(x: number, z: number): [number, number] {
   const [u, v] = worldXZToMinimapUV(x, z);
   return [roundCoord(u * MAP_W), roundCoord(v * MAP_H)];
+}
+
+function toEstateSvgPt(x: number, z: number): [number, number] {
+  const [u, v] = worldXZToJapanMinimapUV(x, z);
+  return [roundCoord(u * MAP_W), roundCoord(v * MAP_H)];
+}
+
+function estatePointsAttr(poly: readonly Vec2Tuple[]): string {
+  return poly
+    .map(([x, z]) => {
+      const [sx, sy] = toEstateSvgPt(x, z);
+      return `${sx},${sy}`;
+    })
+    .join(' ');
+}
+
+function estateRectFromBounds(b: {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}): { x: string; y: string; width: string; height: string } {
+  const [x1, y1] = toEstateSvgPt(b.minX, b.minZ);
+  const [x2, y2] = toEstateSvgPt(b.maxX, b.maxZ);
+  return {
+    x: String(Math.min(x1, x2)),
+    y: String(Math.min(y1, y2)),
+    width: String(roundCoord(Math.abs(x2 - x1))),
+    height: String(roundCoord(Math.abs(y2 - y1))),
+  };
 }
 
 function roundCoord(value: number): number {
@@ -973,8 +1043,303 @@ function injectScopedStyles(): void {
   .minimap-hearth-halo.is-embers,
   .minimap-espresso-halo.is-brewing,
   .minimap-tub-halo.is-on,
-  .minimap-player-pulse {
+  .minimap-player-pulse,
+  .minimap-crane-halo,
+  .minimap-objective-ring,
+  .minimap-onsen-halo.is-steaming {
     animation: none !important;
+  }
+}
+
+/* Expanded 36m x 34m Japandi Sanctuary Estate Radar Scope */
+.minimap-scope-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(201, 59, 43, 0.36);
+  background: rgba(201, 59, 43, 0.14);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 100ms ease-out,
+    background var(--duration-fast) var(--ease-glass),
+    border-color var(--duration-fast) var(--ease-glass),
+    color var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-scope-badge:active {
+  transform: scale(0.95);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .minimap-scope-badge:hover {
+    background: rgba(201, 59, 43, 0.24);
+    border-color: rgba(245, 158, 11, 0.56);
+    color: var(--text-primary);
+  }
+}
+
+.minimap-scope-opt {
+  opacity: 0.48;
+  transition: opacity var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-scope-opt.is-current {
+  opacity: 1;
+  color: #fde68a;
+}
+
+.minimap-shell[data-scope="cabin"] .minimap-scope-badge {
+  border-color: rgba(45, 212, 191, 0.28);
+  background: rgba(45, 212, 191, 0.10);
+}
+
+.minimap-shell[data-scope="cabin"] .minimap-scope-opt.is-current {
+  color: var(--color-cyan-200);
+}
+
+.minimap-shell[data-scope="estate"] .minimap-mobile-toggle__dot {
+  background: #e2533f;
+  box-shadow: 0 0 8px rgba(226, 83, 63, 0.9);
+}
+
+.minimap-level-badge[hidden] {
+  display: none !important;
+}
+
+.minimap-estate-layer.is-hidden,
+.minimap-site-layer.is-hidden {
+  display: none;
+}
+
+.minimap-estate-island {
+  fill: rgba(9, 12, 16, 0.72);
+  stroke: rgba(255, 224, 178, 0.22);
+  stroke-width: 1.05;
+}
+
+.minimap-estate-loop {
+  fill: none;
+  stroke: rgba(255, 224, 178, 0.22);
+  stroke-width: 1.1;
+  stroke-dasharray: 2.2 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.minimap-jp-zone {
+  fill: rgba(255, 255, 255, 0.04);
+  stroke: rgba(255, 255, 255, 0.18);
+  stroke-width: 0.9;
+  cursor: pointer;
+  transition:
+    fill var(--duration-fast) var(--ease-glass),
+    stroke var(--duration-fast) var(--ease-glass),
+    stroke-width var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-jp-zone[data-japan-zone="torii_plaza"] {
+  fill: rgba(201, 59, 43, 0.14);
+  stroke: rgba(226, 83, 63, 0.50);
+}
+
+.minimap-jp-zone[data-japan-zone="zen_garden"] {
+  fill: rgba(124, 168, 110, 0.13);
+  stroke: rgba(134, 194, 118, 0.46);
+}
+
+.minimap-jp-zone[data-japan-zone="inari_shrine"] {
+  fill: rgba(217, 139, 56, 0.14);
+  stroke: rgba(245, 166, 74, 0.50);
+}
+
+.minimap-jp-zone[data-japan-zone="onsen_grove"] {
+  fill: rgba(94, 199, 190, 0.13);
+  stroke: rgba(94, 212, 202, 0.48);
+}
+
+.minimap-jp-zone.is-active {
+  stroke-width: 1.55;
+  stroke: #fde68a;
+  fill: rgba(245, 158, 11, 0.24);
+}
+
+.minimap-jp-zone:focus-visible,
+.minimap-estate-cabin:focus-visible {
+  outline: none;
+  stroke: var(--color-cyan-300);
+  stroke-width: 1.6;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .minimap-jp-zone:hover {
+    stroke: #fde68a;
+    stroke-width: 1.35;
+    fill: rgba(245, 158, 11, 0.22);
+  }
+
+  .minimap-estate-cabin:hover {
+    fill: rgba(245, 158, 11, 0.24);
+    stroke: #fcd34d;
+  }
+}
+
+.minimap-estate-cabin {
+  fill: rgba(26, 22, 20, 0.88);
+  stroke: rgba(245, 158, 11, 0.62);
+  stroke-width: 1.15;
+  cursor: pointer;
+  transition:
+    fill var(--duration-fast) var(--ease-glass),
+    stroke var(--duration-fast) var(--ease-glass);
+}
+
+.minimap-estate-koi {
+  fill: rgba(20, 140, 158, 0.52);
+  stroke: rgba(94, 234, 212, 0.72);
+  stroke-width: 0.8;
+  pointer-events: none;
+}
+
+.minimap-estate-bridge {
+  stroke: #e2533f;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.minimap-estate-zen {
+  fill: rgba(226, 232, 240, 0.10);
+  stroke: rgba(226, 232, 240, 0.28);
+  stroke-width: 0.6;
+  stroke-dasharray: 1.8 1.2;
+  pointer-events: none;
+}
+
+.minimap-estate-shrine {
+  fill: rgba(217, 139, 56, 0.14);
+  stroke: rgba(251, 191, 36, 0.42);
+  stroke-width: 0.65;
+  pointer-events: none;
+}
+
+.minimap-onsen-halo {
+  fill: url(#minimap-cyan-glow);
+  opacity: 0.35;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.minimap-onsen-halo.is-steaming {
+  opacity: 0.92;
+  animation: minimapHearthPulse 2.6s ease-in-out infinite;
+}
+
+.minimap-onsen-dot {
+  fill: #2dd4bf;
+  stroke: #ccfbf1;
+  stroke-width: 0.85;
+  pointer-events: none;
+}
+
+.minimap-crane-group {
+  pointer-events: none;
+}
+
+.minimap-crane-group.is-collected {
+  display: none;
+}
+
+.minimap-crane-halo {
+  fill: url(#minimap-bollard-glow);
+  opacity: 0.86;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: minimapHearthPulse 1.9s ease-in-out infinite;
+}
+
+.minimap-crane-dot {
+  fill: #fde68a;
+  stroke: #d97706;
+  stroke-width: 0.55;
+}
+
+.minimap-objective-marker {
+  pointer-events: none;
+}
+
+.minimap-objective-marker.is-hidden {
+  display: none;
+}
+
+.minimap-objective-ring {
+  fill: none;
+  stroke: #f97316;
+  stroke-width: 1.25;
+  animation: minimapPlayerPing 2.1s ease-out infinite;
+}
+
+.minimap-objective-core {
+  fill: #ef4444;
+  stroke: #fffbeb;
+  stroke-width: 0.7;
+}
+
+.minimap-jp-label {
+  font-family: var(--font-sans);
+  font-size: 7.4px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-anchor: middle;
+  dominant-baseline: central;
+  fill: rgba(248, 244, 236, 0.9);
+  pointer-events: none;
+}
+
+.minimap-jp-label--cabin {
+  font-size: 7px;
+  fill: #fde68a;
+}
+
+.minimap-shell[data-reduced-motion="true"] .minimap-crane-halo,
+.minimap-shell[data-reduced-motion="true"] .minimap-objective-ring,
+.minimap-shell[data-reduced-motion="true"] .minimap-onsen-halo.is-steaming {
+  animation: none;
+}
+
+.minimap-touch-room--japan {
+  border-color: rgba(226, 83, 63, 0.34);
+  background: rgba(201, 59, 43, 0.14);
+  color: #fde68a;
+}
+
+.minimap-touch-room--japan.is-active {
+  background: rgba(201, 59, 43, 0.30);
+  border-color: #f59e0b;
+  color: #fffbeb;
+}
+
+@media (pointer: coarse) {
+  .minimap-scope-badge {
+    min-height: 28px;
+    padding: 2px 8px;
+  }
+
+  .minimap-scope-badge::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
   }
 }
 `;
@@ -1015,20 +1380,62 @@ function getLevelToggleAriaLabel(level: FloorLevel, lang: Lang): string {
     : 'Switch floorplan level (current: L2 Loft, activate for GF)';
 }
 
-function getMobileToggleAriaLabel(expanded: boolean, level: FloorLevel, lang: Lang): string {
-  const lvl = level === 0 ? 'GF' : 'L2';
+function getMobileToggleAriaLabel(
+  expanded: boolean,
+  scope: MinimapScope,
+  level: FloorLevel,
+  lang: Lang,
+): string {
+  const tag =
+    scope === 'estate'
+      ? lang === 'zh'
+        ? '全境'
+        : 'Estate'
+      : level === 0
+        ? 'GF'
+        : 'L2';
   if (lang === 'zh') {
-    return expanded ? `收合平面雷達 (${lvl})` : `展開平面雷達 (${lvl})`;
+    return expanded ? `收合平面雷達 (${tag})` : `展開平面雷達 (${tag})`;
   }
-  return expanded ? `Collapse cabin radar (${lvl})` : `Open cabin radar (${lvl})`;
+  return expanded ? `Collapse sanctuary radar (${tag})` : `Open sanctuary radar (${tag})`;
+}
+
+function getJapanZoneAriaLabel(zoneId: JapanZoneId, lang: Lang): string {
+  const zone = JAPAN_ZONES_BY_ID[zoneId];
+  return lang === 'zh'
+    ? `前往 ${zone.labelZh}`
+    : `Teleport to ${zone.labelEn}`;
+}
+
+function getScopeToggleAriaLabel(scope: MinimapScope, lang: Lang): string {
+  if (lang === 'zh') {
+    return scope === 'estate'
+      ? '切換地圖範圍（目前：全境庭園，點擊查看木屋平面圖）'
+      : '切換地圖範圍（目前：木屋平面圖，點擊查看全境庭園）';
+  }
+  return scope === 'estate'
+    ? 'Switch map scope (current: Estate, activate for Cabin)'
+    : 'Switch map scope (current: Cabin, activate for Estate)';
+}
+
+function computeCranesMask(cranes: readonly number[]): number {
+  let mask = 0;
+  for (let i = 0; i < cranes.length; i++) {
+    const idx = cranes[i]!;
+    if (idx >= 0 && idx < 16) {
+      mask |= 1 << idx;
+    }
+  }
+  return mask;
 }
 
 /**
- * Creates and mounts the GTA-style corner architectural mini-floorplan radar HUD inside `#minimap-root`.
+ * Creates and mounts the GTA-style corner architectural mini-floorplan & 36m×34m Japandi Sanctuary radar HUD inside `#minimap-root`.
  */
 export function createGtaMinimap(
   store: CabinStore,
   onSelectArea: (areaId: AreaId, enter?: boolean) => void,
+  options?: GtaMinimapOptions,
 ): GtaMinimapController {
   if (typeof document === 'undefined') {
     return {
@@ -1045,6 +1452,10 @@ export function createGtaMinimap(
     };
   }
 
+  const gameStore = options?.gameStore ?? null;
+  const onSelectJapanZone = options?.onSelectJapanZone;
+  const hasJapanSupport = Boolean(gameStore || onSelectJapanZone);
+
   injectScopedStyles();
   root.innerHTML = '';
 
@@ -1053,6 +1464,7 @@ export function createGtaMinimap(
   const shell = document.createElement('div');
   shell.className = 'minimap-shell';
   shell.setAttribute('data-level', '0');
+  shell.setAttribute('data-scope', 'cabin');
   shell.setAttribute('data-mode', initialState.viewMode);
   shell.setAttribute('data-reduced-motion', String(initialState.reducedMotion));
 
@@ -1071,6 +1483,32 @@ export function createGtaMinimap(
   const titleEl = document.createElement('span');
   titleEl.className = 'minimap-title';
   titleEl.textContent = getHeaderTitle(initialState.lang);
+
+  let scopeBtn: HTMLButtonElement | null = null;
+  let scopeEstateSpan: HTMLSpanElement | null = null;
+  let scopeCabinSpan: HTMLSpanElement | null = null;
+  if (hasJapanSupport) {
+    scopeBtn = document.createElement('button');
+    scopeBtn.type = 'button';
+    scopeBtn.className = 'minimap-scope-badge';
+    scopeBtn.dataset.minimapScope = 'true';
+    scopeBtn.setAttribute('aria-pressed', 'false');
+
+    scopeEstateSpan = document.createElement('span');
+    scopeEstateSpan.className = 'minimap-scope-opt';
+    scopeEstateSpan.textContent = initialState.lang === 'zh' ? '全境' : 'MAP';
+
+    const scopeSep = document.createElement('span');
+    scopeSep.className = 'minimap-level-sep';
+    scopeSep.setAttribute('aria-hidden', 'true');
+    scopeSep.textContent = '/';
+
+    scopeCabinSpan = document.createElement('span');
+    scopeCabinSpan.className = 'minimap-scope-opt is-current';
+    scopeCabinSpan.textContent = initialState.lang === 'zh' ? '木屋' : 'CAB';
+
+    scopeBtn.append(scopeEstateSpan, scopeSep, scopeCabinSpan);
+  }
 
   const headerActions = document.createElement('div');
   headerActions.className = 'minimap-header__actions';
@@ -1101,7 +1539,11 @@ export function createGtaMinimap(
   collapseBtn.textContent = '×';
 
   headerActions.append(levelBtn, collapseBtn);
-  header.append(titleEl, headerActions);
+  if (scopeBtn) {
+    header.append(scopeBtn, headerActions);
+  } else {
+    header.append(titleEl, headerActions);
+  }
 
   // Mobile toggle button (<768px collapsed state)
   const mobileToggleBtn = document.createElement('button');
@@ -1964,6 +2406,268 @@ export function createGtaMinimap(
   );
   l2Group.appendChild(l2Pips);
 
+  // Layer 3B: Expanded 36m x 34m Japandi Sanctuary Estate Layer
+  const estateGroup = createSvgEl('g', {
+    class: 'minimap-estate-layer is-hidden',
+    'data-scope-layer': 'estate',
+  });
+  const japanZonePolygons = {} as Record<JapanZoneId, SVGPolygonElement>;
+  const japanZoneLabels = {} as Record<JapanZoneId, SVGTextElement>;
+  const craneGroups: SVGGElement[] = [];
+  let estateCabinLabel: SVGTextElement | null = null;
+  let estateCabinRect: SVGRectElement | null = null;
+  let onsenHaloEl: SVGCircleElement | null = null;
+  let objectiveMarkerGroup: SVGGElement | null = null;
+
+  if (hasJapanSupport) {
+    // 36m x 34m island plinth outline
+    estateGroup.appendChild(
+      createSvgEl('rect', {
+        class: 'minimap-estate-island',
+        ...estateRectFromBounds(JAPAN_ESTATE_BOUNDS.outerEstateBoundsXZ),
+        rx: 6,
+      }),
+    );
+
+    const estateNorth = createSvgEl('text', {
+      class: 'minimap-compass',
+      x: MAP_W / 2,
+      y: 8,
+    });
+    estateNorth.textContent = 'N';
+    estateGroup.appendChild(estateNorth);
+
+    // Subtle stepping-stone promenade loop
+    estateGroup.appendChild(
+      createSvgEl('polyline', {
+        class: 'minimap-estate-loop',
+        points: estatePointsAttr(JAPAN_MINIMAP_SPEC.steppingStoneLoop),
+      }),
+    );
+
+    // 4 color-coded clickable Japanese biome zones
+    for (const zone of JAPAN_ZONES) {
+      const polyPts = JAPAN_MINIMAP_SPEC.zonePolygons[zone.id];
+      const poly = createSvgEl('polygon', {
+        class: 'minimap-jp-zone',
+        points: estatePointsAttr(polyPts),
+        'data-japan-zone': zone.id,
+        tabindex: '0',
+        role: 'button',
+        'aria-label': getJapanZoneAriaLabel(zone.id, initialState.lang),
+      });
+      const titleNode = createSvgEl('title');
+      titleNode.textContent = `${zone.labelEn} · ${zone.labelZh}`;
+      poly.appendChild(titleNode);
+
+      const triggerZone = (): void => {
+        if (mobileExpanded && typeof window !== 'undefined' && window.innerWidth < 768) {
+          mobileExpanded = false;
+          syncFromStore();
+        }
+        onSelectJapanZone?.(zone.id, true);
+      };
+      const onPointerDown = (ev: PointerEvent): void => {
+        ev.stopPropagation();
+      };
+      const onClick = (ev: MouseEvent): void => {
+        ev.stopPropagation();
+        triggerZone();
+      };
+      const onKeyDown = (ev: KeyboardEvent): void => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          triggerZone();
+        }
+      };
+
+      poly.addEventListener('pointerdown', onPointerDown);
+      poly.addEventListener('click', onClick);
+      poly.addEventListener('keydown', onKeyDown);
+      cleanups.push(() => {
+        poly.removeEventListener('pointerdown', onPointerDown);
+        poly.removeEventListener('click', onClick);
+        poly.removeEventListener('keydown', onKeyDown);
+      });
+
+      japanZonePolygons[zone.id] = poly;
+      estateGroup.appendChild(poly);
+    }
+
+    // Scenic water & architectural contours (Koi Pond, Taiko-bashi Bridge, Zen Gravel, Inari Terrace, Onsen)
+    estateGroup.appendChild(
+      createSvgEl('rect', {
+        class: 'minimap-estate-zen',
+        ...estateRectFromBounds(JAPAN_TERRAIN_FEATURES.karesansuiZenGarden.boundsXZ),
+        rx: 2,
+      }),
+    );
+    estateGroup.appendChild(
+      createSvgEl('rect', {
+        class: 'minimap-estate-shrine',
+        ...estateRectFromBounds(JAPAN_TERRAIN_FEATURES.inariShrineTerrace.boundsXZ),
+        rx: 2,
+      }),
+    );
+
+    const [koiCx, koiCy] = toEstateSvgPt(KOI_POND_SPEC.center[0], KOI_POND_SPEC.center[2]);
+    const koiRx = roundCoord(
+      (KOI_POND_SPEC.rx / JAPAN_MINIMAP_SPEC.worldBoundsXZ.width) * MAP_W,
+    );
+    const koiRz = roundCoord(
+      (KOI_POND_SPEC.rz / JAPAN_MINIMAP_SPEC.worldBoundsXZ.depth) * MAP_H,
+    );
+    estateGroup.appendChild(
+      createSvgEl('ellipse', {
+        class: 'minimap-estate-koi',
+        cx: koiCx,
+        cy: koiCy,
+        rx: koiRx,
+        ry: koiRz,
+      }),
+    );
+
+    const bridge = JAPAN_TERRAIN_FEATURES.taikoBashiBridge;
+    const [bx1, by1] = toEstateSvgPt(bridge.xRange[0], bridge.centerZ);
+    const [bx2, by2] = toEstateSvgPt(bridge.xRange[1], bridge.centerZ);
+    estateGroup.appendChild(
+      createSvgEl('line', {
+        class: 'minimap-estate-bridge',
+        x1: bx1,
+        y1: by1,
+        x2: bx2,
+        y2: by2,
+      }),
+    );
+
+    const [onsenCx, onsenCy] = toEstateSvgPt(
+      ONSEN_POOL_SPEC.center[0],
+      ONSEN_POOL_SPEC.center[2],
+    );
+    onsenHaloEl = createSvgEl('circle', {
+      class: 'minimap-onsen-halo is-steaming',
+      cx: onsenCx,
+      cy: onsenCy,
+      r: 8.8,
+    });
+    const onsenDot = createSvgEl('circle', {
+      class: 'minimap-onsen-dot',
+      cx: onsenCx,
+      cy: onsenCy,
+      r: 3.4,
+    });
+    estateGroup.append(onsenHaloEl, onsenDot);
+
+    // Central Nordic Cabin Box (clickable -> jumps back to Cabin)
+    estateCabinRect = createSvgEl('rect', {
+      class: 'minimap-estate-cabin',
+      ...estateRectFromBounds(JAPAN_ESTATE_BOUNDS.innerCabinCutoutXZ),
+      rx: 2.5,
+      tabindex: '0',
+      role: 'button',
+      'aria-label': initialState.lang === 'zh' ? '返回北歐木屋' : 'Jump to Nordic Cabin',
+    });
+    const onCabinJump = (): void => {
+      mapScope = 'cabin';
+      lastRenderedScope = null;
+      if (mobileExpanded && typeof window !== 'undefined' && window.innerWidth < 768) {
+        mobileExpanded = false;
+      }
+      onSelectArea('living', store.getState().viewMode === 'interior');
+      syncFromStore();
+    };
+    const onCabinPtr = (ev: PointerEvent): void => ev.stopPropagation();
+    const onCabinClk = (ev: MouseEvent): void => {
+      ev.stopPropagation();
+      onCabinJump();
+    };
+    const onCabinKey = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onCabinJump();
+      }
+    };
+    estateCabinRect.addEventListener('pointerdown', onCabinPtr);
+    estateCabinRect.addEventListener('click', onCabinClk);
+    estateCabinRect.addEventListener('keydown', onCabinKey);
+    cleanups.push(() => {
+      estateCabinRect?.removeEventListener('pointerdown', onCabinPtr);
+      estateCabinRect?.removeEventListener('click', onCabinClk);
+      estateCabinRect?.removeEventListener('keydown', onCabinKey);
+    });
+    estateGroup.appendChild(estateCabinRect);
+
+    const [cabCx, cabCy] = toEstateSvgPt(0, 0);
+    estateCabinLabel = createSvgEl('text', {
+      class: 'minimap-jp-label minimap-jp-label--cabin',
+      x: cabCx,
+      y: cabCy,
+    });
+    estateCabinLabel.textContent = initialState.lang === 'zh' ? '木屋' : 'CABIN';
+    estateGroup.appendChild(estateCabinLabel);
+
+    // 4 Zone labels
+    for (const zoneId of JAPAN_ZONE_ORDER) {
+      const spec = JAPAN_ZONE_LABEL_SPECS[zoneId];
+      const [lx, ly] = toEstateSvgPt(spec.posXZ[0], spec.posXZ[1]);
+      const lbl = createSvgEl('text', {
+        class: 'minimap-jp-label',
+        x: lx,
+        y: ly,
+      });
+      lbl.textContent = initialState.lang === 'zh' ? spec.zh : spec.en;
+      japanZoneLabels[zoneId] = lbl;
+      estateGroup.appendChild(lbl);
+    }
+
+    // 8 Pulsing Golden Paper Crane indicators
+    for (const crane of COLLECTIBLE_CRANES) {
+      const [cx, cy] = toEstateSvgPt(crane.position[0], crane.position[2]);
+      const cg = createSvgEl('g', {
+        class: 'minimap-crane-group',
+        'data-crane-index': crane.index,
+      });
+      cg.append(
+        createSvgEl('circle', {
+          class: 'minimap-crane-halo',
+          cx,
+          cy,
+          r: 5.2,
+        }),
+        createSvgEl('circle', {
+          class: 'minimap-crane-dot',
+          cx,
+          cy,
+          r: 1.9,
+        }),
+      );
+      craneGroups.push(cg);
+      estateGroup.appendChild(cg);
+    }
+
+    // Active Objective Beacon Marker
+    objectiveMarkerGroup = createSvgEl('g', {
+      class: 'minimap-objective-marker is-hidden',
+    });
+    objectiveMarkerGroup.append(
+      createSvgEl('circle', {
+        class: 'minimap-objective-ring',
+        cx: 0,
+        cy: 0,
+        r: 5.8,
+      }),
+      createSvgEl('circle', {
+        class: 'minimap-objective-core',
+        cx: 0,
+        cy: 0,
+        r: 2.3,
+      }),
+    );
+    estateGroup.appendChild(objectiveMarkerGroup);
+  }
+
   // Layer 4: Live GTA Player Marker & Directional FOV Cone (Topmost)
   const playerGroup = createSvgEl('g', {
     class: 'minimap-player-group is-overview',
@@ -2031,12 +2735,52 @@ export function createGtaMinimap(
     touchRoomsWrap.appendChild(btn);
   }
 
-  svg.append(gfGroup, l2Group, playerGroup);
+  const touchJapanBtns = {} as Record<JapanZoneId, HTMLButtonElement>;
+  if (hasJapanSupport) {
+    for (const zoneId of JAPAN_ZONE_ORDER) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'minimap-touch-room minimap-touch-room--japan';
+      btn.dataset.minimapJapanZone = zoneId;
+      const spec = JAPAN_ZONE_LABEL_SPECS[zoneId];
+      btn.textContent = initialState.lang === 'zh' ? spec.zh : spec.en;
+      btn.setAttribute('aria-label', getJapanZoneAriaLabel(zoneId, initialState.lang));
+
+      const onBtnPointerDown = (ev: PointerEvent): void => {
+        ev.stopPropagation();
+      };
+      const onBtnClick = (ev: MouseEvent): void => {
+        ev.stopPropagation();
+        if (mobileExpanded) {
+          mobileExpanded = false;
+          syncFromStore();
+        }
+        onSelectJapanZone?.(zoneId, true);
+      };
+      btn.addEventListener('pointerdown', onBtnPointerDown);
+      btn.addEventListener('click', onBtnClick);
+      cleanups.push(() => {
+        btn.removeEventListener('pointerdown', onBtnPointerDown);
+        btn.removeEventListener('click', onBtnClick);
+      });
+
+      touchJapanBtns[zoneId] = btn;
+      touchRoomsWrap.appendChild(btn);
+    }
+  }
+
+  svg.append(gfGroup, l2Group, estateGroup, playerGroup);
   box.append(header, svg, touchRoomsWrap);
   shell.append(box, mobileToggleBtn);
   root.appendChild(shell);
 
-  // Internal View State (auto-switched on stair climb / area jump, manually toggleable)
+  // Internal View State (auto-switched on stair climb / area jump / crossing cabin threshold)
+  const initialOutsideCabin =
+    hasJapanSupport &&
+    !isInsideCabinCutout(initialState.playerPos[0], initialState.playerPos[2]);
+  let mapScope: MinimapScope = initialOutsideCabin ? 'estate' : 'cabin';
+  let prevOutsideCabin = initialOutsideCabin;
+
   let currentLevel: FloorLevel =
     initialState.playerPos[1] >= LEVEL_SWITCH_Y ||
     initialState.activeAreaId === 'loft' ||
@@ -2060,15 +2804,22 @@ export function createGtaMinimap(
   let lastPlayerModeKey = '';
   let lastTransformLevel: FloorLevel | null = null;
   let lastTransformViewMode: ViewMode | null = null;
+  let lastTransformScope: MinimapScope | null = null;
   let lastLang: Lang | null = null;
   let lastRenderedLevel: FloorLevel | null = null;
+  let lastRenderedScope: MinimapScope | null = null;
   let hasVisualState = false;
   let lastDeviceMask = -1;
   let lastVisualActiveArea: AreaId | null = null;
   let lastVisualPortalProp: CabinState['portalModalProp'] = null;
   let lastMobileExpanded: boolean | null = null;
   let lastMobileLevel: FloorLevel | null = null;
+  let lastMobileScope: MinimapScope | null = null;
   let lastMobileLang: Lang | null = null;
+  let lastEstateCranesMask = -1;
+  let lastEstateActiveZone: JapanZoneId | null | undefined = undefined;
+  let lastEstateOnsenSteam: boolean | null = null;
+  let lastObjectiveKey = '';
 
   const applyPlayerTransform = (
     px: number,
@@ -2077,16 +2828,20 @@ export function createGtaMinimap(
     pyaw: number,
     viewMode: ViewMode,
     level: FloorLevel,
+    scope: MinimapScope,
     poseMoved: boolean,
     modeChanged: boolean,
   ): void => {
-    if (poseMoved) {
+    if (poseMoved || scope !== lastTransformScope) {
       hasPlayerPose = true;
       lastPlayerX = px;
       lastPlayerZ = pz;
       lastPlayerYaw = pyaw;
 
-      const [uRaw, vRaw] = worldXZToMinimapUV(px, pz);
+      const [uRaw, vRaw] =
+        scope === 'estate'
+          ? worldXZToJapanMinimapUV(px, pz)
+          : worldXZToMinimapUV(px, pz);
       const sx = Math.round(clamp(uRaw, 0.02, 0.98) * MAP_W * 10) / 10;
       const sy = Math.round(clamp(vRaw, 0.02, 0.98) * MAP_H * 10) / 10;
       const yawDeg = Math.round(((-pyaw * 180) / Math.PI) * 10) / 10;
@@ -2098,12 +2853,14 @@ export function createGtaMinimap(
       }
     }
 
-    if (modeChanged) {
+    if (modeChanged || scope !== lastTransformScope) {
       lastTransformLevel = level;
       lastTransformViewMode = viewMode;
+      lastTransformScope = scope;
       const playerFloor: FloorLevel = py >= LEVEL_SWITCH_Y ? 1 : 0;
       const isOverview = viewMode !== 'interior';
-      const isOtherFloor = !isOverview && playerFloor !== level;
+      const isOtherFloor =
+        scope === 'cabin' && !isOverview && playerFloor !== level;
       const modeKey = `${isOverview ? 1 : 0}:${isOtherFloor ? 1 : 0}`;
       if (modeKey !== lastPlayerModeKey) {
         lastPlayerModeKey = modeKey;
@@ -2113,37 +2870,73 @@ export function createGtaMinimap(
     }
   };
 
-  const applyLevelLayers = (level: FloorLevel, lang: Lang): void => {
+  const applyLevelLayers = (
+    scope: MinimapScope,
+    level: FloorLevel,
+    lang: Lang,
+  ): void => {
+    shell.setAttribute('data-scope', scope);
     shell.setAttribute('data-level', String(level));
+    levelBtn.hidden = scope === 'estate';
     levelBtn.setAttribute('aria-pressed', String(level === 1));
     levelBtn.setAttribute('aria-label', getLevelToggleAriaLabel(level, lang));
     gfSpan.classList.toggle('is-current', level === 0);
     l2Span.classList.toggle('is-current', level === 1);
-    mobileToggleLabel.textContent = level === 0 ? 'GF' : 'L2';
 
-    if (level === 0) {
+    if (scopeBtn && scopeEstateSpan && scopeCabinSpan) {
+      scopeBtn.setAttribute('aria-pressed', String(scope === 'estate'));
+      scopeBtn.setAttribute('aria-label', getScopeToggleAriaLabel(scope, lang));
+      scopeEstateSpan.classList.toggle('is-current', scope === 'estate');
+      scopeCabinSpan.classList.toggle('is-current', scope === 'cabin');
+    }
+
+    mobileToggleLabel.textContent =
+      scope === 'estate' ? (lang === 'zh' ? '全境' : 'MAP') : level === 0 ? 'GF' : 'L2';
+
+    if (scope === 'estate') {
+      siteGroup.classList.add('is-hidden');
+      gfGroup.classList.add('is-hidden');
       gfGroup.classList.remove('is-underlay');
       l2Group.classList.add('is-hidden');
-      roomPolygons.loft.setAttribute('tabindex', '-1');
-      roomPolygons.study.setAttribute('tabindex', '0');
+      estateGroup.classList.remove('is-hidden');
     } else {
-      gfGroup.classList.add('is-underlay');
-      l2Group.classList.remove('is-hidden');
-      roomPolygons.loft.setAttribute('tabindex', '0');
-      // Study sits directly below Loft Mezzanine; keep non-overlapping GF rooms clickable
-      roomPolygons.study.setAttribute('tabindex', '-1');
+      estateGroup.classList.add('is-hidden');
+      siteGroup.classList.remove('is-hidden');
+      gfGroup.classList.remove('is-hidden');
+      if (level === 0) {
+        gfGroup.classList.remove('is-underlay');
+        l2Group.classList.add('is-hidden');
+        roomPolygons.loft.setAttribute('tabindex', '-1');
+        roomPolygons.study.setAttribute('tabindex', '0');
+      } else {
+        gfGroup.classList.add('is-underlay');
+        l2Group.classList.remove('is-hidden');
+        roomPolygons.loft.setAttribute('tabindex', '0');
+        // Study sits directly below Loft Mezzanine; keep non-overlapping GF rooms clickable
+        roomPolygons.study.setAttribute('tabindex', '-1');
+      }
     }
   };
 
   const syncFromStore = (): void => {
     const state = store.getState();
     const ext = state as CabinState & V2MinimapExtras;
+    const gameState = gameStore?.getState() ?? null;
 
-    // 1. Edge-triggered 2-level auto-switching
+    // 1. Edge-triggered 2-level & Cabin/Estate auto-switching
     const px = state.playerPos[0];
     const py = state.playerPos[1];
     const pz = state.playerPos[2];
     const pyaw = Number.isFinite(state.playerYaw) ? state.playerYaw : 0;
+
+    if (hasJapanSupport) {
+      const outsideCabin = !isInsideCabinCutout(px, pz);
+      if (outsideCabin !== prevOutsideCabin) {
+        prevOutsideCabin = outsideCabin;
+        mapScope = outsideCabin ? 'estate' : 'cabin';
+      }
+    }
+
     const aboveStair = py >= LEVEL_SWITCH_Y;
     const floorCrossed = aboveStair !== prevAboveStair;
     if (floorCrossed) {
@@ -2156,8 +2949,12 @@ export function createGtaMinimap(
       prevFocusArea = focusArea;
       if (focusArea === 'loft') {
         currentLevel = 1;
+        mapScope = 'cabin';
       } else if (focusArea !== null && !aboveStair) {
         currentLevel = 0;
+        if (state.openCardAreaId !== null) {
+          mapScope = 'cabin';
+        }
       }
     }
 
@@ -2165,7 +2962,12 @@ export function createGtaMinimap(
       prevViewMode = state.viewMode;
       shell.setAttribute('data-mode', state.viewMode);
       if (state.viewMode === 'interior') {
-        currentLevel = aboveStair || focusArea === 'loft' ? 1 : 0;
+        if (hasJapanSupport && !isInsideCabinCutout(px, pz)) {
+          mapScope = 'estate';
+        } else {
+          mapScope = 'cabin';
+          currentLevel = aboveStair || focusArea === 'loft' ? 1 : 0;
+        }
       }
     }
 
@@ -2173,7 +2975,9 @@ export function createGtaMinimap(
       mobileExpanded &&
       (state.openCardAreaId !== null ||
         state.portalModalProp !== null ||
-        (ext.inspectingProp ?? null) !== null)
+        (ext.inspectingProp ?? null) !== null ||
+        gameState?.passportOpen ||
+        gameState?.omikujiModalOpen)
     ) {
       mobileExpanded = false;
     }
@@ -2186,12 +2990,16 @@ export function createGtaMinimap(
     const modeChanged =
       floorCrossed ||
       currentLevel !== lastTransformLevel ||
-      state.viewMode !== lastTransformViewMode;
+      state.viewMode !== lastTransformViewMode ||
+      mapScope !== lastTransformScope;
     const langOrLevelChanged =
-      state.lang !== lastLang || currentLevel !== lastRenderedLevel;
+      state.lang !== lastLang ||
+      currentLevel !== lastRenderedLevel ||
+      mapScope !== lastRenderedScope;
     const mobileChanged =
       mobileExpanded !== lastMobileExpanded ||
       currentLevel !== lastMobileLevel ||
+      mapScope !== lastMobileScope ||
       state.lang !== lastMobileLang;
 
     const deviceMask = computeDeviceBitmask(state, ext);
@@ -2202,18 +3010,34 @@ export function createGtaMinimap(
       activeArea !== lastVisualActiveArea ||
       state.portalModalProp !== lastVisualPortalProp;
 
+    const cranesMask = gameState ? computeCranesMask(gameState.collectedCranes) : 0;
+    const activeZone = gameState ? gameState.activeZoneId : null;
+    const onsenSteam = gameState ? gameState.onsenSteaming : true;
+    const objTarget = gameStore ? gameStore.getCurrentObjectiveTarget() : null;
+    const objKey =
+      objTarget && objTarget.position
+        ? `${objTarget.id}:${objTarget.position[0]},${objTarget.position[2]}`
+        : '';
+    const estateChanged =
+      hasJapanSupport &&
+      (cranesMask !== lastEstateCranesMask ||
+        activeZone !== lastEstateActiveZone ||
+        onsenSteam !== lastEstateOnsenSteam ||
+        objKey !== lastObjectiveKey);
+
     // Zero-allocation / zero-SVG-write fast exit when idle
     if (
       !poseMoved &&
       !modeChanged &&
       !langOrLevelChanged &&
       !mobileChanged &&
-      !visualChanged
+      !visualChanged &&
+      !estateChanged
     ) {
       return;
     }
 
-    // 2. Fast-path SVG transform update ONLY when pose moved (>= 0.02m / 0.02 rad) or mode/level changed
+    // 2. Fast-path SVG transform update ONLY when pose moved (>= 0.02m / 0.02 rad) or mode/level/scope changed
     if (poseMoved || modeChanged) {
       applyPlayerTransform(
         px,
@@ -2222,25 +3046,41 @@ export function createGtaMinimap(
         pyaw,
         state.viewMode,
         currentLevel,
+        mapScope,
         poseMoved,
         modeChanged,
       );
     }
 
-    // 3. Language strings (only mutate when lang or level changes)
+    // 3. Language strings & layer scope visibility
     if (langOrLevelChanged) {
       lastLang = state.lang;
       lastRenderedLevel = currentLevel;
+      lastRenderedScope = mapScope;
       titleEl.textContent = getHeaderTitle(state.lang);
+      if (scopeEstateSpan && scopeCabinSpan) {
+        scopeEstateSpan.textContent = state.lang === 'zh' ? '全境' : 'MAP';
+        scopeCabinSpan.textContent = state.lang === 'zh' ? '木屋' : 'CAB';
+      }
       box.setAttribute(
         'aria-label',
-        state.lang === 'zh' ? '小屋平面雷達' : 'Cabin floorplan radar',
+        mapScope === 'estate'
+          ? state.lang === 'zh'
+            ? '和風秘境全境雷達'
+            : 'Japandi sanctuary estate radar'
+          : state.lang === 'zh'
+            ? '小屋平面雷達'
+            : 'Cabin floorplan radar',
       );
       svg.setAttribute(
         'aria-label',
-        state.lang === 'zh'
-          ? '小屋雙層互動平面圖'
-          : 'Interactive 2-level cabin floorplan',
+        mapScope === 'estate'
+          ? state.lang === 'zh'
+            ? '36米京都秘境全境互動地圖'
+            : 'Interactive 36m Japandi sanctuary map'
+          : state.lang === 'zh'
+            ? '小屋雙層互動平面圖'
+            : 'Interactive 2-level cabin floorplan',
       );
       collapseBtn.setAttribute(
         'aria-label',
@@ -2256,9 +3096,29 @@ export function createGtaMinimap(
         touchRoomBtns[areaId].textContent = codeLabel;
         touchRoomBtns[areaId].setAttribute('aria-label', areaAria);
       }
+      if (hasJapanSupport) {
+        for (const zoneId of JAPAN_ZONE_ORDER) {
+          const spec = JAPAN_ZONE_LABEL_SPECS[zoneId];
+          const labelText = state.lang === 'zh' ? spec.zh : spec.en;
+          const zoneAria = getJapanZoneAriaLabel(zoneId, state.lang);
+          japanZoneLabels[zoneId].textContent = labelText;
+          japanZonePolygons[zoneId].setAttribute('aria-label', zoneAria);
+          touchJapanBtns[zoneId].textContent = labelText;
+          touchJapanBtns[zoneId].setAttribute('aria-label', zoneAria);
+        }
+        if (estateCabinLabel) {
+          estateCabinLabel.textContent = state.lang === 'zh' ? '木屋' : 'CABIN';
+        }
+        if (estateCabinRect) {
+          estateCabinRect.setAttribute(
+            'aria-label',
+            state.lang === 'zh' ? '返回北歐木屋' : 'Jump to Nordic Cabin',
+          );
+        }
+      }
       touchRoomsWrap.setAttribute(
         'aria-label',
-        state.lang === 'zh' ? '房間快速跳轉' : 'Quick room jump',
+        state.lang === 'zh' ? '區域快速跳轉' : 'Quick area jump',
       );
       terraceLabel.textContent =
         state.lang === 'zh' ? TERRACE_CODE.zh : TERRACE_CODE.en;
@@ -2271,20 +3131,62 @@ export function createGtaMinimap(
         getAreaAriaLabel('deck', state.lang),
       );
 
-      applyLevelLayers(currentLevel, state.lang);
+      applyLevelLayers(mapScope, currentLevel, state.lang);
     }
 
     // 4. Mobile expand/collapse attributes
     if (mobileChanged) {
+      const expandedFlipped = mobileExpanded !== lastMobileExpanded;
       lastMobileExpanded = mobileExpanded;
       lastMobileLevel = currentLevel;
+      lastMobileScope = mapScope;
       lastMobileLang = state.lang;
       shell.classList.toggle('is-mobile-expanded', mobileExpanded);
+      if (expandedFlipped && typeof document !== 'undefined') {
+        document.body.classList.toggle('is-minimap-expanded', mobileExpanded);
+      }
       mobileToggleBtn.setAttribute('aria-expanded', String(mobileExpanded));
       mobileToggleBtn.setAttribute(
         'aria-label',
-        getMobileToggleAriaLabel(mobileExpanded, currentLevel, state.lang),
+        getMobileToggleAriaLabel(mobileExpanded, mapScope, currentLevel, state.lang),
       );
+    }
+
+    // 4B. Estate cranes, active zone, onsen steam & objective beacon
+    if (estateChanged) {
+      if (cranesMask !== lastEstateCranesMask) {
+        lastEstateCranesMask = cranesMask;
+        for (let i = 0; i < craneGroups.length; i++) {
+          const collected = (cranesMask & (1 << i)) !== 0;
+          craneGroups[i]!.classList.toggle('is-collected', collected);
+        }
+      }
+      if (activeZone !== lastEstateActiveZone) {
+        lastEstateActiveZone = activeZone;
+        for (const zoneId of JAPAN_ZONE_ORDER) {
+          const isAct = activeZone === zoneId;
+          japanZonePolygons[zoneId]?.classList.toggle('is-active', isAct);
+          touchJapanBtns[zoneId]?.classList.toggle('is-active', isAct);
+          touchJapanBtns[zoneId]?.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+        }
+      }
+      if (onsenSteam !== lastEstateOnsenSteam) {
+        lastEstateOnsenSteam = onsenSteam;
+        onsenHaloEl?.classList.toggle('is-steaming', onsenSteam);
+      }
+      if (objKey !== lastObjectiveKey && objectiveMarkerGroup) {
+        lastObjectiveKey = objKey;
+        if (objTarget && objTarget.position) {
+          const [ox, oy] = toEstateSvgPt(
+            objTarget.position[0],
+            objTarget.position[2],
+          );
+          objectiveMarkerGroup.setAttribute('transform', `translate(${ox} ${oy})`);
+          objectiveMarkerGroup.classList.remove('is-hidden');
+        } else {
+          objectiveMarkerGroup.classList.add('is-hidden');
+        }
+      }
     }
 
     // 5. Room status glows, active highlights, doors, bollards & v2 device pips
@@ -2405,6 +3307,22 @@ export function createGtaMinimap(
     levelBtn.removeEventListener('click', onLevelClick);
   });
 
+  // Scope badge toggle click (Estate <-> Cabin)
+  if (scopeBtn) {
+    const onScopeClick = (ev: MouseEvent): void => {
+      ev.stopPropagation();
+      mapScope = mapScope === 'estate' ? 'cabin' : 'estate';
+      lastRenderedScope = null;
+      syncFromStore();
+    };
+    scopeBtn.addEventListener('pointerdown', onLevelPointerDown);
+    scopeBtn.addEventListener('click', onScopeClick);
+    cleanups.push(() => {
+      scopeBtn?.removeEventListener('pointerdown', onLevelPointerDown);
+      scopeBtn?.removeEventListener('click', onScopeClick);
+    });
+  }
+
   // Mobile toggle & collapse
   const onMobileToggle = (ev: MouseEvent): void => {
     ev.stopPropagation();
@@ -2431,10 +3349,15 @@ export function createGtaMinimap(
     collapseBtn.removeEventListener('click', onCollapseClick);
   });
 
-  // Subscribe to store for instant discrete updates + run initial sync
+  // Subscribe to store & optional gameStore for instant discrete updates + run initial sync
   const unsubscribe = store.subscribe(() => {
     syncFromStore();
   });
+  const unsubscribeGame = gameStore
+    ? gameStore.subscribe(() => {
+        syncFromStore();
+      })
+    : null;
   syncFromStore();
 
   return {
@@ -2443,8 +3366,12 @@ export function createGtaMinimap(
     },
     dispose(): void {
       unsubscribe();
+      unsubscribeGame?.();
       for (const cleanup of cleanups) {
         cleanup();
+      }
+      if (typeof document !== 'undefined') {
+        document.body.classList.remove('is-minimap-expanded');
       }
       root.innerHTML = '';
       releaseScopedStyles();

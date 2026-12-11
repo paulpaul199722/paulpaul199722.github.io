@@ -7,7 +7,17 @@ import {
   type AreaId,
   type PropNodeName,
 } from './scene/cabinContract';
+import {
+  resolveJapanZoneAtPoint,
+  type JapanPropNodeName,
+  type JapanZoneId,
+} from './scene/japanContract';
 import { loadCabinAssets, type LoadedCabin } from './scene/cabinLoader';
+import {
+  loadJapanSanctuary,
+  type JapanWorldFrameParams,
+  type LoadedJapanWorld,
+} from './scene/japanWorld';
 import {
   createLightingRig,
   type LightingFrameParams,
@@ -39,6 +49,7 @@ import {
   type ViewMode,
   type VinylMood,
 } from './state/cabinStore';
+import { createGameStore, type GameStore } from './state/gameStore';
 import { fetchHKWeather, startWeatherSync } from './state/weatherSync';
 import {
   createSeasonAudio,
@@ -131,6 +142,57 @@ type ApplySeasonMaterialsFn = (
   options?: ApplySeasonMaterialsOptions & { qualityMode?: QualityMode },
 ) => SeasonMaterialsCompat;
 
+type CabinNavigationCompat = CabinNavigation & {
+  flyToJapanZone?: (zoneId: JapanZoneId, enterPlay?: boolean) => void;
+  startGamePlay?: () => void;
+  triggerHop?: () => void;
+  isGrounded?: () => boolean;
+  isSprinting?: () => boolean;
+};
+
+type CreateCabinNavigationFn = (
+  camera: THREE.PerspectiveCamera,
+  domElement: HTMLElement,
+  loadedCabin: LoadedCabin,
+  store: CabinStore,
+  extras?: {
+    readonly japanWorld?: LoadedJapanWorld | null;
+    readonly onHop?: () => void;
+  },
+) => CabinNavigationCompat;
+
+type HudCallbacksCompat = Parameters<typeof createCabinHud>[1] & {
+  readonly onStartGame?: () => void;
+  readonly onDismissTitleToDiorama?: () => void;
+  readonly onFlyToJapanZone?: (zoneId: JapanZoneId, enterPlay?: boolean) => void;
+  readonly onTriggerJapanProp?: (propName: JapanPropNodeName) => void;
+  readonly onTriggerNearby?: () => void;
+  readonly onHop?: () => void;
+  readonly onPlaySfx?: (kind: string) => void;
+};
+
+type HudOptionsCompat = NonNullable<Parameters<typeof createCabinHud>[2]> & {
+  readonly gameStore?: GameStore | null;
+  readonly getNearbyJapanProp?: () => JapanPropNodeName | null;
+};
+
+type CreateCabinHudFn = (
+  store: CabinStore,
+  callbacks: HudCallbacksCompat,
+  options?: HudOptionsCompat,
+) => CabinHud;
+
+type GtaMinimapOptionsCompat = {
+  readonly gameStore?: GameStore | null;
+  readonly onSelectJapanZone?: (zoneId: JapanZoneId, enterPlay?: boolean) => void;
+};
+
+type CreateGtaMinimapFn = (
+  store: CabinStore,
+  onSelectArea: (areaId: AreaId, enter?: boolean) => void,
+  options?: GtaMinimapOptionsCompat,
+) => GtaMinimapController;
+
 type MutableLightingFrameParams = Mutable<LightingFrameParams> & {
   viewMode: ViewMode;
   cameraDistance: number;
@@ -148,7 +210,8 @@ type MutableSeasonFrameParams = SeasonMaterialsUpdateParams & {
 
 export interface CabinAppHandle {
   readonly store: CabinStore;
-  readonly navigation: CabinNavigation;
+  readonly gameStore: GameStore;
+  readonly navigation: CabinNavigationCompat;
   readonly interactions: CabinInteractions;
   readonly lightingRig: LightingRigCompat;
   readonly postPipeline: PostPipelineCompat;
@@ -157,6 +220,7 @@ export interface CabinAppHandle {
   readonly camera: THREE.PerspectiveCamera;
   readonly renderer: THREE.WebGLRenderer;
   readonly loadedCabin: LoadedCabinCompat;
+  readonly japanWorld: LoadedJapanWorld | null;
   readonly scene: THREE.Scene;
   readonly audio: SeasonAudioEngine;
   readonly hotspots: HotspotsController;
@@ -172,6 +236,8 @@ export interface CabinAppHandle {
   getActivePointLightCount(): number;
   isIdleThrottled(): boolean;
   getTargetFps(): 30 | 60;
+  triggerHop(): void;
+  triggerNearbyAction(): boolean;
   capturePostcard(triggerDownload?: boolean): string;
   dispose(): void;
 }
@@ -259,12 +325,13 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   }
   canvas.setAttribute('data-cabin-boot', 'loading');
 
-  // 1. Store, live HK Open-Meteo telemetry sync (preserves Autumn Dusk hero mood), audio & lifecycle
+  // 1. Stores, live HK Open-Meteo telemetry sync (preserves Autumn Dusk hero mood), audio & lifecycle
   const store = createCabinStore();
+  const gameStore = createGameStore();
   const stopWeatherSync = startWeatherSync(store);
   const audio = createSeasonAudio();
 
-  let navigation: CabinNavigation | null = null;
+  let navigation: CabinNavigationCompat | null = null;
   let lightingRig: LightingRigCompat | null = null;
   let seasonMaterials: SeasonMaterialsCompat | null = null;
   let postPipeline: PostPipelineCompat | null = null;
@@ -353,6 +420,15 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
   const handleEscapeInspect = (): void => {
     lifecycleRef?.notifyActivity();
+    const gameState = gameStore.getState();
+    if (gameState.omikujiModalOpen) {
+      gameStore.closeOmikuji();
+      return;
+    }
+    if (gameState.passportOpen) {
+      gameStore.setPassportOpen(false);
+      return;
+    }
     if (store.getState().inspectingProp) {
       navigation?.exitPropInspect();
       return;
@@ -378,9 +454,11 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     shouldStayAwake: () => {
       const state = store.getState();
       const navAny = navigation as
-        | (CabinNavigation & { isTransitioning?: () => boolean })
+        | (CabinNavigationCompat & { isTransitioning?: () => boolean })
         | null;
       const navTransitioning = Boolean(navAny?.isTransitioning?.());
+      const navHopping =
+        typeof navAny?.isGrounded === 'function' ? !navAny.isGrounded() : false;
       const targetDay = state.timeOfDay === 'day' ? 1 : 0;
       const targetCutaway = state.viewMode === 'cutaway' ? 1 : 0;
       const envTransitioning =
@@ -391,6 +469,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
         state.cinemaTourActive ||
           state.espressoBrewing ||
           navTransitioning ||
+          navHopping ||
           lastFrameNavMoving ||
           virtualMoveActive ||
           envTransitioning,
@@ -408,6 +487,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     renderer = createWebGL2Renderer(canvas);
   } catch {
     stopWeatherSync();
+    gameStore.dispose();
     audio.dispose();
     canvas.setAttribute('data-cabin-boot', 'fallback');
     lifecycle.showWebGLFallback(t('fallback.webglUnavailable', store.getState().lang));
@@ -437,24 +517,34 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   const initialQualityMode = store.getState().qualityMode;
   const initialIsMobile = lifecycle.isMobileViewport();
 
-  // 3. Stream nordic_cabin[_mobile].glb + cabin_lightmap[_mobile].webp with preloader progress
+  // 3. Stream nordic_cabin[_mobile].glb + cabin_lightmap[_mobile].webp AND japan_sanctuary[_mobile].glb in parallel
   lifecycle.setPreloaderProgress(
     0.12,
     t('preloader.loadingModel', store.getState().lang),
   );
 
   let loadedCabin: LoadedCabinCompat;
+  let japanWorld: LoadedJapanWorld | null = null;
   try {
     const loadCabinAssetsCompat = loadCabinAssets as LoadCabinAssetsFn;
-    loadedCabin = await loadCabinAssetsCompat(
-      import.meta.env.BASE_URL,
-      (ratio) => {
-        lifecycle.setPreloaderProgress(0.12 + clamp01(ratio) * 0.68);
-      },
-      { isMobile: initialIsMobile, qualityMode: initialQualityMode },
-    );
+    const [cabinResult, japanResult] = await Promise.all([
+      loadCabinAssetsCompat(
+        import.meta.env.BASE_URL,
+        (ratio) => {
+          lifecycle.setPreloaderProgress(0.12 + clamp01(ratio) * 0.68);
+        },
+        { isMobile: initialIsMobile, qualityMode: initialQualityMode },
+      ),
+      loadJapanSanctuary(import.meta.env.BASE_URL, {
+        isMobile: initialIsMobile,
+        qualityMode: initialQualityMode,
+      }).catch(() => null),
+    ]);
+    loadedCabin = cabinResult;
+    japanWorld = japanResult;
   } catch {
     stopWeatherSync();
+    gameStore.dispose();
     audio.dispose();
     renderer.dispose();
     canvas.setAttribute('data-cabin-boot', 'fallback');
@@ -499,6 +589,9 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
   try {
     scene.add(loadedCabin.root);
+    if (japanWorld) {
+      scene.add(japanWorld.root);
+    }
 
     const createLightingRigCompat = createLightingRig as CreateLightingRigFn;
     lightingRig = createLightingRigCompat(scene, renderer, loadedCabin, {
@@ -554,34 +647,76 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
     // Navigation & Interactions MUST be created after lightingRig & seasonMaterials
     // so material isolation clones preserve custom UV1 lightmap & snow shader hooks.
-    navigation = createCabinNavigation(camera, canvas, loadedCabin, store);
+    const createCabinNavigationCompat =
+      createCabinNavigation as CreateCabinNavigationFn;
+    navigation = createCabinNavigationCompat(
+      camera,
+      canvas,
+      loadedCabin,
+      store,
+      {
+        japanWorld,
+        onHop: () => {
+          lifecycle.notifyActivity();
+          audio.playSfx('hop');
+        },
+      },
+    );
     const activeNav = navigation;
     scene.add(activeNav.avatarGroup);
 
-    interactions = createCabinInteractions(camera, canvas, loadedCabin, store, {
-      onEnterArea: (areaId) => {
-        lifecycle.notifyActivity();
-        activeNav.enterCabin(areaId);
-        store.setState({ openCardAreaId: null });
+    interactions = createCabinInteractions(
+      camera,
+      canvas,
+      loadedCabin,
+      store,
+      {
+        onEnterArea: (areaId) => {
+          lifecycle.notifyActivity();
+          activeNav.enterCabin(areaId);
+          store.setState({ openCardAreaId: null });
+        },
+        onToggleAudio: (enabled) => {
+          lifecycle.notifyActivity();
+          void audio.setEnabled(enabled);
+        },
+        onTapFloor: (worldPoint) => {
+          lifecycle.notifyActivity();
+          activeNav.moveToPoint(worldPoint);
+        },
+        onPlaySfx: (kind) => {
+          audio.playSfx(kind as SfxKind);
+        },
+        onInspectProp: (propName) => {
+          lifecycle.notifyActivity();
+          store.setState({ openCardAreaId: null });
+          activeNav.focusProp(propName);
+        },
       },
-      onToggleAudio: (enabled) => {
-        lifecycle.notifyActivity();
-        void audio.setEnabled(enabled);
+      {
+        japanWorld,
+        gameStore,
       },
-      onTapFloor: (worldPoint) => {
-        lifecycle.notifyActivity();
-        activeNav.moveToPoint(worldPoint);
-      },
-      onPlaySfx: (kind) => {
-        audio.playSfx(kind as SfxKind);
-      },
-      onInspectProp: (propName) => {
-        lifecycle.notifyActivity();
-        store.setState({ openCardAreaId: null });
-        activeNav.focusProp(propName);
-      },
-    });
+    );
     const activeInteractions = interactions;
+
+    const handleFlyToJapanZone = (
+      zoneId: JapanZoneId,
+      enterPlay = true,
+    ): void => {
+      lifecycle.notifyActivity();
+      gameStore.dismissTitle();
+      gameStore.setActiveZone(zoneId);
+      if (enterPlay) {
+        store.setState({ openCardAreaId: null });
+      }
+      if (typeof activeNav.flyToJapanZone === 'function') {
+        activeNav.flyToJapanZone(zoneId, enterPlay);
+      } else {
+        activeNav.flyToArea('deck', enterPlay);
+      }
+      audio.playSfx('click');
+    };
 
     // 5. Mount 3D-projected hotspots, frosted glassmorphism HUD & GTA 2-level minimap
     hotspots = createHotspotsOverlay(
@@ -599,7 +734,8 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       { t: resolveOptionalString },
     );
 
-    hud = createCabinHud(
+    const createCabinHudCompat = createCabinHud as CreateCabinHudFn;
+    hud = createCabinHudCompat(
       store,
       {
         onViewModeChange: handleSetViewMode,
@@ -701,17 +837,64 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
           lifecycle.notifyActivity();
           lifecycle.setQualityMode(mode);
         },
+        onStartGame: () => {
+          lifecycle.notifyActivity();
+          gameStore.dismissTitle();
+          store.setState({ openCardAreaId: null });
+          if (typeof activeNav.startGamePlay === 'function') {
+            activeNav.startGamePlay();
+          } else {
+            activeNav.enterCabin('deck');
+          }
+          audio.playSfx('click');
+        },
+        onDismissTitleToDiorama: () => {
+          lifecycle.notifyActivity();
+          gameStore.dismissTitle();
+          if (store.getState().viewMode !== 'isometric') {
+            activeNav.exitToExterior();
+          }
+          audio.playSfx('click');
+        },
+        onFlyToJapanZone: handleFlyToJapanZone,
+        onTriggerJapanProp: (propName: JapanPropNodeName) => {
+          lifecycle.notifyActivity();
+          activeInteractions.triggerJapanProp(propName);
+        },
+        onTriggerNearby: () => {
+          lifecycle.notifyActivity();
+          activeInteractions.triggerNearby();
+        },
+        onHop: () => {
+          lifecycle.notifyActivity();
+          activeNav.triggerHop?.();
+        },
+        onPlaySfx: (kind: string) => {
+          audio.playSfx(kind as SfxKind);
+        },
       },
-      { t: resolveOptionalString },
+      {
+        t: resolveOptionalString,
+        gameStore,
+        getNearbyJapanProp: () => activeInteractions.getNearbyJapanProp(),
+      },
     );
 
-    minimap = createGtaMinimap(store, (areaId, enter) => {
-      lifecycle.notifyActivity();
-      activeNav.flyToArea(areaId, enter);
-      if (enter) {
-        store.setState({ openCardAreaId: null });
-      }
-    });
+    const createGtaMinimapCompat = createGtaMinimap as CreateGtaMinimapFn;
+    minimap = createGtaMinimapCompat(
+      store,
+      (areaId, enter) => {
+        lifecycle.notifyActivity();
+        activeNav.flyToArea(areaId, enter);
+        if (enter) {
+          store.setState({ openCardAreaId: null });
+        }
+      },
+      {
+        gameStore,
+        onSelectJapanZone: handleFlyToJapanZone,
+      },
+    );
   } catch {
     stopWeatherSync();
     minimap?.dispose();
@@ -724,6 +907,11 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     lightingRig?.dispose();
     postPipeline?.dispose();
     audio.dispose();
+    if (japanWorld) {
+      scene.remove(japanWorld.root);
+      japanWorld.dispose();
+    }
+    gameStore.dispose();
     loadedCabin.dispose();
     renderer.dispose();
     canvas.setAttribute('data-cabin-boot', 'fallback');
@@ -822,6 +1010,23 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     isMobile: initialReducedQuality,
   };
 
+  const initialGameState = gameStore.getState();
+  const japanWorldFrame: Mutable<JapanWorldFrameParams> = {
+    time: 0,
+    dt: 0,
+    seasonValue: initialState.seasonValue,
+    dayFactor: initialState.dayFactor,
+    lanternsLit: initialGameState.lanternsLit,
+    onsenSteaming: initialGameState.onsenSteaming,
+    matsuriFestival: initialGameState.matsuriFestivalActive,
+    collectedCranes: initialGameState.collectedCranes,
+    playerPos: initialState.playerPos,
+    viewMode: initialState.viewMode,
+    isMobile: initialReducedQuality,
+    singlePass: initialSinglePass,
+    reducedMotion: initialState.reducedMotion,
+  };
+
   const audioFrame: AudioFrameParams = {
     enabled: initialState.audioEnabled,
     seasonValue: initialState.seasonValue,
@@ -880,6 +1085,8 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     lightingFrame.singlePass = singlePass;
     seasonFrame.qualityMode = mode;
     particlesFrame.isMobile = reducedQuality;
+    japanWorldFrame.isMobile = reducedQuality;
+    japanWorldFrame.singlePass = singlePass;
   };
 
   const syncSceneSystems = (
@@ -1022,6 +1229,25 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     particlesFrame.isInterior = isInterior;
     particlesFrame.isMobile = isReducedQuality;
     activeParticles.update(particlesFrame);
+
+    // 6b) Update 36m×34m Japanese Sanctuary world (glow halos, Koi/Onsen water, steam, Koi, Shishi, Suzu, Cranes)
+    if (japanWorld) {
+      const gameState = gameStore.getState();
+      japanWorldFrame.time = elapsed;
+      japanWorldFrame.dt = dt;
+      japanWorldFrame.seasonValue = state.seasonValue;
+      japanWorldFrame.dayFactor = state.dayFactor;
+      japanWorldFrame.lanternsLit = gameState.lanternsLit;
+      japanWorldFrame.onsenSteaming = gameState.onsenSteaming;
+      japanWorldFrame.matsuriFestival = gameState.matsuriFestivalActive;
+      japanWorldFrame.collectedCranes = gameState.collectedCranes;
+      japanWorldFrame.playerPos = state.playerPos;
+      japanWorldFrame.viewMode = state.viewMode;
+      japanWorldFrame.isMobile = isReducedQuality;
+      japanWorldFrame.singlePass = singlePass;
+      japanWorldFrame.reducedMotion = state.reducedMotion;
+      japanWorld.update(japanWorldFrame);
+    }
   };
 
   // 6. Strict 12-Step Frame-Sync rAF Loop (ZERO pin/tether lag, ZERO per-frame heap churn)
@@ -1052,11 +1278,20 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     lastFrameNavMoving = navStep.isDragging || camMoved;
     lastFrameCutaway = cutawayFactor;
 
-    // 3) Step 3D prop animations, GTA proximity detection & hover/proximity highlights
+    // 3) Step 3D prop animations, GTA proximity detection, crane auto-collect & highlights
     activeInteractions.update(dt, elapsed);
 
-    // 3b) Sync 1-draw-call instanced blind slats & exterior far-view micro-interior LOD (zero alloc)
+    // 3b) Sync active Japanese biome zone, instanced blind slats & far-view LOD (zero alloc)
     const state = store.getState();
+    if (japanWorld && state.viewMode === 'interior') {
+      const liveZone = resolveJapanZoneAtPoint(
+        state.playerPos[0],
+        state.playerPos[2],
+      );
+      if (gameStore.getState().activeZoneId !== liveZone) {
+        gameStore.setActiveZone(liveZone);
+      }
+    }
     const cameraDistance = Math.hypot(
       camera.position.x,
       camera.position.y,
@@ -1122,6 +1357,11 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     activeLightingRig.dispose();
     activePostPipeline.dispose();
     audio.dispose();
+    if (japanWorld) {
+      scene.remove(japanWorld.root);
+      japanWorld.dispose();
+    }
+    gameStore.dispose();
     loadedCabin.dispose();
     renderer.dispose();
 
@@ -1181,6 +1421,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   // 7. Expose deterministic read/debug handle for Playwright verification & perf inspection
   const appHandle: CabinAppHandle = {
     store,
+    gameStore,
     navigation: activeNavigation,
     interactions: activeInteractions,
     lightingRig: activeLightingRig,
@@ -1190,6 +1431,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     camera,
     renderer,
     loadedCabin,
+    japanWorld,
     scene,
     audio,
     hotspots: activeHotspots,
@@ -1215,6 +1457,14 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
         : countScenePointLights(scene),
     isIdleThrottled: () => lifecycle.isIdleThrottled(),
     getTargetFps: () => lifecycle.getTargetFps(),
+    triggerHop: () => {
+      lifecycle.notifyActivity();
+      activeNavigation.triggerHop?.();
+    },
+    triggerNearbyAction: () => {
+      lifecycle.notifyActivity();
+      return activeInteractions.triggerNearby();
+    },
     capturePostcard,
     dispose,
   };

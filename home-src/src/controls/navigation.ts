@@ -13,6 +13,12 @@ import {
   type Vec3Tuple,
 } from '../scene/cabinContract';
 import type { LoadedCabin } from '../scene/cabinLoader';
+import {
+  JAPAN_WORLD_LAYOUT,
+  JAPAN_ZONES_BY_ID,
+  type JapanZoneId,
+} from '../scene/japanContract';
+import type { LoadedJapanWorld } from '../scene/japanWorld';
 import { createPlayerAvatar } from '../scene/playerAvatar';
 import type {
   CabinState,
@@ -21,6 +27,11 @@ import type {
   ViewMode,
 } from '../state/cabinStore';
 
+export interface NavigationExtras {
+  readonly japanWorld?: LoadedJapanWorld | null;
+  readonly onHop?: () => void;
+}
+
 export interface CabinNavigation {
   readonly avatarGroup: THREE.Group;
   update(dt: number): { cutawayFactor: number; isDragging: boolean };
@@ -28,6 +39,11 @@ export interface CabinNavigation {
   setCameraPerspective(perspective: CameraPerspective): void;
   getCameraPerspective(): CameraPerspective;
   flyToArea(areaId: AreaId, enterInterior?: boolean): void;
+  flyToJapanZone(zoneId: JapanZoneId, enterThirdPerson?: boolean): void;
+  startGamePlay(): void;
+  triggerHop(): void;
+  isGrounded(): boolean;
+  isSprinting(): boolean;
   enterCabin(areaId?: AreaId): void;
   exitToExterior(): void;
   focusProp(propName: PropNodeName): void;
@@ -149,12 +165,13 @@ interface ActiveCameraTween {
 
 // State 1 (Isometric hero framing pulled back ~18% so obsidian plinth never crops)
 const ISO_HERO_POSITION: Vec3Tuple = [17.2, 13.3, 17.8];
+const JAPAN_ISO_HERO_POSITION: Vec3Tuple = [21.5, 16.8, 22.8];
 const ISO_HERO_TARGET: Vec3Tuple = CAMERA_PRESETS.isometric.target;
 const ISO_HERO_FOV = CAMERA_PRESETS.isometric.fov;
 const ISO_MIN_POLAR = 0.36;
 const ISO_MAX_POLAR = 1.32;
 const ISO_MIN_DISTANCE = 8.5;
-const ISO_MAX_DISTANCE = 36.0;
+const ISO_MAX_DISTANCE = 60.0;
 const ORBIT_DAMPING_FACTOR = 0.065;
 const ORBIT_ROTATE_SPEED = 0.72;
 const ORBIT_ZOOM_SPEED = 0.85;
@@ -211,7 +228,7 @@ const CUTAWAY_FOV = CAMERA_PRESETS.cutaway.fov;
 const CUTAWAY_MIN_POLAR = 0.26;
 const CUTAWAY_MAX_POLAR = 1.28;
 const CUTAWAY_MIN_DISTANCE = 7.5;
-const CUTAWAY_MAX_DISTANCE = 36.0;
+const CUTAWAY_MAX_DISTANCE = 60.0;
 
 // Portrait aspect-ratio adaptive FOV & hero pullback (camera.aspect < 0.80, e.g. 375x812 mobile)
 const PORTRAIT_ASPECT_THRESHOLD = 0.8;
@@ -223,17 +240,22 @@ const CUTAWAY_PORTRAIT_FOV = 46;
 const CUTAWAY_PORTRAIT_DISTANCE_SCALE = 1.12;
 const INTERIOR_PORTRAIT_FOV = 74;
 
-// State 3 (First-Person GTA walk-in parameters)
+// State 3 (First-Person / Third-Person GTA walk-in & Japandi open-world parameters)
 const EYE_HEIGHT = WALK_CONSTRAINTS.eyeHeight; // 1.62m
 const PLAYER_RADIUS = WALK_CONSTRAINTS.playerRadius; // 0.34m
 const WALK_SPEED = 2.85;
-const SPRINT_SPEED = 4.1;
-const VIRTUAL_WALK_SPEED_MULT = 1.15;
+const SPRINT_SPEED = 4.2;
+const VIRTUAL_SPRINT_RIM_THRESHOLD = 0.82;
 const VIRTUAL_MOVE_WALK_CANCEL_THRESHOLD = 0.08;
 const VIRTUAL_MOVE_DEADZONE = 0.01;
 const KEY_TURN_SPEED = 1.85;
-const STEP_UP_MAX = 0.45;
-const STEP_DOWN_MAX = 1.5;
+const STEP_UP_MAX = 0.48;
+const STEP_DOWN_MAX = 1.6;
+const HOP_INITIAL_VEL_Y = 4.6;
+const HOP_GRAVITY = -16.5;
+const HOP_CAMERA_DAMP = 0.45;
+const GAME_PLAY_SPAWN_POS: Vec3Tuple = [-3.0, 0.0, 6.2];
+const GAME_PLAY_SPAWN_TARGET: Vec3Tuple = [-4.2, 1.8, 12.2];
 const WAIST_OFFSET_Y = 0.55;
 const CHEST_OFFSET_Y = 1.25;
 const MAX_PITCH_RAD = THREE.MathUtils.degToRad(62);
@@ -321,6 +343,15 @@ function smoothstepRange(edge0: number, edge1: number, x: number): number {
   return smoothstep01((x - edge0) / (edge1 - edge0));
 }
 
+function computeVirtualMoveSpeed(mag: number): number {
+  const clampedMag = Math.min(1, mag);
+  if (clampedMag <= VIRTUAL_SPRINT_RIM_THRESHOLD) {
+    return (clampedMag / VIRTUAL_SPRINT_RIM_THRESHOLD) * WALK_SPEED;
+  }
+  const sprintT = smoothstepRange(VIRTUAL_SPRINT_RIM_THRESHOLD, 1.0, clampedMag);
+  return THREE.MathUtils.lerp(WALK_SPEED, SPRINT_SPEED, sprintT);
+}
+
 function easeInOutCubic(t: number): number {
   const c = clamp01(t);
   return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
@@ -370,7 +401,15 @@ function getMeshMaterials(material: THREE.Material | THREE.Material[]): THREE.Ma
  * Extracts world-space triangles from an array of meshes (handling quantized glTF
  * node transforms & negative determinant winding) and builds a single `MeshBVH`.
  */
-function buildWorldBVHFromMeshes(meshes: readonly THREE.Mesh[]): BVHBundle | null {
+function buildWorldBVHFromMeshes(
+  meshes: readonly THREE.Mesh[],
+  skipTriangle?: (
+    mesh: THREE.Mesh,
+    v0: THREE.Vector3,
+    v1: THREE.Vector3,
+    v2: THREE.Vector3,
+  ) => boolean,
+): BVHBundle | null {
   let totalTriangles = 0;
   for (let i = 0; i < meshes.length; i++) {
     const geom = meshes[i]!.geometry;
@@ -407,6 +446,9 @@ function buildWorldBVHFromMeshes(meshes: readonly THREE.Mesh[]): BVHBundle | nul
         v0.fromBufferAttribute(pos, i0).applyMatrix4(mat);
         v1.fromBufferAttribute(pos, i1).applyMatrix4(mat);
         v2.fromBufferAttribute(pos, i2).applyMatrix4(mat);
+        if (skipTriangle && skipTriangle(mesh, v0, v1, v2)) {
+          continue;
+        }
         positions[writeOffset++] = v0.x;
         positions[writeOffset++] = v0.y;
         positions[writeOffset++] = v0.z;
@@ -426,6 +468,9 @@ function buildWorldBVHFromMeshes(meshes: readonly THREE.Mesh[]): BVHBundle | nul
         v0.fromBufferAttribute(pos, i0).applyMatrix4(mat);
         v1.fromBufferAttribute(pos, i1).applyMatrix4(mat);
         v2.fromBufferAttribute(pos, i2).applyMatrix4(mat);
+        if (skipTriangle && skipTriangle(mesh, v0, v1, v2)) {
+          continue;
+        }
         positions[writeOffset++] = v0.x;
         positions[writeOffset++] = v0.y;
         positions[writeOffset++] = v0.z;
@@ -439,8 +484,12 @@ function buildWorldBVHFromMeshes(meshes: readonly THREE.Mesh[]): BVHBundle | nul
     }
   }
 
+  if (writeOffset === 0) return null;
+  const finalPositions =
+    writeOffset === positions.length ? positions : positions.slice(0, writeOffset);
+
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('position', new THREE.BufferAttribute(finalPositions, 3));
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
 
@@ -552,12 +601,15 @@ export function createCabinNavigation(
   domElement: HTMLElement,
   loadedCabin: LoadedCabin,
   store: CabinStore,
+  extras?: NavigationExtras,
 ): CabinNavigation {
   let disposed = false;
   let syncingStore = false;
+  const japanWorld = extras?.japanWorld ?? null;
+  const hasJapanWorld = japanWorld !== null;
 
   // -------------------------------------------------------------------------
-  // 1. Build World-Space `three-mesh-bvh` Colliders from `Col_Walkable`
+  // 1. Build Unified World-Space `three-mesh-bvh` Colliders (`Col_Walkable` + `japanWorld`)
   // -------------------------------------------------------------------------
   loadedCabin.root.updateMatrixWorld(true);
   const floorMeshes: THREE.Mesh[] = [];
@@ -579,8 +631,56 @@ export function createCabinNavigation(
     }
   });
 
+  if (japanWorld) {
+    japanWorld.root.updateMatrixWorld(true);
+    for (let i = 0; i < japanWorld.floorColliderMeshes.length; i++) {
+      floorMeshes.push(japanWorld.floorColliderMeshes[i]!);
+    }
+    for (let i = 0; i < japanWorld.blockerColliderMeshes.length; i++) {
+      blockerMeshes.push(japanWorld.blockerColliderMeshes[i]!);
+    }
+  }
+
+  // When the 36m×34m Japanese Sanctuary surrounds the cabin, strip ONLY the 4 legacy
+  // single-cabin perimeter guard walls (`Col_Plinth_North/South/West/East` baked at
+  // |X|>=7.5 or |Z|>=7.0 inside `Col_Guardrails_And_Bounds`) so the player crosses
+  // the ±8.0 / ±7.5 curb seamlessly while ALL interior balustrades & rails stay intact.
+  const skipLegacyCabinPlinthBounds = hasJapanWorld
+    ? (
+        mesh: THREE.Mesh,
+        v0: THREE.Vector3,
+        v1: THREE.Vector3,
+        v2: THREE.Vector3,
+      ): boolean => {
+        const lowerName = `${mesh.parent?.name ?? ''} ${mesh.name}`.toLowerCase();
+        if (!lowerName.includes('guardrails_and_bounds')) return false;
+        const minAbsX = Math.min(Math.abs(v0.x), Math.abs(v1.x), Math.abs(v2.x));
+        const minAbsZ = Math.min(Math.abs(v0.z), Math.abs(v1.z), Math.abs(v2.z));
+        return minAbsX >= 7.45 || minAbsZ >= 6.95;
+      }
+    : undefined;
+
   const floorBVHBundle = buildWorldBVHFromMeshes(floorMeshes);
-  const blockerBVHBundle = buildWorldBVHFromMeshes(blockerMeshes);
+  const blockerBVHBundle = buildWorldBVHFromMeshes(
+    blockerMeshes,
+    skipLegacyCabinPlinthBounds,
+  );
+
+  // Horizontal walk clamp bounds: expanded 36m×34m estate when `japanWorld` is loaded
+  // (already inset 0.4m inside `Col_Japan_Perimeter_Walls`), else legacy cabin plinth.
+  const walkClampBounds = hasJapanWorld
+    ? {
+        minX: JAPAN_WORLD_LAYOUT.walkConstraints.expandedWalkBoundsXZ.minX,
+        maxX: JAPAN_WORLD_LAYOUT.walkConstraints.expandedWalkBoundsXZ.maxX,
+        minZ: JAPAN_WORLD_LAYOUT.walkConstraints.expandedWalkBoundsXZ.minZ,
+        maxZ: JAPAN_WORLD_LAYOUT.walkConstraints.expandedWalkBoundsXZ.maxZ,
+      }
+    : {
+        minX: WALK_CONSTRAINTS.plinthWalkBoundsXZ.minX + PLAYER_RADIUS,
+        maxX: WALK_CONSTRAINTS.plinthWalkBoundsXZ.maxX - PLAYER_RADIUS,
+        minZ: WALK_CONSTRAINTS.plinthWalkBoundsXZ.minZ + PLAYER_RADIUS,
+        maxZ: WALK_CONSTRAINTS.plinthWalkBoundsXZ.maxZ - PLAYER_RADIUS,
+      };
 
   // Collect solid swinging door leaf meshes so the 3P spring-arm never sits behind an open/closed door.
   const doorOccluderMeshes: THREE.Mesh[] = [];
@@ -785,6 +885,18 @@ export function createCabinNavigation(
   let targetYaw = yaw;
   let targetPitch = pitch;
   const velocityXZ = new THREE.Vector2(0, 0);
+
+  // Joyful hop/jump & sprint state
+  let hopOffsetY = 0;
+  let hopVelY = 0;
+  let isGroundedFlag = true;
+  let sprintingNow = false;
+
+  const resetHopState = (): void => {
+    hopOffsetY = 0;
+    hopVelY = 0;
+    isGroundedFlag = true;
+  };
 
   // Tap-to-move auto-walk state
   let walkTarget: THREE.Vector3 | null = null;
@@ -1036,11 +1148,10 @@ export function createCabinNavigation(
     const stepX = deltaX / substeps;
     const stepZ = deltaZ / substeps;
 
-    const bounds = WALK_CONSTRAINTS.plinthWalkBoundsXZ;
-    const minX = bounds.minX + PLAYER_RADIUS;
-    const maxX = bounds.maxX - PLAYER_RADIUS;
-    const minZ = bounds.minZ + PLAYER_RADIUS;
-    const maxZ = bounds.maxZ - PLAYER_RADIUS;
+    const minX = walkClampBounds.minX;
+    const maxX = walkClampBounds.maxX;
+    const minZ = walkClampBounds.minZ;
+    const maxZ = walkClampBounds.maxZ;
 
     for (let s = 0; s < substeps; s++) {
       const prevX = playerFootPos.x;
@@ -1264,15 +1375,16 @@ export function createCabinNavigation(
       return;
     }
     const smoothedFootY = smoothedEyeY - EYE_HEIGHT;
+    const visualFootY = smoothedFootY + hopOffsetY;
     const headDist = Math.hypot(
       camera.position.x - playerFootPos.x,
-      camera.position.y - (smoothedFootY + TP_PIVOT_HEIGHT),
+      camera.position.y - (visualFootY + TP_PIVOT_HEIGHT),
       camera.position.z - playerFootPos.z,
     );
     const opacity = smoothstepRange(TP_FADE_END_DIST, TP_FADE_START_DIST, headDist);
     avatar.update({
       footX: playerFootPos.x,
-      footY: smoothedFootY,
+      footY: visualFootY,
       footZ: playerFootPos.z,
       bodyYaw: avatarYaw,
       cameraYaw: yaw,
@@ -1283,16 +1395,20 @@ export function createCabinNavigation(
       visible: true,
       opacity,
       reducedMotion,
+      hopHeight: hopOffsetY,
+      isSprinting: sprintingNow,
     });
   };
 
   const applyFirstPersonCamera = (dt = 0, instant = false): void => {
+    const camHopY = hopOffsetY * HOP_CAMERA_DAMP;
     if (cameraPerspective === 'first') {
-      camera.position.set(playerFootPos.x, smoothedEyeY, playerFootPos.z);
+      const eyeY = smoothedEyeY + camHopY;
+      camera.position.set(playerFootPos.x, eyeY, playerFootPos.z);
       const cosPitch = Math.cos(pitch);
       scratchLookTarget.set(
         playerFootPos.x + Math.sin(yaw) * cosPitch,
-        smoothedEyeY + Math.sin(pitch),
+        eyeY + Math.sin(pitch),
         playerFootPos.z + Math.cos(yaw) * cosPitch,
       );
       camera.up.set(0, 1, 0);
@@ -1302,10 +1418,11 @@ export function createCabinNavigation(
     }
 
     const smoothedFootY = smoothedEyeY - EYE_HEIGHT;
+    const camFootY = smoothedFootY + camHopY;
     const desiredDist = getDesiredThirdPersonArmDist();
     const safeDist = computeThirdPersonPose(
       playerFootPos.x,
-      smoothedFootY,
+      camFootY,
       playerFootPos.z,
       yaw,
       pitch,
@@ -1382,15 +1499,16 @@ export function createCabinNavigation(
       const pos = target.clone().addScaledVector(basePos.sub(target), distScale);
       return { pos, target, fov: getModeFov('cutaway') };
     }
+    const heroPos = hasJapanWorld ? JAPAN_ISO_HERO_POSITION : ISO_HERO_POSITION;
     const target = new THREE.Vector3(
       ISO_HERO_TARGET[0],
       ISO_HERO_TARGET[1] + ISO_PORTRAIT_TARGET_Y_OFFSET * p,
       ISO_HERO_TARGET[2],
     );
     const baseOffset = new THREE.Vector3(
-      ISO_HERO_POSITION[0] - ISO_HERO_TARGET[0],
-      ISO_HERO_POSITION[1] - ISO_HERO_TARGET[1],
-      ISO_HERO_POSITION[2] - ISO_HERO_TARGET[2],
+      heroPos[0] - ISO_HERO_TARGET[0],
+      heroPos[1] - ISO_HERO_TARGET[1],
+      heroPos[2] - ISO_HERO_TARGET[2],
     );
     const distScale = THREE.MathUtils.lerp(1, ISO_PORTRAIT_DISTANCE_SCALE, p);
     const pos = target.clone().addScaledVector(baseOffset, distScale);
@@ -1469,6 +1587,7 @@ export function createCabinNavigation(
         playerFootPos.y = groundedY;
       }
       smoothedEyeY = playerFootPos.y + EYE_HEIGHT;
+      resetHopState();
       yaw = tween.destYaw;
       pitch = clampInteriorPitch(tween.destPitch);
       targetYaw = yaw;
@@ -1510,9 +1629,9 @@ export function createCabinNavigation(
 
   const syncPoseToStore = (force: boolean): void => {
     const px = playerFootPos.x;
-    const py = smoothedEyeY;
+    const py = smoothedEyeY + hopOffsetY;
     const pz = playerFootPos.z;
-    const resolvedArea = resolveAreaAtPoint(px, py, pz);
+    const resolvedArea = resolveAreaAtPoint(px, smoothedEyeY, pz);
 
     const posDelta = Math.hypot(
       px - lastSyncedPos[0],
@@ -1608,6 +1727,8 @@ export function createCabinNavigation(
     cancelWalkTarget();
     resetVirtualMove();
     resetTouchLookInertia();
+    resetHopState();
+    sprintingNow = false;
     velocityXZ.set(0, 0);
     keysDown.clear();
     setDraggingState(false);
@@ -1672,6 +1793,8 @@ export function createCabinNavigation(
     cancelWalkTarget();
     resetVirtualMove();
     resetTouchLookInertia();
+    resetHopState();
+    sprintingNow = false;
     velocityXZ.set(0, 0);
     setDraggingState(false);
 
@@ -1773,6 +1896,8 @@ export function createCabinNavigation(
 
     currentMode = mode;
     cancelWalkTarget();
+    resetHopState();
+    sprintingNow = false;
     velocityXZ.set(0, 0);
     keysDown.clear();
     applyOrbitClampsForMode(mode);
@@ -1845,6 +1970,8 @@ export function createCabinNavigation(
     if (disposed) return;
     resetVirtualMove();
     resetTouchLookInertia();
+    resetHopState();
+    sprintingNow = false;
     if (cinemaTourActive) {
       stopCinemaTour();
     }
@@ -1904,6 +2031,300 @@ export function createCabinNavigation(
     lastSyncedArea = areaId;
   };
 
+  const flyToJapanZone = (
+    zoneId: JapanZoneId,
+    enterThirdPerson = true,
+  ): void => {
+    if (disposed) return;
+    const zone = JAPAN_ZONES_BY_ID[zoneId];
+    if (!zone) return;
+
+    resetVirtualMove();
+    resetTouchLookInertia();
+    resetHopState();
+    sprintingNow = false;
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+    clearPropInspectStateOnly();
+
+    if (enterThirdPerson) {
+      const prevMode = currentMode;
+      currentMode = 'interior';
+      controls.enabled = false;
+      cancelWalkTarget();
+      velocityXZ.set(0, 0);
+      setDraggingState(false);
+
+      const baseSpawnY = zone.spawnPosition[1];
+      const sampledFloorY = sampleFloorHeight(
+        zone.spawnPosition[0],
+        baseSpawnY + 0.45,
+        zone.spawnPosition[2],
+      );
+      const floorY = sampledFloorY ?? baseSpawnY;
+      const destFootPos = new THREE.Vector3(
+        zone.spawnPosition[0],
+        floorY,
+        zone.spawnPosition[2],
+      );
+      const destTarget = new THREE.Vector3(...zone.spawnLookTarget);
+
+      const lookAngles = yawPitchFromDirection(
+        destTarget.x - destFootPos.x,
+        destTarget.y - (floorY + EYE_HEIGHT),
+        destTarget.z - destFootPos.z,
+      );
+      const entryPitch =
+        cameraPerspective === 'third'
+          ? clamp(
+              lookAngles.pitch + TP_ENTRY_PITCH_BIAS,
+              TP_MIN_PITCH_RAD,
+              TP_MAX_PITCH_RAD,
+            )
+          : lookAngles.pitch;
+
+      playerFootPos.copy(destFootPos);
+      smoothedEyeY = floorY + EYE_HEIGHT;
+      yaw = lookAngles.yaw;
+      avatarYaw = lookAngles.yaw;
+      pitch = entryPitch;
+      targetYaw = yaw;
+      targetPitch = pitch;
+
+      const destCamPos = new THREE.Vector3(
+        destFootPos.x,
+        floorY + EYE_HEIGHT,
+        destFootPos.z,
+      );
+      const destCamTarget = destTarget.clone();
+      if (cameraPerspective === 'third') {
+        currentArmDist = computeThirdPersonPose(
+          destFootPos.x,
+          floorY,
+          destFootPos.z,
+          yaw,
+          pitch,
+          getDesiredThirdPersonArmDist(),
+          destCamPos,
+          destCamTarget,
+        );
+        updateAvatarVisual(0, 0, store.getState().reducedMotion);
+      } else {
+        hideAvatar();
+      }
+
+      startCameraTween({
+        kind: 'interior_fly',
+        endPos: destCamPos,
+        endTarget: destCamTarget,
+        endFov: getModeFov('interior'),
+        duration: prevMode !== 'interior' ? 0.85 : 0.72,
+        destFloorY: floorY,
+        destFootPos,
+        destYaw: yaw,
+        destPitch: pitch,
+      });
+
+      const st = store.getState();
+      if (
+        st.viewMode !== 'interior' ||
+        st.activeAreaId !== 'deck' ||
+        st.openCardAreaId !== null ||
+        st.nearbyProp !== null
+      ) {
+        syncingStore = true;
+        try {
+          store.setState({
+            viewMode: 'interior',
+            activeAreaId: 'deck',
+            openCardAreaId: null,
+            nearbyProp: null,
+          });
+        } finally {
+          syncingStore = false;
+        }
+      }
+      lastSyncedArea = 'deck';
+      syncPoseToStore(true);
+      return;
+    }
+
+    if (currentMode === 'interior') {
+      currentMode = 'isometric';
+      applyOrbitClampsForMode('isometric');
+      controls.enabled = true;
+      cancelWalkTarget();
+      velocityXZ.set(0, 0);
+      keysDown.clear();
+      hideAvatar();
+      syncingStore = true;
+      try {
+        store.setViewMode('isometric', null);
+      } finally {
+        syncingStore = false;
+      }
+      lastSyncedArea = null;
+    }
+
+    startCameraTween({
+      kind: 'exterior',
+      endPos: new THREE.Vector3(...zone.cameraPos),
+      endTarget: new THREE.Vector3(...zone.cameraTarget),
+      endFov: getPortraitBoostedExteriorFov(zone.cameraFov),
+      duration: 0.78,
+    });
+  };
+
+  const startGamePlay = (): void => {
+    if (disposed) return;
+    if (cinemaTourActive) {
+      stopCinemaTour();
+    }
+    clearPropInspectStateOnly();
+
+    const prevMode = currentMode;
+    currentMode = 'interior';
+    controls.enabled = false;
+    cancelWalkTarget();
+    resetVirtualMove();
+    resetTouchLookInertia();
+    resetHopState();
+    sprintingNow = false;
+    velocityXZ.set(0, 0);
+    setDraggingState(false);
+
+    if (cameraPerspective !== 'third') {
+      cameraPerspective = 'third';
+      if (store.getState().cameraPerspective !== 'third') {
+        syncingStore = true;
+        try {
+          store.setCameraPerspective('third');
+        } finally {
+          syncingStore = false;
+        }
+      }
+    }
+
+    const sampledFloorY = sampleFloorHeight(
+      GAME_PLAY_SPAWN_POS[0],
+      GAME_PLAY_SPAWN_POS[1] + 0.35,
+      GAME_PLAY_SPAWN_POS[2],
+    );
+    const floorY = sampledFloorY ?? GAME_PLAY_SPAWN_POS[1];
+    const destFootPos = new THREE.Vector3(
+      GAME_PLAY_SPAWN_POS[0],
+      floorY,
+      GAME_PLAY_SPAWN_POS[2],
+    );
+    const destTarget = new THREE.Vector3(...GAME_PLAY_SPAWN_TARGET);
+
+    const lookAngles = yawPitchFromDirection(
+      destTarget.x - destFootPos.x,
+      destTarget.y - (floorY + EYE_HEIGHT),
+      destTarget.z - destFootPos.z,
+    );
+    const entryPitch = clamp(
+      lookAngles.pitch + TP_ENTRY_PITCH_BIAS,
+      TP_MIN_PITCH_RAD,
+      TP_MAX_PITCH_RAD,
+    );
+
+    playerFootPos.copy(destFootPos);
+    smoothedEyeY = floorY + EYE_HEIGHT;
+    yaw = lookAngles.yaw;
+    avatarYaw = lookAngles.yaw;
+    pitch = entryPitch;
+    targetYaw = yaw;
+    targetPitch = pitch;
+
+    const destCamPos = new THREE.Vector3(
+      destFootPos.x,
+      floorY + EYE_HEIGHT,
+      destFootPos.z,
+    );
+    const destCamTarget = destTarget.clone();
+    currentArmDist = computeThirdPersonPose(
+      destFootPos.x,
+      floorY,
+      destFootPos.z,
+      yaw,
+      pitch,
+      getDesiredThirdPersonArmDist(),
+      destCamPos,
+      destCamTarget,
+    );
+    updateAvatarVisual(0, 0, store.getState().reducedMotion);
+
+    const controlPos =
+      prevMode !== 'interior'
+        ? new THREE.Vector3(
+            (camera.position.x + destCamPos.x) * 0.5,
+            Math.max((camera.position.y + destCamPos.y) * 0.5 + 1.2, destCamPos.y + 2.4),
+            (camera.position.z + destCamPos.z) * 0.5 + 1.5,
+          )
+        : null;
+
+    startCameraTween({
+      kind: 'interior_fly',
+      endPos: destCamPos,
+      endTarget: destCamTarget,
+      endFov: getModeFov('interior'),
+      duration: prevMode !== 'interior' ? 0.92 : 0.72,
+      controlPos,
+      destFloorY: floorY,
+      destFootPos,
+      destYaw: yaw,
+      destPitch: pitch,
+    });
+
+    const st = store.getState();
+    if (
+      st.viewMode !== 'interior' ||
+      st.activeAreaId !== 'deck' ||
+      st.openCardAreaId !== null ||
+      st.nearbyProp !== null
+    ) {
+      syncingStore = true;
+      try {
+        store.setState({
+          viewMode: 'interior',
+          activeAreaId: 'deck',
+          openCardAreaId: null,
+          nearbyProp: null,
+        });
+      } finally {
+        syncingStore = false;
+      }
+    }
+    lastSyncedArea = 'deck';
+    syncPoseToStore(true);
+  };
+
+  const triggerHop = (): void => {
+    if (disposed) return;
+    if (
+      currentMode !== 'interior' ||
+      inspectedProp !== null ||
+      cinemaTourActive ||
+      store.getState().portalModalProp !== null
+    ) {
+      return;
+    }
+    if (activeTween && activeTween.kind === 'interior_fly') {
+      cancelActiveTween(true);
+    }
+    if (isGroundedFlag || hopOffsetY < 0.04) {
+      hopVelY = HOP_INITIAL_VEL_Y;
+      isGroundedFlag = false;
+      extras?.onHop?.();
+    }
+  };
+
+  const isGrounded = (): boolean => isGroundedFlag;
+
+  const isSprinting = (): boolean => sprintingNow;
+
   const focusProp = (propName: PropNodeName): void => {
     if (disposed) return;
     if (cinemaTourActive) {
@@ -1949,6 +2370,8 @@ export function createCabinNavigation(
     cancelWalkTarget();
     resetVirtualMove();
     resetTouchLookInertia();
+    resetHopState();
+    sprintingNow = false;
     velocityXZ.set(0, 0);
     keysDown.clear();
     setDraggingState(false);
@@ -2025,6 +2448,8 @@ export function createCabinNavigation(
     cancelWalkTarget();
     resetVirtualMove();
     resetTouchLookInertia();
+    resetHopState();
+    sprintingNow = false;
     velocityXZ.set(0, 0);
     keysDown.clear();
     setDraggingState(false);
@@ -2113,16 +2538,15 @@ export function createCabinNavigation(
       cancelActiveTween(true);
     }
 
-    const bounds = WALK_CONSTRAINTS.plinthWalkBoundsXZ;
     const clampedX = clamp(
       worldPoint.x,
-      bounds.minX + PLAYER_RADIUS,
-      bounds.maxX - PLAYER_RADIUS,
+      walkClampBounds.minX,
+      walkClampBounds.maxX,
     );
     const clampedZ = clamp(
       worldPoint.z,
-      bounds.minZ + PLAYER_RADIUS,
-      bounds.maxZ - PLAYER_RADIUS,
+      walkClampBounds.minZ,
+      walkClampBounds.maxZ,
     );
 
     walkTarget = new THREE.Vector3(clampedX, worldPoint.y, clampedZ);
@@ -2144,15 +2568,22 @@ export function createCabinNavigation(
     }
 
     if (
-      mag > VIRTUAL_MOVE_WALK_CANCEL_THRESHOLD &&
       currentMode === 'interior' &&
       inspectedProp === null &&
       !cinemaTourActive &&
       store.getState().portalModalProp === null
     ) {
-      cancelWalkTarget();
-      if (activeTween) {
-        cancelActiveTween(true);
+      if (mag > VIRTUAL_MOVE_WALK_CANCEL_THRESHOLD) {
+        cancelWalkTarget();
+        if (activeTween) {
+          cancelActiveTween(true);
+        }
+      }
+      const clampedMag = Math.min(1, mag);
+      if (clampedMag > VIRTUAL_SPRINT_RIM_THRESHOLD) {
+        sprintingNow = true;
+      } else if (!(keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'))) {
+        sprintingNow = false;
       }
     }
   };
@@ -2424,6 +2855,13 @@ export function createCabinNavigation(
 
     if (currentMode !== 'interior' || inspectedProp !== null) return;
     if (store.getState().portalModalProp !== null) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) {
+        triggerHop();
+      }
+      return;
+    }
     if (e.code === 'KeyC' && !e.repeat) {
       setCameraPerspective(cameraPerspective === 'third' ? 'first' : 'third');
       return;
@@ -2463,6 +2901,7 @@ export function createCabinNavigation(
     activeCanvasTouchIds.clear();
     activePointerId = null;
     pointerMovedPastThreshold = false;
+    sprintingNow = false;
     resetVirtualMove();
     resetTouchLookInertia();
     setDraggingState(false);
@@ -2762,6 +3201,7 @@ export function createCabinNavigation(
             playerFootPos.y = groundedY;
           }
           smoothedEyeY = playerFootPos.y + EYE_HEIGHT;
+          resetHopState();
           yaw = finished.destYaw;
           pitch = clampInteriorPitch(finished.destPitch);
           targetYaw = yaw;
@@ -2828,9 +3268,10 @@ export function createCabinNavigation(
       }
     }
 
-    // 2. Desired horizontal velocity (manual WASD/Arrows, virtual joystick, or mobile tap-to-move)
+    // 2. Desired horizontal velocity (manual WASD/Arrows, virtual joystick w/ rim sprint, or tap-to-move)
     let desiredVx = 0;
     let desiredVz = 0;
+    sprintingNow = false;
 
     if (!modalOpen) {
       const keyFwd =
@@ -2852,18 +3293,20 @@ export function createCabinNavigation(
         let moveFwd = 0;
         let moveStrafe = 0;
         let speed = 0;
+        const shiftHeld = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
+        const virtRimSprint = hasVirtInput && virtMag > VIRTUAL_SPRINT_RIM_THRESHOLD;
 
         if (hasKeyInput && !hasVirtInput) {
           const inputLen = Math.hypot(keyFwd, keyStrafe);
           moveFwd = keyFwd / inputLen;
           moveStrafe = keyStrafe / inputLen;
-          const isSprinting = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
-          speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
+          speed = shiftHeld ? SPRINT_SPEED : WALK_SPEED;
+          sprintingNow = shiftHeld;
         } else if (!hasKeyInput && hasVirtInput) {
-          const clampedMag = Math.min(1, virtMag);
           moveFwd = virtualMoveY / virtMag;
           moveStrafe = virtualMoveX / virtMag;
-          speed = clampedMag * (WALK_SPEED * VIRTUAL_WALK_SPEED_MULT);
+          speed = computeVirtualMoveSpeed(virtMag);
+          sprintingNow = virtRimSprint;
         } else {
           const keyLen = Math.hypot(keyFwd, keyStrafe);
           const combinedFwd = keyFwd / keyLen + virtualMoveY;
@@ -2872,10 +3315,10 @@ export function createCabinNavigation(
           if (combinedLen > 1e-4) {
             moveFwd = combinedFwd / combinedLen;
             moveStrafe = combinedStrafe / combinedLen;
-            const isSprinting = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
-            const keySpeed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
-            const virtSpeed = Math.min(1, virtMag) * (WALK_SPEED * VIRTUAL_WALK_SPEED_MULT);
+            const keySpeed = shiftHeld ? SPRINT_SPEED : WALK_SPEED;
+            const virtSpeed = computeVirtualMoveSpeed(virtMag);
             speed = Math.max(keySpeed, virtSpeed) * Math.min(1, combinedLen);
+            sprintingNow = shiftHeld || virtRimSprint;
           }
         }
 
@@ -2972,6 +3415,19 @@ export function createCabinNavigation(
       }
     }
 
+    // 5c. Joyful hop vertical physics integration (gravity = -16.5 m/s^2)
+    if (safeDt > 0 && (!isGroundedFlag || hopOffsetY > 0 || hopVelY !== 0)) {
+      hopVelY += HOP_GRAVITY * safeDt;
+      hopOffsetY += hopVelY * safeDt;
+      if (hopOffsetY <= 0) {
+        hopOffsetY = 0;
+        hopVelY = 0;
+        isGroundedFlag = true;
+      } else {
+        isGroundedFlag = false;
+      }
+    }
+
     // 6. Smooth vertical eye height damping across steps, ramps & L-turn stairs
     const targetEyeY = playerFootPos.y + EYE_HEIGHT;
     const eyeDiff = targetEyeY - smoothedEyeY;
@@ -2996,7 +3452,7 @@ export function createCabinNavigation(
     yaw: number;
     pitch: number;
   } => ({
-    position: [playerFootPos.x, smoothedEyeY, playerFootPos.z],
+    position: [playerFootPos.x, smoothedEyeY + hopOffsetY, playerFootPos.z],
     yaw,
     pitch,
   });
@@ -3027,6 +3483,7 @@ export function createCabinNavigation(
     document.removeEventListener('visibilitychange', onVisibilityChange);
 
     clearTransientInputs();
+    resetHopState();
     controls.dispose();
 
     avatar.dispose();
@@ -3046,6 +3503,11 @@ export function createCabinNavigation(
     setCameraPerspective,
     getCameraPerspective,
     flyToArea,
+    flyToJapanZone,
+    startGamePlay,
+    triggerHop,
+    isGrounded,
+    isSprinting,
     enterCabin,
     exitToExterior,
     focusProp,

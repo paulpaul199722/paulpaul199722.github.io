@@ -8,6 +8,17 @@ import {
   type PropNodeName,
 } from '../scene/cabinContract';
 import {
+  GOSHUIN_STAMPS,
+  JAPAN_PROPS_BY_NAME,
+  JAPAN_ZONES,
+  JAPAN_ZONES_BY_ID,
+  VENDING_DRINKS,
+  type GoshuinStampId,
+  type JapanPropNodeName,
+  type JapanZoneId,
+  type OmikujiFortune,
+} from '../scene/japanContract';
+import {
   SEASON_ORDER,
   type CabinState,
   type CabinStore,
@@ -18,8 +29,17 @@ import {
   type ViewMode,
 } from '../state/cabinStore';
 import {
+  TOTAL_COLLECTIBLE_CRANES,
+  TOTAL_GOSHUIN_STAMPS,
+  type GameState,
+  type GameStore,
+} from '../state/gameStore';
+import {
+  getCabinPropCompactVerb,
   getClockSweepLabel,
   getHearthStageLabel,
+  getJapanPropActionVerb,
+  getJapanZoneShortLabel,
   getMirrorHaloLabel,
   getPropActionLabel,
   getPropDisplayName,
@@ -50,6 +70,13 @@ export interface HudCallbacks {
   readonly onVirtualMove?: (strafeX: number, forwardY: number) => void;
   readonly onQualityModeToggle?: () => void;
   readonly onQualityModeChange?: (mode: QualityMode) => void;
+  readonly onStartGame?: () => void;
+  readonly onDismissTitleToDiorama?: () => void;
+  readonly onFlyToJapanZone?: (zoneId: JapanZoneId, enterPlay?: boolean) => void;
+  readonly onTriggerJapanProp?: (propName: JapanPropNodeName) => void;
+  readonly onTriggerNearby?: () => void;
+  readonly onHop?: () => void;
+  readonly onPlaySfx?: (kind: string) => void;
 }
 
 export type CabinHudCallbacks = HudCallbacks;
@@ -61,7 +88,11 @@ export interface CabinHud {
 
 export interface CabinHudOptions {
   t?: (key: string, lang: Lang) => string;
+  readonly gameStore?: GameStore | null;
+  readonly getNearbyJapanProp?: () => JapanPropNodeName | null;
 }
+
+export type HudOptions = CabinHudOptions;
 
 interface V2StateExtras {
   readonly hearthStage?: HearthStage;
@@ -450,6 +481,63 @@ const SVG_QUALITY_ECO =
 
 const SVG_QUALITY_ULTRA =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 14.3 9.7 21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3L12 3Z"/></svg>';
+
+const SVG_HOP_UP =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 13 5-5 5 5"/><path d="M12 8v10"/><path d="M8 20h8" opacity="0.55"/></svg>';
+
+const SVG_ACT_SPARK =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z"/></svg>';
+
+const SVG_PLAY_TRI =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>';
+
+const SVG_TORII_MINI =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5c5.5 1.4 12.5 1.4 18 0"/><path d="M5 10.5h14"/><path d="M7.5 7.5v13M16.5 7.5v13"/><path d="M12 7.5v3"/></svg>';
+
+const SVG_BELL_MINI =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 16H6l1.5-2.5V10a4.5 4.5 0 0 1 9 0v3.5L18 16Z"/><path d="M10 19a2 2 0 0 0 4 0"/><path d="M12 3v2"/></svg>';
+
+const SVG_FESTIVAL_LANTERN =
+  '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 21h4"/><rect x="6.5" y="6" width="11" height="12" rx="5"/><path d="M6.8 10h10.4M6.8 14h10.4"/></svg>';
+
+const JAPAN_ZONE_ORDER: readonly JapanZoneId[] = [
+  'torii_plaza',
+  'zen_garden',
+  'inari_shrine',
+  'onsen_grove',
+] as const;
+
+const CHILLPARK_ECOSYSTEM_LINKS: readonly {
+  readonly id: PortalLinkSpec['id'];
+  readonly href: string;
+  readonly labelZh: string;
+  readonly labelEn: string;
+}[] = [
+  { id: 'chillpark', href: '/', labelZh: 'ChillPark', labelEn: 'ChillPark' },
+  { id: 'onetake', href: '/1takepass/', labelZh: '1TakePass', labelEn: '1TakePass' },
+  { id: 'workout', href: '/workout/', labelZh: 'Workout', labelEn: 'Workout' },
+  {
+    id: 'pillsreminder',
+    href: '/pillsreminder/',
+    labelZh: 'PillsReminder',
+    labelEn: 'PillsReminder',
+  },
+];
+
+function getJapanPropActionIcon(propName: JapanPropNodeName): string {
+  switch (propName) {
+    case 'Prop_Torii_Gate':
+      return SVG_TORII_MINI;
+    case 'Prop_Inari_Shrine':
+      return SVG_BELL_MINI;
+    case 'Prop_Tea_Pavilion':
+      return SVG_COFFEE;
+    case 'Prop_Onsen_Pool':
+      return SVG_TUB;
+    default:
+      return SVG_ACT_SPARK;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Bilingual Helpers (with optional external `t` resolver override)
@@ -938,6 +1026,9 @@ export function createCabinHud(
   options?: CabinHudOptions,
 ): CabinHud {
   const t = options?.t;
+  const gameStore = options?.gameStore ?? null;
+  const getNearbyJapanProp = options?.getNearbyJapanProp;
+  const hasJapanZones = Boolean(gameStore || callbacks.onFlyToJapanZone);
   const hudTopRoot =
     typeof document !== 'undefined' ? document.getElementById('hud-top') : null;
   const hudControlsRoot =
@@ -965,6 +1056,7 @@ export function createCabinHud(
   let disposed = false;
   let drawerOpen = false;
   let discoveryOpen = false;
+  let previewLastOmikujiOpen = false;
   let isDraggingSeasonSlider = false;
   let weatherSyncFeedbackUntil = 0;
   let weatherSyncTimer: number | null = null;
@@ -1032,16 +1124,30 @@ export function createCabinHud(
   let lastBodyHasInspector: boolean | null = null;
   let lastBodyIsInterior: boolean | null = null;
   let lastBodyMobileSheetOpen: boolean | null = null;
+  let lastBodyHasTitleScreen: boolean | null = null;
+  let lastBodyHasGameModal: boolean | null = null;
   let lastBackdropOpen: boolean | null = null;
   let lastViewAttrsIsMobile: boolean | null = null;
   let lastJoystickAriaHidden: boolean | null = null;
+  let lastMobileActionsAriaHidden: boolean | null = null;
+  let lastMobileActionStateKey = '';
+  let lastMobileHopLang: Lang | null = null;
   let prevRenderedViewMode: ViewMode | null = null;
   let lastInspectorRootOpen: boolean | null = null;
   let lastWeatherRef: CabinState['weather'] | null = null;
   let lastViewModeBtnActive: ViewMode | null = null;
   let lastSeasonBtnActive: SeasonName | null = null;
   let lastRoomActiveKey: AreaId | 'exterior' | null = null;
+  let lastJapanZoneActiveKey: JapanZoneId | null | undefined = undefined;
   let lastWasdShowHint: boolean | null = null;
+  let lastTitleRenderKey = '';
+  let lastPassportBtnKey = '';
+  let lastQuestPillKey = '';
+  let lastPassportModalOpen: boolean | null = null;
+  let lastPassportRenderKey = '';
+  let lastOmikujiModalOpen: boolean | null = null;
+  let lastOmikujiRenderKey = '';
+  let lastGameToastKey = '';
 
   // Top-level scalar dirty-check snapshot for O(1) idle exits in hud.update()
   let hasHudRenderSnap = false;
@@ -1055,6 +1161,7 @@ export function createCabinHud(
   let snapOpenCardAreaId: AreaId | null = null;
   let snapDiscoveryOpen = false;
   let snapNearbyProp: PropNodeName | null = null;
+  let snapNearbyJapanProp: JapanPropNodeName | null = null;
   let snapPortalModalProp: PropNodeName | null = null;
   let snapInspectingProp: PropNodeName | null = null;
   let snapAudioEnabled = false;
@@ -1074,6 +1181,17 @@ export function createCabinHud(
   let snapInspectDeviceMask = -1;
   let snapModalPillTaken = false;
   let snapModalWorkoutLogged = false;
+  let snapGameTitleDismissed = true;
+  let snapGamePassportOpen = false;
+  let snapGameOmikujiOpen = false;
+  let snapGameStampsLen = -1;
+  let snapGameCranesLen = -1;
+  let snapGameDrinksLen = -1;
+  let snapGameLastOmikujiId = '';
+  let snapGameFestivalUnlocked = false;
+  let snapGameFestivalActive = false;
+  let snapGameActiveZoneId: JapanZoneId | null = null;
+  let snapGameToastId = -1;
 
   // Safe v2 callback dispatchers (gracefully fallback when optional callbacks aren't wired)
   const triggerInspectProp = (propName: PropNodeName | null): void => {
@@ -1309,8 +1427,10 @@ export function createCabinHud(
   // Multi-Touch Floating Interior Thumb Joystick state (0 idle DOM mutations)
   const JOYSTICK_MAX_RADIUS = 36;
   const JOYSTICK_DEADZONE = 6;
+  const JOYSTICK_SPRINT_THRESHOLD = 0.82;
   let joyPointerId: number | null = null;
   let joyActive = false;
+  let joySprinting = false;
   let joyCenterX = 0;
   let joyCenterY = 0;
   let lastJoyStrafe = 0;
@@ -1332,6 +1452,10 @@ export function createCabinHud(
 
     if (dist <= JOYSTICK_DEADZONE) {
       joystickKnobEl.style.transform = 'translate3d(0px, 0px, 0)';
+      if (joySprinting) {
+        joySprinting = false;
+        joystickEl?.classList.remove('is-sprinting');
+      }
       emitVirtualMove(0, 0);
       return;
     }
@@ -1346,6 +1470,11 @@ export function createCabinHud(
       0,
       1,
     );
+    const nextSprint = normMag > JOYSTICK_SPRINT_THRESHOLD;
+    if (nextSprint !== joySprinting) {
+      joySprinting = nextSprint;
+      joystickEl?.classList.toggle('is-sprinting', nextSprint);
+    }
     const strafeX = clamp(nx * normMag, -1, 1);
     const forwardY = clamp(-ny * normMag, -1, 1);
 
@@ -1376,6 +1505,7 @@ export function createCabinHud(
     if (
       joyPointerId === null &&
       !joyActive &&
+      !joySprinting &&
       lastJoyStrafe === 0 &&
       lastJoyForward === 0
     ) {
@@ -1384,6 +1514,7 @@ export function createCabinHud(
     const prevId = joyPointerId;
     joyPointerId = null;
     joyActive = false;
+    joySprinting = false;
     detachJoyWindowListeners();
 
     if (joystickEl && prevId !== null) {
@@ -1397,6 +1528,7 @@ export function createCabinHud(
     }
     if (joystickEl) {
       joystickEl.classList.remove('is-active');
+      joystickEl.classList.remove('is-sprinting');
     }
     if (joystickKnobEl) {
       joystickKnobEl.style.transform = '';
@@ -1495,6 +1627,103 @@ export function createCabinHud(
       window.addEventListener('blur', onJoyBlur);
     }
     document.addEventListener('visibilitychange', onJoyVisibilityChange);
+  }
+
+  // Right-side Console Mobile Game Action Cluster (#mobile-game-actions)
+  let mobileActionsEl: HTMLDivElement | null = null;
+  let mobileHopBtn: HTMLButtonElement | null = null;
+  let mobileHopLabelEl: HTMLSpanElement | null = null;
+  let mobileActionBtn: HTMLButtonElement | null = null;
+  let mobileActionIconEl: HTMLSpanElement | null = null;
+  let mobileActionLabelEl: HTMLSpanElement | null = null;
+  let lastHopTouchMs = 0;
+  let lastMobileActionTouchMs = 0;
+
+  const fireMobileNearbyAction = (): void => {
+    dismissInteriorHint();
+    if (callbacks.onTriggerNearby) {
+      callbacks.onTriggerNearby();
+      return;
+    }
+    const nearbyJp = getNearbyJapanProp?.() ?? null;
+    if (nearbyJp) {
+      callbacks.onTriggerJapanProp?.(nearbyJp);
+      return;
+    }
+    const nearbyCab = store.getState().nearbyProp;
+    if (nearbyCab) {
+      callbacks.onTriggerProp(nearbyCab);
+    }
+  };
+
+  if (overlayHost && typeof document !== 'undefined') {
+    mobileActionsEl = document.createElement('div');
+    mobileActionsEl.id = 'mobile-game-actions';
+    mobileActionsEl.className = 'mobile-game-actions';
+    mobileActionsEl.setAttribute('aria-hidden', 'true');
+
+    mobileHopBtn = document.createElement('button');
+    mobileHopBtn.id = 'mobile-hop-btn';
+    mobileHopBtn.type = 'button';
+    mobileHopBtn.className = 'mobile-hop-btn';
+    mobileHopBtn.dataset.mobileHop = 'true';
+
+    const hopIconEl = document.createElement('span');
+    hopIconEl.className = 'mobile-hop-btn__icon';
+    hopIconEl.setAttribute('aria-hidden', 'true');
+    hopIconEl.innerHTML = SVG_HOP_UP;
+
+    mobileHopLabelEl = document.createElement('span');
+    mobileHopLabelEl.className = 'mobile-hop-btn__label';
+    mobileHopLabelEl.textContent = '跳躍';
+
+    mobileHopBtn.append(hopIconEl, mobileHopLabelEl);
+    mobileHopBtn.addEventListener('pointerdown', (e: PointerEvent) => {
+      e.stopPropagation();
+      if (e.pointerType === 'touch') {
+        lastHopTouchMs = performance.now();
+        dismissInteriorHint();
+        callbacks.onHop?.();
+      }
+    });
+    mobileHopBtn.addEventListener('click', (e: MouseEvent) => {
+      e.stopPropagation();
+      if (performance.now() - lastHopTouchMs < 450) return;
+      dismissInteriorHint();
+      callbacks.onHop?.();
+    });
+
+    mobileActionBtn = document.createElement('button');
+    mobileActionBtn.id = 'mobile-action-btn';
+    mobileActionBtn.type = 'button';
+    mobileActionBtn.className = 'mobile-action-btn';
+    mobileActionBtn.dataset.mobileAction = 'true';
+
+    mobileActionIconEl = document.createElement('span');
+    mobileActionIconEl.className = 'mobile-action-btn__icon';
+    mobileActionIconEl.setAttribute('aria-hidden', 'true');
+    mobileActionIconEl.innerHTML = SVG_ACT_SPARK;
+
+    mobileActionLabelEl = document.createElement('span');
+    mobileActionLabelEl.className = 'mobile-action-btn__label';
+    mobileActionLabelEl.textContent = '互動';
+
+    mobileActionBtn.append(mobileActionIconEl, mobileActionLabelEl);
+    mobileActionBtn.addEventListener('pointerdown', (e: PointerEvent) => {
+      e.stopPropagation();
+      if (e.pointerType === 'touch') {
+        lastMobileActionTouchMs = performance.now();
+        fireMobileNearbyAction();
+      }
+    });
+    mobileActionBtn.addEventListener('click', (e: MouseEvent) => {
+      e.stopPropagation();
+      if (performance.now() - lastMobileActionTouchMs < 450) return;
+      fireMobileNearbyAction();
+    });
+
+    mobileActionsEl.append(mobileHopBtn, mobileActionBtn);
+    overlayHost.appendChild(mobileActionsEl);
   }
 
   // =========================================================================
@@ -1724,6 +1953,8 @@ export function createCabinHud(
   let delightRootEl: HTMLDivElement | null = null;
   let perspectiveBtn: HTMLButtonElement | null = null;
   let perspectiveBadgeEl: HTMLSpanElement | null = null;
+  let passportToggleBtn: HTMLButtonElement | null = null;
+  let passportToggleCountEl: HTMLSpanElement | null = null;
   let tourBtn: HTMLButtonElement | null = null;
   let tourIconEl: HTMLSpanElement | null = null;
   let tourLabelEl: HTMLSpanElement | null = null;
@@ -1813,6 +2044,34 @@ export function createCabinHud(
       store.setCameraPerspective(next);
     });
 
+    // Compact Goshuin Passport toggle pill (only when gameStore is wired)
+    if (gameStore) {
+      passportToggleBtn = document.createElement('button');
+      passportToggleBtn.type = 'button';
+      passportToggleBtn.className = 'hud-delight-btn hud-delight-btn--passport';
+      passportToggleBtn.dataset.action = 'goshuin-passport';
+      passportToggleBtn.setAttribute('data-passport-toggle', 'true');
+      passportToggleBtn.setAttribute('aria-expanded', 'false');
+      passportToggleBtn.setAttribute('aria-controls', 'goshuin-passport-modal');
+
+      const sealPip = document.createElement('span');
+      sealPip.className = 'passport-seal-pip';
+      sealPip.setAttribute('aria-hidden', 'true');
+      sealPip.textContent = '印';
+
+      passportToggleCountEl = document.createElement('span');
+      passportToggleCountEl.className = 'tabular-nums';
+      passportToggleCountEl.textContent = `0/${TOTAL_GOSHUIN_STAMPS}`;
+
+      passportToggleBtn.append(sealPip, passportToggleCountEl);
+      passportToggleBtn.addEventListener('click', () => {
+        setDiscoveryOpen(false);
+        const curOpen = gameStore.getState().passportOpen;
+        gameStore.setPassportOpen(!curOpen);
+        callbacks.onPlaySfx?.('click');
+      });
+    }
+
     // Cinema Tour toggle
     tourBtn = document.createElement('button');
     tourBtn.type = 'button';
@@ -1864,7 +2123,17 @@ export function createCabinHud(
       setDiscoveryOpen(!discoveryOpen);
     });
 
-    delightBar.append(perspectiveBtn, tourBtn, postcardBtn, discoveryBtn);
+    if (passportToggleBtn) {
+      delightBar.append(
+        perspectiveBtn,
+        passportToggleBtn,
+        tourBtn,
+        postcardBtn,
+        discoveryBtn,
+      );
+    } else {
+      delightBar.append(perspectiveBtn, tourBtn, postcardBtn, discoveryBtn);
+    }
 
     // Compact Frosted Discovery Checklist Popover (19 props grouped by 5 areas)
     discoveryPopoverEl = document.createElement('div');
@@ -1995,6 +2264,654 @@ export function createCabinHud(
   }
 
   // =========================================================================
+  // 1C. JAPANDI GAME TITLE OVERLAY, QUEST PILL, GOSHUIN PASSPORT, OMIKUJI & TOAST
+  // =========================================================================
+
+  let titleOverlayEl: HTMLDivElement | null = null;
+  let titleEyebrowEl: HTMLParagraphElement | null = null;
+  let titleMainEl: HTMLHeadingElement | null = null;
+  let titleTaglineEl: HTMLParagraphElement | null = null;
+  let titleProgressEl: HTMLDivElement | null = null;
+  let titleStartBtn: HTMLButtonElement | null = null;
+  let titleStartLabelEl: HTMLSpanElement | null = null;
+  let titleDioramaBtn: HTMLButtonElement | null = null;
+
+  let questPillBtn: HTMLButtonElement | null = null;
+  let questPillTextEl: HTMLSpanElement | null = null;
+  let questPillBadgeEl: HTMLSpanElement | null = null;
+
+  let passportRootEl: HTMLDivElement | null = null;
+  let passportModalEl: HTMLDivElement | null = null;
+  let passportTitleEl: HTMLHeadingElement | null = null;
+  let passportSubEl: HTMLParagraphElement | null = null;
+  let passportCloseBtn: HTMLButtonElement | null = null;
+  let passportStampsStatEl: HTMLSpanElement | null = null;
+  let passportCranesStatEl: HTMLSpanElement | null = null;
+  let passportProgressFillEl: HTMLDivElement | null = null;
+  let passportObjectiveEl: HTMLParagraphElement | null = null;
+  let passportDrinksHeadingEl: HTMLHeadingElement | null = null;
+  let passportDrinksCountEl: HTMLSpanElement | null = null;
+  let passportFortuneSectionEl: HTMLElement | null = null;
+  let passportFortuneHeadingEl: HTMLHeadingElement | null = null;
+  let passportFortuneRankEl: HTMLSpanElement | null = null;
+  let passportFortunePoemEl: HTMLParagraphElement | null = null;
+  let passportFortuneViewBtn: HTMLButtonElement | null = null;
+  let passportFestivalHeadingEl: HTMLHeadingElement | null = null;
+  let passportFestivalDescEl: HTMLParagraphElement | null = null;
+  let passportFestivalBtn: HTMLButtonElement | null = null;
+  let passportAppsHeadingEl: HTMLHeadingElement | null = null;
+  let disposePassportSwipe: (() => void) | null = null;
+  const passportStampCards = new Map<
+    GoshuinStampId,
+    {
+      card: HTMLDivElement;
+      sealEl: HTMLDivElement;
+      titleEl: HTMLSpanElement;
+      loreEl: HTMLParagraphElement;
+      goBtn: HTMLButtonElement;
+    }
+  >();
+  const passportDrinkChips = new Map<
+    string,
+    {
+      chip: HTMLDivElement;
+      iconEl: HTMLSpanElement;
+      nameEl: HTMLSpanElement;
+      tempEl: HTMLSpanElement;
+    }
+  >();
+
+  let omikujiRootEl: HTMLDivElement | null = null;
+  let omikujiModalEl: HTMLDivElement | null = null;
+  let omikujiEyebrowEl: HTMLSpanElement | null = null;
+  let omikujiSlipNumEl: HTMLSpanElement | null = null;
+  let omikujiCloseBtn: HTMLButtonElement | null = null;
+  let omikujiRankZhEl: HTMLHeadingElement | null = null;
+  let omikujiRankSubEl: HTMLParagraphElement | null = null;
+  let omikujiPoemEl: HTMLParagraphElement | null = null;
+  let omikujiMeaningEl: HTMLParagraphElement | null = null;
+  let omikujiSpotLabelEl: HTMLSpanElement | null = null;
+  let omikujiSpotValEl: HTMLSpanElement | null = null;
+  let omikujiItemLabelEl: HTMLSpanElement | null = null;
+  let omikujiItemValEl: HTMLSpanElement | null = null;
+  let omikujiTipLabelEl: HTMLSpanElement | null = null;
+  let omikujiTipValEl: HTMLSpanElement | null = null;
+  let omikujiDrawAgainBtn: HTMLButtonElement | null = null;
+  let omikujiAcceptBtn: HTMLButtonElement | null = null;
+  let disposeOmikujiSwipe: (() => void) | null = null;
+
+  let gameToastEl: HTMLDivElement | null = null;
+  let gameToastIconEl: HTMLSpanElement | null = null;
+  let gameToastTitleEl: HTMLDivElement | null = null;
+  let gameToastSubEl: HTMLDivElement | null = null;
+
+  const closeOmikujiOverlay = (): void => {
+    const hadPreview = previewLastOmikujiOpen;
+    previewLastOmikujiOpen = false;
+    gameStore?.closeOmikuji();
+    if (hadPreview && hudMounted) {
+      renderFromStore();
+    }
+  };
+
+  const handleGameModalKeydown = (event: KeyboardEvent): void => {
+    if (!gameStore || event.key !== 'Escape') return;
+    const gs = gameStore.getState();
+    if (gs.omikujiModalOpen || previewLastOmikujiOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOmikujiOverlay();
+      return;
+    }
+    if (gs.passportOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      gameStore.setPassportOpen(false);
+      passportToggleBtn?.focus();
+    }
+  };
+
+  if (gameStore && overlayHost && typeof document !== 'undefined') {
+    // 1C-i. Living Playable Game Title Overlay (#game-title-overlay)
+    titleOverlayEl = document.createElement('div');
+    titleOverlayEl.id = 'game-title-overlay';
+    titleOverlayEl.className = 'game-title-overlay';
+    titleOverlayEl.setAttribute('role', 'region');
+    titleOverlayEl.setAttribute('aria-label', 'Nordic × Kyoto Sanctuary');
+
+    const titleVignette = document.createElement('div');
+    titleVignette.className = 'game-title-vignette';
+    titleVignette.setAttribute('aria-hidden', 'true');
+
+    const titleCard = document.createElement('div');
+    titleCard.className = 'game-title-card';
+
+    const titleTop = document.createElement('div');
+    titleTop.className = 'game-title-card__top';
+
+    const titleSeal = document.createElement('div');
+    titleSeal.className = 'game-title-seal';
+    titleSeal.setAttribute('aria-hidden', 'true');
+    const titleSealChar = document.createElement('span');
+    titleSealChar.textContent = '和';
+    titleSeal.appendChild(titleSealChar);
+
+    const titleHeadings = document.createElement('div');
+    titleHeadings.className = 'game-title-headings';
+
+    titleEyebrowEl = document.createElement('p');
+    titleEyebrowEl.className = 'game-title-eyebrow';
+
+    titleMainEl = document.createElement('h1');
+    titleMainEl.className = 'game-title-main';
+
+    titleHeadings.append(titleEyebrowEl, titleMainEl);
+    titleTop.append(titleSeal, titleHeadings);
+
+    titleTaglineEl = document.createElement('p');
+    titleTaglineEl.className = 'game-title-tagline';
+
+    titleProgressEl = document.createElement('div');
+    titleProgressEl.className = 'game-title-progress tabular-nums';
+    titleProgressEl.hidden = true;
+
+    const titleActions = document.createElement('div');
+    titleActions.className = 'game-title-actions';
+
+    titleStartBtn = document.createElement('button');
+    titleStartBtn.type = 'button';
+    titleStartBtn.className = 'game-title-btn game-title-btn--primary';
+    titleStartBtn.setAttribute('data-game-start', 'true');
+    titleStartBtn.innerHTML = SVG_PLAY_TRI;
+    titleStartLabelEl = document.createElement('span');
+    titleStartBtn.appendChild(titleStartLabelEl);
+    titleStartBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      gameStore.dismissTitle();
+      callbacks.onPlaySfx?.('click');
+      callbacks.onStartGame?.();
+    });
+
+    titleDioramaBtn = document.createElement('button');
+    titleDioramaBtn.type = 'button';
+    titleDioramaBtn.className = 'game-title-btn game-title-btn--secondary';
+    titleDioramaBtn.setAttribute('data-game-diorama', 'true');
+    titleDioramaBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      gameStore.dismissTitle();
+      callbacks.onPlaySfx?.('click');
+      callbacks.onDismissTitleToDiorama?.();
+    });
+
+    titleActions.append(titleStartBtn, titleDioramaBtn);
+    titleCard.append(titleTop, titleTaglineEl, titleProgressEl, titleActions);
+    titleOverlayEl.append(titleVignette, titleCard);
+    overlayHost.appendChild(titleOverlayEl);
+
+    // 1C-ii. Diegetic Game Quest Pill (#game-quest-pill)
+    questPillBtn = document.createElement('button');
+    questPillBtn.id = 'game-quest-pill';
+    questPillBtn.type = 'button';
+    questPillBtn.className = 'game-quest-pill';
+
+    const questDot = document.createElement('span');
+    questDot.className = 'game-quest-pill__dot';
+    questDot.setAttribute('aria-hidden', 'true');
+
+    questPillTextEl = document.createElement('span');
+    questPillTextEl.className = 'game-quest-pill__text';
+
+    questPillBadgeEl = document.createElement('span');
+    questPillBadgeEl.className = 'game-quest-pill__badge tabular-nums';
+
+    questPillBtn.append(questDot, questPillTextEl, questPillBadgeEl);
+    questPillBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setDiscoveryOpen(false);
+      gameStore.setPassportOpen(true);
+      callbacks.onPlaySfx?.('click');
+    });
+    overlayHost.appendChild(questPillBtn);
+
+    // 1C-iii. Japanese Accordion Goshuin-chō Passport (#goshuin-passport-modal)
+    passportRootEl = document.createElement('div');
+    passportRootEl.id = 'goshuin-passport-root';
+    passportRootEl.className = 'game-modal-backdrop';
+    passportRootEl.setAttribute('aria-hidden', 'true');
+    passportRootEl.addEventListener('click', (e) => {
+      if (e.target === passportRootEl) {
+        gameStore.setPassportOpen(false);
+      }
+    });
+
+    passportModalEl = document.createElement('div');
+    passportModalEl.id = 'goshuin-passport-modal';
+    passportModalEl.className = 'goshuin-passport';
+    passportModalEl.setAttribute('role', 'dialog');
+    passportModalEl.setAttribute('aria-modal', 'true');
+    passportModalEl.setAttribute('aria-labelledby', 'goshuin-passport-title');
+
+    const passportHandle = document.createElement('div');
+    passportHandle.className = 'sheet-drag-handle';
+    passportHandle.setAttribute('aria-hidden', 'true');
+
+    const passportHeader = document.createElement('header');
+    passportHeader.className = 'goshuin-passport__header';
+
+    const passportTitleCluster = document.createElement('div');
+    passportTitleCluster.className = 'goshuin-passport__title-cluster';
+
+    const passportCrest = document.createElement('div');
+    passportCrest.className = 'goshuin-passport__crest';
+    passportCrest.setAttribute('aria-hidden', 'true');
+    passportCrest.textContent = '朱印';
+
+    const passportTitleText = document.createElement('div');
+    passportTitleEl = document.createElement('h2');
+    passportTitleEl.id = 'goshuin-passport-title';
+    passportTitleEl.className = 'goshuin-passport__title';
+
+    passportSubEl = document.createElement('p');
+    passportSubEl.className = 'goshuin-passport__sub';
+
+    passportTitleText.append(passportTitleEl, passportSubEl);
+    passportTitleCluster.append(passportCrest, passportTitleText);
+
+    passportCloseBtn = document.createElement('button');
+    passportCloseBtn.type = 'button';
+    passportCloseBtn.className = 'portal-modal__close';
+    passportCloseBtn.innerHTML = SVG_CLOSE;
+    passportCloseBtn.addEventListener('click', () => {
+      gameStore.setPassportOpen(false);
+      callbacks.onPlaySfx?.('click');
+    });
+
+    passportHeader.append(passportTitleCluster, passportCloseBtn);
+
+    const passportBody = document.createElement('div');
+    passportBody.className = 'goshuin-passport__body';
+
+    // Summary counters + progress bar + active objective
+    const summaryBox = document.createElement('div');
+    summaryBox.className = 'goshuin-summary';
+
+    const statsRow = document.createElement('div');
+    statsRow.className = 'goshuin-summary__stats';
+
+    passportStampsStatEl = document.createElement('span');
+    passportStampsStatEl.className = 'goshuin-stat-pill goshuin-stat-pill--stamp tabular-nums';
+
+    passportCranesStatEl = document.createElement('span');
+    passportCranesStatEl.className = 'goshuin-stat-pill goshuin-stat-pill--crane tabular-nums';
+
+    statsRow.append(passportStampsStatEl, passportCranesStatEl);
+
+    const progressTrack = document.createElement('div');
+    progressTrack.className = 'goshuin-summary__track';
+    passportProgressFillEl = document.createElement('div');
+    passportProgressFillEl.className = 'goshuin-summary__fill';
+    progressTrack.appendChild(passportProgressFillEl);
+
+    passportObjectiveEl = document.createElement('p');
+    passportObjectiveEl.className = 'goshuin-summary__objective';
+
+    summaryBox.append(statsRow, progressTrack, passportObjectiveEl);
+
+    // 8 Vermilion Hanko Stamp Cards Grid
+    const stampGrid = document.createElement('div');
+    stampGrid.className = 'goshuin-stamp-grid';
+
+    for (const stamp of GOSHUIN_STAMPS) {
+      const card = document.createElement('div');
+      card.className = 'goshuin-stamp-card';
+      card.dataset.stampId = stamp.id;
+
+      const sealEl = document.createElement('div');
+      sealEl.className = 'goshuin-hanko-seal';
+      sealEl.style.setProperty('--hanko-color', stamp.vermilionHex);
+
+      const kanjiSpan = document.createElement('span');
+      kanjiSpan.className = 'goshuin-hanko-seal__kanji';
+      kanjiSpan.textContent = stamp.kanji;
+
+      const calligSpan = document.createElement('span');
+      calligSpan.className = 'goshuin-hanko-seal__callig';
+      calligSpan.textContent = stamp.sealCalligraphy;
+
+      sealEl.append(kanjiSpan, calligSpan);
+
+      const infoWrap = document.createElement('div');
+      infoWrap.className = 'goshuin-stamp-card__info';
+
+      const cardTitle = document.createElement('span');
+      cardTitle.className = 'goshuin-stamp-card__title';
+
+      const cardLore = document.createElement('p');
+      cardLore.className = 'goshuin-stamp-card__lore';
+
+      const goBtn = document.createElement('button');
+      goBtn.type = 'button';
+      goBtn.className = 'goshuin-stamp-card__go';
+      goBtn.dataset.flyZone = stamp.zoneId;
+      goBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        gameStore.setPassportOpen(false);
+        callbacks.onPlaySfx?.('click');
+        callbacks.onFlyToJapanZone?.(stamp.zoneId, true);
+      });
+
+      infoWrap.append(cardTitle, cardLore, goBtn);
+      card.append(sealEl, infoWrap);
+      stampGrid.appendChild(card);
+
+      passportStampCards.set(stamp.id, {
+        card,
+        sealEl,
+        titleEl: cardTitle,
+        loreEl: cardLore,
+        goBtn,
+      });
+    }
+
+    // Vending Machine Drinks Shelf
+    const drinksSection = document.createElement('section');
+    drinksSection.className = 'goshuin-section';
+
+    const drinksHead = document.createElement('div');
+    drinksHead.className = 'goshuin-section__head';
+    passportDrinksHeadingEl = document.createElement('h3');
+    passportDrinksHeadingEl.className = 'goshuin-section__title';
+    passportDrinksCountEl = document.createElement('span');
+    passportDrinksCountEl.className = 'goshuin-section__meta tabular-nums';
+    drinksHead.append(passportDrinksHeadingEl, passportDrinksCountEl);
+
+    const drinksGrid = document.createElement('div');
+    drinksGrid.className = 'goshuin-drinks-grid';
+
+    for (const drink of VENDING_DRINKS) {
+      const chip = document.createElement('div');
+      chip.className = 'goshuin-drink-chip';
+      chip.dataset.drinkId = drink.id;
+      chip.style.setProperty('--drink-can', drink.canHex);
+
+      const iconEl = document.createElement('span');
+      iconEl.className = 'goshuin-drink-chip__icon';
+      iconEl.setAttribute('aria-hidden', 'true');
+      iconEl.textContent = drink.icon;
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'goshuin-drink-chip__name';
+
+      const tempEl = document.createElement('span');
+      tempEl.className = `goshuin-drink-chip__temp is-${drink.temp}`;
+
+      chip.append(iconEl, nameEl, tempEl);
+      drinksGrid.appendChild(chip);
+      passportDrinkChips.set(drink.id, { chip, iconEl, nameEl, tempEl });
+    }
+    drinksSection.append(drinksHead, drinksGrid);
+
+    // Latest Omikuji Summary
+    passportFortuneSectionEl = document.createElement('section');
+    passportFortuneSectionEl.className = 'goshuin-section goshuin-fortune-summary';
+    passportFortuneSectionEl.hidden = true;
+
+    const fortuneHead = document.createElement('div');
+    fortuneHead.className = 'goshuin-section__head';
+    passportFortuneHeadingEl = document.createElement('h3');
+    passportFortuneHeadingEl.className = 'goshuin-section__title';
+    passportFortuneRankEl = document.createElement('span');
+    passportFortuneRankEl.className = 'goshuin-fortune-rank';
+    fortuneHead.append(passportFortuneHeadingEl, passportFortuneRankEl);
+
+    const fortuneRow = document.createElement('div');
+    fortuneRow.className = 'goshuin-fortune-row';
+    passportFortunePoemEl = document.createElement('p');
+    passportFortunePoemEl.className = 'goshuin-fortune-poem';
+
+    passportFortuneViewBtn = document.createElement('button');
+    passportFortuneViewBtn.type = 'button';
+    passportFortuneViewBtn.className = 'goshuin-inline-btn';
+    passportFortuneViewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      previewLastOmikujiOpen = true;
+      gameStore.setPassportOpen(false);
+      callbacks.onPlaySfx?.('click');
+      if (hudMounted) renderFromStore();
+    });
+    fortuneRow.append(passportFortunePoemEl, passportFortuneViewBtn);
+    passportFortuneSectionEl.append(fortuneHead, fortuneRow);
+
+    // Matsuri Lantern Festival Section
+    const festivalSection = document.createElement('section');
+    festivalSection.className = 'goshuin-section goshuin-festival-box';
+
+    const festivalInfo = document.createElement('div');
+    festivalInfo.className = 'goshuin-festival-info';
+    passportFestivalHeadingEl = document.createElement('h3');
+    passportFestivalHeadingEl.className = 'goshuin-section__title';
+    passportFestivalDescEl = document.createElement('p');
+    passportFestivalDescEl.className = 'goshuin-festival-desc';
+    festivalInfo.append(passportFestivalHeadingEl, passportFestivalDescEl);
+
+    passportFestivalBtn = document.createElement('button');
+    passportFestivalBtn.type = 'button';
+    passportFestivalBtn.className = 'goshuin-festival-btn';
+    passportFestivalBtn.innerHTML = `${SVG_FESTIVAL_LANTERN}<span data-role="btn-text"></span>`;
+    passportFestivalBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const gs = gameStore.getState();
+      if (!gs.matsuriFestivalUnlocked) return;
+      const willActivate = !gs.matsuriFestivalActive;
+      gameStore.toggleMatsuriFestival(willActivate);
+      callbacks.onPlaySfx?.(willActivate ? 'matsuri_fanfare' : 'click');
+    });
+
+    festivalSection.append(festivalInfo, passportFestivalBtn);
+
+    // ChillPark Ecosystem Links
+    const appsSection = document.createElement('section');
+    appsSection.className = 'goshuin-section';
+    passportAppsHeadingEl = document.createElement('h3');
+    passportAppsHeadingEl.className = 'goshuin-section__title';
+
+    const appsRow = document.createElement('div');
+    appsRow.className = 'goshuin-apps-row';
+    for (const app of CHILLPARK_ECOSYSTEM_LINKS) {
+      const a = document.createElement('a');
+      a.className = 'goshuin-app-link';
+      a.href = app.href;
+      a.innerHTML = `<span>${app.labelEn}</span>${SVG_ARROW_UP_RIGHT}`;
+      appsRow.appendChild(a);
+    }
+    appsSection.append(passportAppsHeadingEl, appsRow);
+
+    passportBody.append(
+      summaryBox,
+      stampGrid,
+      drinksSection,
+      passportFortuneSectionEl,
+      festivalSection,
+      appsSection,
+    );
+    passportModalEl.append(passportHandle, passportHeader, passportBody);
+    passportRootEl.appendChild(passportModalEl);
+    overlayHost.appendChild(passportRootEl);
+
+    disposePassportSwipe = attachSheetSwipeDismiss({
+      sheetEl: passportModalEl,
+      scrollEl: passportBody,
+      handleEl: passportHandle,
+      headerEl: passportHeader,
+      isEnabled: () => cachedIsMobile && Boolean(gameStore.getState().passportOpen),
+      isReducedMotion: () => store.getState().reducedMotion,
+      onDismiss: () => gameStore.setPassportOpen(false),
+    });
+
+    // 1C-iv. Authentic Japanese Paper Fortune Slip (#omikuji-modal)
+    omikujiRootEl = document.createElement('div');
+    omikujiRootEl.id = 'omikuji-modal-root';
+    omikujiRootEl.className = 'game-modal-backdrop';
+    omikujiRootEl.setAttribute('aria-hidden', 'true');
+    omikujiRootEl.addEventListener('click', (e) => {
+      if (e.target === omikujiRootEl) {
+        closeOmikujiOverlay();
+      }
+    });
+
+    omikujiModalEl = document.createElement('div');
+    omikujiModalEl.id = 'omikuji-modal';
+    omikujiModalEl.className = 'omikuji-slip';
+    omikujiModalEl.setAttribute('role', 'dialog');
+    omikujiModalEl.setAttribute('aria-modal', 'true');
+    omikujiModalEl.setAttribute('aria-labelledby', 'omikuji-rank-title');
+
+    const omikujiHandle = document.createElement('div');
+    omikujiHandle.className = 'sheet-drag-handle sheet-drag-handle--ink';
+    omikujiHandle.setAttribute('aria-hidden', 'true');
+
+    const omikujiTopBar = document.createElement('div');
+    omikujiTopBar.className = 'omikuji-slip__top';
+
+    const omikujiMetaWrap = document.createElement('div');
+    omikujiMetaWrap.className = 'omikuji-slip__meta';
+    omikujiEyebrowEl = document.createElement('span');
+    omikujiEyebrowEl.className = 'omikuji-slip__eyebrow';
+    omikujiSlipNumEl = document.createElement('span');
+    omikujiSlipNumEl.className = 'omikuji-slip__num';
+    omikujiMetaWrap.append(omikujiEyebrowEl, omikujiSlipNumEl);
+
+    omikujiCloseBtn = document.createElement('button');
+    omikujiCloseBtn.type = 'button';
+    omikujiCloseBtn.className = 'omikuji-slip__close';
+    omikujiCloseBtn.innerHTML = SVG_CLOSE;
+    omikujiCloseBtn.addEventListener('click', () => {
+      closeOmikujiOverlay();
+      callbacks.onPlaySfx?.('click');
+    });
+
+    omikujiTopBar.append(omikujiMetaWrap, omikujiCloseBtn);
+
+    const omikujiBody = document.createElement('div');
+    omikujiBody.className = 'omikuji-slip__body';
+
+    const rankBanner = document.createElement('div');
+    rankBanner.className = 'omikuji-rank-banner';
+    omikujiRankZhEl = document.createElement('h2');
+    omikujiRankZhEl.id = 'omikuji-rank-title';
+    omikujiRankZhEl.className = 'omikuji-rank-banner__kanji';
+    omikujiRankSubEl = document.createElement('p');
+    omikujiRankSubEl.className = 'omikuji-rank-banner__sub';
+    rankBanner.append(omikujiRankZhEl, omikujiRankSubEl);
+
+    omikujiPoemEl = document.createElement('p');
+    omikujiPoemEl.className = 'omikuji-slip__poem';
+
+    omikujiMeaningEl = document.createElement('p');
+    omikujiMeaningEl.className = 'omikuji-slip__meaning';
+
+    const detailsList = document.createElement('div');
+    detailsList.className = 'omikuji-details';
+
+    const makeDetailRow = () => {
+      const row = document.createElement('div');
+      row.className = 'omikuji-detail-row';
+      const lbl = document.createElement('span');
+      lbl.className = 'omikuji-detail-row__label';
+      const val = document.createElement('span');
+      val.className = 'omikuji-detail-row__value';
+      row.append(lbl, val);
+      detailsList.appendChild(row);
+      return { lbl, val };
+    };
+
+    const spotRow = makeDetailRow();
+    omikujiSpotLabelEl = spotRow.lbl;
+    omikujiSpotValEl = spotRow.val;
+
+    const itemRow = makeDetailRow();
+    omikujiItemLabelEl = itemRow.lbl;
+    omikujiItemValEl = itemRow.val;
+
+    const tipRow = makeDetailRow();
+    omikujiTipLabelEl = tipRow.lbl;
+    omikujiTipValEl = tipRow.val;
+
+    const omikujiActions = document.createElement('div');
+    omikujiActions.className = 'omikuji-slip__actions';
+
+    omikujiDrawAgainBtn = document.createElement('button');
+    omikujiDrawAgainBtn.type = 'button';
+    omikujiDrawAgainBtn.className = 'omikuji-btn omikuji-btn--secondary';
+    omikujiDrawAgainBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      previewLastOmikujiOpen = false;
+      gameStore.drawOmikuji();
+      callbacks.onPlaySfx?.('suzu_bell');
+    });
+
+    omikujiAcceptBtn = document.createElement('button');
+    omikujiAcceptBtn.type = 'button';
+    omikujiAcceptBtn.className = 'omikuji-btn omikuji-btn--primary';
+    omikujiAcceptBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeOmikujiOverlay();
+      callbacks.onPlaySfx?.('click');
+    });
+
+    omikujiActions.append(omikujiDrawAgainBtn, omikujiAcceptBtn);
+    omikujiBody.append(
+      rankBanner,
+      omikujiPoemEl,
+      omikujiMeaningEl,
+      detailsList,
+      omikujiActions,
+    );
+    omikujiModalEl.append(omikujiHandle, omikujiTopBar, omikujiBody);
+    omikujiRootEl.appendChild(omikujiModalEl);
+    overlayHost.appendChild(omikujiRootEl);
+
+    disposeOmikujiSwipe = attachSheetSwipeDismiss({
+      sheetEl: omikujiModalEl,
+      scrollEl: omikujiBody,
+      handleEl: omikujiHandle,
+      headerEl: omikujiTopBar,
+      isEnabled: () =>
+        cachedIsMobile &&
+        Boolean(gameStore.getState().omikujiModalOpen || previewLastOmikujiOpen),
+      isReducedMotion: () => store.getState().reducedMotion,
+      onDismiss: closeOmikujiOverlay,
+    });
+
+    // 1C-v. Non-Blocking Floating Game Toast (#game-toast)
+    gameToastEl = document.createElement('div');
+    gameToastEl.id = 'game-toast';
+    gameToastEl.className = 'game-toast';
+    gameToastEl.setAttribute('role', 'status');
+    gameToastEl.setAttribute('aria-live', 'polite');
+    gameToastEl.setAttribute('aria-hidden', 'true');
+
+    gameToastIconEl = document.createElement('span');
+    gameToastIconEl.className = 'game-toast__icon';
+    gameToastIconEl.setAttribute('aria-hidden', 'true');
+
+    const gameToastCopy = document.createElement('div');
+    gameToastCopy.className = 'game-toast__copy';
+
+    gameToastTitleEl = document.createElement('div');
+    gameToastTitleEl.className = 'game-toast__title';
+
+    gameToastSubEl = document.createElement('div');
+    gameToastSubEl.className = 'game-toast__sub';
+
+    gameToastCopy.append(gameToastTitleEl, gameToastSubEl);
+    gameToastEl.append(gameToastIconEl, gameToastCopy);
+    overlayHost.appendChild(gameToastEl);
+
+    window.addEventListener('keydown', handleGameModalKeydown, true);
+  }
+
+  // =========================================================================
   // 2. SEASON & ROOM CONTROL DOCK (#hud-controls) + DESKTOP WASD HINT
   // =========================================================================
 
@@ -2009,16 +2926,19 @@ export function createCabinHud(
   let seasonSliderEl: HTMLInputElement | null = null;
   let roomPillsWrapEl: HTMLDivElement | null = null;
   const roomBtns = new Map<AreaId | 'exterior', HTMLButtonElement>();
+  const japanZoneBtns = new Map<JapanZoneId, HTMLButtonElement>();
   let wasdHintEl: HTMLDivElement | null = null;
   let wasdMoveEl: HTMLSpanElement | null = null;
   let wasdLookEl: HTMLSpanElement | null = null;
   let wasdInteractEl: HTMLSpanElement | null = null;
+  let wasdHopEl: HTMLSpanElement | null = null;
   let wasdExitEl: HTMLSpanElement | null = null;
 
   if (hudControlsRoot && typeof document !== 'undefined') {
     hudControlsRoot.textContent = '';
 
     seasonBarEl = document.createElement('div');
+    seasonBarEl.id = 'mobile-thumb-dock';
     seasonBarEl.className = 'hud-season-bar';
 
     mobDockModesEl = document.createElement('div');
@@ -2138,6 +3058,27 @@ export function createCabinHud(
       roomBtns.set(areaId, btn);
     }
 
+    if (hasJapanZones) {
+      const jpSep = document.createElement('span');
+      jpSep.className = 'room-pills__sep';
+      jpSep.setAttribute('aria-hidden', 'true');
+      roomPillsWrapEl.appendChild(jpSep);
+
+      for (const zoneId of JAPAN_ZONE_ORDER) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'room-pill-btn room-pill-btn--japan';
+        btn.dataset.japanZone = zoneId;
+        btn.addEventListener('click', () => {
+          callbacks.onPlaySfx?.('click');
+          callbacks.onFlyToJapanZone?.(zoneId, true);
+          if (isMobileViewport()) setDrawerOpen(false);
+        });
+        roomPillsWrapEl.appendChild(btn);
+        japanZoneBtns.set(zoneId, btn);
+      }
+    }
+
     seasonBarEl.append(
       mobDockModesEl,
       seasonPillsWrapEl,
@@ -2168,6 +3109,9 @@ export function createCabinHud(
     wasdMoveEl = makeHintGroup('WASD');
     wasdLookEl = makeHintGroup('Drag');
     wasdInteractEl = makeHintGroup('E');
+    if (gameStore || callbacks.onHop) {
+      wasdHopEl = makeHintGroup('Space');
+    }
     wasdExitEl = makeHintGroup('Esc');
 
     const hintHost = document.getElementById('cabin-main') ?? document.body;
@@ -3948,30 +4892,52 @@ export function createCabinHud(
   };
 
   // =========================================================================
-  // 4. GTA PROXIMITY INTERACTION PROMPT (#prompt-root)
+  // 4. GTA PROXIMITY INTERACTION PROMPT (#prompt-root -> #prop-prompt)
   // =========================================================================
 
   let promptBtnEl: HTMLButtonElement | null = null;
   let promptKeyEl: HTMLSpanElement | null = null;
   let promptTextEl: HTMLSpanElement | null = null;
   let activePromptProp: PropNodeName | null = null;
+  let activePromptJapanProp: JapanPropNodeName | null = null;
   let lastPromptAriaLabel = '';
+  let lastPromptIsJapan: boolean | null = null;
   let lastPromptTouchTriggerMs = 0;
 
-  const renderPrompt = (state: CabinState): void => {
+  const fireActivePrompt = (): void => {
+    if (activePromptJapanProp) {
+      if (callbacks.onTriggerJapanProp) {
+        callbacks.onTriggerJapanProp(activePromptJapanProp);
+      } else {
+        callbacks.onTriggerNearby?.();
+      }
+      return;
+    }
+    if (activePromptProp) {
+      callbacks.onTriggerProp(activePromptProp);
+    }
+  };
+
+  const renderPrompt = (
+    state: CabinState,
+    nearbyJapanProp: JapanPropNodeName | null,
+    isBlockedByGameUi: boolean,
+  ): void => {
     if (!promptRoot || typeof document === 'undefined') return;
 
     const ext = state as CabinState & V2StateExtras;
     const shouldHideForMobileSheet =
       cachedIsMobile && (state.openCardAreaId !== null || discoveryOpen);
-    const targetProp =
+    const canShow =
+      !isBlockedByGameUi &&
       state.portalModalProp === null &&
       (ext.inspectingProp ?? null) === null &&
-      !shouldHideForMobileSheet
-        ? state.nearbyProp
-        : null;
+      !shouldHideForMobileSheet;
+    const targetJapanProp = canShow ? nearbyJapanProp : null;
+    const targetCabinProp =
+      canShow && targetJapanProp === null ? state.nearbyProp : null;
 
-    if (!targetProp) {
+    if (!targetJapanProp && !targetCabinProp) {
       if (promptBtnEl) {
         promptBtnEl.remove();
         promptBtnEl = null;
@@ -3979,19 +4945,22 @@ export function createCabinHud(
         promptTextEl = null;
       }
       activePromptProp = null;
+      activePromptJapanProp = null;
       lastPromptAriaLabel = '';
+      lastPromptIsJapan = null;
       return;
     }
 
     if (!promptBtnEl) {
       promptBtnEl = document.createElement('button');
+      promptBtnEl.id = 'prop-prompt';
       promptBtnEl.type = 'button';
       promptBtnEl.className = 'prompt-pill';
       promptBtnEl.addEventListener('pointerdown', (e: PointerEvent) => {
         e.stopPropagation();
-        if (e.pointerType === 'touch' && activePromptProp) {
+        if (e.pointerType === 'touch' && (activePromptJapanProp || activePromptProp)) {
           lastPromptTouchTriggerMs = performance.now();
-          callbacks.onTriggerProp(activePromptProp);
+          fireActivePrompt();
         }
       });
       promptBtnEl.addEventListener('click', (e: MouseEvent) => {
@@ -3999,9 +4968,7 @@ export function createCabinHud(
         if (performance.now() - lastPromptTouchTriggerMs < 450) {
           return;
         }
-        if (activePromptProp) {
-          callbacks.onTriggerProp(activePromptProp);
-        }
+        fireActivePrompt();
       });
 
       promptKeyEl = document.createElement('span');
@@ -4015,9 +4982,20 @@ export function createCabinHud(
       promptRoot.appendChild(promptBtnEl);
     }
 
-    activePromptProp = targetProp;
+    activePromptJapanProp = targetJapanProp;
+    activePromptProp = targetCabinProp;
+    const isJapan = targetJapanProp !== null;
+    if (lastPromptIsJapan !== isJapan) {
+      lastPromptIsJapan = isJapan;
+      promptBtnEl.classList.toggle('is-japan-prop', isJapan);
+    }
+
     const keyLabel = 'E';
-    const textLabel = getPropPromptLabel(targetProp, state);
+    const textLabel = targetJapanProp
+      ? state.lang === 'zh'
+        ? JAPAN_PROPS_BY_NAME[targetJapanProp].promptZh
+        : JAPAN_PROPS_BY_NAME[targetJapanProp].promptEn
+      : getPropPromptLabel(targetCabinProp!, state);
 
     if (promptKeyEl && promptKeyEl.textContent !== keyLabel) {
       promptKeyEl.textContent = keyLabel;
@@ -4616,10 +5594,496 @@ export function createCabinHud(
     }
   };
 
+  const syncGameOverlays = (
+    state: CabinState,
+    gameState: GameState | null,
+    langChanged: boolean,
+  ): void => {
+    if (!gameStore || !gameState) return;
+    const lang = state.lang;
+    const zh = lang === 'zh';
+    const stampsCount = gameState.collectedStamps.length;
+    const cranesCount = gameState.collectedCranes.length;
+    const drinksCount = gameState.vendingDrinksCollected.length;
+
+    // 1. Living Playable Game Title Overlay (#game-title-overlay)
+    const titleVisible = !gameState.titleDismissed;
+    const titleKey = `${titleVisible ? 1 : 0}|${lang}|${stampsCount}|${cranesCount}`;
+    if (titleOverlayEl && lastTitleRenderKey !== titleKey) {
+      lastTitleRenderKey = titleKey;
+      titleOverlayEl.hidden = !titleVisible;
+      titleOverlayEl.classList.toggle('is-visible', titleVisible);
+      titleOverlayEl.setAttribute('aria-hidden', titleVisible ? 'false' : 'true');
+      if (titleVisible) {
+        if (titleEyebrowEl) {
+          titleEyebrowEl.textContent = labelWithResolver(
+            t,
+            'game.title.eyebrow',
+            lang,
+            'NORDIC × KYOTO SANCTUARY',
+            '北歐木屋・和風秘境',
+          );
+        }
+        if (titleMainEl) {
+          titleMainEl.textContent = labelWithResolver(
+            t,
+            'game.title.main',
+            lang,
+            '北歐木屋・和風秘境',
+            'Nordic × Kyoto Sanctuary',
+          );
+        }
+        if (titleTaglineEl) {
+          titleTaglineEl.textContent = labelWithResolver(
+            t,
+            'game.title.tagline',
+            lang,
+            '日本出發前嘅療癒探索小世界 · 收集 8 枚御朱印與祈願紙鶴',
+            'A serene Japandi mini-world before Japan · Collect 8 Goshuin seals & origami cranes',
+          );
+        }
+        if (titleProgressEl) {
+          const hasAnyProgress = stampsCount > 0 || cranesCount > 0;
+          titleProgressEl.hidden = !hasAnyProgress;
+          if (hasAnyProgress) {
+            titleProgressEl.textContent = zh
+              ? `御朱印 ${stampsCount}/${TOTAL_GOSHUIN_STAMPS} · 祈願紙鶴 ${cranesCount}/${TOTAL_COLLECTIBLE_CRANES}`
+              : `Stamps ${stampsCount}/${TOTAL_GOSHUIN_STAMPS} · Cranes ${cranesCount}/${TOTAL_COLLECTIBLE_CRANES}`;
+          }
+        }
+        if (titleStartLabelEl) {
+          titleStartLabelEl.textContent = labelWithResolver(
+            t,
+            'game.title.play',
+            lang,
+            '開始探索',
+            'Play Sanctuary',
+          );
+        }
+        if (titleDioramaBtn) {
+          titleDioramaBtn.textContent = labelWithResolver(
+            t,
+            'game.title.diorama',
+            lang,
+            '全景建築模式',
+            'Diorama View',
+          );
+        }
+      }
+    }
+
+    // 2. Compact Passport button inside #hud-delight
+    const passportBtnKey = `${stampsCount}|${gameState.passportOpen ? 1 : 0}|${gameState.matsuriFestivalUnlocked ? 1 : 0}|${lang}`;
+    if (passportToggleBtn && lastPassportBtnKey !== passportBtnKey) {
+      lastPassportBtnKey = passportBtnKey;
+      if (passportToggleCountEl) {
+        passportToggleCountEl.textContent = `${stampsCount}/${TOTAL_GOSHUIN_STAMPS}`;
+      }
+      passportToggleBtn.classList.toggle('is-active', gameState.passportOpen);
+      passportToggleBtn.classList.toggle(
+        'is-complete',
+        gameState.matsuriFestivalUnlocked || stampsCount >= TOTAL_GOSHUIN_STAMPS,
+      );
+      passportToggleBtn.setAttribute(
+        'aria-expanded',
+        gameState.passportOpen ? 'true' : 'false',
+      );
+      const aria = `${labelWithResolver(t, 'game.passport.buttonAria', lang, '開啟旅日御朱印帳與任務進度', 'Open Goshuin Passport & exploration progress')} (${stampsCount}/${TOTAL_GOSHUIN_STAMPS})`;
+      passportToggleBtn.setAttribute('aria-label', aria);
+      passportToggleBtn.title = aria;
+    }
+
+    // 3. Diegetic Quest Pill (#game-quest-pill)
+    const objectiveText = gameStore.getCurrentObjective(lang);
+    const questKey = `${objectiveText}|${stampsCount}|${cranesCount}|${gameState.matsuriFestivalActive ? 1 : 0}|${lang}`;
+    if (questPillBtn && lastQuestPillKey !== questKey) {
+      lastQuestPillKey = questKey;
+      if (questPillTextEl) {
+        questPillTextEl.textContent = objectiveText;
+      }
+      if (questPillBadgeEl) {
+        questPillBadgeEl.textContent =
+          stampsCount >= TOTAL_GOSHUIN_STAMPS
+            ? `${cranesCount}/${TOTAL_COLLECTIBLE_CRANES}`
+            : `${stampsCount}/${TOTAL_GOSHUIN_STAMPS}`;
+      }
+      questPillBtn.classList.toggle(
+        'is-festival',
+        gameState.matsuriFestivalActive,
+      );
+      questPillBtn.setAttribute('aria-label', objectiveText);
+    }
+
+    // 4. Japanese Accordion Goshuin-chō Passport Modal (#goshuin-passport-modal)
+    const passportOpen = gameState.passportOpen;
+    if (passportRootEl && passportModalEl && lastPassportModalOpen !== passportOpen) {
+      lastPassportModalOpen = passportOpen;
+      passportRootEl.classList.toggle('is-open', passportOpen);
+      passportRootEl.setAttribute('aria-hidden', passportOpen ? 'false' : 'true');
+      if (!passportOpen) {
+        passportModalEl.classList.remove('is-sheet-dragging');
+        passportModalEl.style.transform = '';
+        passportModalEl.style.transition = '';
+      }
+    }
+    const passportContentKey = `${lang}|${stampsCount}|${cranesCount}|${drinksCount}|${gameState.lastOmikuji?.id ?? ''}|${gameState.matsuriFestivalUnlocked ? 1 : 0}|${gameState.matsuriFestivalActive ? 1 : 0}|${objectiveText}`;
+    if (passportOpen && lastPassportRenderKey !== passportContentKey) {
+      lastPassportRenderKey = passportContentKey;
+      const stampedSet = new Set<GoshuinStampId>(gameState.collectedStamps);
+      const drinksSet = new Set<string>(gameState.vendingDrinksCollected);
+
+      if (passportTitleEl) {
+        passportTitleEl.textContent = labelWithResolver(
+          t,
+          'game.passport.title',
+          lang,
+          '旅日御朱印帳',
+          'Goshuin Passport',
+        );
+      }
+      if (passportSubEl) {
+        passportSubEl.textContent = labelWithResolver(
+          t,
+          'game.passport.subtitle',
+          lang,
+          'Goshuin-chō · 36m 京都秘境探索紀錄',
+          'Goshuin-chō · Kyoto Sanctuary Chronicle',
+        );
+      }
+      if (passportCloseBtn) {
+        passportCloseBtn.setAttribute(
+          'aria-label',
+          labelWithResolver(
+            t,
+            'game.passport.close',
+            lang,
+            '關閉御朱印帳',
+            'Close Goshuin Passport',
+          ),
+        );
+      }
+      if (passportStampsStatEl) {
+        const lbl = labelWithResolver(t, 'game.passport.stamps', lang, '御朱印', 'Stamps');
+        passportStampsStatEl.textContent = `${lbl} ${stampsCount} / ${TOTAL_GOSHUIN_STAMPS}`;
+      }
+      if (passportCranesStatEl) {
+        const lbl = labelWithResolver(t, 'game.passport.cranes', lang, '祈願紙鶴', 'Cranes');
+        passportCranesStatEl.textContent = `${lbl} ${cranesCount} / ${TOTAL_COLLECTIBLE_CRANES}`;
+      }
+      if (passportProgressFillEl) {
+        const total = TOTAL_GOSHUIN_STAMPS + TOTAL_COLLECTIBLE_CRANES;
+        const pct = clamp(Math.round(((stampsCount + cranesCount) / total) * 100), 0, 100);
+        passportProgressFillEl.style.width = `${pct}%`;
+      }
+      if (passportObjectiveEl) {
+        passportObjectiveEl.textContent = objectiveText;
+      }
+
+      const goLabel = labelWithResolver(t, 'game.passport.go', lang, '前往', 'Go');
+      const revisitLabel = labelWithResolver(t, 'game.passport.revisit', lang, '重訪', 'Visit');
+      for (const stamp of GOSHUIN_STAMPS) {
+        const entry = passportStampCards.get(stamp.id);
+        if (!entry) continue;
+        const collected = stampedSet.has(stamp.id);
+        entry.card.classList.toggle('is-collected', collected);
+        entry.titleEl.textContent = zh ? stamp.titleZh : stamp.titleEn;
+        entry.loreEl.textContent = collected
+          ? zh
+            ? stamp.loreZh
+            : stamp.loreEn
+          : zh
+            ? JAPAN_ZONES_BY_ID[stamp.zoneId].shortLabelZh
+            : JAPAN_ZONES_BY_ID[stamp.zoneId].shortLabelEn;
+        entry.goBtn.textContent = collected ? revisitLabel : goLabel;
+        entry.goBtn.setAttribute(
+          'aria-label',
+          `${collected ? revisitLabel : goLabel} ${zh ? stamp.titleZh : stamp.titleEn}`,
+        );
+      }
+
+      if (passportDrinksHeadingEl) {
+        passportDrinksHeadingEl.textContent = labelWithResolver(
+          t,
+          'game.passport.drinksTitle',
+          lang,
+          '深夜自販機收藏',
+          'Midnight Jihanki Drinks',
+        );
+      }
+      if (passportDrinksCountEl) {
+        passportDrinksCountEl.textContent = `${drinksCount} / ${VENDING_DRINKS.length}`;
+      }
+      for (const drink of VENDING_DRINKS) {
+        const entry = passportDrinkChips.get(drink.id);
+        if (!entry) continue;
+        const collected = drinksSet.has(drink.id);
+        entry.chip.classList.toggle('is-collected', collected);
+        entry.nameEl.textContent = collected
+          ? zh
+            ? drink.nameZh
+            : drink.nameEn
+          : '???';
+        entry.tempEl.textContent =
+          drink.temp === 'hot' ? (zh ? '熱' : 'HOT') : zh ? '凍' : 'ICE';
+      }
+
+      if (passportFortuneSectionEl) {
+        const lastFortune: OmikujiFortune | null = gameState.lastOmikuji;
+        passportFortuneSectionEl.hidden = lastFortune === null;
+        if (lastFortune) {
+          if (passportFortuneHeadingEl) {
+            passportFortuneHeadingEl.textContent = labelWithResolver(
+              t,
+              'game.passport.fortuneTitle',
+              lang,
+              '最新御神籤',
+              'Latest Omikuji',
+            );
+          }
+          if (passportFortuneRankEl) {
+            passportFortuneRankEl.textContent = zh
+              ? lastFortune.rankZh
+              : `${lastFortune.rankZh} · ${lastFortune.rankEn}`;
+          }
+          if (passportFortunePoemEl) {
+            passportFortunePoemEl.textContent = zh
+              ? lastFortune.poemZh
+              : lastFortune.poemEn;
+          }
+          if (passportFortuneViewBtn) {
+            passportFortuneViewBtn.textContent = labelWithResolver(
+              t,
+              'game.passport.viewFortune',
+              lang,
+              '重閱吉籤',
+              'Read Slip',
+            );
+          }
+        }
+      }
+
+      if (passportFestivalHeadingEl) {
+        passportFestivalHeadingEl.textContent = labelWithResolver(
+          t,
+          'game.passport.festivalTitle',
+          lang,
+          '京都燈籠祭典',
+          'Matsuri Lantern Festival',
+        );
+      }
+      if (passportFestivalDescEl) {
+        passportFestivalDescEl.textContent = gameState.matsuriFestivalUnlocked
+          ? zh
+            ? '所有石燈籠與紙燈籠已解鎖雙倍金輝盛景，可隨時切換。'
+            : 'Sanctuary-wide golden lantern festival unlocked — toggle anytime.'
+          : labelWithResolver(
+              t,
+              'game.passport.festivalLocked',
+              lang,
+              '收集 8 枚御朱印或 8 隻金色紙鶴即可解鎖夜間祭典盛景',
+              'Collect 8/8 Goshuin seals or 8/8 golden cranes to unlock Festival Mode',
+            );
+      }
+      if (passportFestivalBtn) {
+        passportFestivalBtn.disabled = !gameState.matsuriFestivalUnlocked;
+        passportFestivalBtn.classList.toggle('is-active', gameState.matsuriFestivalActive);
+        passportFestivalBtn.setAttribute(
+          'aria-pressed',
+          gameState.matsuriFestivalActive ? 'true' : 'false',
+        );
+        const btnSpan = passportFestivalBtn.querySelector<HTMLSpanElement>('[data-role="btn-text"]');
+        if (btnSpan) {
+          btnSpan.textContent = gameState.matsuriFestivalActive
+            ? labelWithResolver(
+                t,
+                'game.passport.festivalOn',
+                lang,
+                '祭典燈火盛開中 ✓',
+                'Festival Glow Active ✓',
+              )
+            : labelWithResolver(
+                t,
+                'game.passport.festivalOff',
+                lang,
+                '開啟燈籠祭典',
+                'Activate Festival',
+              );
+        }
+      }
+      if (passportAppsHeadingEl) {
+        passportAppsHeadingEl.textContent = labelWithResolver(
+          t,
+          'game.passport.appsTitle',
+          lang,
+          'ChillPark 生態應用',
+          'ChillPark Ecosystem',
+        );
+      }
+    }
+
+    // 5. Authentic Japanese Omikuji Fortune Slip Modal (#omikuji-modal)
+    const omikujiFortune = gameState.lastOmikuji;
+    const omikujiOpen =
+      Boolean(gameState.omikujiModalOpen || previewLastOmikujiOpen) &&
+      omikujiFortune !== null;
+    if (omikujiRootEl && omikujiModalEl && lastOmikujiModalOpen !== omikujiOpen) {
+      lastOmikujiModalOpen = omikujiOpen;
+      omikujiRootEl.classList.toggle('is-open', omikujiOpen);
+      omikujiRootEl.setAttribute('aria-hidden', omikujiOpen ? 'false' : 'true');
+      if (!omikujiOpen) {
+        omikujiModalEl.classList.remove('is-sheet-dragging');
+        omikujiModalEl.style.transform = '';
+        omikujiModalEl.style.transition = '';
+      }
+    }
+    const omikujiKey = omikujiOpen && omikujiFortune ? `${omikujiFortune.id}|${lang}` : '';
+    if (omikujiOpen && omikujiFortune && lastOmikujiRenderKey !== omikujiKey) {
+      lastOmikujiRenderKey = omikujiKey;
+      omikujiModalEl?.style.setProperty('--omikuji-accent', omikujiFortune.accentHex);
+      if (omikujiEyebrowEl) {
+        omikujiEyebrowEl.textContent = labelWithResolver(
+          t,
+          'game.omikuji.eyebrow',
+          lang,
+          '伏見稻荷秘境 · 御神籤',
+          'INARI SANCTUARY · OMIKUJI',
+        );
+      }
+      if (omikujiSlipNumEl) {
+        omikujiSlipNumEl.textContent = zh
+          ? omikujiFortune.slipLabelZh
+          : omikujiFortune.slipLabelEn;
+      }
+      if (omikujiCloseBtn) {
+        omikujiCloseBtn.setAttribute(
+          'aria-label',
+          labelWithResolver(
+            t,
+            'game.omikuji.close',
+            lang,
+            '關閉御神籤',
+            'Close Omikuji slip',
+          ),
+        );
+      }
+      if (omikujiRankZhEl) {
+        omikujiRankZhEl.textContent = omikujiFortune.rankZh;
+      }
+      if (omikujiRankSubEl) {
+        omikujiRankSubEl.textContent = `${omikujiFortune.rankEn} · ${omikujiFortune.rankRomaji}`;
+      }
+      if (omikujiPoemEl) {
+        omikujiPoemEl.textContent = zh ? omikujiFortune.poemZh : omikujiFortune.poemEn;
+      }
+      if (omikujiMeaningEl) {
+        omikujiMeaningEl.textContent = zh
+          ? omikujiFortune.meaningZh
+          : omikujiFortune.meaningEn;
+      }
+      if (omikujiSpotLabelEl && omikujiSpotValEl) {
+        omikujiSpotLabelEl.textContent = labelWithResolver(
+          t,
+          'game.omikuji.luckySpot',
+          lang,
+          '吉地推薦',
+          'Lucky Spot',
+        );
+        omikujiSpotValEl.textContent = zh
+          ? omikujiFortune.luckySpotZh
+          : omikujiFortune.luckySpotEn;
+      }
+      if (omikujiItemLabelEl && omikujiItemValEl) {
+        omikujiItemLabelEl.textContent = labelWithResolver(
+          t,
+          'game.omikuji.luckyItem',
+          lang,
+          '開運小物',
+          'Lucky Item',
+        );
+        omikujiItemValEl.textContent = zh
+          ? omikujiFortune.luckyItemZh
+          : omikujiFortune.luckyItemEn;
+      }
+      if (omikujiTipLabelEl && omikujiTipValEl) {
+        omikujiTipLabelEl.textContent = labelWithResolver(
+          t,
+          'game.omikuji.travelTip',
+          lang,
+          '旅日貼士',
+          'Japan Tip',
+        );
+        omikujiTipValEl.textContent = zh
+          ? omikujiFortune.travelTipZh
+          : omikujiFortune.travelTipEn;
+      }
+      if (omikujiDrawAgainBtn) {
+        omikujiDrawAgainBtn.textContent = labelWithResolver(
+          t,
+          'game.omikuji.drawAgain',
+          lang,
+          '再抽一籤',
+          'Draw Again',
+        );
+      }
+      if (omikujiAcceptBtn) {
+        omikujiAcceptBtn.textContent = labelWithResolver(
+          t,
+          'game.omikuji.accept',
+          lang,
+          '收下吉籤',
+          'Keep Blessing',
+        );
+      }
+    }
+
+    // 6. Floating Celebration Game Toast (#game-toast)
+    const activeToast = gameState.activeToast;
+    const toastKey = activeToast ? `${activeToast.id}|${lang}` : '';
+    if (gameToastEl && lastGameToastKey !== toastKey) {
+      lastGameToastKey = toastKey;
+      const visible = activeToast !== null;
+      gameToastEl.classList.toggle('is-visible', visible);
+      gameToastEl.setAttribute('aria-hidden', visible ? 'false' : 'true');
+      if (activeToast) {
+        if (gameToastIconEl) {
+          gameToastIconEl.textContent = activeToast.icon;
+        }
+        if (gameToastTitleEl) {
+          gameToastTitleEl.textContent = zh ? activeToast.titleZh : activeToast.titleEn;
+        }
+        if (gameToastSubEl) {
+          const sub = zh ? (activeToast.subZh ?? '') : (activeToast.subEn ?? '');
+          gameToastSubEl.textContent = sub;
+          gameToastSubEl.hidden = sub.length === 0;
+        }
+      }
+    }
+
+    // 7. Japanese Biome Jump Pills active highlight & labels
+    if (hasJapanZones && (lastJapanZoneActiveKey !== gameState.activeZoneId || langChanged)) {
+      lastJapanZoneActiveKey = gameState.activeZoneId;
+      for (const zone of JAPAN_ZONES) {
+        const btn = japanZoneBtns.get(zone.id);
+        if (!btn) continue;
+        const active = gameState.activeZoneId === zone.id;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        if (langChanged) {
+          const full = zh ? zone.labelZh : zone.labelEn;
+          btn.textContent = getJapanZoneShortLabel(zone.id, lang);
+          btn.title = full;
+          btn.setAttribute('aria-label', full);
+        }
+      }
+    }
+  };
+
   const renderFromStore = (): void => {
     if (disposed) return;
     const state = store.getState();
     const ext = state as CabinState & V2StateExtras;
+    const gameState = gameStore?.getState() ?? null;
+    const nearbyJapanProp = getNearbyJapanProp?.() ?? null;
     const nowMs = Date.now();
 
     updateClockAndDate(nowMs);
@@ -4645,6 +6109,21 @@ export function createCabinHud(
       ? buildInspectorDeviceMask(inspectingProp, state, ext, nowMs)
       : -1;
 
+    const gTitleDismissed = gameState ? gameState.titleDismissed : true;
+    const gPassportOpen = gameState ? gameState.passportOpen : false;
+    const gOmikujiOpen = gameState
+      ? Boolean(gameState.omikujiModalOpen || previewLastOmikujiOpen) &&
+        gameState.lastOmikuji !== null
+      : false;
+    const gStampsLen = gameState ? gameState.collectedStamps.length : 0;
+    const gCranesLen = gameState ? gameState.collectedCranes.length : 0;
+    const gDrinksLen = gameState ? gameState.vendingDrinksCollected.length : 0;
+    const gLastOmikujiId = gameState?.lastOmikuji?.id ?? '';
+    const gFestUnlocked = gameState ? gameState.matsuriFestivalUnlocked : false;
+    const gFestActive = gameState ? gameState.matsuriFestivalActive : false;
+    const gActiveZoneId = gameState ? gameState.activeZoneId : null;
+    const gToastId = gameState?.activeToast?.id ?? 0;
+
     // Zero-DOM-access early exit when all HUD-visible state is unchanged
     if (
       hasHudRenderSnap &&
@@ -4658,6 +6137,7 @@ export function createCabinHud(
       snapOpenCardAreaId === openArea &&
       snapDiscoveryOpen === discoveryOpen &&
       snapNearbyProp === state.nearbyProp &&
+      snapNearbyJapanProp === nearbyJapanProp &&
       snapPortalModalProp === state.portalModalProp &&
       snapInspectingProp === inspectingProp &&
       snapAudioEnabled === state.audioEnabled &&
@@ -4669,6 +6149,17 @@ export function createCabinHud(
       snapSeasonSliderInt === sliderInt &&
       snapIsMobile === cachedIsMobile &&
       snapIsTouch === cachedIsTouch &&
+      snapGameTitleDismissed === gTitleDismissed &&
+      snapGamePassportOpen === gPassportOpen &&
+      snapGameOmikujiOpen === gOmikujiOpen &&
+      snapGameStampsLen === gStampsLen &&
+      snapGameCranesLen === gCranesLen &&
+      snapGameDrinksLen === gDrinksLen &&
+      snapGameLastOmikujiId === gLastOmikujiId &&
+      snapGameFestivalUnlocked === gFestUnlocked &&
+      snapGameFestivalActive === gFestActive &&
+      snapGameActiveZoneId === gActiveZoneId &&
+      snapGameToastId === gToastId &&
       (openArea === null ||
         (snapCardTempC === cardTempC &&
           snapCardHumPct === cardHumPct &&
@@ -4694,6 +6185,7 @@ export function createCabinHud(
     snapOpenCardAreaId = openArea;
     snapDiscoveryOpen = discoveryOpen;
     snapNearbyProp = state.nearbyProp;
+    snapNearbyJapanProp = nearbyJapanProp;
     snapPortalModalProp = state.portalModalProp;
     snapInspectingProp = inspectingProp;
     snapAudioEnabled = state.audioEnabled;
@@ -4713,12 +6205,26 @@ export function createCabinHud(
     snapInspectDeviceMask = inspectDeviceMask;
     snapModalPillTaken = state.pillTakenToday;
     snapModalWorkoutLogged = state.workoutSessionLogged;
+    snapGameTitleDismissed = gTitleDismissed;
+    snapGamePassportOpen = gPassportOpen;
+    snapGameOmikujiOpen = gOmikujiOpen;
+    snapGameStampsLen = gStampsLen;
+    snapGameCranesLen = gCranesLen;
+    snapGameDrinksLen = gDrinksLen;
+    snapGameLastOmikujiId = gLastOmikujiId;
+    snapGameFestivalUnlocked = gFestUnlocked;
+    snapGameFestivalActive = gFestActive;
+    snapGameActiveZoneId = gActiveZoneId;
+    snapGameToastId = gToastId;
 
     const zh = state.lang === 'zh';
     const isInterior = state.viewMode === 'interior';
     const hasOpenCard = openArea !== null;
+    const isTitleVisible = Boolean(gameState && !gameState.titleDismissed);
+    const isGameModalOpen = gPassportOpen || gOmikujiOpen;
     const mobileSheetOpen =
-      cachedIsMobile && (hasOpenCard || inspectingProp !== null || discoveryOpen);
+      cachedIsMobile &&
+      (hasOpenCard || inspectingProp !== null || discoveryOpen || isGameModalOpen);
     const mobileBackdropOpen = cachedIsMobile && (hasOpenCard || discoveryOpen);
 
     // Sync root CSS tokens & accessibility document attributes (guarded against redundant writes)
@@ -4773,6 +6279,14 @@ export function createCabinHud(
       if (lastBodyMobileSheetOpen !== mobileSheetOpen) {
         lastBodyMobileSheetOpen = mobileSheetOpen;
         document.body.classList.toggle('is-mobile-sheet-open', mobileSheetOpen);
+      }
+      if (lastBodyHasTitleScreen !== isTitleVisible) {
+        lastBodyHasTitleScreen = isTitleVisible;
+        document.body.classList.toggle('has-title-screen', isTitleVisible);
+      }
+      if (lastBodyHasGameModal !== isGameModalOpen) {
+        lastBodyHasGameModal = isGameModalOpen;
+        document.body.classList.toggle('is-game-modal-open', isGameModalOpen);
       }
       if (lastBackdropOpen !== mobileBackdropOpen) {
         lastBackdropOpen = mobileBackdropOpen;
@@ -5078,9 +6592,32 @@ export function createCabinHud(
         if (wasdMoveEl) wasdMoveEl.textContent = zh ? '移動' : 'Move';
         if (wasdLookEl) wasdLookEl.textContent = zh ? '環視' : 'Look';
         if (wasdInteractEl) wasdInteractEl.textContent = zh ? '互動' : 'Interact';
+        if (wasdHopEl) {
+          wasdHopEl.textContent = labelWithResolver(
+            t,
+            'game.wasd.hop',
+            state.lang,
+            '跳躍',
+            'Hop',
+          );
+        }
         if (wasdExitEl) wasdExitEl.textContent = zh ? '返回' : 'Exit';
       }
     }
+
+    if (langChanged && hasJapanZones && !gameStore) {
+      for (const zone of JAPAN_ZONES) {
+        const btn = japanZoneBtns.get(zone.id);
+        if (!btn) continue;
+        const full = zh ? zone.labelZh : zone.labelEn;
+        btn.textContent = getJapanZoneShortLabel(zone.id, state.lang);
+        btn.title = full;
+        btn.setAttribute('aria-label', full);
+      }
+    }
+
+    // Japandi Game Title, Passport, Quest Pill, Omikuji & Toast sync
+    syncGameOverlays(state, gameState, langChanged);
 
     if (langChanged) {
       viewModeControlEl?.setAttribute('aria-label', zh ? '視角模式' : 'View Mode');
@@ -5119,12 +6656,14 @@ export function createCabinHud(
       }
     }
 
-    // Mobile interior floating thumb joystick & one-time onboarding hint
+    // Mobile interior floating thumb joystick, right action/hop cluster & onboarding hint
     const hasBlockingOverlay =
       hasOpenCard ||
       inspectingProp !== null ||
       discoveryOpen ||
-      state.portalModalProp !== null;
+      state.portalModalProp !== null ||
+      isTitleVisible ||
+      isGameModalOpen;
     const joystickInteractive =
       isInterior && (cachedIsMobile || cachedIsTouch) && !hasBlockingOverlay;
     if (!joystickInteractive) {
@@ -5135,6 +6674,89 @@ export function createCabinHud(
       if (lastJoystickAriaHidden !== nextHidden) {
         lastJoystickAriaHidden = nextHidden;
         joystickRootEl.setAttribute('aria-hidden', nextHidden ? 'true' : 'false');
+      }
+    }
+
+    if (mobileActionsEl) {
+      const nextHidden = !joystickInteractive;
+      if (lastMobileActionsAriaHidden !== nextHidden) {
+        lastMobileActionsAriaHidden = nextHidden;
+        mobileActionsEl.setAttribute('aria-hidden', nextHidden ? 'true' : 'false');
+      }
+      if (lastMobileHopLang !== state.lang && mobileHopBtn && mobileHopLabelEl) {
+        lastMobileHopLang = state.lang;
+        mobileHopLabelEl.textContent = labelWithResolver(
+          t,
+          'game.mobile.hop',
+          state.lang,
+          '跳躍',
+          'Hop',
+        );
+        mobileHopBtn.setAttribute(
+          'aria-label',
+          labelWithResolver(
+            t,
+            'game.mobile.hopAria',
+            state.lang,
+            '輕躍跳起 (Space)',
+            'Hop / Jump (Space)',
+          ),
+        );
+      }
+      if (mobileActionBtn && mobileActionIconEl && mobileActionLabelEl) {
+        const cabVerb =
+          !nearbyJapanProp && state.nearbyProp
+            ? getCabinPropCompactVerb(state.nearbyProp, state, state.lang)
+            : '';
+        const actKey = nearbyJapanProp
+          ? `jp:${nearbyJapanProp}|${state.lang}`
+          : state.nearbyProp
+            ? `cab:${state.nearbyProp}|${cabVerb}|${state.lang}`
+            : `idle|${state.lang}`;
+        if (lastMobileActionStateKey !== actKey) {
+          lastMobileActionStateKey = actKey;
+          const isReady = nearbyJapanProp !== null || state.nearbyProp !== null;
+          const isJapan = nearbyJapanProp !== null;
+          mobileActionBtn.classList.toggle('is-ready', isReady);
+          mobileActionBtn.classList.toggle('is-japan', isJapan);
+          if (nearbyJapanProp) {
+            const verb = getJapanPropActionVerb(nearbyJapanProp, state.lang);
+            mobileActionIconEl.innerHTML = getJapanPropActionIcon(nearbyJapanProp);
+            mobileActionLabelEl.textContent = verb;
+            mobileActionBtn.setAttribute(
+              'aria-label',
+              zh
+                ? JAPAN_PROPS_BY_NAME[nearbyJapanProp].promptZh
+                : JAPAN_PROPS_BY_NAME[nearbyJapanProp].promptEn,
+            );
+          } else if (state.nearbyProp) {
+            mobileActionIconEl.innerHTML = SVG_ACT_SPARK;
+            mobileActionLabelEl.textContent = cabVerb;
+            mobileActionBtn.setAttribute(
+              'aria-label',
+              getPropPromptLabel(state.nearbyProp, state),
+            );
+          } else {
+            mobileActionIconEl.innerHTML = SVG_ACT_SPARK;
+            mobileActionLabelEl.textContent = labelWithResolver(
+              t,
+              'game.mobile.actIdle',
+              state.lang,
+              '互動',
+              'Act',
+            );
+            mobileActionBtn.setAttribute(
+              'aria-label',
+              labelWithResolver(
+                t,
+                'game.mobile.actAria',
+                state.lang,
+                '與附近景物互動',
+                'Interact with nearby landmark or prop',
+              ),
+            );
+          }
+        }
       }
     }
 
@@ -5178,8 +6800,8 @@ export function createCabinHud(
     // Close-up Prop Inspector Pill
     renderPropInspector(state);
 
-    // Proximity prompt pill
-    renderPrompt(state);
+    // Proximity prompt pill (unified Cabin + Japan props)
+    renderPrompt(state, nearbyJapanProp, isTitleVisible || isGameModalOpen);
 
     // Accessible portal modal
     renderPortalModal(state);
@@ -5190,6 +6812,7 @@ export function createCabinHud(
   }
 
   const unsubscribe = store.subscribe(renderFromStore);
+  const unsubscribeGame = gameStore ? gameStore.subscribe(renderFromStore) : null;
   hudMounted = true;
   updateClockAndDate();
   renderFromStore();
@@ -5202,6 +6825,7 @@ export function createCabinHud(
     if (disposed) return;
     disposed = true;
     unsubscribe();
+    unsubscribeGame?.();
 
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', onViewportResize);
@@ -5233,6 +6857,14 @@ export function createCabinHud(
       disposeDiscoverySwipe();
       disposeDiscoverySwipe = null;
     }
+    if (disposePassportSwipe) {
+      disposePassportSwipe();
+      disposePassportSwipe = null;
+    }
+    if (disposeOmikujiSwipe) {
+      disposeOmikujiSwipe();
+      disposeOmikujiSwipe = null;
+    }
     if (mountedCard) {
       mountedCard.disposeSwipe();
     }
@@ -5247,11 +6879,14 @@ export function createCabinHud(
         'has-prop-inspector',
         'is-interior-mode',
         'is-mobile-sheet-open',
+        'has-title-screen',
+        'is-game-modal-open',
       );
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', handleModalKeydown, true);
       window.removeEventListener('keydown', handleDiscoveryKeydown, true);
+      window.removeEventListener('keydown', handleGameModalKeydown, true);
       window.removeEventListener('blur', onJoyBlur);
     }
 
@@ -5270,9 +6905,37 @@ export function createCabinHud(
       joystickEl = null;
       joystickKnobEl = null;
     }
+    if (mobileActionsEl) {
+      mobileActionsEl.remove();
+      mobileActionsEl = null;
+      mobileHopBtn = null;
+      mobileActionBtn = null;
+    }
     if (interiorHintEl) {
       interiorHintEl.remove();
       interiorHintEl = null;
+    }
+    if (titleOverlayEl) {
+      titleOverlayEl.remove();
+      titleOverlayEl = null;
+    }
+    if (questPillBtn) {
+      questPillBtn.remove();
+      questPillBtn = null;
+    }
+    if (passportRootEl) {
+      passportRootEl.remove();
+      passportRootEl = null;
+      passportModalEl = null;
+    }
+    if (omikujiRootEl) {
+      omikujiRootEl.remove();
+      omikujiRootEl = null;
+      omikujiModalEl = null;
+    }
+    if (gameToastEl) {
+      gameToastEl.remove();
+      gameToastEl = null;
     }
     if (delightRootEl) {
       delightRootEl.remove();

@@ -13,6 +13,8 @@ export interface PlayerAvatarUpdateParams {
   readonly visible: boolean;
   readonly opacity: number;
   readonly reducedMotion: boolean;
+  readonly hopHeight?: number;
+  readonly isSprinting?: boolean;
 }
 
 export interface PlayerAvatarController {
@@ -371,6 +373,8 @@ export function createPlayerAvatar(): PlayerAvatarController {
   let walkPhase = 0;
   let idleTime = 0;
   let smoothedGait = 0;
+  let smoothedAirFactor = 0;
+  let smoothedSprintFactor = 0;
   let smoothedHeadYaw = 0;
   let smoothedHeadPitch = 0;
   let lastOpacity = 1;
@@ -414,15 +418,32 @@ export function createPlayerAvatar(): PlayerAvatarController {
 
     applyOpacity(params.opacity);
 
+    const rawHopHeight =
+      params.hopHeight !== undefined && Number.isFinite(params.hopHeight)
+        ? Math.max(0, params.hopHeight)
+        : 0;
+    const isAirborne = rawHopHeight > 0.02;
+    const targetAir = isAirborne ? clamp((rawHopHeight - 0.02) / 0.36, 0, 1) : 0;
+    const airBlend = params.reducedMotion ? 1 : 1 - Math.exp(-18 * dt);
+    smoothedAirFactor += (targetAir - smoothedAirFactor) * airBlend;
+    const air = params.reducedMotion ? 0 : smoothedAirFactor;
+    const groundMix = 1 - air * 0.72;
+
     const speedRatio =
-      params.maxSpeed > 1e-4 ? clamp(params.moveSpeed / params.maxSpeed, 0, 1.35) : 0;
+      params.maxSpeed > 1e-4 ? clamp(params.moveSpeed / params.maxSpeed, 0, 1.48) : 0;
     const gaitBlend = params.reducedMotion ? 1 : 1 - Math.exp(-12 * dt);
     const targetGait = params.reducedMotion ? 0 : speedRatio;
     smoothedGait += (targetGait - smoothedGait) * gaitBlend;
 
+    const targetSprint =
+      params.isSprinting && !params.reducedMotion && smoothedGait > 0.25 ? 1 : 0;
+    const sprintBlend = params.reducedMotion ? 1 : 1 - Math.exp(-10 * dt);
+    smoothedSprintFactor += (targetSprint - smoothedSprintFactor) * sprintBlend;
+
     idleTime += dt;
     if (smoothedGait > 0.015) {
-      const strideFreq = 6.2 + smoothedGait * 4.4;
+      const strideFreq =
+        6.2 + smoothedGait * 4.4 + smoothedSprintFactor * 2.1;
       walkPhase = (walkPhase + dt * strideFreq) % (Math.PI * 2);
     } else {
       // Gently relax phase toward neutral standing pose
@@ -431,35 +452,48 @@ export function createPlayerAvatar(): PlayerAvatarController {
 
     const s = Math.sin(walkPhase);
     const c = Math.cos(walkPhase);
-    const amp = clamp(smoothedGait, 0, 1.25);
+    const amp = clamp(smoothedGait, 0, 1.32);
 
-    // Subtle idle breathing + crisp walk stride bob
+    // Subtle idle breathing + crisp walk stride bob + joyful mid-air spring lift
     const breath = params.reducedMotion ? 0 : Math.sin(idleTime * 2.1) * 0.007;
     const walkBob = Math.abs(c) * 0.032 * amp;
-    pelvisGroup.position.y = 0.84 + walkBob;
-    pelvisGroup.rotation.y = -s * 0.065 * amp;
-    pelvisGroup.rotation.z = s * 0.022 * amp;
+    pelvisGroup.position.y = 0.84 + walkBob * groundMix + air * 0.04;
+    pelvisGroup.rotation.y = -s * 0.065 * amp * groundMix;
+    pelvisGroup.rotation.z = s * 0.022 * amp * groundMix;
 
-    // Slight forward athletic lean while walking/sprinting + counter-twist torso
+    // Slight forward athletic lean while walking/sprinting + buoyed chest mid-hop
     torsoGroup.position.y = 0.05 + breath;
-    torsoGroup.rotation.x = 0.045 * amp + breath * 1.4;
-    torsoGroup.rotation.y = s * 0.08 * amp;
+    torsoGroup.rotation.x =
+      (0.045 * amp + 0.095 * smoothedSprintFactor) * groundMix +
+      breath * 1.4 -
+      0.06 * air;
+    torsoGroup.rotation.y = s * 0.08 * amp * groundMix;
 
-    // Legs (natural knee bend on trailing/swing phase)
-    const legSwing = 0.56 * amp;
-    legL.hip.rotation.x = s * legSwing;
-    legR.hip.rotation.x = -s * legSwing;
-    legL.knee.rotation.x = Math.max(0, -c) * 0.62 * amp + 0.04 * amp;
-    legR.knee.rotation.x = Math.max(0, c) * 0.62 * amp + 0.04 * amp;
+    // Legs (natural knee bend on walk/sprint + playful tucked knees while hopping)
+    const legSwing = (0.56 + 0.1 * smoothedSprintFactor) * amp * groundMix;
+    legL.hip.rotation.x = s * legSwing - 0.34 * air;
+    legR.hip.rotation.x = -s * legSwing - 0.24 * air;
+    legL.knee.rotation.x =
+      (Math.max(0, -c) * 0.62 * amp + 0.04 * amp) * groundMix + 0.58 * air;
+    legR.knee.rotation.x =
+      (Math.max(0, c) * 0.62 * amp + 0.04 * amp) * groundMix + 0.46 * air;
 
-    // Arms (counter-swing opposite legs with soft elbow bend)
-    const armSwing = 0.44 * amp;
-    armL.shoulder.rotation.x = -s * armSwing;
-    armR.shoulder.rotation.x = s * armSwing;
-    armL.shoulder.rotation.z = -0.07 - 0.03 * amp;
-    armR.shoulder.rotation.z = 0.07 + 0.03 * amp;
-    armL.elbow.rotation.x = -0.10 - Math.max(0, s) * 0.34 * amp;
-    armR.elbow.rotation.x = -0.10 - Math.max(0, -s) * 0.34 * amp;
+    // Arms (counter-swing opposite legs + joyful raised silhouette during hop)
+    const armSwing = (0.44 + 0.12 * smoothedSprintFactor) * amp * groundMix;
+    armL.shoulder.rotation.x = -s * armSwing - 0.32 * air;
+    armR.shoulder.rotation.x = s * armSwing - 0.26 * air;
+    armL.shoulder.rotation.z = -0.07 - 0.03 * amp - 0.36 * air;
+    armR.shoulder.rotation.z = 0.07 + 0.03 * amp + 0.36 * air;
+    armL.elbow.rotation.x =
+      -0.1 -
+      Math.max(0, s) * 0.34 * amp * groundMix -
+      0.22 * smoothedSprintFactor * groundMix -
+      0.34 * air;
+    armR.elbow.rotation.x =
+      -0.1 -
+      Math.max(0, -s) * 0.34 * amp * groundMix -
+      0.22 * smoothedSprintFactor * groundMix -
+      0.34 * air;
 
     // Subtle head look toward camera yaw/pitch when roughly forward-facing
     const yawDiff = shortestAngleDelta(params.bodyYaw, params.cameraYaw);
@@ -474,9 +508,14 @@ export function createPlayerAvatar(): PlayerAvatarController {
     headPivot.rotation.y = smoothedHeadYaw;
     headPivot.rotation.x = smoothedHeadPitch;
 
-    // Subtle contact shadow scale breathing with stride height
-    const shadowScale = 1 + walkBob * 1.8;
+    // Pin contact shadow to ground beneath jumping character, shrinking & softening with height
+    shadowMesh.position.y = 0.012 - rawHopHeight;
+    const hopNorm = clamp(rawHopHeight / 0.7, 0, 1);
+    const shadowScale =
+      (1 + walkBob * 1.8 * (1 - hopNorm)) * (1 - hopNorm * 0.36);
     shadowMesh.scale.set(shadowScale, shadowScale, 1);
+    const clampedOpacity = clamp(params.opacity, 0, 1);
+    shadowMat.opacity = 0.78 * clampedOpacity * (1 - hopNorm * 0.48);
   };
 
   const dispose = (): void => {

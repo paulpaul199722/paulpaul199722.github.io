@@ -38,6 +38,8 @@ input[type="range"],
 .hud-pill-bar,
 .hud-delight-bar,
 .hud-season-bar,
+#mobile-thumb-dock,
+#mobile-game-actions,
 .hotspot-pin,
 .prompt-pill,
 .prop-inspector,
@@ -46,8 +48,34 @@ input[type="range"],
 .wasd-hint,
 .sheet-drag-handle,
 .telemetry-card__sheet-handle,
-.mobile-joystick {
+.mobile-joystick,
+.mobile-hop-btn,
+.mobile-action-btn,
+.game-title-btn,
+.game-quest-pill,
+.goshuin-stamp-card__go,
+.goshuin-festival-btn,
+.goshuin-inline-btn,
+.omikuji-btn {
   touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* HUD cards, sheets & overlays prevent accidental iOS Safari text selection during touch drags */
+.hud-card,
+.telemetry-card,
+.hud-pill-bar,
+.hud-delight-bar,
+#mobile-thumb-dock,
+#mobile-game-actions,
+#game-title-overlay,
+.goshuin-passport,
+.omikuji-slip,
+.portal-modal,
+.hud-toast,
+.game-toast {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -136,7 +164,15 @@ input[type="range"],
 .is-dragging .wasd-hint,
 .is-dragging .portal-modal,
 .is-dragging .portal-modal-backdrop,
-.is-dragging .mobile-joystick__base {
+.is-dragging .mobile-joystick__base,
+.is-dragging .mobile-hop-btn,
+.is-dragging .mobile-action-btn,
+.is-dragging .game-quest-pill,
+.is-dragging .game-toast,
+.is-dragging .game-title-card,
+.is-dragging .goshuin-passport,
+.is-dragging .omikuji-slip,
+.is-dragging .game-modal-backdrop {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background: var(--surface-glass-solid);
@@ -440,6 +476,14 @@ input[type="range"],
   max-width: calc(100vw - 24px);
   pointer-events: none;
   contain: layout style;
+}
+
+/* Left-anchor #hud-top on standard desktop widths so it clears #hud-delight (3P + 印 0/8) by >170px */
+@media (min-width: 768px) and (max-width: 1580px) {
+  #hud-top {
+    left: max(16px, var(--safe-left));
+    transform: none;
+  }
 }
 
 .hud-pill-bar {
@@ -1323,9 +1367,25 @@ input[type="range"],
   }
 }
 
-@media (min-width: 768px) and (max-width: 1380px) {
+@media (min-width: 768px) and (max-width: 1520px) {
   .wasd-hint {
     bottom: calc(64px + var(--safe-bottom));
+  }
+}
+
+@media (min-width: 1024px) {
+  #hud-controls {
+    max-width: calc(100vw - 380px);
+  }
+
+  #hud-controls .room-pills {
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 560px;
+  }
+
+  #hud-controls .room-pills::-webkit-scrollbar {
+    display: none;
   }
 }
 
@@ -1445,7 +1505,9 @@ input[type="range"],
 .is-sheet-dragging,
 #card-root .telemetry-card.is-sheet-dragging,
 .discovery-popover.is-sheet-dragging,
-.prop-inspector.is-sheet-dragging {
+.prop-inspector.is-sheet-dragging,
+.goshuin-passport.is-sheet-dragging,
+.omikuji-slip.is-sheet-dragging {
   transition: none !important;
   animation: none !important;
   will-change: transform;
@@ -3390,7 +3452,7 @@ input[type="range"],
   }
 
   body.is-interior-mode #prompt-root {
-    bottom: calc(230px + var(--safe-bottom));
+    bottom: calc(236px + var(--safe-bottom));
   }
 
   body.is-mobile-sheet-open #prompt-root {
@@ -3487,7 +3549,7 @@ input[type="range"],
     left: max(10px, var(--safe-left));
     right: auto;
     width: max-content;
-    max-width: calc(100vw - 210px);
+    max-width: calc(100vw - 275px);
     transform: none;
   }
 
@@ -3554,8 +3616,21 @@ input[type="range"],
     display: none;
   }
 
+  .room-pills {
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: min(440px, calc(100vw - 260px));
+    scroll-snap-type: x proximity;
+    touch-action: pan-x;
+  }
+
+  .room-pills::-webkit-scrollbar {
+    display: none;
+  }
+
   .season-btn,
   .room-pill-btn {
+    flex: 0 0 auto;
     min-height: 30px;
     padding: 2px 7px;
   }
@@ -3626,6 +3701,1559 @@ input[type="range"],
   }
 }
 
+/* ==========================================================================
+   Japandi Open-World Sanctuary Game UI:
+   Title Overlay, Sprint Joystick, Mobile Action/Hop Cluster, Quest Pill,
+   Goshuin-cho Passport, Washi Omikuji Fortune Slip & Celebration Toast
+   ========================================================================== */
+
+/* Hide clutter HUD softly while Title Screen is visible */
+body.has-title-screen #hud-bottom,
+body.has-title-screen #hud-controls,
+body.has-title-screen #hud-delight,
+body.has-title-screen #hud-minimap,
+body.has-title-screen #minimap-root,
+body.has-title-screen #mobile-thumb-dock,
+body.has-title-screen #game-quest-pill,
+body.has-title-screen #hotspots-root,
+body.has-title-screen #tethers-svg,
+body.has-title-screen #mobile-joystick-root,
+body.has-title-screen #mobile-game-actions,
+body.has-title-screen #prompt-root,
+body.has-title-screen .wasd-hint,
+body.has-title-screen .mobile-interior-hint {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   1. Living Playable Game Title Overlay (#game-title-overlay)
+   Lower-third composition leaves upper/center 3D Cabin & Torii wide open!
+   -------------------------------------------------------------------------- */
+
+#game-title-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-hud) + 6);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 20px max(16px, var(--safe-right)) max(26px, calc(var(--safe-bottom) + 18px)) max(16px, var(--safe-left));
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-glass);
+}
+
+#game-title-overlay.is-visible {
+  opacity: 1;
+}
+
+#game-title-overlay[hidden] {
+  display: none !important;
+}
+
+.game-title-vignette {
+  position: fixed;
+  inset: auto 0 0 0;
+  height: 44%;
+  background: linear-gradient(
+    to top,
+    rgba(7, 8, 11, 0.78) 0%,
+    rgba(7, 8, 11, 0.34) 52%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.game-title-card {
+  position: relative;
+  pointer-events: auto;
+  width: min(500px, 100%);
+  padding: 18px 20px 18px;
+  border-radius: 22px;
+  background: linear-gradient(
+    180deg,
+    rgba(16, 18, 26, 0.84) 0%,
+    rgba(10, 11, 16, 0.90) 100%
+  );
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 224, 178, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 210, 0.14),
+    0 24px 60px rgba(0, 0, 0, 0.66),
+    0 0 36px rgba(201, 59, 43, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  animation: modalEnter var(--duration-slow) var(--ease-glass);
+}
+
+.game-title-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(209, 58, 40, 0.62) 0%,
+    rgba(245, 158, 11, 0.44) 48%,
+    rgba(45, 212, 191, 0.24) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.game-title-card__top {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.game-title-seal {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, rgba(212, 54, 36, 0.26), rgba(168, 36, 24, 0.14));
+  border: 2px solid #d43826;
+  box-shadow:
+    inset 0 0 0 2px rgba(10, 11, 16, 0.55),
+    inset 0 0 0 3px rgba(212, 56, 38, 0.55),
+    0 0 18px rgba(212, 56, 38, 0.34);
+  color: #f8614e;
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif TC", Georgia, serif;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.game-title-headings {
+  min-width: 0;
+  flex: 1;
+}
+
+.game-title-eyebrow {
+  margin: 0 0 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(251, 191, 36, 0.86);
+}
+
+.game-title-main {
+  margin: 0;
+  font-size: clamp(1.18rem, 2.8vw, 1.48rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: #f8f5ef;
+}
+
+.game-title-tagline {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(235, 234, 228, 0.82);
+}
+
+.game-title-progress {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.30);
+  color: #fde68a;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.game-title-progress[hidden] {
+  display: none;
+}
+
+.game-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.game-title-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    transform 100ms ease-out,
+    background 140ms ease-out,
+    border-color 140ms ease-out,
+    box-shadow 140ms ease-out;
+}
+
+.game-title-btn:active {
+  transform: scale(0.96);
+}
+
+.game-title-btn--primary {
+  flex: 1.35 1 auto;
+  border: 1px solid rgba(253, 224, 150, 0.52);
+  background: linear-gradient(135deg, #d9432f 0%, #e57a29 58%, #f59e0b 100%);
+  color: #fffaf2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 10px 26px rgba(217, 67, 47, 0.36);
+}
+
+.game-title-btn--secondary {
+  flex: 1 1 auto;
+  border: 1px solid rgba(255, 224, 178, 0.20);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .game-title-btn--primary:hover {
+    background: linear-gradient(135deg, #e24d39 0%, #ef8633 58%, #fbbf24 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      0 14px 32px rgba(217, 67, 47, 0.46);
+  }
+
+  .game-title-btn--secondary:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 224, 178, 0.34);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   2. Sprint Rim Glow Joystick & Right-Side Console Action/Hop Cluster
+   -------------------------------------------------------------------------- */
+
+.mobile-joystick.is-sprinting .mobile-joystick__base {
+  border-color: rgba(245, 158, 11, 0.88);
+  background: rgba(24, 16, 12, 0.78);
+  box-shadow:
+    inset 0 0 16px rgba(245, 158, 11, 0.28),
+    0 0 26px rgba(245, 158, 11, 0.48),
+    0 12px 28px rgba(0, 0, 0, 0.58);
+}
+
+.mobile-joystick.is-sprinting .mobile-joystick__base::before {
+  border-color: rgba(251, 191, 36, 0.56);
+}
+
+.mobile-joystick.is-sprinting .mobile-joystick__knob {
+  border-color: #fbbf24;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 251, 235, 0.42),
+    0 0 22px rgba(245, 158, 11, 0.72),
+    0 6px 16px rgba(0, 0, 0, 0.62);
+}
+
+#mobile-game-actions {
+  display: none;
+  position: fixed;
+  right: max(14px, var(--safe-right));
+  bottom: calc(162px + var(--safe-bottom));
+  z-index: calc(var(--z-hud) + 2);
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+  contain: layout style;
+  transition:
+    opacity var(--duration-fast) var(--ease-glass),
+    transform var(--duration-fast) var(--ease-glass);
+}
+
+.mobile-hop-btn,
+.mobile-action-btn {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 100ms ease-out,
+    opacity var(--duration-fast) var(--ease-glass),
+    background var(--duration-fast) var(--ease-glass),
+    border-color var(--duration-fast) var(--ease-glass),
+    box-shadow var(--duration-fast) var(--ease-glass);
+}
+
+.mobile-hop-btn:active,
+.mobile-action-btn:active {
+  transform: scale(0.92);
+}
+
+.mobile-hop-btn {
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgba(255, 224, 178, 0.24);
+  background: linear-gradient(180deg, rgba(20, 24, 34, 0.88) 0%, rgba(10, 12, 18, 0.86) 100%);
+  color: var(--text-primary);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 10px 24px rgba(0, 0, 0, 0.52);
+}
+
+.mobile-hop-btn__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.mobile-hop-btn__label {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-secondary);
+}
+
+.mobile-action-btn {
+  width: 60px;
+  height: 60px;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(20, 24, 34, 0.72) 0%, rgba(10, 12, 18, 0.72) 100%);
+  color: var(--text-secondary);
+  opacity: 0.45;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    0 10px 26px rgba(0, 0, 0, 0.48);
+}
+
+.mobile-action-btn.is-ready {
+  opacity: 1;
+  border-color: rgba(94, 234, 212, 0.72);
+  background: linear-gradient(145deg, rgba(20, 184, 166, 0.88) 0%, rgba(13, 148, 136, 0.92) 100%);
+  color: #f8fffe;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    0 0 22px rgba(45, 212, 191, 0.42),
+    0 10px 26px rgba(0, 0, 0, 0.56);
+}
+
+.mobile-action-btn.is-ready.is-japan {
+  border-color: rgba(253, 224, 150, 0.76);
+  background: linear-gradient(145deg, #d9432f 0%, #e57a29 58%, #f59e0b 100%);
+  color: #fffaf2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 0 24px rgba(217, 67, 47, 0.48),
+    0 10px 26px rgba(0, 0, 0, 0.58);
+}
+
+.mobile-action-btn__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.mobile-action-btn__label {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  max-width: 52px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  body.is-interior-mode #mobile-game-actions {
+    display: flex;
+  }
+
+  body.is-interior-mode.is-mobile-sheet-open #mobile-game-actions,
+  body.is-interior-mode.has-open-card #mobile-game-actions,
+  body.is-interior-mode.has-prop-inspector #mobile-game-actions,
+  body.is-interior-mode.is-game-modal-open #mobile-game-actions,
+  body.is-interior-mode.is-minimap-expanded #mobile-game-actions {
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.92);
+  }
+}
+
+/* Unified Japanese prompt pill warm vermilion accent */
+.prompt-pill.is-japan-prop {
+  border-color: rgba(245, 158, 11, 0.58);
+  box-shadow:
+    var(--sheen-top),
+    0 12px 28px rgba(0, 0, 0, 0.58),
+    0 0 22px rgba(217, 67, 47, 0.24);
+}
+
+.prompt-pill.is-japan-prop .prompt-pill__key {
+  background: linear-gradient(135deg, #f97316, #d9432f);
+  color: #fffaf2;
+  box-shadow: 0 0 10px rgba(217, 67, 47, 0.54);
+}
+
+/* --------------------------------------------------------------------------
+   3. Passport Toggle in #hud-delight, Diegetic Quest Pill & Biome Pills
+   -------------------------------------------------------------------------- */
+
+.hud-delight-btn--passport {
+  gap: 4px;
+  padding: 0 8px 0 6px;
+  border-color: rgba(209, 58, 40, 0.34);
+  background: rgba(209, 58, 40, 0.14);
+  color: #fde68a;
+}
+
+.hud-delight-btn--passport.is-complete {
+  border-color: rgba(251, 191, 36, 0.58);
+  background: rgba(245, 158, 11, 0.22);
+  color: #fffbeb;
+}
+
+.passport-seal-pip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  border: 1px solid #e04634;
+  background: rgba(212, 56, 38, 0.28);
+  color: #ff8575;
+  font-family: "Hiragino Mincho ProN", "Noto Serif TC", serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.room-pills__sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: rgba(255, 224, 178, 0.20);
+  flex-shrink: 0;
+}
+
+.room-pill-btn--japan {
+  border-color: rgba(209, 58, 40, 0.30);
+  background: rgba(209, 58, 40, 0.11);
+  color: rgba(253, 230, 138, 0.90);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .room-pill-btn--japan:hover {
+    border-color: rgba(245, 158, 11, 0.54);
+    background: rgba(209, 58, 40, 0.22);
+    color: #fffbeb;
+  }
+}
+
+.room-pill-btn--japan.is-active {
+  border-color: rgba(251, 191, 36, 0.68);
+  background: rgba(209, 58, 40, 0.30);
+  color: #fffbeb;
+}
+
+/* Diegetic Quest Pill (#game-quest-pill) */
+#game-quest-pill {
+  position: fixed;
+  top: calc(max(12px, var(--safe-top)) + 52px);
+  left: max(16px, var(--safe-left));
+  z-index: var(--z-hud);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(336px, calc(100vw - 32px));
+  min-height: 32px;
+  padding: 5px 10px 5px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 224, 178, 0.16);
+  background: rgba(12, 14, 20, 0.78);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
+  box-shadow: var(--sheen-top), var(--shadow-glass);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  contain: layout style;
+  transition:
+    transform 100ms ease-out,
+    opacity var(--duration-fast) var(--ease-glass),
+    border-color var(--duration-fast) var(--ease-glass),
+    background var(--duration-fast) var(--ease-glass);
+}
+
+#game-quest-pill:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #game-quest-pill:hover {
+    border-color: rgba(245, 158, 11, 0.44);
+    background: rgba(18, 20, 28, 0.88);
+  }
+}
+
+body.has-open-card #game-quest-pill,
+body.has-prop-inspector #game-quest-pill,
+body.is-mobile-sheet-open #game-quest-pill,
+body.is-game-modal-open #game-quest-pill {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.game-quest-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: #e2533f;
+  box-shadow: 0 0 8px rgba(226, 83, 63, 0.85);
+  flex-shrink: 0;
+}
+
+#game-quest-pill.is-festival .game-quest-pill__dot {
+  background: #fbbf24;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.92);
+}
+
+.game-quest-pill__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(245, 244, 240, 0.90);
+}
+
+.game-quest-pill__badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(209, 58, 40, 0.22);
+  border: 1px solid rgba(226, 83, 63, 0.38);
+  color: #fde68a;
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   4. Shared Game Modal Backdrop, Goshuin Passport & Washi Omikuji Slip
+   -------------------------------------------------------------------------- */
+
+.game-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal) + 2);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 5, 8, 0.72);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-glass),
+    visibility var(--duration-fast) linear;
+}
+
+.game-modal-backdrop.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+/* Goshuin-chō Passport (#goshuin-passport-modal) */
+.goshuin-passport {
+  position: relative;
+  width: min(640px, 100%);
+  max-height: min(86dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 18px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(16, 18, 25, 0.94) 0%, rgba(10, 11, 16, 0.95) 100%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(255, 224, 178, 0.18);
+  box-shadow: var(--sheen-top), var(--shadow-glass-modal);
+  overflow: hidden;
+  transform: translateY(10px) scale(0.98);
+  transition: transform var(--duration-base) var(--ease-glass);
+}
+
+.game-modal-backdrop.is-open .goshuin-passport {
+  transform: translateY(0) scale(1);
+}
+
+.goshuin-passport::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(209, 58, 40, 0.58) 0%,
+    rgba(245, 158, 11, 0.36) 52%,
+    rgba(45, 212, 191, 0.28) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.goshuin-passport__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 224, 178, 0.10);
+  flex-shrink: 0;
+}
+
+.goshuin-passport__title-cluster {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.goshuin-passport__crest {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid #d93b29;
+  background: rgba(217, 59, 41, 0.16);
+  color: #ff7e6d;
+  font-family: "Hiragino Mincho ProN", "Noto Serif TC", serif;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.goshuin-passport__title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: #f8f5ef;
+}
+
+.goshuin-passport__sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.goshuin-passport__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.goshuin-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 224, 178, 0.12);
+}
+
+.goshuin-summary__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.goshuin-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.goshuin-stat-pill--stamp {
+  background: rgba(209, 58, 40, 0.18);
+  border: 1px solid rgba(226, 83, 63, 0.42);
+  color: #fca5a5;
+}
+
+.goshuin-stat-pill--crane {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  color: #fde68a;
+}
+
+.goshuin-summary__track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.goshuin-summary__fill {
+  height: 100%;
+  width: 0%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, #d9432f 0%, #f59e0b 65%, #2dd4bf 100%);
+  transition: width var(--duration-base) var(--ease-glass);
+}
+
+.goshuin-summary__objective {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+/* 8 Vermilion Hanko Stamp Cards Grid */
+.goshuin-stamp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+@media (min-width: 580px) {
+  .goshuin-stamp-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.goshuin-stamp-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 11px 9px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  text-align: center;
+  transition:
+    border-color var(--duration-fast) var(--ease-glass),
+    background var(--duration-fast) var(--ease-glass);
+}
+
+.goshuin-stamp-card.is-collected {
+  border-style: solid;
+  border-color: rgba(217, 59, 41, 0.44);
+  background: linear-gradient(180deg, rgba(217, 59, 41, 0.10) 0%, rgba(16, 18, 25, 0.72) 100%);
+}
+
+.goshuin-hanko-seal {
+  width: 54px;
+  height: 54px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.02);
+  color: rgba(203, 210, 224, 0.34);
+}
+
+.goshuin-stamp-card.is-collected .goshuin-hanko-seal {
+  border: 2px solid var(--hanko-color, #d12c1d);
+  background: rgba(209, 44, 29, 0.16);
+  color: #ff6b57;
+  box-shadow:
+    inset 0 0 0 2px rgba(10, 11, 16, 0.48),
+    inset 0 0 0 3px rgba(226, 83, 63, 0.52),
+    0 0 16px rgba(209, 44, 29, 0.32);
+}
+
+.goshuin-hanko-seal__kanji {
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif TC", Georgia, serif;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.goshuin-hanko-seal__callig {
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+
+.goshuin-stamp-card__info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  flex: 1;
+}
+
+.goshuin-stamp-card__title {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.goshuin-stamp-card__lore {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: 1;
+}
+
+.goshuin-stamp-card__go {
+  margin-top: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 3px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 224, 178, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fde68a;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    transform 100ms ease-out,
+    background 100ms ease-out,
+    border-color 100ms ease-out;
+}
+
+.goshuin-stamp-card__go:active {
+  transform: scale(0.95);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .goshuin-stamp-card__go:hover {
+    background: rgba(209, 58, 40, 0.24);
+    border-color: rgba(245, 158, 11, 0.52);
+    color: #fffbeb;
+  }
+}
+
+.goshuin-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.goshuin-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.goshuin-section__title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.goshuin-section__meta {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-cyan-300);
+}
+
+.goshuin-drinks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 520px) {
+  .goshuin-drinks-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.goshuin-drink-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  opacity: 0.48;
+  font-size: 11.5px;
+}
+
+.goshuin-drink-chip.is-collected {
+  opacity: 1;
+  border-color: rgba(255, 224, 178, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.goshuin-drink-chip__icon {
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.goshuin-drink-chip__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.goshuin-drink-chip__temp {
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.goshuin-drink-chip__temp.is-hot {
+  background: rgba(220, 53, 34, 0.22);
+  color: #fca5a5;
+}
+
+.goshuin-drink-chip__temp.is-cold {
+  background: rgba(56, 189, 248, 0.20);
+  color: #bae6fd;
+}
+
+.goshuin-fortune-summary[hidden] {
+  display: none;
+}
+
+.goshuin-fortune-rank {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(209, 58, 40, 0.22);
+  border: 1px solid rgba(226, 83, 63, 0.44);
+  color: #fca5a5;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.goshuin-fortune-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.goshuin-fortune-poem {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.goshuin-inline-btn {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 224, 178, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fde68a;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.goshuin-inline-btn:active {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .goshuin-inline-btn:hover {
+    background: rgba(245, 158, 11, 0.18);
+    border-color: rgba(251, 191, 36, 0.5);
+  }
+}
+
+.goshuin-festival-box {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: rgba(245, 158, 11, 0.22);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(209, 58, 40, 0.06) 100%);
+}
+
+.goshuin-festival-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.goshuin-festival-desc {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.goshuin-festival-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(251, 191, 36, 0.44);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.goshuin-festival-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.goshuin-festival-btn.is-active {
+  background: linear-gradient(135deg, #f59e0b 0%, #d9432f 100%);
+  border-color: #fde68a;
+  color: #fffaf2;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.36);
+}
+
+.goshuin-apps-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+@media (min-width: 520px) {
+  .goshuin-apps-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.goshuin-app-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    transform 100ms ease-out,
+    background var(--duration-fast) var(--ease-glass),
+    border-color var(--duration-fast) var(--ease-glass);
+}
+
+.goshuin-app-link:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .goshuin-app-link:hover {
+    background: rgba(45, 212, 191, 0.14);
+    border-color: var(--border-rim-cyan);
+    color: var(--color-cyan-200);
+  }
+}
+
+/* Authentic Japanese Paper Fortune Slip (#omikuji-modal) */
+.omikuji-slip {
+  position: relative;
+  width: min(420px, 100%);
+  max-height: min(86dvh, 660px);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 20px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #faf5e8 0%, #f1e8d4 100%);
+  border: 1.5px solid rgba(196, 56, 38, 0.46);
+  box-shadow:
+    inset 0 0 0 4px #faf5e8,
+    inset 0 0 0 5px rgba(196, 56, 38, 0.24),
+    0 28px 70px rgba(0, 0, 0, 0.72);
+  color: #1f1b18;
+  overflow: hidden;
+  transform: translateY(12px) scale(0.97);
+  transition: transform var(--duration-base) var(--ease-glass);
+}
+
+.game-modal-backdrop.is-open .omikuji-slip {
+  transform: translateY(0) scale(1);
+}
+
+.sheet-drag-handle--ink {
+  background: rgba(31, 27, 24, 0.22);
+}
+
+.omikuji-slip__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(196, 56, 38, 0.24);
+  flex-shrink: 0;
+}
+
+.omikuji-slip__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.omikuji-slip__eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #9e2d20;
+}
+
+.omikuji-slip__num {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(196, 56, 38, 0.10);
+  border: 1px solid rgba(196, 56, 38, 0.28);
+  color: #8f2419;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.omikuji-slip__close {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(31, 27, 24, 0.16);
+  background: rgba(31, 27, 24, 0.06);
+  color: #3a332d;
+  cursor: pointer;
+}
+
+.omikuji-slip__close::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .omikuji-slip__close:hover {
+    background: rgba(196, 56, 38, 0.12);
+    color: #8f2419;
+  }
+}
+
+.omikuji-slip__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.omikuji-rank-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 12px 10px;
+  border-radius: 12px;
+  background: rgba(196, 56, 38, 0.07);
+  border: 1.5px solid var(--omikuji-accent, #c93424);
+}
+
+.omikuji-rank-banner__kanji {
+  margin: 0;
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif TC", Georgia, serif;
+  font-size: 2.15rem;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.14em;
+  color: var(--omikuji-accent, #c93424);
+}
+
+.omikuji-rank-banner__sub {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5c4b3c;
+}
+
+.omikuji-slip__poem {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--omikuji-accent, #c93424);
+  background: rgba(31, 27, 24, 0.04);
+  border-radius: 0 8px 8px 0;
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif TC", Georgia, serif;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: #1f1b18;
+}
+
+.omikuji-slip__meaning {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #3b342d;
+}
+
+.omikuji-details {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(31, 27, 24, 0.10);
+}
+
+.omikuji-detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.omikuji-detail-row__label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #9e2d20;
+}
+
+.omikuji-detail-row__value {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #26211d;
+}
+
+.omikuji-slip__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.omikuji-btn {
+  flex: 1 1 auto;
+  min-height: 42px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    transform 100ms ease-out,
+    background 120ms ease-out,
+    border-color 120ms ease-out;
+}
+
+.omikuji-btn:active {
+  transform: scale(0.96);
+}
+
+.omikuji-btn--secondary {
+  border: 1px solid rgba(31, 27, 24, 0.22);
+  background: rgba(31, 27, 24, 0.05);
+  color: #2b241f;
+}
+
+.omikuji-btn--primary {
+  border: 1px solid #b82d1f;
+  background: linear-gradient(135deg, #c93424 0%, #d95d26 100%);
+  color: #fffaf2;
+  box-shadow: 0 8px 20px rgba(201, 52, 36, 0.28);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .omikuji-btn--secondary:hover {
+    background: rgba(31, 27, 24, 0.10);
+  }
+
+  .omikuji-btn--primary:hover {
+    background: linear-gradient(135deg, #d93b29 0%, #e66a2e 100%);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. Floating Celebration Game Toast (#game-toast)
+   -------------------------------------------------------------------------- */
+
+.game-toast {
+  position: fixed;
+  top: calc(max(12px, var(--safe-top)) + 54px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  z-index: calc(var(--z-hud) + 12);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 9px 15px 9px 11px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(18, 20, 28, 0.92) 0%, rgba(10, 12, 18, 0.94) 100%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 14px 36px rgba(0, 0, 0, 0.62);
+  color: var(--text-primary);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-fast) var(--ease-glass),
+    transform var(--duration-base) var(--ease-glass),
+    visibility var(--duration-fast) linear;
+}
+
+.game-toast.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  -webkit-backdrop-filter: blur(8px) saturate(135%);
+  backdrop-filter: blur(8px) saturate(135%);
+}
+
+.game-toast__icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(209, 58, 40, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.44);
+  font-size: 16px;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.game-toast__copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.game-toast__title {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #fffaf2;
+}
+
+.game-toast__sub {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(235, 234, 228, 0.76);
+}
+
+.game-toast__sub[hidden] {
+  display: none;
+}
+
+/* Mobile Portrait Game UI Responsive Adjustments (< 768px) */
+@media (max-width: 767px) {
+  #game-title-overlay {
+    padding: 12px max(12px, var(--safe-right)) max(18px, calc(var(--safe-bottom) + 12px)) max(12px, var(--safe-left));
+  }
+
+  .game-title-card {
+    padding: 15px 15px 14px;
+    border-radius: 20px;
+    gap: 9px;
+  }
+
+  .game-title-seal {
+    width: 38px;
+    height: 38px;
+    font-size: 18px;
+  }
+
+  .game-title-tagline {
+    font-size: 12px;
+  }
+
+  .game-title-actions {
+    gap: 8px;
+  }
+
+  .game-title-btn {
+    min-height: 44px;
+    padding: 9px 12px;
+    font-size: 13px;
+  }
+
+  #game-quest-pill {
+    top: calc(max(8px, var(--safe-top)) + 98px);
+    left: max(8px, var(--safe-left));
+    max-width: calc(100vw - 16px);
+    min-height: 28px;
+    padding: 4px 9px 4px 8px;
+    font-size: 11px;
+  }
+
+  .game-modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .goshuin-passport,
+  .omikuji-slip {
+    width: 100%;
+    max-width: 100%;
+    max-height: 82dvh;
+    border-radius: 22px 22px 0 0;
+    padding: 10px 14px calc(16px + var(--safe-bottom));
+    transform: translate3d(0, 20px, 0);
+  }
+
+  .game-modal-backdrop.is-open .goshuin-passport,
+  .game-modal-backdrop.is-open .omikuji-slip {
+    transform: translate3d(0, 0, 0);
+  }
+
+  .goshuin-festival-box {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .game-toast {
+    top: calc(max(8px, var(--safe-top)) + 54px);
+  }
+
+  .mobile-interior-hint {
+    bottom: calc(290px + var(--safe-bottom));
+  }
+}
+
+/* Landscape Phone Guard for Game Controls & Modals (812x375) */
+@media (max-height: 500px) and (pointer: coarse) {
+  #game-quest-pill {
+    display: none !important;
+  }
+
+  #mobile-game-actions {
+    right: calc(132px + var(--safe-right));
+    bottom: calc(60px + var(--safe-bottom));
+    gap: 8px;
+  }
+
+  .mobile-hop-btn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .mobile-action-btn {
+    width: 54px;
+    height: 54px;
+  }
+
+  #game-title-overlay {
+    padding: 8px 14px max(10px, var(--safe-bottom));
+  }
+
+  .game-title-card {
+    padding: 12px 16px;
+    gap: 7px;
+  }
+
+  .goshuin-passport,
+  .omikuji-slip {
+    max-height: calc(100dvh - 16px);
+    padding: 10px 14px calc(12px + var(--safe-bottom));
+  }
+
+  .game-toast {
+    top: calc(max(6px, var(--safe-top)) + 44px);
+  }
+}
+
 /* --------------------------------------------------------------------------
    iOS Safari WebGL Compositor Optimization:
    Disable backdrop-filter on all persistent mobile/coarse HUD chrome with
@@ -3639,8 +5267,11 @@ input[type="range"],
   #hud-delight,
   #hud-controls,
   #mobile-joystick-root,
+  #mobile-game-actions,
   #prompt-root,
-  .portal-modal-backdrop {
+  .portal-modal-backdrop,
+  .game-modal-backdrop,
+  .game-modal-backdrop.is-open {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -3669,6 +5300,10 @@ input[type="range"],
   .prompt-pill,
   .hud-toast,
   .hud-toast.is-visible,
+  .game-toast,
+  .game-toast.is-visible,
+  #game-quest-pill,
+  .game-title-card,
   .wasd-hint,
   .wasd-hint.is-visible,
   .skip-links-nav,
@@ -3688,12 +5323,20 @@ input[type="range"],
   .discovery-popover,
   .discovery-popover.is-open,
   .portal-modal,
-  #portal-modal .portal-dialog {
+  #portal-modal .portal-dialog,
+  .goshuin-passport {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: linear-gradient(180deg, rgba(16, 19, 27, 0.95) 0%, rgba(10, 12, 18, 0.92) 100%);
     border: 1px solid rgba(255, 224, 178, 0.14);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-glass);
+  }
+
+  .omikuji-slip,
+  .mobile-hop-btn,
+  .mobile-action-btn {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   /* At most ONE active modal/sheet may use subtle blur(6px) when Mobile Ultra is chosen */
@@ -3712,14 +5355,21 @@ html[data-quality="eco"] #hud-top,
 html[data-quality="eco"] #hud-delight,
 html[data-quality="eco"] #hud-controls,
 html[data-quality="eco"] #mobile-joystick-root,
+html[data-quality="eco"] #mobile-game-actions,
 html[data-quality="eco"] #prompt-root,
 html[data-quality="eco"] #prop-inspector-root,
-html[data-quality="eco"] .portal-modal-backdrop {
+html[data-quality="eco"] .portal-modal-backdrop,
+html[data-quality="eco"] .game-modal-backdrop,
+html[data-quality="eco"] .game-modal-backdrop.is-open,
+html[data-quality="eco"] .omikuji-slip,
+html[data-quality="eco"] .mobile-hop-btn,
+html[data-quality="eco"] .mobile-action-btn {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
 
-html[data-quality="eco"] .portal-modal-backdrop {
+html[data-quality="eco"] .portal-modal-backdrop,
+html[data-quality="eco"] .game-modal-backdrop {
   background: rgba(4, 5, 8, 0.78);
 }
 
@@ -3747,6 +5397,10 @@ html[data-quality="eco"] .prop-prompt,
 html[data-quality="eco"] .prompt-pill,
 html[data-quality="eco"] .hud-toast,
 html[data-quality="eco"] .hud-toast.is-visible,
+html[data-quality="eco"] .game-toast,
+html[data-quality="eco"] .game-toast.is-visible,
+html[data-quality="eco"] #game-quest-pill,
+html[data-quality="eco"] .game-title-card,
 html[data-quality="eco"] .wasd-hint,
 html[data-quality="eco"] .wasd-hint.is-visible,
 html[data-quality="eco"] .skip-links-nav,
@@ -3767,7 +5421,8 @@ html[data-quality="eco"] .prop-inspector,
 html[data-quality="eco"] .discovery-popover,
 html[data-quality="eco"] .discovery-popover.is-open,
 html[data-quality="eco"] .portal-modal,
-html[data-quality="eco"] #portal-modal .portal-dialog {
+html[data-quality="eco"] #portal-modal .portal-dialog,
+html[data-quality="eco"] .goshuin-passport {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background: linear-gradient(180deg, rgba(16, 19, 27, 0.95) 0%, rgba(10, 12, 18, 0.92) 100%);
@@ -3804,6 +5459,11 @@ html[data-quality="eco"] #portal-modal .portal-dialog {
   .prop-inspector,
   .discovery-popover,
   .hud-toast,
+  .game-toast,
+  #game-quest-pill,
+  .game-title-card,
+  .goshuin-passport,
+  .game-modal-backdrop,
   .minimap-box,
   .wasd-hint,
   .portal-modal,
@@ -3826,6 +5486,10 @@ html[data-quality="eco"] #portal-modal .portal-dialog {
   .prop-inspector,
   .discovery-popover,
   .hud-toast,
+  .game-toast,
+  #game-quest-pill,
+  .game-title-card,
+  .goshuin-passport,
   .minimap-box,
   .portal-modal,
   .mobile-joystick__base,

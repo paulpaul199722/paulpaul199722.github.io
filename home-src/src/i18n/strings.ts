@@ -1,4 +1,5 @@
 import type { AreaId, PropNodeName } from '../scene/cabinContract';
+import type { JapanPropNodeName, JapanZoneId } from '../scene/japanContract';
 import type { CabinState, Lang, SeasonName, ViewMode } from '../state/cabinStore';
 
 export type BilingualEntry = Readonly<Record<Lang, string>>;
@@ -471,6 +472,160 @@ export const STRINGS = {
   'minimap.toggleLevel': {
     zh: '切換樓層視圖 (GF / L2)',
     en: 'Switch Floor Level (GF / L2)',
+  },
+  'minimap.scopeEstate': {
+    zh: '全境',
+    en: 'Estate',
+  },
+  'minimap.scopeCabin': {
+    zh: '木屋',
+    en: 'Cabin',
+  },
+  'minimap.estateTitle': {
+    zh: '全境雷達',
+    en: 'ESTATE',
+  },
+  'minimap.scopeToggleAria': {
+    zh: '切換全境庭園地圖與木屋平面圖',
+    en: 'Toggle Estate sanctuary map and Cabin floorplan',
+  },
+
+  // Japandi Sanctuary Game Title Screen, Quest, Goshuin Passport, Omikuji & Mobile Controls
+  'game.title.eyebrow': {
+    zh: 'NORDIC × KYOTO SANCTUARY',
+    en: '北歐木屋・和風秘境',
+  },
+  'game.title.main': {
+    zh: '北歐木屋・和風秘境',
+    en: 'Nordic × Kyoto Sanctuary',
+  },
+  'game.title.tagline': {
+    zh: '日本出發前嘅療癒探索小世界 · 收集 8 枚御朱印與祈願紙鶴',
+    en: 'A serene Japandi mini-world before Japan · Collect 8 Goshuin seals & origami cranes',
+  },
+  'game.title.play': {
+    zh: '開始探索',
+    en: 'Play Sanctuary',
+  },
+  'game.title.diorama': {
+    zh: '全景建築模式',
+    en: 'Diorama View',
+  },
+  'game.passport.buttonAria': {
+    zh: '開啟旅日御朱印帳與任務進度',
+    en: 'Open Goshuin Passport & exploration progress',
+  },
+  'game.passport.title': {
+    zh: '旅日御朱印帳',
+    en: 'Goshuin Passport',
+  },
+  'game.passport.subtitle': {
+    zh: 'Goshuin-chō · 36m 京都秘境探索紀錄',
+    en: 'Goshuin-chō · Kyoto Sanctuary Chronicle',
+  },
+  'game.passport.stamps': {
+    zh: '御朱印',
+    en: 'Stamps',
+  },
+  'game.passport.cranes': {
+    zh: '祈願紙鶴',
+    en: 'Cranes',
+  },
+  'game.passport.go': {
+    zh: '前往',
+    en: 'Go',
+  },
+  'game.passport.revisit': {
+    zh: '重訪',
+    en: 'Visit',
+  },
+  'game.passport.stamped': {
+    zh: '已受領',
+    en: 'Stamped',
+  },
+  'game.passport.drinksTitle': {
+    zh: '深夜自販機收藏',
+    en: 'Midnight Jihanki Drinks',
+  },
+  'game.passport.fortuneTitle': {
+    zh: '最新御神籤',
+    en: 'Latest Omikuji',
+  },
+  'game.passport.viewFortune': {
+    zh: '重閱吉籤',
+    en: 'Read Slip',
+  },
+  'game.passport.festivalTitle': {
+    zh: '京都燈籠祭典',
+    en: 'Matsuri Lantern Festival',
+  },
+  'game.passport.festivalLocked': {
+    zh: '收集 8 枚御朱印或 8 隻金色紙鶴即可解鎖夜間祭典盛景',
+    en: 'Collect 8/8 Goshuin seals or 8/8 golden cranes to unlock Festival Mode',
+  },
+  'game.passport.festivalOn': {
+    zh: '祭典燈火盛開中 ✓',
+    en: 'Festival Glow Active ✓',
+  },
+  'game.passport.festivalOff': {
+    zh: '開啟燈籠祭典',
+    en: 'Activate Festival',
+  },
+  'game.passport.appsTitle': {
+    zh: 'ChillPark 生態應用',
+    en: 'ChillPark Ecosystem',
+  },
+  'game.passport.close': {
+    zh: '關閉御朱印帳',
+    en: 'Close Goshuin Passport',
+  },
+  'game.omikuji.eyebrow': {
+    zh: '伏見稻荷秘境 · 御神籤',
+    en: 'INARI SANCTUARY · OMIKUJI',
+  },
+  'game.omikuji.luckySpot': {
+    zh: '吉地推薦',
+    en: 'Lucky Spot',
+  },
+  'game.omikuji.luckyItem': {
+    zh: '開運小物',
+    en: 'Lucky Item',
+  },
+  'game.omikuji.travelTip': {
+    zh: '旅日貼士',
+    en: 'Japan Tip',
+  },
+  'game.omikuji.drawAgain': {
+    zh: '再抽一籤',
+    en: 'Draw Again',
+  },
+  'game.omikuji.accept': {
+    zh: '收下吉籤',
+    en: 'Keep Blessing',
+  },
+  'game.omikuji.close': {
+    zh: '關閉御神籤',
+    en: 'Close Omikuji slip',
+  },
+  'game.mobile.hop': {
+    zh: '跳躍',
+    en: 'Hop',
+  },
+  'game.mobile.hopAria': {
+    zh: '輕躍跳起 (Space)',
+    en: 'Hop / Jump (Space)',
+  },
+  'game.mobile.actIdle': {
+    zh: '互動',
+    en: 'Act',
+  },
+  'game.mobile.actAria': {
+    zh: '與附近景物互動',
+    en: 'Interact with nearby landmark or prop',
+  },
+  'game.wasd.hop': {
+    zh: '跳躍',
+    en: 'Hop',
   },
 
   // Native-Feel Mobile Touch UX Copy
@@ -1144,5 +1299,93 @@ export function getPortalDescription(portalId: PortalId, lang: Lang): string {
       return t('portal.pills.desc', lang);
     case 'workout':
       return t('portal.workout.desc', lang);
+  }
+}
+
+/** Returns ultra-compact localized label for Japanese Sanctuary thumb-dock & minimap pills. */
+export function getJapanZoneShortLabel(zoneId: JapanZoneId, lang: Lang): string {
+  switch (zoneId) {
+    case 'torii_plaza':
+      return lang === 'zh' ? '鳥居' : 'Torii';
+    case 'zen_garden':
+      return lang === 'zh' ? '茶室' : 'Zen';
+    case 'inari_shrine':
+      return lang === 'zh' ? '神社' : 'Shrine';
+    case 'onsen_grove':
+      return lang === 'zh' ? '溫泉' : 'Onsen';
+  }
+}
+
+/** Returns concise 2–4 char tactile action verb for `#mobile-action-btn` when near a Japanese landmark. */
+export function getJapanPropActionVerb(
+  propName: JapanPropNodeName,
+  lang: Lang,
+): string {
+  switch (propName) {
+    case 'Prop_Torii_Gate':
+      return lang === 'zh' ? '點亮燈籠' : 'Lanterns';
+    case 'Prop_Vending_Machine':
+      return lang === 'zh' ? '買飲品' : 'Drink';
+    case 'Prop_Jizo_Shrine':
+      return lang === 'zh' ? '獻花祈福' : 'Bless';
+    case 'Prop_Tea_Pavilion':
+      return lang === 'zh' ? '點抹茶' : 'Matcha';
+    case 'Prop_Shishi_Odoshi':
+      return lang === 'zh' ? '敲鹿威' : 'Clack';
+    case 'Prop_Inari_Shrine':
+      return lang === 'zh' ? '搖鈴祈願' : 'Omikuji';
+    case 'Prop_Ema_Board':
+      return lang === 'zh' ? '掛繪馬' : 'Wish';
+    case 'Prop_Onsen_Pool':
+      return lang === 'zh' ? '泡柚子湯' : 'Onsen';
+  }
+}
+
+/** Returns concise 2–4 char tactile action verb for `#mobile-action-btn` when near a Nordic Cabin prop. */
+export function getCabinPropCompactVerb(
+  propName: PropNodeName,
+  state: Partial<CabinState>,
+  lang: Lang,
+): string {
+  const zh = lang === 'zh';
+  switch (propName) {
+    case 'Prop_Front_Door':
+      return state.frontDoorOpen ? (zh ? '關正門' : 'Close') : zh ? '開正門' : 'Open';
+    case 'Prop_Patio_Door':
+      return state.patioDoorOpen ? (zh ? '關趟門' : 'Close') : zh ? '開趟門' : 'Slide';
+    case 'Prop_Fireplace':
+      return state.fireplaceOn ? (zh ? '調壁爐' : 'Hearth') : zh ? '點壁爐' : 'Ignite';
+    case 'Prop_Main_Dimmer':
+      return zh ? '調暖光' : 'Dimmer';
+    case 'Prop_Vinyl_Player':
+      return state.vinylPlaying ? (zh ? '停黑膠' : 'Pause') : zh ? '播黑膠' : 'Vinyl';
+    case 'Prop_Study_PC':
+      return zh ? '工作站' : 'Desk';
+    case 'Prop_Desk_Lamp':
+      return zh ? '書檯燈' : 'Lamp';
+    case 'Prop_Loft_Blinds':
+      return zh ? '百葉窗' : 'Blinds';
+    case 'Prop_Bedside_Lamp':
+      return zh ? '床頭燈' : 'Lamp';
+    case 'Prop_Pill_Box':
+      return zh ? '食藥盒' : 'Pills';
+    case 'Prop_Dumbbells':
+      return zh ? '訓練架' : 'Train';
+    case 'Prop_Garden_Lights':
+      return zh ? '庭園燈' : 'Lights';
+    case 'Prop_Weather_Station':
+      return zh ? '看天氣' : 'Weather';
+    case 'Prop_Atrium_Pendant':
+      return zh ? '中庭燈' : 'Pendant';
+    case 'Prop_Espresso_Bar':
+      return zh ? '沖咖啡' : 'Brew';
+    case 'Prop_Wall_Clock':
+      return zh ? '切秒針' : 'Clock';
+    case 'Prop_Terrace_Tub':
+      return zh ? '檜木湯' : 'Tub';
+    case 'Prop_Wellness_Mirror':
+      return zh ? '感應鏡' : 'Mirror';
+    case 'Prop_String_Lights':
+      return zh ? '愛迪生' : 'Bulbs';
   }
 }

@@ -38,6 +38,16 @@ export default defineConfig({
               test: /[\\/]src[\\/]shaders[\\/]/,
               priority: 15,
             },
+            {
+              name: 'japan-world',
+              test: /[\\/]src[\\/](?:scene[\\/]japan|state[\\/]gameStore)/,
+              priority: 15,
+            },
+            {
+              name: 'cabin-ui',
+              test: /[\\/]src[\\/](?:ui|i18n)[\\/]/,
+              priority: 12,
+            },
           ],
         },
       },

@@ -938,8 +938,8 @@ function createOnsenSteamPlume(initialMobile: boolean) {
       varying float vSeed;
 
       void main() {
-        float active = clamp(uOnsenSteaming, 0.0, 1.0);
-        if (active <= 0.002) {
+        float steamActive = clamp(uOnsenSteaming, 0.0, 1.0);
+        if (steamActive <= 0.002) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           gl_PointSize = 0.0;
           vLife = 0.0;
@@ -966,7 +966,7 @@ function createOnsenSteamPlume(initialMobile: boolean) {
         float coldGrow = mix(0.92, 1.24, clamp((uSteamBoost - 1.0) / 0.65, 0.0, 1.0));
         float lifeGrow = 0.55 + 0.72 * pow(max(t, 0.0001), 0.65);
         float distScale = clamp(12.0 / max(1.8, -mvPos.z), 0.35, 2.2);
-        gl_PointSize = clamp(aSteam.z * lifeGrow * coldGrow * distScale * uPixelRatio * (0.65 + 0.35 * active), 6.0, 118.0);
+        gl_PointSize = clamp(aSteam.z * lifeGrow * coldGrow * distScale * uPixelRatio * (0.65 + 0.35 * steamActive), 6.0, 118.0);
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -981,8 +981,8 @@ function createOnsenSteamPlume(initialMobile: boolean) {
       ${NOISE_GLSL_HELPERS}
 
       void main() {
-        float active = clamp(uOnsenSteaming, 0.0, 1.0);
-        if (active <= 0.002) discard;
+        float steamActive = clamp(uOnsenSteaming, 0.0, 1.0);
+        if (steamActive <= 0.002) discard;
 
         vec2 p = gl_PointCoord - vec2(0.5);
         float r2 = dot(p, p);
@@ -995,7 +995,7 @@ function createOnsenSteamPlume(initialMobile: boolean) {
         float vapor = jpFbm3(nUv);
         float wisp = smoothstep(0.26, 0.86, vapor * 0.75 + radial * 0.35);
 
-        float alpha = clamp(radial * lifeEnv * wisp * 0.25 * uSteamBoost * active, 0.0, 0.44);
+        float alpha = clamp(radial * lifeEnv * wisp * 0.25 * uSteamBoost * steamActive, 0.0, 0.44);
         if (alpha <= 0.002) discard;
 
         vec3 warmGeothermal = vec3(0.92, 0.88, 0.82);
