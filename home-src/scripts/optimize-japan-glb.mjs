@@ -1,0 +1,2576 @@
+#!/usr/bin/env node
+/**
+ * Japanese Sanctuary Dual-Tier GLB Optimization & Self-Audit Pipeline
+ *
+ * Compresses `home-src/blender/japan_sanctuary_raw.glb` into BOTH:
+ * - Desktop Ultra: `home-src/public/models/japan_sanctuary.glb` (< 2.40 MB)
+ * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (< 1.15 MB, ~35k-60k tris)
+ *
+ * Key guarantees:
+ * - Strips ALL `KHR_materials_specular`, `KHR_materials_clearcoat`, and
+ *   `KHR_materials_sheen` from every non-glass material.
+ * - Consolidates identical/band-compatible opaque PBR materials via 16-bit `COLOR_0`
+ *   linear RGB (<= 24 materials total) while keeping seasonal sakura/maple foliage,
+ *   water, glass, and distinct emissives cleanly separated.
+ * - Merges static opaque/emissive siblings inside `Japan_Static` and `Japan_Emissive`
+ *   (and static opaque sub-parts within `Prop_*`) while strictly preserving:
+ *     - All 7 canonical structural groups (`Japan_Static`, `Japan_Foliage`,
+ *       `Japan_Emissive`, `Japan_Water`, `Japan_Dynamic`, `Col_Japan_Floors`,
+ *       `Col_Japan_Blockers`)
+ *     - All 8 `Prop_*` exact world pivots (<= 1e-4m)
+ *     - `Shishi_Arm_Pivot` and `Shrine_Suzu_Pivot`
+ *     - `Koi_Fish_0..4` and `Collectible_Crane_0..7`
+ *     - `Japan_Koi_Pond_Water` and `Japan_Onsen_Water` (direct meshes + UV0)
+ *     - `Col_Japan_Floors` and `Col_Japan_Blockers` (un-simplified colliders)
+ *     - `TEXCOORD_0` (`UV0`) on foliage and water
+ * - ZERO UV STRIPING: Never passes `'Permissive'` to `MeshoptSimplifier.simplify`.
+ *   Only decimates organic/curved high-poly meshes (boulders, tree trunks, bamboo,
+ *   foliage) with `flags: ['LockBorder']` while keeping planar roofs, bridge,
+ *   vending machine, shrine, pavilion, stairs, and fences crisp.
+ * - Compresses embedded `Japan_Foliage_Atlas` as RGBA WebP (`alphaQuality: 95`,
+ *   512px Desktop / 512px Mobile, verifying `hasAlpha === true`).
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
+import { Logger, NodeIO, Verbosity } from '@gltf-transform/core';
+import {
+  ALL_EXTENSIONS,
+  EXTMeshoptCompression,
+  EXTTextureWebP,
+  KHRTextureTransform,
+} from '@gltf-transform/extensions';
+import {
+  TextureResizeFilter,
+  compressTexture,
+  dedup,
+  getBounds,
+  getTextureColorSpace,
+  joinPrimitives,
+  listTextureInfoByMaterial,
+  listTextureSlots,
+  prune,
+  quantize,
+  reorder,
+  transformPrimitive,
+  weld,
+} from '@gltf-transform/functions';
+import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const HOME_SRC_DIR = path.resolve(SCRIPT_DIR, '..');
+const DEFAULT_INPUT = path.join(HOME_SRC_DIR, 'blender', 'japan_sanctuary_raw.glb');
+const DEFAULT_OUTPUT_DESKTOP = path.join(HOME_SRC_DIR, 'public', 'models', 'japan_sanctuary.glb');
+const DEFAULT_OUTPUT_MOBILE = path.join(HOME_SRC_DIR, 'public', 'models', 'japan_sanctuary_mobile.glb');
+const DEFAULT_LAYOUT = path.join(HOME_SRC_DIR, 'blender', 'japan_layout.json');
+const DEFAULT_DRY_TEST_INPUT = path.join(
+  HOME_SRC_DIR,
+  'blender',
+  'assets_cc0',
+  'quaternius',
+  'BirchTree_1.glb',
+);
+
+const BYTES_PER_MB = 1_000_000;
+const PIVOT_TOLERANCE_M = 1e-4;
+const BOTANICAL_ATLAS_PATTERN = /foliage|atlas/i;
+const PROCEDURAL_TEX_PATTERN = /^Tex_/i;
+const BOTANICAL_WEBP_ALPHA_QUALITY = 95;
+const LINEAR_RESIZE_THRESHOLD_BYTES = 35_000;
+const LINEAR_FALLBACK_CAP = 256;
+
+const CANONICAL_JAPAN_GROUPS = [
+  'Japan_Static',
+  'Japan_Foliage',
+  'Japan_Emissive',
+  'Japan_Water',
+  'Japan_Dynamic',
+  'Col_Japan_Floors',
+  'Col_Japan_Blockers',
+];
+const CANONICAL_GROUP_SET = new Set(CANONICAL_JAPAN_GROUPS);
+
+const CANONICAL_JAPAN_PROPS = [
+  'Prop_Torii_Gate',
+  'Prop_Vending_Machine',
+  'Prop_Jizo_Shrine',
+  'Prop_Tea_Pavilion',
+  'Prop_Shishi_Odoshi',
+  'Prop_Inari_Shrine',
+  'Prop_Ema_Board',
+  'Prop_Onsen_Pool',
+];
+
+const REQUIRED_ANIMATED_PIVOTS = ['Shishi_Arm_Pivot', 'Shrine_Suzu_Pivot'];
+const REQUIRED_KOI_NAMES = Array.from({ length: 5 }, (_, i) => `Koi_Fish_${i}`);
+const REQUIRED_CRANE_NAMES = Array.from({ length: 8 }, (_, i) => `Collectible_Crane_${i}`);
+const REQUIRED_WATER_NAMES = ['Japan_Koi_Pond_Water', 'Japan_Onsen_Water'];
+const WATER_NAME_SET = new Set(REQUIRED_WATER_NAMES);
+const DYNAMIC_PROTECTED_EXACT = new Set([
+  ...REQUIRED_ANIMATED_PIVOTS,
+  ...REQUIRED_KOI_NAMES,
+  ...REQUIRED_CRANE_NAMES,
+  ...REQUIRED_WATER_NAMES,
+]);
+
+const STRIPPABLE_MATERIAL_EXTENSIONS = [
+  'KHR_materials_specular',
+  'KHR_materials_clearcoat',
+  'KHR_materials_sheen',
+];
+
+const PROFILE_DEFAULTS = {
+  desktop: {
+    output: DEFAULT_OUTPUT_DESKTOP,
+    maxTexSize: 512,
+    maxProceduralTexSize: 512,
+    webpQuality: 84,
+    maxSizeMb: 2.4,
+    warnSizeMb: 2.25,
+    maxMaterials: 24,
+    minTriangles: null,
+    maxTriangles: null,
+  },
+  mobile: {
+    output: DEFAULT_OUTPUT_MOBILE,
+    maxTexSize: 512,
+    maxProceduralTexSize: 256,
+    webpQuality: 78,
+    maxSizeMb: 1.15,
+    warnSizeMb: 1.05,
+    maxMaterials: 24,
+    minTriangles: 28_000,
+    maxTriangles: 62_000,
+    softMinTriangles: 35_000,
+    softMaxTriangles: 60_000,
+  },
+};
+
+function printHelp() {
+  console.log(`Usage: node home-src/scripts/optimize-japan-glb.mjs [options] [input] [output]
+
+Options:
+  -i, --input <path>               Input raw GLB (default: home-src/blender/japan_sanctuary_raw.glb)
+  -o, --output <path>              Output GLB (single profile mode)
+      --profile <desktop|mobile|both>
+                                   Build tier(s) (default: both when -o omitted, else desktop)
+      --layout <path>              Path to japan_layout.json (optional contract verification)
+      --skip-meshopt-simplify      Skip LockBorder Meshopt decimation on mobile
+      --max-tex-size <px>          Max embedded texture width/height (default: 512)
+      --max-procedural-tex <px>    Max procedural normal/roughness size (desktop: 512, mobile: 256)
+      --webp-quality <1-100>       WebP quality for sRGB textures (desktop: 84, mobile: 78)
+      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 2.40, mobile: 1.15)
+      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 2.25, mobile: 1.05)
+      --max-materials <n>          Maximum allowed materials (default: 24)
+      --dry-test                   Run self-test on CC0 sample GLB into os.tmpdir() and clean up
+      --json                       Emit pure JSON self-audit report
+  -h, --help                       Show this help message`);
+}
+
+function parseArgs(argv) {
+  const opts = {
+    input: null,
+    output: null,
+    profile: null,
+    layout: DEFAULT_LAYOUT,
+    skipMeshoptSimplify: false,
+    maxTexSize: null,
+    maxProceduralTexSize: null,
+    webpQuality: null,
+    maxSizeMb: null,
+    warnSizeMb: null,
+    maxMaterials: null,
+    dryTest: false,
+    json: false,
+  };
+  const positional = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '-h' || arg === '--help') {
+      printHelp();
+      process.exit(0);
+    } else if (arg === '-i' || arg === '--input') {
+      opts.input = argv[++i] ?? null;
+    } else if (arg === '-o' || arg === '--output') {
+      opts.output = argv[++i] ?? null;
+    } else if (arg === '--profile') {
+      opts.profile = String(argv[++i] ?? 'both').toLowerCase();
+    } else if (arg === '--layout') {
+      opts.layout = argv[++i] ?? DEFAULT_LAYOUT;
+    } else if (arg === '--skip-meshopt-simplify') {
+      opts.skipMeshoptSimplify = true;
+    } else if (arg === '--max-tex-size') {
+      opts.maxTexSize = Number(argv[++i]);
+    } else if (arg === '--max-procedural-tex') {
+      opts.maxProceduralTexSize = Number(argv[++i]);
+    } else if (arg === '--webp-quality') {
+      opts.webpQuality = Number(argv[++i]);
+    } else if (arg === '--max-size-mb') {
+      opts.maxSizeMb = Number(argv[++i]);
+    } else if (arg === '--warn-size-mb') {
+      opts.warnSizeMb = Number(argv[++i]);
+    } else if (arg === '--max-materials') {
+      opts.maxMaterials = Number(argv[++i]);
+    } else if (arg === '--dry-test') {
+      opts.dryTest = true;
+    } else if (arg === '--json') {
+      opts.json = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown flag: ${arg}`);
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  if (!opts.input && positional[0]) opts.input = positional[0];
+  if (!opts.output && positional[1]) opts.output = positional[1];
+
+  if (!opts.profile) {
+    opts.profile = opts.dryTest || opts.output ? 'desktop' : 'both';
+  }
+  if (!['desktop', 'mobile', 'both'].includes(opts.profile)) {
+    throw new Error(`Invalid --profile: ${opts.profile} (expected desktop, mobile, or both)`);
+  }
+  if (opts.profile === 'both' && opts.output) {
+    throw new Error('Cannot specify a single -o/--output path together with --profile both');
+  }
+
+  opts.layout = path.resolve(opts.layout);
+  return opts;
+}
+
+function resolveProfileOpts(rawOpts, profileName) {
+  const defaults = PROFILE_DEFAULTS[profileName];
+  const opts = {
+    ...rawOpts,
+    profile: profileName,
+    maxTexSize: rawOpts.maxTexSize ?? defaults.maxTexSize,
+    maxProceduralTexSize: rawOpts.maxProceduralTexSize ?? defaults.maxProceduralTexSize,
+    webpQuality: rawOpts.webpQuality ?? defaults.webpQuality,
+    maxSizeMb: rawOpts.maxSizeMb ?? defaults.maxSizeMb,
+    warnSizeMb: rawOpts.warnSizeMb ?? defaults.warnSizeMb,
+    maxMaterials: rawOpts.maxMaterials ?? defaults.maxMaterials,
+    minTriangles: defaults.minTriangles ?? null,
+    maxTriangles: defaults.maxTriangles ?? null,
+    softMinTriangles: defaults.softMinTriangles ?? null,
+    softMaxTriangles: defaults.softMaxTriangles ?? null,
+  };
+
+  if (opts.dryTest) {
+    opts.input = path.resolve(opts.input ?? DEFAULT_DRY_TEST_INPUT);
+    opts.output = opts.output
+      ? path.resolve(opts.output)
+      : path.join(os.tmpdir(), `optimize-japan-dry-${profileName}-${process.pid}.glb`);
+  } else {
+    opts.input = path.resolve(opts.input ?? DEFAULT_INPUT);
+    opts.output =
+      rawOpts.profile === 'both'
+        ? path.resolve(defaults.output)
+        : path.resolve(opts.output ?? defaults.output);
+  }
+
+  if (!Number.isFinite(opts.maxTexSize) || opts.maxTexSize <= 0) {
+    throw new Error(`Invalid --max-tex-size: ${opts.maxTexSize}`);
+  }
+  if (!Number.isFinite(opts.maxProceduralTexSize) || opts.maxProceduralTexSize <= 0) {
+    throw new Error(`Invalid --max-procedural-tex: ${opts.maxProceduralTexSize}`);
+  }
+  if (!Number.isFinite(opts.webpQuality) || opts.webpQuality < 1 || opts.webpQuality > 100) {
+    throw new Error(`Invalid --webp-quality: ${opts.webpQuality}`);
+  }
+  if (!Number.isFinite(opts.maxSizeMb) || opts.maxSizeMb <= 0) {
+    throw new Error(`Invalid --max-size-mb: ${opts.maxSizeMb}`);
+  }
+  if (!Number.isFinite(opts.warnSizeMb) || opts.warnSizeMb <= 0) {
+    throw new Error(`Invalid --warn-size-mb: ${opts.warnSizeMb}`);
+  }
+  if (!Number.isFinite(opts.maxMaterials) || opts.maxMaterials < 1) {
+    throw new Error(`Invalid --max-materials: ${opts.maxMaterials}`);
+  }
+  return opts;
+}
+
+function loadJapanLayoutContract(layoutPath) {
+  let structuralGroups = [...CANONICAL_JAPAN_GROUPS];
+  let propNames = [...CANONICAL_JAPAN_PROPS];
+
+  if (fs.existsSync(layoutPath)) {
+    const layout = JSON.parse(fs.readFileSync(layoutPath, 'utf8'));
+    if (layout.structuralGroups && typeof layout.structuralGroups === 'object') {
+      const keys = Object.keys(layout.structuralGroups);
+      if (keys.length >= 7) {
+        for (const g of CANONICAL_JAPAN_GROUPS) {
+          if (!keys.includes(g)) {
+            throw new Error(`Layout ${layoutPath} missing canonical structural group: ${g}`);
+          }
+        }
+        structuralGroups = keys;
+      }
+    }
+    if (Array.isArray(layout.props) && layout.props.length > 0) {
+      const fromLayout = layout.props.map((p) => p?.nodeName).filter(Boolean);
+      for (const reqProp of CANONICAL_JAPAN_PROPS) {
+        if (!fromLayout.includes(reqProp)) {
+          throw new Error(`Layout ${layoutPath} missing canonical prop: ${reqProp}`);
+        }
+      }
+      propNames = [...new Set(fromLayout)];
+    } else if (layout.props && typeof layout.props === 'object') {
+      const keys = Object.keys(layout.props);
+      for (const reqProp of CANONICAL_JAPAN_PROPS) {
+        if (!keys.includes(reqProp)) {
+          throw new Error(`Layout ${layoutPath} missing canonical prop: ${reqProp}`);
+        }
+      }
+      propNames = keys;
+    }
+  }
+
+  return {
+    structuralGroups,
+    propNames,
+    animatedPivots: [...REQUIRED_ANIMATED_PIVOTS],
+    koiNames: [...REQUIRED_KOI_NAMES],
+    craneNames: [...REQUIRED_CRANE_NAMES],
+    waterNames: [...REQUIRED_WATER_NAMES],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Classification & Traversal Helpers
+// ---------------------------------------------------------------------------
+
+function traverseScene(doc, visitor) {
+  const scene = doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
+  if (!scene) return;
+
+  const visit = (node, ancestors) => {
+    visitor(node, ancestors);
+    const nextAncestors = [...ancestors, node.getName() || ''];
+    for (const child of node.listChildren()) {
+      visit(child, nextAncestors);
+    }
+  };
+
+  for (const child of scene.listChildren()) {
+    visit(child, []);
+  }
+}
+
+function getPrimitiveTriangleCount(prim) {
+  const mode = prim.getMode();
+  const indices = prim.getIndices();
+  const pos = prim.getAttribute('POSITION');
+  const count = indices ? indices.getCount() : (pos ? pos.getCount() : 0);
+  if (mode === 4) return Math.floor(count / 3);
+  if (mode === 5 || mode === 6) return Math.max(0, count - 2);
+  return 0;
+}
+
+function getNodeInstanceCount(node) {
+  const batch = node.getExtension('EXT_mesh_gpu_instancing');
+  if (!batch) return 1;
+  const attr =
+    batch.getAttribute('TRANSLATION') ??
+    batch.getAttribute('ROTATION') ??
+    batch.getAttribute('SCALE');
+  return attr ? Math.max(1, attr.getCount()) : 1;
+}
+
+function isGlassNodeName(name) {
+  return Boolean(name) && /glass/i.test(name) && !/frame|mullion/i.test(name);
+}
+
+function isTransparentGlass(name, ancestors, material) {
+  if (isGlassNodeName(name) || ancestors.some(isGlassNodeName)) return true;
+  if (!material) return false;
+  const matName = material.getName() || '';
+  if (/glass/i.test(matName) && !/frame|mullion/i.test(matName)) return true;
+  return material.getAlphaMode() === 'BLEND' && !/water|foliage|sakura|maple|bamboo/i.test(`${name} ${matName}`);
+}
+
+function isWaterPathOrMaterial(name, ancestors, material) {
+  if (WATER_NAME_SET.has(name) || ancestors.some((a) => WATER_NAME_SET.has(a))) return true;
+  if (name === 'Japan_Water' || ancestors.includes('Japan_Water')) return true;
+  if (material && /water/i.test(material.getName() || '')) return true;
+  return false;
+}
+
+function isFoliageProtectedMaterial(material) {
+  if (!material) return false;
+  const matName = material.getName() || '';
+  if (/sakura|maple|bamboo[_\-\s]?leaf|foliage|atlas|blossom|bloom|fern|lotus/i.test(matName)) {
+    return true;
+  }
+  if (material.getAlphaMode() === 'MASK') return true;
+  const bcTex = material.getBaseColorTexture();
+  if (bcTex && BOTANICAL_ATLAS_PATTERN.test(`${bcTex.getName()} ${bcTex.getURI()}`)) {
+    return true;
+  }
+  return false;
+}
+
+function isUv0ProtectedPath(name, ancestors, material) {
+  if (
+    name === 'Japan_Foliage' ||
+    ancestors.includes('Japan_Foliage') ||
+    isWaterPathOrMaterial(name, ancestors, material)
+  ) {
+    return true;
+  }
+  return isFoliageProtectedMaterial(material);
+}
+
+function isPivotProtectedName(name, protectedNames) {
+  if (!name) return false;
+  if (WATER_NAME_SET.has(name)) return false; // Keep water meshes direct THREE.Mesh nodes
+  if (protectedNames?.has(name)) return true;
+  return (
+    name.startsWith('Prop_') ||
+    name.startsWith('Koi_Fish_') ||
+    name.startsWith('Collectible_Crane_') ||
+    REQUIRED_ANIMATED_PIVOTS.includes(name)
+  );
+}
+
+function mulMat4(a, b) {
+  const out = new Array(16);
+  for (let col = 0; col < 4; col++) {
+    const b0 = b[col * 4];
+    const b1 = b[col * 4 + 1];
+    const b2 = b[col * 4 + 2];
+    const b3 = b[col * 4 + 3];
+    out[col * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+    out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+    out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+    out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+  }
+  return out;
+}
+
+function isIdentityMat4(m) {
+  for (let i = 0; i < 16; i++) {
+    const expected = i % 5 === 0 ? 1 : 0;
+    if (Math.abs(m[i] - expected) > 1e-6) return false;
+  }
+  return true;
+}
+
+function getMatrixRelativeToAncestor(node, ancestorNode) {
+  const chain = [];
+  let cursor = node;
+  while (cursor && cursor !== ancestorNode) {
+    chain.push(cursor);
+    const parentNode = cursor.listParents().find((p) => p.propertyType === 'Node');
+    cursor = parentNode ?? null;
+  }
+  let mat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  for (let i = chain.length - 1; i >= 0; i--) {
+    mat = mulMat4(mat, chain[i].getMatrix());
+  }
+  return mat;
+}
+
+// ---------------------------------------------------------------------------
+// Pivot Preservation & UV0 Pruning
+// ---------------------------------------------------------------------------
+
+function preserveProtectedPivots(doc, protectedNames) {
+  let wrappedCount = 0;
+  const nodes = [...doc.getRoot().listNodes()];
+  for (const node of nodes) {
+    const name = node.getName();
+    if (!name || name.endsWith('_Mesh') || name.startsWith('Mesh_')) continue;
+    if (!isPivotProtectedName(name, protectedNames)) continue;
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    if (node.getSkin() || node.getExtension('EXT_mesh_gpu_instancing')) continue;
+
+    const childName = name.startsWith('Prop_') ? `${name}_Mesh` : `Mesh_${name}`;
+    const child = doc.createNode(childName).setMesh(mesh);
+    node.setMesh(null);
+    node.addChild(child);
+    wrappedCount++;
+  }
+  return wrappedCount;
+}
+
+function pruneUnusedTexcoord0(doc) {
+  const protectedPrims = new Set();
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    for (const prim of mesh.listPrimitives()) {
+      const mat = prim.getMaterial();
+      if (isUv0ProtectedPath(name, ancestors, mat)) {
+        protectedPrims.add(prim);
+      }
+    }
+  });
+
+  let prunedCount = 0;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    const meshName = mesh.getName() || '';
+    const meshProtected = /Japan_Koi_Pond_Water|Japan_Onsen_Water|Japan_Foliage/i.test(meshName);
+    for (const prim of mesh.listPrimitives()) {
+      const uv0 = prim.getAttribute('TEXCOORD_0');
+      if (!uv0) continue;
+      if (meshProtected || protectedPrims.has(prim)) continue;
+      const mat = prim.getMaterial();
+      const hasTextures = mat ? listTextureInfoByMaterial(mat).length > 0 : false;
+      if (!hasTextures) {
+        prim.setAttribute('TEXCOORD_0', null);
+        prunedCount++;
+      }
+    }
+  }
+  return prunedCount;
+}
+
+// ---------------------------------------------------------------------------
+// Material Extension Stripping & 16-bit COLOR_0 Material Consolidation
+// ---------------------------------------------------------------------------
+
+function collectExtensionProtectedMaterials(doc) {
+  const protectedMats = new Set();
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    for (const prim of mesh.listPrimitives()) {
+      const mat = prim.getMaterial();
+      if (mat && isTransparentGlass(name, ancestors, mat)) {
+        protectedMats.add(mat);
+      }
+    }
+  });
+  for (const mat of doc.getRoot().listMaterials()) {
+    const matName = mat.getName() || '';
+    if (/glass/i.test(matName) && !/frame|mullion/i.test(matName)) {
+      protectedMats.add(mat);
+    }
+  }
+  return protectedMats;
+}
+
+function stripNonGlassMaterialExtensions(doc) {
+  const protectedMats = collectExtensionProtectedMaterials(doc);
+  let stripped = 0;
+
+  for (const mat of doc.getRoot().listMaterials()) {
+    if (protectedMats.has(mat)) continue;
+    for (const extName of STRIPPABLE_MATERIAL_EXTENSIONS) {
+      if (mat.getExtension(extName)) {
+        mat.setExtension(extName, null);
+        stripped++;
+      }
+    }
+  }
+
+  const activeExtNames = new Set();
+  for (const mat of doc.getRoot().listMaterials()) {
+    for (const ext of mat.listExtensions()) {
+      activeExtNames.add(ext.extensionName);
+    }
+  }
+  for (const ext of doc.getRoot().listExtensionsUsed()) {
+    const extName = ext.extensionName ?? ext.getName?.() ?? '';
+    if (STRIPPABLE_MATERIAL_EXTENSIONS.includes(extName) && !activeExtNames.has(extName)) {
+      ext.dispose();
+    }
+  }
+  return stripped;
+}
+
+function replaceMaterialReferences(doc, replaceMap) {
+  if (replaceMap.size === 0) return;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const mat = prim.getMaterial();
+      if (mat && replaceMap.has(mat)) {
+        prim.setMaterial(replaceMap.get(mat));
+      }
+    }
+  }
+  for (const oldMat of replaceMap.keys()) {
+    if (oldMat.listParents().every((p) => p.propertyType === 'Root')) {
+      oldMat.dispose();
+    }
+  }
+}
+
+function unifyColliderMaterials(doc) {
+  const colliderPrims = [];
+  const nonColliderMats = new Set();
+
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    const isCol =
+      name === 'Col_Japan_Floors' ||
+      name === 'Col_Japan_Blockers' ||
+      ancestors.includes('Col_Japan_Floors') ||
+      ancestors.includes('Col_Japan_Blockers');
+    for (const prim of mesh.listPrimitives()) {
+      if (isCol) colliderPrims.push(prim);
+      else if (prim.getMaterial()) nonColliderMats.add(prim.getMaterial());
+    }
+  });
+
+  if (colliderPrims.length === 0) return 0;
+
+  let canonicalColMat = doc
+    .getRoot()
+    .listMaterials()
+    .find((m) => /^Mat_JP_Collider$/i.test(m.getName() || '') && !nonColliderMats.has(m));
+
+  if (!canonicalColMat) {
+    canonicalColMat = doc
+      .createMaterial('Mat_JP_Collider')
+      .setBaseColorFactor([0.22, 0.72, 0.44, 1.0])
+      .setMetallicFactor(0.0)
+      .setRoughnessFactor(1.0);
+  }
+
+  let replaced = 0;
+  const oldColMats = new Set();
+  for (const prim of colliderPrims) {
+    const cur = prim.getMaterial();
+    if (cur !== canonicalColMat) {
+      if (cur && !nonColliderMats.has(cur)) oldColMats.add(cur);
+      prim.setMaterial(canonicalColMat);
+      replaced++;
+    }
+    if (prim.getAttribute('COLOR_0')) prim.setAttribute('COLOR_0', null);
+    if (prim.getAttribute('TEXCOORD_0')) prim.setAttribute('TEXCOORD_0', null);
+  }
+  for (const oldMat of oldColMats) {
+    if (oldMat.listParents().every((p) => p.propertyType === 'Root')) {
+      oldMat.dispose();
+    }
+  }
+  return replaced;
+}
+
+function getMaterialTextureSignature(mat, texIdx) {
+  const slots = [
+    ['bc', mat.getBaseColorTextureInfo(), mat.getBaseColorTexture()],
+    ['mr', mat.getMetallicRoughnessTextureInfo(), mat.getMetallicRoughnessTexture()],
+    ['nm', mat.getNormalTextureInfo(), mat.getNormalTexture()],
+    ['oc', mat.getOcclusionTextureInfo(), mat.getOcclusionTexture()],
+    ['em', mat.getEmissiveTextureInfo(), mat.getEmissiveTexture()],
+  ];
+
+  const parts = [];
+  for (const [label, info, tex] of slots) {
+    if (!tex) {
+      parts.push(`${label}:-`);
+      continue;
+    }
+    const id = texIdx.get(tex) ?? -1;
+    const tc = info ? info.getTexCoord() : 0;
+    const xform = info?.getExtension('KHR_texture_transform');
+    const xStr = xform
+      ? `@${xform.getOffset().map((v) => v.toFixed(4)).join(',')}/${xform.getScale().map((v) => v.toFixed(4)).join(',')}/${xform.getRotation().toFixed(4)}`
+      : '';
+    parts.push(`${label}:${id}:${tc}${xStr}`);
+  }
+  return parts.join('|');
+}
+
+function isProtectedMaterialForConsolidation(mat) {
+  if (!mat) return true;
+  const name = mat.getName() || '';
+  if (
+    /glass|water|sakura|maple|bamboo[_\-\s]?leaf|foliage|atlas|blossom|bloom|fern|lotus|emissive|crane|collider|mirror_reflective/i.test(
+      name,
+    )
+  ) {
+    return true;
+  }
+  if (mat.getAlphaMode() !== 'OPAQUE') return true;
+  if (mat.getBaseColorTexture()) return true;
+  if (mat.getEmissiveTexture()) return true;
+  const em = mat.getEmissiveFactor();
+  if (em[0] > 1e-4 || em[1] > 1e-4 || em[2] > 1e-4) return true;
+  return false;
+}
+
+function applyMaterialColorToPrimitive(doc, prim, rgb) {
+  const pos = prim.getAttribute('POSITION');
+  if (!pos) return;
+  const vertCount = pos.getCount();
+  const existing = prim.getAttribute('COLOR_0');
+
+  if (existing) {
+    const compCount = existing.getElementSize();
+    const sharedOutside =
+      existing.listParents().filter((p) => p.propertyType === 'Primitive').length > 1;
+    const outArr = new Float32Array(vertCount * 3);
+    const tmp = new Array(compCount).fill(1);
+    for (let i = 0; i < vertCount; i++) {
+      existing.getElement(i, tmp);
+      outArr[i * 3] = Math.min(1, Math.max(0, tmp[0] * rgb[0]));
+      outArr[i * 3 + 1] = Math.min(1, Math.max(0, tmp[1] * rgb[1]));
+      outArr[i * 3 + 2] = Math.min(1, Math.max(0, tmp[2] * rgb[2]));
+    }
+    if (sharedOutside || existing.getType() !== 'VEC3') {
+      const nextAcc = doc
+        .createAccessor()
+        .setType('VEC3')
+        .setArray(outArr)
+        .setBuffer(existing.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer());
+      prim.setAttribute('COLOR_0', nextAcc);
+    } else {
+      existing.setArray(outArr).setNormalized(false);
+    }
+    return;
+  }
+
+  const arr = new Float32Array(vertCount * 3);
+  for (let i = 0; i < vertCount; i++) {
+    arr[i * 3] = rgb[0];
+    arr[i * 3 + 1] = rgb[1];
+    arr[i * 3 + 2] = rgb[2];
+  }
+  const buffer = pos.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+  const acc = doc.createAccessor().setType('VEC3').setArray(arr).setBuffer(buffer);
+  prim.setAttribute('COLOR_0', acc);
+}
+
+function dedupNearIdenticalMaterials(doc) {
+  const texIdx = new Map();
+  doc.getRoot().listTextures().forEach((t, i) => texIdx.set(t, i));
+
+  const buckets = [];
+  const replaceMap = new Map();
+
+  for (const mat of doc.getRoot().listMaterials()) {
+    if (isProtectedMaterialForConsolidation(mat)) continue;
+    const item = {
+      mat,
+      texSig: getMaterialTextureSignature(mat, texIdx),
+      ds: mat.getDoubleSided(),
+      bc: mat.getBaseColorFactor(),
+      m: mat.getMetallicFactor(),
+      r: mat.getRoughnessFactor(),
+    };
+    const matched = buckets.find(
+      (rep) =>
+        rep.texSig === item.texSig &&
+        rep.ds === item.ds &&
+        Math.abs(rep.m - item.m) <= 0.025 &&
+        Math.abs(rep.r - item.r) <= 0.03 &&
+        Math.abs(rep.bc[0] - item.bc[0]) <= 0.018 &&
+        Math.abs(rep.bc[1] - item.bc[1]) <= 0.018 &&
+        Math.abs(rep.bc[2] - item.bc[2]) <= 0.018 &&
+        Math.abs(rep.bc[3] - item.bc[3]) <= 0.018,
+    );
+    if (matched) replaceMap.set(mat, matched.mat);
+    else buckets.push(item);
+  }
+
+  replaceMaterialReferences(doc, replaceMap);
+  return replaceMap.size;
+}
+
+function isCompatiblePbrBucket(rep, item, widePass = false) {
+  if (rep.texSig !== item.texSig || rep.ds !== item.ds) return false;
+  const repMetal = rep.m >= 0.5;
+  const itemMetal = item.m >= 0.5;
+  if (repMetal !== itemMetal) return false;
+
+  const mTol = repMetal ? 0.25 : widePass ? 0.28 : 0.22;
+  if (Math.abs(rep.m - item.m) > mTol) return false;
+
+  const rTol = repMetal ? 0.30 : widePass ? 0.42 : 0.28;
+  if (Math.abs(rep.r - item.r) > rTol) return false;
+
+  return true;
+}
+
+function consolidatePbrMaterialsWithVertexColor(doc, maxMaterials = 24) {
+  const runPass = (widePass) => {
+    const matPrims = new Map();
+    for (const mesh of doc.getRoot().listMeshes()) {
+      for (const prim of mesh.listPrimitives()) {
+        const mat = prim.getMaterial();
+        if (!mat) continue;
+        if (!matPrims.has(mat)) matPrims.set(mat, []);
+        matPrims.get(mat).push(prim);
+      }
+    }
+
+    const texIdx = new Map();
+    doc.getRoot().listTextures().forEach((t, i) => texIdx.set(t, i));
+
+    const candidates = [];
+    for (const mat of doc.getRoot().listMaterials()) {
+      if (isProtectedMaterialForConsolidation(mat)) continue;
+      const prims = matPrims.get(mat);
+      if (!prims || prims.length === 0) continue;
+      candidates.push({
+        mat,
+        prims,
+        tris: prims.reduce((s, p) => s + getPrimitiveTriangleCount(p), 0),
+        texSig: getMaterialTextureSignature(mat, texIdx),
+        ds: mat.getDoubleSided(),
+        bc: mat.getBaseColorFactor(),
+        m: mat.getMetallicFactor(),
+        r: mat.getRoughnessFactor(),
+      });
+    }
+
+    const groups = [];
+    for (const item of candidates) {
+      const matched = groups.find((grp) => isCompatiblePbrBucket(grp[0], item, widePass));
+      if (matched) matched.push(item);
+      else groups.push([item]);
+    }
+
+    let consolidated = 0;
+    for (const grp of groups) {
+      if (grp.length < 2) continue;
+      const canonical = grp[0].mat;
+      const totalWeight = Math.max(1, grp.reduce((s, g) => s + Math.max(1, g.tris), 0));
+      const weightedM = grp.reduce((s, g) => s + g.m * Math.max(1, g.tris), 0) / totalWeight;
+      const weightedR = grp.reduce((s, g) => s + g.r * Math.max(1, g.tris), 0) / totalWeight;
+      canonical
+        .setBaseColorFactor([1, 1, 1, 1])
+        .setMetallicFactor(weightedM < 0.02 ? 0 : weightedM)
+        .setRoughnessFactor(weightedR);
+
+      for (const item of grp) {
+        for (const prim of item.prims) {
+          applyMaterialColorToPrimitive(doc, prim, item.bc);
+          if (item.mat !== canonical) prim.setMaterial(canonical);
+        }
+        if (item.mat !== canonical) {
+          if (item.mat.listParents().every((p) => p.propertyType === 'Root')) {
+            item.mat.dispose();
+          }
+          consolidated++;
+        }
+      }
+    }
+
+    // Ensure every primitive sharing a consolidated vertex-colored material carries COLOR_0.
+    const colorEnabledMats = new Set();
+    for (const mesh of doc.getRoot().listMeshes()) {
+      for (const prim of mesh.listPrimitives()) {
+        const m = prim.getMaterial();
+        if (m && prim.getAttribute('COLOR_0')) colorEnabledMats.add(m);
+      }
+    }
+    for (const mesh of doc.getRoot().listMeshes()) {
+      for (const prim of mesh.listPrimitives()) {
+        const m = prim.getMaterial();
+        if (m && colorEnabledMats.has(m) && !prim.getAttribute('COLOR_0')) {
+          applyMaterialColorToPrimitive(doc, prim, [1, 1, 1]);
+        }
+      }
+    }
+    return consolidated;
+  };
+
+  let count = runPass(false);
+  if (doc.getRoot().listMaterials().length > maxMaterials) {
+    count += runPass(true);
+  }
+  return count;
+}
+
+// ---------------------------------------------------------------------------
+// ZERO-UV-STRIPING Simplification (LockBorder ONLY — NEVER 'Permissive')
+// ---------------------------------------------------------------------------
+
+const CARD_3X3_PATTERN = [
+  0, 1, 4, 0, 4, 3,
+  1, 2, 5, 1, 5, 4,
+  3, 4, 7, 3, 7, 6,
+  4, 5, 8, 4, 8, 7,
+];
+
+function isExact3x3BotanicalCardGrid(prim) {
+  if (prim.getMode() !== 4) return false;
+  const idxAcc = prim.getIndices();
+  const posAcc = prim.getAttribute('POSITION');
+  if (!idxAcc || !posAcc) return false;
+  const idx = idxAcc.getArray();
+  const vertCount = posAcc.getCount();
+  if (idx.length === 0 || idx.length % 24 !== 0 || vertCount % 9 !== 0) return false;
+  const cardCount = idx.length / 24;
+  if (cardCount !== vertCount / 9) return false;
+  for (let c = 0; c < cardCount; c++) {
+    const baseV = c * 9;
+    const baseI = c * 24;
+    for (let k = 0; k < 24; k++) {
+      if (idx[baseI + k] !== baseV + CARD_3X3_PATTERN[k]) return false;
+    }
+  }
+  return true;
+}
+
+function simplifyBotanicalFoliageCards(doc) {
+  let cardsReduced = 0;
+  let trisRemoved = 0;
+  const keepLocalVerts = [0, 2, 6, 8];
+  const localTris = [0, 1, 3, 0, 3, 2];
+
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    if (name !== 'Japan_Foliage' && !ancestors.includes('Japan_Foliage')) return;
+
+    for (const prim of mesh.listPrimitives()) {
+      if (!isExact3x3BotanicalCardGrid(prim)) continue;
+      const posAcc = prim.getAttribute('POSITION');
+      const cardCount = posAcc.getCount() / 9;
+      const newVertCount = cardCount * 4;
+
+      for (const semantic of prim.listSemantics()) {
+        const attr = prim.getAttribute(semantic);
+        if (!attr) continue;
+        const elemSize = attr.getElementSize();
+        const srcArr = attr.getArray();
+        const TypedCtor = srcArr.constructor;
+        const dstArr = new TypedCtor(newVertCount * elemSize);
+        let dstOff = 0;
+        for (let c = 0; c < cardCount; c++) {
+          const baseV = c * 9;
+          for (let lv = 0; lv < 4; lv++) {
+            const srcOff = (baseV + keepLocalVerts[lv]) * elemSize;
+            for (let k = 0; k < elemSize; k++) {
+              dstArr[dstOff++] = srcArr[srcOff + k];
+            }
+          }
+        }
+        const buf = attr.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+        prim.setAttribute(
+          semantic,
+          doc.createAccessor().setType(attr.getType()).setNormalized(attr.getNormalized()).setArray(dstArr).setBuffer(buf),
+        );
+      }
+
+      const IdxCtor = newVertCount > 65535 ? Uint32Array : Uint16Array;
+      const newIdx = new IdxCtor(cardCount * 6);
+      let iOff = 0;
+      for (let c = 0; c < cardCount; c++) {
+        const baseV = c * 4;
+        for (let k = 0; k < 6; k++) newIdx[iOff++] = baseV + localTris[k];
+      }
+      const oldIdx = prim.getIndices();
+      const idxBuf = oldIdx.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+      prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(newIdx).setBuffer(idxBuf));
+
+      cardsReduced += cardCount;
+      trisRemoved += cardCount * 6;
+    }
+  });
+
+  return { cardsReduced, trisRemoved };
+}
+
+function simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error) {
+  if (prim.getMode() !== 4) return false;
+  const posAcc = prim.getAttribute('POSITION');
+  const idxAcc = prim.getIndices();
+  if (!posAcc || !idxAcc) return false;
+
+  const srcIdxArr = idxAcc.getArray();
+  const srcPosArr = posAcc.getArray();
+  const idx32 = srcIdxArr instanceof Uint32Array ? srcIdxArr : new Uint32Array(srcIdxArr);
+  const pos32 = srcPosArr instanceof Float32Array ? srcPosArr : new Float32Array(srcPosArr);
+
+  const srcTris = Math.floor(idx32.length / 3);
+  const targetIdxCount = Math.max(12, Math.floor(srcTris * ratio)) * 3;
+  if (targetIdxCount >= idx32.length) return false;
+
+  // Strictly ['LockBorder'] ONLY — NEVER pass 'Permissive' to avoid UV/normal striping.
+  const [dstIdx32] = MeshoptSimplifier.simplify(
+    idx32,
+    pos32,
+    3,
+    targetIdxCount,
+    error,
+    ['LockBorder'],
+  );
+  if (dstIdx32.length === 0 || dstIdx32.length >= idx32.length) return false;
+
+  const oldVertCount = posAcc.getCount();
+  const oldToNew = new Int32Array(oldVertCount).fill(-1);
+  const newToOld = [];
+  for (let i = 0; i < dstIdx32.length; i++) {
+    const oldV = dstIdx32[i];
+    if (oldToNew[oldV] === -1) {
+      oldToNew[oldV] = newToOld.length;
+      newToOld.push(oldV);
+    }
+  }
+  const uniqueVerts = newToOld.length;
+  if (uniqueVerts === 0) return false;
+
+  for (const semantic of prim.listSemantics()) {
+    const attr = prim.getAttribute(semantic);
+    if (!attr) continue;
+    const elemSize = attr.getElementSize();
+    const srcArr = attr.getArray();
+    const TypedCtor = srcArr.constructor;
+    const dstArr = new TypedCtor(uniqueVerts * elemSize);
+    for (let newV = 0; newV < uniqueVerts; newV++) {
+      const srcOff = newToOld[newV] * elemSize;
+      const dstOff = newV * elemSize;
+      for (let k = 0; k < elemSize; k++) dstArr[dstOff + k] = srcArr[srcOff + k];
+    }
+    const buf = attr.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+    prim.setAttribute(
+      semantic,
+      doc.createAccessor().setType(attr.getType()).setNormalized(attr.getNormalized()).setArray(dstArr).setBuffer(buf),
+    );
+    if (attr.listParents().length === 0) attr.dispose();
+  }
+
+  const IdxCtor = uniqueVerts <= 65534 ? Uint16Array : Uint32Array;
+  const finalIdx = new IdxCtor(dstIdx32.length);
+  for (let i = 0; i < dstIdx32.length; i++) finalIdx[i] = oldToNew[dstIdx32[i]];
+  const idxBuf = idxAcc.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+  prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(finalIdx).setBuffer(idxBuf));
+  if (idxAcc.listParents().length === 0) idxAcc.dispose();
+  return true;
+}
+
+const ARCH_PROP_ANCESTOR_SET = new Set([
+  'Prop_Torii_Gate',
+  'Prop_Vending_Machine',
+  'Prop_Jizo_Shrine',
+  'Prop_Tea_Pavilion',
+  'Prop_Shishi_Odoshi',
+  'Prop_Inari_Shrine',
+  'Prop_Ema_Board',
+  'Japan_Arch_Bridge',
+]);
+const PLANAR_ARCH_PROTECTION_RE =
+  /(?:roof|bridge|vending|shrine|pavilion|torii|ema|stair|plinth|gravel|karesansui|zen_bed|fence|takegaki|deck|engawa|lantern|pillar|beam|post|wall|tatami|cushion|table|tray|bowl|fox|kitsune|jizo|bib|can|bottle|plaque|crane|koi_fish|suzu|shishi_arm|water|col_|spout)/i;
+const ORGANIC_CURVED_RE =
+  /(?:boulder|rock|iwakura|pebble|stepping_stone|pond_basin|trunk|branch|bamboo|culm|sakura|maple|pine|foliage|blossom|fern|lotus|moss|terrain_hill|stone_rim)/i;
+const ROCK_BOULDER_RE = /(?:boulder|rock|iwakura|pebble|stepping_stone|pond_basin)/i;
+
+function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
+  let totalTris = 0;
+  const eligibleMeshes = new Map();
+  const protectedMeshes = new Set();
+
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    const prims = mesh.listPrimitives();
+    const instances = getNodeInstanceCount(node);
+    for (const p of prims) totalTris += getPrimitiveTriangleCount(p) * instances;
+
+    const pathTokens = [...ancestors, name];
+    const inProtectedGroup = pathTokens.some(
+      (t) =>
+        t === 'Col_Japan_Floors' ||
+        t === 'Col_Japan_Blockers' ||
+        t === 'Japan_Water' ||
+        t === 'Japan_Emissive' ||
+        t === 'Japan_Dynamic' ||
+        DYNAMIC_PROTECTED_EXACT.has(t) ||
+        t.startsWith('Emissive_') ||
+        t.startsWith('Col_') ||
+        t.startsWith('Koi_Fish_') ||
+        t.startsWith('Collectible_Crane_'),
+    );
+    if (
+      inProtectedGroup ||
+      isTransparentGlass(name, ancestors, null) ||
+      isWaterPathOrMaterial(name, ancestors, null)
+    ) {
+      protectedMeshes.add(mesh);
+      return;
+    }
+
+    const nonGroupLeaf = name || '';
+    const inFoliageGroup = pathTokens.includes('Japan_Foliage');
+    const underArchProp = ancestors.some((a) => ARCH_PROP_ANCESTOR_SET.has(a));
+    const isPlanarArch =
+      PLANAR_ARCH_PROTECTION_RE.test(nonGroupLeaf) ||
+      (underArchProp && !ROCK_BOULDER_RE.test(nonGroupLeaf));
+    const isOrganic = inFoliageGroup || ORGANIC_CURVED_RE.test(nonGroupLeaf);
+
+    if (isPlanarArch || !isOrganic) {
+      protectedMeshes.add(mesh);
+      return;
+    }
+
+    const tier = /boulder|rock|iwakura|pebble/i.test(nonGroupLeaf)
+      ? 'boulder'
+      : /trunk|branch|bamboo|culm/i.test(nonGroupLeaf)
+        ? 'trunk'
+        : 'foliage';
+    if (!eligibleMeshes.has(mesh)) eligibleMeshes.set(mesh, tier);
+  });
+
+  if (opts.profile !== 'mobile' || opts.dryTest || alreadyCompressed || totalTris < 10_000) {
+    return { simplifiedPrims: 0, beforeTris: totalTris, afterTris: totalTris };
+  }
+
+  // Adaptive ratio so Mobile lands comfortably inside ~35k-60k tris without over-decimating.
+  const targetBudget = 40_000;
+  const needsFirmReduction = totalTris > 58_000;
+  const globalScale = needsFirmReduction
+    ? Math.max(0.28, Math.min(0.68, targetBudget / Math.max(1, totalTris)))
+    : totalTris > 50_000
+      ? 0.68
+      : 0.85;
+
+  let simplifiedPrims = 0;
+  for (const [mesh, tier] of eligibleMeshes.entries()) {
+    if (protectedMeshes.has(mesh)) continue;
+    for (const prim of mesh.listPrimitives()) {
+      if (prim.getMode() !== 4) continue;
+      const mat = prim.getMaterial();
+      const matName = mat?.getName() || '';
+      if (/emissive|glass|water|collider/i.test(matName) || mat?.getAlphaMode() === 'BLEND') continue;
+
+      const primTris = getPrimitiveTriangleCount(prim);
+      if (primTris <= 48) continue;
+
+      const ratio =
+        tier === 'boulder'
+          ? Math.max(0.26, Math.min(0.58, globalScale * 0.78))
+          : tier === 'trunk'
+            ? Math.max(0.30, Math.min(0.64, globalScale * 0.85))
+            : Math.max(0.38, Math.min(0.72, globalScale * 0.90));
+      const error = tier === 'boulder' ? 0.055 : tier === 'trunk' ? 0.042 : 0.034;
+      if (simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error)) {
+        simplifiedPrims++;
+      }
+    }
+  }
+
+  let afterTris = 0;
+  traverseScene(doc, (node) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const instances = getNodeInstanceCount(node);
+    for (const p of mesh.listPrimitives()) afterTris += getPrimitiveTriangleCount(p) * instances;
+  });
+
+  return { simplifiedPrims, beforeTris: totalTris, afterTris };
+}
+
+// ---------------------------------------------------------------------------
+// Static Sibling Merging (`Japan_Static` + `Japan_Emissive` + Prop Static Subtrees)
+// ---------------------------------------------------------------------------
+
+function unifyColorAttributesBeforeJoin(doc, prims) {
+  const hasAnyColor = prims.some((p) => Boolean(p.getAttribute('COLOR_0')));
+  if (!hasAnyColor) return;
+  for (const p of prims) {
+    if (!p.getAttribute('COLOR_0')) {
+      applyMaterialColorToPrimitive(doc, p, [1, 1, 1]);
+    }
+  }
+}
+
+function mergePrimitiveEntriesIntoTarget(doc, entries, targetParentNode, targetMeshName) {
+  if (entries.length < 2) return { mergedNodes: 0, beforePrims: 0, afterPrims: 0 };
+
+  let beforePrims = 0;
+  let afterPrims = 0;
+  const matIds = new Map();
+  let nextMatId = 1;
+  const getMatKey = (mat) => {
+    if (!mat) return 'mat:null';
+    let id = matIds.get(mat);
+    if (!id) {
+      id = nextMatId++;
+      matIds.set(mat, id);
+    }
+    return `mat:${id}`;
+  };
+
+  const byMatMode = new Map();
+  for (const entry of entries) {
+    beforePrims += entry.prims.length;
+    const relMat = getMatrixRelativeToAncestor(entry.node, targetParentNode);
+    const needsXform = !isIdentityMat4(relMat);
+    for (const prim of entry.prims) {
+      if (needsXform) transformPrimitive(prim, relMat);
+      const key = `${getMatKey(prim.getMaterial())}|${prim.getMode()}`;
+      if (!byMatMode.has(key)) byMatMode.set(key, []);
+      byMatMode.get(key).push({ prim, oldMesh: entry.mesh });
+    }
+  }
+
+  const subGroups = new Map();
+  for (const [mmKey, items] of byMatMode.entries()) {
+    unifyColorAttributesBeforeJoin(
+      doc,
+      items.map((it) => it.prim),
+    );
+    for (const item of items) {
+      const semantics = item.prim.listSemantics().slice().sort().join(',');
+      const subKey = `${mmKey}|${semantics}`;
+      if (!subGroups.has(subKey)) subGroups.set(subKey, []);
+      subGroups.get(subKey).push(item);
+    }
+  }
+
+  const mergedMesh = doc.createMesh(targetMeshName);
+  const mergedNode = doc.createNode(targetMeshName).setMesh(mergedMesh);
+  targetParentNode.addChild(mergedNode);
+
+  for (const items of subGroups.values()) {
+    const groupPrims = items.map((item) => item.prim);
+    if (groupPrims.length === 1) {
+      const [{ prim, oldMesh }] = items;
+      oldMesh.removePrimitive(prim);
+      mergedMesh.addPrimitive(prim);
+    } else {
+      const joined = joinPrimitives(groupPrims);
+      mergedMesh.addPrimitive(joined);
+      for (const item of items) {
+        item.oldMesh.removePrimitive(item.prim);
+        item.prim.dispose();
+      }
+    }
+    afterPrims++;
+  }
+
+  let mergedNodes = 0;
+  for (const entry of entries) {
+    if (entry.mesh.listPrimitives().length === 0) {
+      entry.node.setMesh(null);
+      entry.mesh.dispose();
+      if (
+        entry.node !== targetParentNode &&
+        entry.node.listChildren().length === 0 &&
+        !CANONICAL_GROUP_SET.has(entry.node.getName() || '') &&
+        !DYNAMIC_PROTECTED_EXACT.has(entry.node.getName() || '') &&
+        !(entry.node.getName() || '').startsWith('Prop_') &&
+        entry.node.getName() !== 'Japan_Arch_Bridge'
+      ) {
+        entry.node.dispose();
+      }
+      mergedNodes++;
+    }
+  }
+  return { mergedNodes, beforePrims, afterPrims };
+}
+
+function isProtectedSubtreeNode(name, ancestors) {
+  if (DYNAMIC_PROTECTED_EXACT.has(name)) return true;
+  if (ancestors.some((a) => DYNAMIC_PROTECTED_EXACT.has(a))) return true;
+  if (
+    name === 'Col_Japan_Floors' ||
+    name === 'Col_Japan_Blockers' ||
+    ancestors.includes('Col_Japan_Floors') ||
+    ancestors.includes('Col_Japan_Blockers') ||
+    name === 'Japan_Water' ||
+    ancestors.includes('Japan_Water') ||
+    name === 'Japan_Dynamic' ||
+    ancestors.includes('Japan_Dynamic')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function mergeStaticSiblings(doc) {
+  const scene = doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
+  if (!scene) return { mergedNodes: 0, beforePrims: 0, afterPrims: 0 };
+
+  const buckets = new Map();
+  const addBucketEntry = (key, targetParentNode, targetMeshName, entry) => {
+    if (!buckets.has(key)) {
+      buckets.set(key, { targetParentNode, targetMeshName, entries: [] });
+    }
+    buckets.get(key).entries.push(entry);
+  };
+
+  const walk = (node, ancestors, ancestorNodes) => {
+    const name = node.getName() || '';
+    const mesh = node.getMesh();
+    const pathNames = [...ancestors, name];
+
+    if (
+      mesh &&
+      !node.getSkin() &&
+      !node.getExtension('EXT_mesh_gpu_instancing') &&
+      !isProtectedSubtreeNode(name, ancestors) &&
+      node.listChildren().length === 0
+    ) {
+      const nodeParents = mesh.listParents().filter((p) => p.propertyType === 'Node');
+      const prims = mesh.listPrimitives();
+      if (nodeParents.length === 1 && prims.length > 0) {
+        const isGlassOnly = prims.every((p) => isTransparentGlass(name, ancestors, p.getMaterial()));
+        const isWaterOnly = prims.every((p) => isWaterPathOrMaterial(name, ancestors, p.getMaterial()));
+        const isEmissive =
+          name.startsWith('Emissive_') ||
+          ancestors.includes('Japan_Emissive') ||
+          prims.every((p) => {
+            const m = p.getMaterial();
+            const em = m?.getEmissiveFactor();
+            return (
+              /emissive/i.test(m?.getName() || '') ||
+              Boolean(em && (em[0] > 1e-4 || em[1] > 1e-4 || em[2] > 1e-4))
+            );
+          });
+
+        if (!isGlassOnly && !isWaterOnly) {
+          // Find nearest owning scope: Prop_*, Japan_Arch_Bridge, Japan_Emissive, or Japan_Static.
+          let ownerIdx = -1;
+          for (let i = ancestorNodes.length - 1; i >= 0; i--) {
+            const aname = ancestorNodes[i].getName() || '';
+            if (
+              aname.startsWith('Prop_') ||
+              aname === 'Japan_Arch_Bridge' ||
+              aname === 'Japan_Emissive' ||
+              aname === 'Japan_Static'
+            ) {
+              ownerIdx = i;
+              break;
+            }
+          }
+
+          if (ownerIdx >= 0) {
+            const ownerNode = ancestorNodes[ownerIdx];
+            const ownerName = ownerNode.getName() || '';
+            const eligiblePrims = prims.filter(
+              (p) =>
+                p.getMaterial()?.getAlphaMode() !== 'BLEND' &&
+                !isTransparentGlass(name, ancestors, p.getMaterial()) &&
+                !isWaterPathOrMaterial(name, ancestors, p.getMaterial()),
+            );
+
+            if (eligiblePrims.length > 0) {
+              if (ownerName === 'Japan_Emissive' && isEmissive) {
+                addBucketEntry(
+                  'Japan_Emissive',
+                  ownerNode,
+                  'Emissive_Japan_Merged',
+                  { node, mesh, prims: eligiblePrims },
+                );
+              } else if (ownerName === 'Japan_Static' && !isEmissive && !pathNames.includes('Japan_Foliage')) {
+                addBucketEntry(
+                  'Japan_Static',
+                  ownerNode,
+                  'Japan_Static_Merged',
+                  { node, mesh, prims: eligiblePrims },
+                );
+              } else if (ownerName === 'Japan_Arch_Bridge' && !isEmissive) {
+                addBucketEntry(
+                  'Japan_Arch_Bridge',
+                  ownerNode,
+                  'Japan_Arch_Bridge_Static_Merged',
+                  { node, mesh, prims: eligiblePrims },
+                );
+              } else if (ownerName.startsWith('Prop_')) {
+                const subTag = isEmissive ? 'Emissive' : 'Static';
+                const targetMeshName = isEmissive
+                  ? `Emissive_${ownerName}_Merged`
+                  : `${ownerName}_Static_Merged`;
+                addBucketEntry(
+                  `${ownerName}::${subTag}`,
+                  ownerNode,
+                  targetMeshName,
+                  { node, mesh, prims: eligiblePrims },
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const nextAncestors = [...ancestors, name];
+    const nextNodes = [...ancestorNodes, node];
+    for (const child of node.listChildren()) {
+      walk(child, nextAncestors, nextNodes);
+    }
+  };
+
+  for (const child of scene.listChildren()) {
+    walk(child, [], []);
+  }
+
+  let mergedNodes = 0;
+  let beforePrims = 0;
+  let afterPrims = 0;
+  for (const bucket of buckets.values()) {
+    const res = mergePrimitiveEntriesIntoTarget(
+      doc,
+      bucket.entries,
+      bucket.targetParentNode,
+      bucket.targetMeshName,
+    );
+    mergedNodes += res.mergedNodes;
+    beforePrims += res.beforePrims;
+    afterPrims += res.afterPrims;
+  }
+
+  return { mergedNodes, beforePrims, afterPrims };
+}
+
+function joinPrimitivesWithinMeshes(doc) {
+  let joinedAway = 0;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    const prims = mesh.listPrimitives();
+    if (prims.length < 2) continue;
+
+    const matIds = new Map();
+    let nextId = 1;
+    const byMatMode = new Map();
+    for (const p of prims) {
+      const m = p.getMaterial();
+      let id = 0;
+      if (m) {
+        id = matIds.get(m) ?? 0;
+        if (!id) {
+          id = nextId++;
+          matIds.set(m, id);
+        }
+      }
+      const key = `${id}|${p.getMode()}`;
+      if (!byMatMode.has(key)) byMatMode.set(key, []);
+      byMatMode.get(key).push(p);
+    }
+
+    for (const [mmKey, groupPrims] of byMatMode.entries()) {
+      if (groupPrims.length < 2) continue;
+      unifyColorAttributesBeforeJoin(doc, groupPrims);
+      const bySemantics = new Map();
+      for (const p of groupPrims) {
+        const sKey = `${mmKey}|${p.listSemantics().slice().sort().join(',')}`;
+        if (!bySemantics.has(sKey)) bySemantics.set(sKey, []);
+        bySemantics.get(sKey).push(p);
+      }
+      for (const samePrims of bySemantics.values()) {
+        if (samePrims.length < 2) continue;
+        const joined = joinPrimitives(samePrims);
+        mesh.addPrimitive(joined);
+        for (const p of samePrims) {
+          mesh.removePrimitive(p);
+          p.dispose();
+          joinedAway++;
+        }
+        joinedAway--;
+      }
+    }
+  }
+  return joinedAway;
+}
+
+// ---------------------------------------------------------------------------
+// Texture Compression (512px RGBA WebP alphaQuality=95 Atlas + WebP PBR)
+// ---------------------------------------------------------------------------
+
+function fitWithinDimensions(width, height, maxWidth, maxHeight) {
+  if (width <= maxWidth && height <= maxHeight) return [width, height];
+  const scale = Math.min(maxWidth / width, maxHeight / height);
+  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+}
+
+function replaceTextureUriExtension(uri, targetExt) {
+  if (!uri) return uri;
+  const ext = path.posix.extname(uri) || path.extname(uri);
+  return ext ? `${uri.slice(0, -ext.length)}.${targetExt}` : `${uri}.${targetExt}`;
+}
+
+async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSize, isMobile) {
+  const mime = texture.getMimeType();
+  const uri = texture.getURI() || '';
+  const exceedsDim = size[0] > maxTexSize || size[1] > maxTexSize;
+
+  let pipeline = sharp(srcImage);
+  if (exceedsDim) {
+    const [dstW, dstH] = fitWithinDimensions(size[0], size[1], maxTexSize, maxTexSize);
+    pipeline = pipeline.resize(dstW, dstH, {
+      fit: 'fill',
+      kernel: sharp.kernel.lanczos3,
+    });
+  }
+
+  const dstBuffer = await pipeline
+    .ensureAlpha()
+    .webp({
+      quality: isMobile ? 82 : 88,
+      alphaQuality: BOTANICAL_WEBP_ALPHA_QUALITY,
+      effort: 6,
+    })
+    .toBuffer();
+
+  const keepExistingWebp =
+    mime === 'image/webp' &&
+    !exceedsDim &&
+    Boolean(srcMeta?.hasAlpha) &&
+    dstBuffer.byteLength >= srcImage.byteLength;
+
+  if (!keepExistingWebp) {
+    texture
+      .setImage(new Uint8Array(dstBuffer.buffer, dstBuffer.byteOffset, dstBuffer.byteLength))
+      .setMimeType('image/webp');
+    if (uri && mime !== 'image/webp') {
+      texture.setURI(replaceTextureUriExtension(uri, 'webp'));
+    }
+  }
+}
+
+async function compressLinearTextureWebp(texture, srcImage, size, cap, isNormal, isProcedural, isMobile) {
+  const mime = texture.getMimeType();
+  const uri = texture.getURI() || '';
+  const quality = isMobile ? (isNormal ? 80 : 78) : isNormal ? 88 : 84;
+
+  const encodeWithCap = async (targetCap) => {
+    const exceeds = size[0] > targetCap || size[1] > targetCap;
+    let pipeline = sharp(srcImage);
+    if (exceeds) {
+      const [dstW, dstH] = fitWithinDimensions(size[0], size[1], targetCap, targetCap);
+      pipeline = pipeline.resize(dstW, dstH, { fit: 'fill', kernel: sharp.kernel.lanczos3 });
+    }
+    return pipeline.webp({ quality, effort: 6, ...(isNormal ? { smartSubsample: false } : {}) }).toBuffer();
+  };
+
+  let dstBuffer = await encodeWithCap(cap);
+  let effectiveCap = cap;
+  if (
+    isProcedural &&
+    dstBuffer.byteLength > LINEAR_RESIZE_THRESHOLD_BYTES &&
+    cap > LINEAR_FALLBACK_CAP &&
+    Math.max(size[0], size[1]) > LINEAR_FALLBACK_CAP
+  ) {
+    effectiveCap = LINEAR_FALLBACK_CAP;
+    dstBuffer = await encodeWithCap(LINEAR_FALLBACK_CAP);
+  }
+
+  const exceedsEffective = size[0] > effectiveCap || size[1] > effectiveCap;
+  const keepExistingWebp =
+    mime === 'image/webp' && !exceedsEffective && dstBuffer.byteLength >= srcImage.byteLength;
+
+  if (!keepExistingWebp) {
+    texture
+      .setImage(new Uint8Array(dstBuffer.buffer, dstBuffer.byteOffset, dstBuffer.byteLength))
+      .setMimeType('image/webp');
+    if (uri && mime !== 'image/webp') {
+      texture.setURI(replaceTextureUriExtension(uri, 'webp'));
+    }
+  }
+  return effectiveCap;
+}
+
+async function optimizeTextures(doc, opts) {
+  const textures = doc.getRoot().listTextures();
+  const processed = [];
+
+  for (const texture of textures) {
+    const name = texture.getName() || '';
+    const uri = texture.getURI() || '';
+    const label = name || uri || 'unnamed-texture';
+    const mime = texture.getMimeType();
+    if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') continue;
+
+    const srcImage = texture.getImage();
+    if (!srcImage) continue;
+
+    const srcMeta = await sharp(srcImage).metadata().catch(() => null);
+    let size = texture.getSize();
+    if (!size && srcMeta?.width && srcMeta?.height) size = [srcMeta.width, srcMeta.height];
+    if (!size) continue;
+
+    const beforeBytes = srcImage.byteLength;
+    const isAtlas = BOTANICAL_ATLAS_PATTERN.test(name) || BOTANICAL_ATLAS_PATTERN.test(uri);
+    let mode;
+
+    if (isAtlas) {
+      mode = 'japan-foliage-atlas-rgba';
+      await compressBotanicalAtlas(texture, srcImage, srcMeta, size, opts.maxTexSize, opts.profile === 'mobile');
+    } else {
+      const slots = listTextureSlots(texture);
+      const isColor =
+        getTextureColorSpace(texture) === 'srgb' ||
+        slots.some((s) => s === 'baseColorTexture' || s === 'emissiveTexture');
+      const isProcedural =
+        PROCEDURAL_TEX_PATTERN.test(name) ||
+        PROCEDURAL_TEX_PATTERN.test(path.basename(uri)) ||
+        (slots.length > 0 &&
+          slots.every((s) => s === 'normalTexture' || s === 'metallicRoughnessTexture' || s === 'occlusionTexture'));
+
+      const cap = isProcedural ? Math.min(opts.maxProceduralTexSize, opts.maxTexSize) : opts.maxTexSize;
+
+      if (isColor) {
+        const exceedsDim = size[0] > cap || size[1] > cap;
+        mode = 'srgb-webp';
+        await compressTexture(texture, {
+          encoder: sharp,
+          targetFormat: 'webp',
+          resizeFilter: TextureResizeFilter.LANCZOS3,
+          effort: 80,
+          quality: opts.webpQuality,
+          ...(exceedsDim ? { resize: [cap, cap] } : {}),
+        });
+      } else {
+        const isNormal = slots.some((s) => s === 'normalTexture') || /_norm(al)?$/i.test(name);
+        mode = isNormal ? 'linear-normal-webp' : 'linear-pbr-webp';
+        await compressLinearTextureWebp(
+          texture,
+          srcImage,
+          size,
+          cap,
+          isNormal,
+          isProcedural,
+          opts.profile === 'mobile',
+        );
+      }
+    }
+
+    const afterImg = texture.getImage();
+    const afterMeta = afterImg ? await sharp(afterImg).metadata().catch(() => null) : null;
+    const afterSize = afterMeta?.width && afterMeta?.height ? [afterMeta.width, afterMeta.height] : size;
+
+    processed.push({
+      label,
+      mode,
+      beforeSize: [...size],
+      afterSize,
+      beforeBytes,
+      afterBytes: afterImg?.byteLength ?? beforeBytes,
+    });
+  }
+
+  const webpExtension = doc.createExtension(EXTTextureWebP);
+  if (doc.getRoot().listTextures().some((t) => t.getMimeType() === 'image/webp')) {
+    webpExtension.setRequired(true);
+  } else {
+    webpExtension.dispose();
+  }
+
+  return processed;
+}
+
+// ---------------------------------------------------------------------------
+// UV0 Tiling Normalization & Quantization Unshifting
+// ---------------------------------------------------------------------------
+
+function normalizeTiledUv0WithTransform(doc) {
+  const root = doc.getRoot();
+  const protectedPrims = new Set();
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    for (const prim of mesh.listPrimitives()) {
+      if (isUv0ProtectedPath(name, ancestors, prim.getMaterial())) {
+        protectedPrims.add(prim);
+      }
+    }
+  });
+
+  const primsByMaterial = new Map();
+  for (const mesh of root.listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      if (protectedPrims.has(prim)) continue;
+      const mat = prim.getMaterial();
+      const uv0 = prim.getAttribute('TEXCOORD_0');
+      if (!mat || !uv0) continue;
+      if (!primsByMaterial.has(mat)) primsByMaterial.set(mat, []);
+      primsByMaterial.get(mat).push(prim);
+    }
+  }
+
+  let kttExt = null;
+  const kttMaterials = new Set();
+
+  for (const [mat, prims] of primsByMaterial.entries()) {
+    const texInfos = listTextureInfoByMaterial(mat).filter((info) => info.getTexCoord() === 0);
+    if (texInfos.length === 0) continue;
+    if (
+      texInfos.some((info) => {
+        const ext = info.getExtension('KHR_texture_transform');
+        return ext && Math.abs(ext.getRotation()) > 1e-6;
+      })
+    ) {
+      continue;
+    }
+
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    const uniqueAccessors = new Set();
+    for (const prim of prims) {
+      const uv0 = prim.getAttribute('TEXCOORD_0');
+      if (!uv0) continue;
+      uniqueAccessors.add(uv0);
+      const xy = [0, 0];
+      for (let i = 0; i < uv0.getCount(); i++) {
+        uv0.getElement(i, xy);
+        if (!Number.isFinite(xy[0]) || !Number.isFinite(xy[1])) continue;
+        if (xy[0] < minU) minU = xy[0];
+        if (xy[0] > maxU) maxU = xy[0];
+        if (xy[1] < minV) minV = xy[1];
+        if (xy[1] > maxV) maxV = xy[1];
+      }
+    }
+
+    if (!Number.isFinite(minU)) continue;
+    if (minU >= -1e-5 && maxU <= 1 + 1e-5 && minV >= -1e-5 && maxV <= 1 + 1e-5) continue;
+
+    const spanU = Math.max(maxU - minU, 1e-6);
+    const spanV = Math.max(maxV - minV, 1e-6);
+    const primSet = new Set(prims);
+
+    const clonedAccessors = new Map();
+    for (const acc of uniqueAccessors) {
+      const usedOutside = acc.listParents().some((p) => p.propertyType === 'Primitive' && !primSet.has(p));
+      if (usedOutside) {
+        const clone = acc.clone();
+        clonedAccessors.set(acc, clone);
+        for (const prim of prims) {
+          if (prim.getAttribute('TEXCOORD_0') === acc) prim.setAttribute('TEXCOORD_0', clone);
+        }
+      }
+    }
+
+    for (const acc of uniqueAccessors) {
+      const targetAcc = clonedAccessors.get(acc) ?? acc;
+      const xy = [0, 0];
+      for (let i = 0; i < targetAcc.getCount(); i++) {
+        targetAcc.getElement(i, xy);
+        targetAcc.setElement(i, [(xy[0] - minU) / spanU, (xy[1] - minV) / spanV]);
+      }
+    }
+
+    kttExt ??= doc.createExtension(KHRTextureTransform);
+    for (const info of texInfos) {
+      const prev = info.getExtension('KHR_texture_transform');
+      const prevOffset = prev ? prev.getOffset() : [0, 0];
+      const prevScale = prev ? prev.getScale() : [1, 1];
+      const nextTransform = prev ?? kttExt.createTransform();
+      nextTransform
+        .setOffset([prevOffset[0] + minU * prevScale[0], prevOffset[1] + minV * prevScale[1]])
+        .setScale([prevScale[0] * spanU, prevScale[1] * spanV]);
+      if (!prev) info.setExtension('KHR_texture_transform', nextTransform);
+    }
+    kttMaterials.add(mat);
+  }
+
+  return kttMaterials;
+}
+
+function captureMeshWorldExtents(doc) {
+  const meshWorldScale = new Map();
+  const scene = doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
+  if (scene) {
+    const walkScale = (node, parentMat) => {
+      const worldMat = mulMat4(parentMat, node.getMatrix());
+      const mesh = node.getMesh();
+      if (mesh) {
+        const sx = Math.hypot(worldMat[0], worldMat[1], worldMat[2]);
+        const sy = Math.hypot(worldMat[4], worldMat[5], worldMat[6]);
+        const sz = Math.hypot(worldMat[8], worldMat[9], worldMat[10]);
+        const maxScale = Math.max(sx, sy, sz);
+        if (maxScale > (meshWorldScale.get(mesh) ?? 0)) meshWorldScale.set(mesh, maxScale);
+      }
+      for (const child of node.listChildren()) walkScale(child, worldMat);
+    };
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    for (const child of scene.listChildren()) walkScale(child, identity);
+  }
+
+  const extents = new Map();
+  for (const mesh of doc.getRoot().listMeshes()) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    const v = [0, 0, 0];
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION');
+      if (!pos) continue;
+      for (let i = 0; i < pos.getCount(); i++) {
+        pos.getElement(i, v);
+        if (v[0] < minX) minX = v[0];
+        if (v[0] > maxX) maxX = v[0];
+        if (v[1] < minY) minY = v[1];
+        if (v[1] > maxY) maxY = v[1];
+        if (v[2] < minZ) minZ = v[2];
+        if (v[2] > maxZ) maxZ = v[2];
+      }
+    }
+    const localExtent = Number.isFinite(minX) ? Math.max(maxX - minX, maxY - minY, maxZ - minZ) : 1;
+    extents.set(mesh, localExtent * (meshWorldScale.get(mesh) || 1));
+  }
+  return extents;
+}
+
+function unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile) {
+  const root = doc.getRoot();
+  const excludedPosMeshes = new Set();
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    if (
+      name === 'Col_Japan_Floors' ||
+      name === 'Col_Japan_Blockers' ||
+      ancestors.includes('Col_Japan_Floors') ||
+      ancestors.includes('Col_Japan_Blockers')
+    ) {
+      excludedPosMeshes.add(mesh);
+    }
+  });
+
+  const posMeshBits = new Map();
+  const accessorUsers = new Map();
+
+  for (const mesh of root.listMeshes()) {
+    const largeBits = isMobile ? 11 : 12;
+    const smallBits = isMobile ? 10 : 11;
+    const bits = (meshExtents.get(mesh) ?? 1) > 4.0 ? largeBits : smallBits;
+    posMeshBits.set(mesh, bits);
+    const isExcluded = excludedPosMeshes.has(mesh);
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION');
+      if (!pos || pos.getComponentType() !== 5122 || !pos.getNormalized()) continue;
+      if (!accessorUsers.has(pos)) accessorUsers.set(pos, []);
+      accessorUsers.get(pos).push({ mesh, isExcluded });
+    }
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const users of accessorUsers.values()) {
+      const excluded = users.some((u) => excludedPosMeshes.has(u.mesh) || u.isExcluded);
+      const maxBits = Math.max(...users.map((u) => posMeshBits.get(u.mesh)));
+      for (const u of users) {
+        if (excluded && !excludedPosMeshes.has(u.mesh)) {
+          excludedPosMeshes.add(u.mesh);
+          changed = true;
+        }
+        if (posMeshBits.get(u.mesh) < maxBits) {
+          posMeshBits.set(u.mesh, maxBits);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  const posMeshScale = new Map();
+  for (const [pos, users] of accessorUsers.entries()) {
+    if (users.some((u) => excludedPosMeshes.has(u.mesh))) continue;
+    const bits = posMeshBits.get(users[0].mesh);
+    const maxQ = (1 << (bits - 1)) - 1;
+    const arr = pos.getArray();
+    let maxAbs = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const v = Math.abs(arr[i]);
+      if (v > maxAbs) maxAbs = v;
+    }
+    if (maxAbs <= maxQ * 1.5) continue;
+
+    const posScale = 32767 / maxQ;
+    for (let i = 0; i < arr.length; i++) arr[i] = Math.round(arr[i] / posScale);
+    for (const u of users) posMeshScale.set(u.mesh, posScale);
+  }
+
+  for (const node of root.listNodes()) {
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    const scale = posMeshScale.get(mesh);
+    if (!scale) continue;
+    const s = node.getScale();
+    node.setScale([s[0] * scale, s[1] * scale, s[2] * scale]);
+  }
+
+  if (kttMaterials.size === 0) return;
+
+  const uv0KttPrims = [];
+  const uv0KttAccessors = new Set();
+  const uv0NonKttAccessors = new Set();
+  for (const mesh of root.listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const uv0 = prim.getAttribute('TEXCOORD_0');
+      if (!uv0) continue;
+      if (kttMaterials.has(prim.getMaterial())) {
+        uv0KttPrims.push(prim);
+        uv0KttAccessors.add(uv0);
+      } else {
+        uv0NonKttAccessors.add(uv0);
+      }
+    }
+  }
+
+  const eligibleAccessors = new Set(
+    [...uv0KttAccessors].filter(
+      (acc) => !uv0NonKttAccessors.has(acc) && acc.getComponentType() === 5123 && acc.getNormalized(),
+    ),
+  );
+  if (eligibleAccessors.size === 0) return;
+
+  const targetBits = isMobile ? 10 : 12;
+  const kttFactor = 65535 / ((1 << targetBits) - 1);
+  const unshiftedUvAccessors = new Set();
+  for (const acc of eligibleAccessors) {
+    const arr = acc.getArray();
+    let maxVal = 0;
+    for (let i = 0; i < arr.length; i++) if (arr[i] > maxVal) maxVal = arr[i];
+    if (maxVal <= ((1 << targetBits) - 1) * 1.5) continue;
+    unshiftedUvAccessors.add(acc);
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = Math.min(65535, Math.max(0, Math.round(arr[i] / kttFactor)));
+    }
+  }
+
+  const scaledMaterials = new Set();
+  for (const prim of uv0KttPrims) {
+    const uv0 = prim.getAttribute('TEXCOORD_0');
+    const mat = prim.getMaterial();
+    if (!mat || !uv0 || !unshiftedUvAccessors.has(uv0) || scaledMaterials.has(mat)) continue;
+    scaledMaterials.add(mat);
+    for (const info of listTextureInfoByMaterial(mat)) {
+      if (info.getTexCoord() !== 0) continue;
+      const ext = info.getExtension('KHR_texture_transform');
+      if (!ext) continue;
+      const curScale = ext.getScale();
+      ext.setScale([curScale[0] * kttFactor, curScale[1] * kttFactor]);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Metrics Collection & Strict Self-Audit
+// ---------------------------------------------------------------------------
+
+function countSceneProtectedUv0Prims(doc) {
+  let protectedUv0Prims = 0;
+  traverseScene(doc, (node, ancestors) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const name = node.getName() || '';
+    for (const prim of mesh.listPrimitives()) {
+      if (isUv0ProtectedPath(name, ancestors, prim.getMaterial()) && prim.getAttribute('TEXCOORD_0')) {
+        protectedUv0Prims++;
+      }
+    }
+  });
+  return protectedUv0Prims;
+}
+
+function countPrimitiveNonManifoldEdges(prim) {
+  if (prim.getMode() !== 4) return 0;
+  const pos = prim.getAttribute('POSITION');
+  if (!pos) return 0;
+  const idx = prim.getIndices();
+  const count = idx ? idx.getCount() : pos.getCount();
+  const edgeCounts = new Map();
+  const addEdge = (a, b) => {
+    if (a === b) return;
+    const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+    edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + 1);
+  };
+  for (let i = 0; i + 2 < count; i += 3) {
+    const a = idx ? idx.getScalar(i) : i;
+    const b = idx ? idx.getScalar(i + 1) : i + 1;
+    const c = idx ? idx.getScalar(i + 2) : i + 2;
+    addEdge(a, b);
+    addEdge(b, c);
+    addEdge(c, a);
+  }
+  let nonManifold = 0;
+  for (const c of edgeCounts.values()) if (c > 2) nonManifold++;
+  return nonManifold;
+}
+
+async function collectMetrics(doc) {
+  const root = doc.getRoot();
+  const nodePositions = new Map();
+  const directMeshNodes = new Set();
+
+  let meshNodeCount = 0;
+  let totalTriangles = 0;
+  let drawCallEstimate = 0;
+  let visibleDrawCalls = 0;
+  let protectedUv0PrimCount = 0;
+  let colFloorsMeshes = 0;
+  let colFloorsTris = 0;
+  let colBlockersMeshes = 0;
+  let colBlockersTris = 0;
+  let colNonManifoldEdges = 0;
+
+  traverseScene(doc, (node, ancestors) => {
+    const name = node.getName() || '';
+    if (name && !nodePositions.has(name)) {
+      nodePositions.set(name, node.getWorldTranslation());
+    }
+
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    if (name) directMeshNodes.add(name);
+
+    meshNodeCount++;
+    const instances = getNodeInstanceCount(node);
+    const prims = mesh.listPrimitives();
+    const inFloors = name === 'Col_Japan_Floors' || ancestors.includes('Col_Japan_Floors');
+    const inBlockers = name === 'Col_Japan_Blockers' || ancestors.includes('Col_Japan_Blockers');
+    const inCollision = inFloors || inBlockers;
+
+    if (inFloors) colFloorsMeshes++;
+    if (inBlockers) colBlockersMeshes++;
+
+    drawCallEstimate += prims.length;
+    if (!inCollision) visibleDrawCalls += prims.length;
+
+    for (const prim of prims) {
+      const primTris = getPrimitiveTriangleCount(prim);
+      totalTriangles += primTris * instances;
+      if (inFloors) colFloorsTris += primTris * instances;
+      if (inBlockers) colBlockersTris += primTris * instances;
+      if (inCollision) colNonManifoldEdges += countPrimitiveNonManifoldEdges(prim);
+      if (isUv0ProtectedPath(name, ancestors, prim.getMaterial()) && prim.getAttribute('TEXCOORD_0')) {
+        protectedUv0PrimCount++;
+      }
+    }
+  });
+
+  const extProtectedMats = collectExtensionProtectedMaterials(doc);
+  const nonGlassMatsWithExts = [];
+  for (const mat of root.listMaterials()) {
+    if (extProtectedMats.has(mat)) continue;
+    const leaking = STRIPPABLE_MATERIAL_EXTENSIONS.filter((e) => Boolean(mat.getExtension(e)));
+    if (leaking.length > 0) {
+      nonGlassMatsWithExts.push(`${mat.getName() || 'unnamed'}(${leaking.join(',')})`);
+    }
+  }
+
+  let uniqueTriangles = 0;
+  for (const mesh of root.listMeshes()) {
+    for (const prim of mesh.listPrimitives()) uniqueTriangles += getPrimitiveTriangleCount(prim);
+  }
+
+  let maxTextureDim = 0;
+  const textureInfos = [];
+  for (const tex of root.listTextures()) {
+    let sz = tex.getSize();
+    let hasAlpha = null;
+    const img = tex.getImage();
+    if (img) {
+      const meta = await sharp(img).metadata().catch(() => null);
+      if (!sz && meta?.width && meta?.height) sz = [meta.width, meta.height];
+      if (meta) hasAlpha = Boolean(meta.hasAlpha);
+    }
+    if (sz) maxTextureDim = Math.max(maxTextureDim, sz[0], sz[1]);
+    textureInfos.push({
+      name: tex.getName() || '',
+      uri: tex.getURI() || '',
+      mimeType: tex.getMimeType() || '',
+      size: sz ? [...sz] : null,
+      hasAlpha,
+      bytes: img?.byteLength ?? 0,
+    });
+  }
+
+  const extensionsUsed = root
+    .listExtensionsUsed()
+    .map((ext) => ext.extensionName ?? ext.getName?.() ?? String(ext));
+
+  const scene = root.getDefaultScene() ?? root.listScenes()[0];
+  const sceneBounds = scene && meshNodeCount > 0 ? getBounds(scene) : null;
+
+  return {
+    uniqueMeshCount: root.listMeshes().length,
+    meshNodeCount,
+    uniqueTriangles,
+    totalTriangles,
+    drawCallEstimate,
+    visibleDrawCalls,
+    materialCount: root.listMaterials().length,
+    textureCount: root.listTextures().length,
+    maxTextureDim,
+    textureInfos,
+    protectedUv0PrimCount,
+    nonGlassMatsWithExts,
+    colFloorsMeshes,
+    colFloorsTris,
+    colBlockersMeshes,
+    colBlockersTris,
+    colNonManifoldEdges,
+    extensionsUsed,
+    nodePositions,
+    directMeshNodes,
+    sceneBounds,
+  };
+}
+
+function validateGlbHeader(filePath) {
+  const stat = fs.statSync(filePath);
+  if (stat.size < 20) throw new Error(`Invalid GLB file (too small: ${stat.size} B): ${filePath}`);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const header = Buffer.alloc(12);
+    fs.readSync(fd, header, 0, 12, 0);
+    const magic = header.toString('ascii', 0, 4);
+    const version = header.readUInt32LE(4);
+    const length = header.readUInt32LE(8);
+    if (magic !== 'glTF' || version !== 2 || length !== stat.size) {
+      throw new Error(
+        `Invalid GLB header at ${filePath}: magic=${magic}, version=${version}, length=${length} vs size=${stat.size}`,
+      );
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return stat.size;
+}
+
+function distance3(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function auditOutput({
+  outputPath,
+  outputBytes,
+  inMetrics,
+  expectedUv0Prims,
+  outMetrics,
+  contract,
+  opts,
+}) {
+  const errors = [];
+  const warnings = [];
+  const maxBytes = Math.round(opts.maxSizeMb * BYTES_PER_MB);
+  const warnBytes = Math.round(opts.warnSizeMb * BYTES_PER_MB);
+
+  if (outputBytes >= maxBytes) {
+    errors.push(
+      `Output size ${outputBytes} B (${(outputBytes / BYTES_PER_MB).toFixed(3)} MB) must be strictly < ${opts.maxSizeMb.toFixed(2)} MB`,
+    );
+  } else if (outputBytes > warnBytes) {
+    warnings.push(
+      `Output size ${(outputBytes / BYTES_PER_MB).toFixed(3)} MB exceeds soft warning ${opts.warnSizeMb.toFixed(2)} MB`,
+    );
+  }
+
+  if (outMetrics.meshNodeCount > 0 && !outMetrics.extensionsUsed.includes('EXT_meshopt_compression')) {
+    errors.push('Missing EXT_meshopt_compression in exported GLB extensionsUsed');
+  }
+
+  if (outMetrics.maxTextureDim > opts.maxTexSize) {
+    errors.push(`Embedded texture dimension ${outMetrics.maxTextureDim}px exceeds max ${opts.maxTexSize}px`);
+  }
+
+  for (const tex of outMetrics.textureInfos) {
+    const isAtlas = BOTANICAL_ATLAS_PATTERN.test(tex.name) || BOTANICAL_ATLAS_PATTERN.test(tex.uri);
+    if (isAtlas) {
+      if (tex.mimeType !== 'image/webp') {
+        errors.push(`Japan_Foliage_Atlas "${tex.name || tex.uri}" must be WebP, got ${tex.mimeType}`);
+      }
+      if (tex.hasAlpha !== true) {
+        errors.push(`Japan_Foliage_Atlas "${tex.name || tex.uri}" must preserve alpha (hasAlpha=true)`);
+      }
+      if (tex.size && Math.max(tex.size[0], tex.size[1]) > 512) {
+        errors.push(`Japan_Foliage_Atlas "${tex.name || tex.uri}" exceeds 512px (${tex.size.join('x')})`);
+      }
+    }
+  }
+
+  if (outMetrics.protectedUv0PrimCount < expectedUv0Prims) {
+    errors.push(
+      `Protected UV0 stripped on Japan_Foliage/Japan_Water: expected=${expectedUv0Prims}, output=${outMetrics.protectedUv0PrimCount}`,
+    );
+  }
+
+  if (outMetrics.nonGlassMatsWithExts.length > 0) {
+    errors.push(
+      `Non-glass materials still carry specular/clearcoat/sheen: ${outMetrics.nonGlassMatsWithExts.join(', ')}`,
+    );
+  }
+
+  if (opts.maxMaterials && outMetrics.materialCount > opts.maxMaterials) {
+    errors.push(`Material count ${outMetrics.materialCount} exceeds budget <= ${opts.maxMaterials}`);
+  }
+
+  if (inMetrics.sceneBounds && outMetrics.sceneBounds) {
+    const minDrift = distance3(inMetrics.sceneBounds.min, outMetrics.sceneBounds.min);
+    const maxDrift = distance3(inMetrics.sceneBounds.max, outMetrics.sceneBounds.max);
+    const boundsTol = opts.profile === 'mobile' ? 0.08 : 0.02;
+    if (minDrift > boundsTol || maxDrift > boundsTol) {
+      errors.push(
+        `Scene world bounds drifted (minDrift=${minDrift.toFixed(4)}m, maxDrift=${maxDrift.toFixed(4)}m > ${boundsTol}m)`,
+      );
+    }
+  }
+
+  const preservedGroups = [];
+  const preservedProps = [];
+  const preservedAnimatedPivots = [];
+  const preservedKoi = [];
+  const preservedCranes = [];
+  const preservedWater = [];
+  let maxPivotDriftM = 0;
+
+  if (opts.dryTest) {
+    for (const [name, inPos] of inMetrics.nodePositions.entries()) {
+      const outPos = outMetrics.nodePositions.get(name);
+      if (!outPos) {
+        errors.push(`Named node dropped during dry-test optimization: ${name}`);
+      } else if (
+        (contract.structuralGroups.includes(name) || isPivotProtectedName(name)) &&
+        distance3(inPos, outPos) > PIVOT_TOLERANCE_M
+      ) {
+        const d = distance3(inPos, outPos);
+        if (d > maxPivotDriftM) maxPivotDriftM = d;
+        errors.push(`Node pivot drifted for ${name}: ${d.toFixed(5)}m > ${PIVOT_TOLERANCE_M}m`);
+      }
+    }
+    if (outMetrics.totalTriangles <= 0) errors.push('Dry-test output contains 0 triangles');
+  } else {
+    const checkPivotGroup = (names, outList, label, enforcePivot) => {
+      for (const name of names) {
+        const outPos = outMetrics.nodePositions.get(name);
+        if (!outPos) {
+          errors.push(`Missing required ${label}: ${name}`);
+          continue;
+        }
+        outList.push(name);
+        if (!enforcePivot) continue;
+        const inPos = inMetrics.nodePositions.get(name);
+        if (inPos) {
+          const d = distance3(inPos, outPos);
+          if (d > maxPivotDriftM) maxPivotDriftM = d;
+          if (d > PIVOT_TOLERANCE_M) {
+            errors.push(
+              `Pivot drift on ${name}: ${d.toFixed(5)}m > ${PIVOT_TOLERANCE_M}m (in=${inPos}, out=${outPos})`,
+            );
+          }
+        }
+      }
+    };
+
+    checkPivotGroup(contract.structuralGroups, preservedGroups, 'structural group', true);
+    checkPivotGroup(contract.propNames, preservedProps, 'Prop_* node', true);
+    checkPivotGroup(contract.animatedPivots, preservedAnimatedPivots, 'animated pivot', true);
+    checkPivotGroup(contract.koiNames, preservedKoi, 'Koi_Fish_*', true);
+    checkPivotGroup(contract.craneNames, preservedCranes, 'Collectible_Crane_*', true);
+    checkPivotGroup(contract.waterNames, preservedWater, 'water mesh', false);
+
+    for (const waterName of contract.waterNames) {
+      if (!outMetrics.directMeshNodes.has(waterName)) {
+        errors.push(`Water node ${waterName} must remain a direct mesh node`);
+      }
+    }
+
+    if (outMetrics.colFloorsMeshes === 0 || outMetrics.colFloorsTris === 0) {
+      errors.push('Col_Japan_Floors contains 0 meshes/triangles');
+    } else if (inMetrics.colFloorsTris > 0 && outMetrics.colFloorsTris !== inMetrics.colFloorsTris) {
+      errors.push(
+        `Col_Japan_Floors triangle count changed: in=${inMetrics.colFloorsTris}, out=${outMetrics.colFloorsTris}`,
+      );
+    }
+
+    if (outMetrics.colBlockersMeshes === 0 || outMetrics.colBlockersTris === 0) {
+      errors.push('Col_Japan_Blockers contains 0 meshes/triangles');
+    } else if (inMetrics.colBlockersTris > 0 && outMetrics.colBlockersTris !== inMetrics.colBlockersTris) {
+      errors.push(
+        `Col_Japan_Blockers triangle count changed: in=${inMetrics.colBlockersTris}, out=${outMetrics.colBlockersTris}`,
+      );
+    }
+
+    if (outMetrics.colNonManifoldEdges > inMetrics.colNonManifoldEdges) {
+      errors.push(
+        `Collider optimization introduced non-manifold edges: in=${inMetrics.colNonManifoldEdges}, out=${outMetrics.colNonManifoldEdges}`,
+      );
+    }
+
+    if (
+      opts.maxTriangles !== null &&
+      outMetrics.totalTriangles > opts.maxTriangles
+    ) {
+      errors.push(
+        `Profile "${opts.profile}" triangles ${outMetrics.totalTriangles} exceeds max ${opts.maxTriangles}`,
+      );
+    } else if (
+      opts.minTriangles !== null &&
+      inMetrics.totalTriangles >= opts.minTriangles &&
+      outMetrics.totalTriangles < opts.minTriangles
+    ) {
+      errors.push(
+        `Profile "${opts.profile}" over-decimated triangles ${outMetrics.totalTriangles} below ${opts.minTriangles} (input=${inMetrics.totalTriangles})`,
+      );
+    } else if (
+      opts.softMinTriangles !== null &&
+      opts.softMaxTriangles !== null &&
+      (outMetrics.totalTriangles < opts.softMinTriangles || outMetrics.totalTriangles > opts.softMaxTriangles)
+    ) {
+      warnings.push(
+        `Mobile triangles ${outMetrics.totalTriangles} outside soft ~35k-60k target band`,
+      );
+    }
+  }
+
+  if (errors.length > 0) {
+    const err = new Error(`Japan GLB audit failed (${errors.length} error(s)):\n- ${errors.join('\n- ')}`);
+    err.auditErrors = errors;
+    err.auditWarnings = warnings;
+    throw err;
+  }
+
+  return {
+    outputPath,
+    warnings,
+    maxPivotDriftM,
+    preservedGroups,
+    preservedProps,
+    preservedAnimatedPivots,
+    preservedKoi,
+    preservedCranes,
+    preservedWater,
+  };
+}
+
+function formatBytes(bytes) {
+  if (bytes >= BYTES_PER_MB) return `${(bytes / BYTES_PER_MB).toFixed(3)} MB (${bytes} B)`;
+  return `${(bytes / 1000).toFixed(2)} KB (${bytes} B)`;
+}
+
+function printReport(report) {
+  const lines = [
+    '========================================================================',
+    `Japan Sanctuary GLB Report [${String(report.profile).toUpperCase()}]${report.dryTest ? ' [DRY-TEST]' : ''}`,
+    '========================================================================',
+    `Input             : ${report.inputPath} (${formatBytes(report.inputBytes)})`,
+    `Output            : ${report.outputPath} (${formatBytes(report.outputBytes)})`,
+    `Compression Ratio : ${report.compressionRatio.toFixed(4)} (${report.savingsPct}% smaller)`,
+    `Extensions        : ${report.extensionsUsed.join(', ') || 'none'}`,
+    `Meshes / Nodes    : ${report.uniqueMeshCount} meshes (${report.meshNodeCount} nodes)`,
+    `Triangles         : ${report.totalTriangles.toLocaleString()} (unique: ${report.uniqueTriangles.toLocaleString()})`,
+    `Draw-Call Est.    : ${report.visibleDrawCalls} visible / ${report.drawCallEstimate} total primitives`,
+    `Materials / Tex   : ${report.materialCount} materials (<= ${report.maxMaterialsBudget}), ${report.textureCount} textures (max ${report.maxTextureDim}px)`,
+    `Groups / Props    : ${report.preservedGroups.length}/${report.expectedGroupsCount} groups, ${report.preservedProps.length}/${report.expectedPropsCount} props (maxDrift=${report.maxPivotDriftM.toExponential(2)}m)`,
+    `Dynamic / Water   : pivots=${report.preservedAnimatedPivots.length}/2, koi=${report.preservedKoi.length}/5, cranes=${report.preservedCranes.length}/8, water=${report.preservedWater.length}/2`,
+    `Colliders / UV0   : floors=${report.colFloorsTris} tris, blockers=${report.colBlockersTris} tris, uv0Protected=${report.protectedUv0PrimsCount}`,
+    '------------------------------------------------------------------------',
+    'JSON Audit:',
+    JSON.stringify(report, null, 2),
+    '========================================================================',
+  ];
+  console.log(lines.join('\n'));
+  for (const warn of report.warnings) console.warn(`[WARN] ${warn}`);
+}
+
+async function runOptimizationProfile(opts, contract, io) {
+  if (!fs.existsSync(opts.input)) {
+    throw new Error(`Input raw GLB not found: ${opts.input}`);
+  }
+
+  const protectedPivotNames = new Set([
+    ...contract.structuralGroups,
+    ...contract.propNames,
+    ...contract.animatedPivots,
+    ...contract.koiNames,
+    ...contract.craneNames,
+  ]);
+  const inputBytes = validateGlbHeader(opts.input);
+  const doc = await io.read(opts.input);
+  doc.setLogger(new Logger(Verbosity.WARN));
+  const inMetrics = await collectMetrics(doc);
+
+  let cleanupTemp = false;
+  try {
+    fs.mkdirSync(path.dirname(opts.output), { recursive: true });
+    if (opts.dryTest) cleanupTemp = true;
+
+    const alreadyCompressed = inMetrics.extensionsUsed.includes('EXT_meshopt_compression');
+    const alreadyQuantized = inMetrics.extensionsUsed.includes('KHR_mesh_quantization');
+
+    const prunedUv0Count = pruneUnusedTexcoord0(doc);
+    const wrappedPivots = preserveProtectedPivots(doc, protectedPivotNames);
+
+    const cardStats =
+      !alreadyQuantized && !opts.dryTest && opts.profile === 'mobile'
+        ? simplifyBotanicalFoliageCards(doc)
+        : { cardsReduced: 0, trisRemoved: 0 };
+
+    let simplifyStats = { simplifiedPrims: 0, beforeTris: inMetrics.totalTriangles, afterTris: inMetrics.totalTriangles };
+    if (!alreadyQuantized) {
+      await doc.transform(weld({ overwrite: true }));
+      if (!opts.skipMeshoptSimplify) {
+        simplifyStats = simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed);
+      }
+    }
+
+    const strippedExtCount = !alreadyQuantized ? stripNonGlassMaterialExtensions(doc) : 0;
+    const unifiedColliderMats = !alreadyQuantized ? unifyColliderMaterials(doc) : 0;
+    const dedupMatCount = !alreadyQuantized ? dedupNearIdenticalMaterials(doc) : 0;
+    const consolidatedMatCount = !alreadyQuantized
+      ? consolidatePbrMaterialsWithVertexColor(doc, opts.maxMaterials)
+      : 0;
+    const mergeStats = alreadyQuantized
+      ? { mergedNodes: 0, beforePrims: 0, afterPrims: 0 }
+      : mergeStaticSiblings(doc);
+    const joinedWithinMeshesCount = !alreadyQuantized ? joinPrimitivesWithinMeshes(doc) : 0;
+    const expectedUv0Prims = countSceneProtectedUv0Prims(doc);
+
+    await doc.transform(
+      dedup({ keepUniqueNames: true }),
+      prune({
+        keepLeaves: true,
+        keepAttributes: true,
+        keepSolidTextures: false,
+        keepExtras: true,
+      }),
+    );
+
+    const compressedTextures = await optimizeTextures(doc, opts);
+    const kttMaterials = normalizeTiledUv0WithTransform(doc);
+
+    const isMobile = opts.profile === 'mobile';
+    if (!alreadyQuantized) {
+      await doc.transform(weld({ overwrite: true }));
+      const meshExtents = captureMeshWorldExtents(doc);
+
+      await doc.transform(
+        reorder({ encoder: MeshoptEncoder, target: 'size' }),
+        quantize({
+          quantizePosition: 16,
+          quantizeNormal: 8,
+          quantizeTexcoord: isMobile ? 10 : 12,
+          quantizeColor: 16,
+        }),
+      );
+      unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile);
+    } else {
+      await doc.transform(reorder({ encoder: MeshoptEncoder, target: 'size' }));
+    }
+
+    if (doc.getRoot().listAccessors().length > 0) {
+      doc
+        .createExtension(EXTMeshoptCompression)
+        .setRequired(true)
+        .setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.FILTER });
+    }
+
+    await io.write(opts.output, doc);
+    const outputBytes = validateGlbHeader(opts.output);
+
+    // Round-trip decode audit from disk.
+    const verifiedDoc = await io.read(opts.output);
+    const outMetrics = await collectMetrics(verifiedDoc);
+
+    const audit = auditOutput({
+      outputPath: opts.output,
+      outputBytes,
+      inMetrics,
+      expectedUv0Prims,
+      outMetrics,
+      contract,
+      opts,
+    });
+
+    const ratio = inputBytes > 0 ? outputBytes / inputBytes : 1;
+    return {
+      status: 'PASS',
+      profile: opts.profile,
+      dryTest: opts.dryTest,
+      inputPath: opts.input,
+      outputPath: opts.output,
+      inputBytes,
+      outputBytes,
+      inputMB: Number((inputBytes / BYTES_PER_MB).toFixed(4)),
+      outputMB: Number((outputBytes / BYTES_PER_MB).toFixed(4)),
+      maxSizeMBBudget: opts.maxSizeMb,
+      compressionRatio: Number(ratio.toFixed(4)),
+      savingsPct: Number(((1 - ratio) * 100).toFixed(2)),
+      extensionsUsed: outMetrics.extensionsUsed,
+      uniqueMeshCount: outMetrics.uniqueMeshCount,
+      meshNodeCount: outMetrics.meshNodeCount,
+      uniqueTriangles: outMetrics.uniqueTriangles,
+      totalTriangles: outMetrics.totalTriangles,
+      drawCallEstimate: outMetrics.drawCallEstimate,
+      visibleDrawCalls: outMetrics.visibleDrawCalls,
+      materialCount: outMetrics.materialCount,
+      maxMaterialsBudget: opts.maxMaterials,
+      textureCount: outMetrics.textureCount,
+      maxTextureDim: outMetrics.maxTextureDim,
+      compressedTexturesCount: compressedTextures.length,
+      prunedUnusedUv0Count: prunedUv0Count,
+      wrappedPivotNodesCount: wrappedPivots,
+      foliageCardsReduced: cardStats.cardsReduced,
+      foliageTrisRemoved: cardStats.trisRemoved,
+      organicSimplifiedPrims: simplifyStats.simplifiedPrims,
+      strippedMatExtCount: strippedExtCount,
+      unifiedColliderMatCount: unifiedColliderMats,
+      dedupNearIdenticalMatCount: dedupMatCount,
+      consolidatedPbrMatCount: consolidatedMatCount,
+      mergedStaticNodesCount: mergeStats.mergedNodes,
+      joinedWithinMeshesCount,
+      maxPivotDriftM: Number(audit.maxPivotDriftM.toExponential(3)),
+      expectedGroupsCount: opts.dryTest ? 0 : contract.structuralGroups.length,
+      preservedGroups: audit.preservedGroups,
+      expectedPropsCount: opts.dryTest ? 0 : contract.propNames.length,
+      preservedProps: audit.preservedProps,
+      preservedAnimatedPivots: audit.preservedAnimatedPivots,
+      preservedKoi: audit.preservedKoi,
+      preservedCranes: audit.preservedCranes,
+      preservedWater: audit.preservedWater,
+      colFloorsMeshes: outMetrics.colFloorsMeshes,
+      colFloorsTris: outMetrics.colFloorsTris,
+      colBlockersMeshes: outMetrics.colBlockersMeshes,
+      colBlockersTris: outMetrics.colBlockersTris,
+      colNonManifoldEdges: outMetrics.colNonManifoldEdges,
+      protectedUv0PrimsCount: outMetrics.protectedUv0PrimCount,
+      warnings: audit.warnings,
+    };
+  } finally {
+    if (cleanupTemp && fs.existsSync(opts.output)) {
+      fs.unlinkSync(opts.output);
+    }
+  }
+}
+
+async function main() {
+  const rawOpts = parseArgs(process.argv.slice(2));
+  const contract = loadJapanLayoutContract(rawOpts.layout);
+
+  await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready, MeshoptSimplifier.ready]);
+
+  const io = new NodeIO()
+    .setLogger(new Logger(Verbosity.WARN))
+    .registerExtensions(ALL_EXTENSIONS)
+    .registerDependencies({
+      'meshopt.encoder': MeshoptEncoder,
+      'meshopt.decoder': MeshoptDecoder,
+    });
+
+  const profiles = rawOpts.profile === 'both' ? ['desktop', 'mobile'] : [rawOpts.profile];
+  const reports = [];
+  for (const profileName of profiles) {
+    const opts = resolveProfileOpts(rawOpts, profileName);
+    const report = await runOptimizationProfile(opts, contract, io);
+    reports.push(report);
+    if (!rawOpts.json) {
+      printReport(report);
+    }
+  }
+
+  if (rawOpts.json) {
+    console.log(JSON.stringify(reports.length === 1 ? reports[0] : { profiles: reports }, null, 2));
+  }
+}
+
+main().catch((err) => {
+  console.error(`[optimize-japan-glb] ERROR: ${err.message}`);
+  process.exit(1);
+});

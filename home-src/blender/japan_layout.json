@@ -1,0 +1,545 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "Japandi Open-World Sanctuary — Nordic Cabin & Kyoto Arashiyama Estate",
+  "routeBase": "/home/",
+  "coordinateSystem": {
+    "canonical": "three_gltf_yup",
+    "units": "meters",
+    "handedness": "right",
+    "upAxis": "+Y",
+    "rightAxis": "+X",
+    "frontAxis": "+Z",
+    "originDescription": "Center of diorama plinth top surface (Y = 0.0 is ground plane; +Z faces the front viewer).",
+    "blenderMapping": {
+      "upAxis": "+Z",
+      "rightAxis": "+X",
+      "frontAxis": "-Y",
+      "positionThreeToBlender": "[x, -z, y]",
+      "positionBlenderToThree": "[x, z, -y]",
+      "dimensionsThreeToBlender": "[sizeX, sizeZ, sizeY]",
+      "boundsThreeToBlender": {
+        "x": "[minX, maxX]",
+        "y": "[-maxZ, -minZ]",
+        "z": "[minY, maxY]"
+      },
+      "rotationAxisMap": {
+        "threeX": "+blenderX",
+        "threeY": "+blenderZ",
+        "threeZ": "-blenderY"
+      },
+      "gltfExportFlag": "export_yup=True"
+    }
+  },
+  "estateBounds": {
+    "innerCabinCutoutXZ": {
+      "minX": -8.05,
+      "maxX": 8.05,
+      "minZ": -7.55,
+      "maxZ": 7.55
+    },
+    "blenderPlinthCutoutXZ": {
+      "minX": -8.02,
+      "maxX": 8.02,
+      "minZ": -7.52,
+      "maxZ": 7.52
+    },
+    "outerEstateBoundsXZ": {
+      "minX": -18.0,
+      "maxX": 18.0,
+      "minZ": -17.0,
+      "maxZ": 17.0,
+      "width": 36.0,
+      "depth": 34.0
+    },
+    "plinthBox": {
+      "min": [-18.0, -0.95, -17.0],
+      "max": [18.0, 0.0, 17.0]
+    },
+    "groundTopY": 0.0,
+    "plinthBottomY": -0.95,
+    "expandedWalkBoundsXZ": {
+      "minX": -17.3,
+      "maxX": 17.3,
+      "minZ": -16.3,
+      "maxZ": 16.3
+    }
+  },
+  "structuralGroups": {
+    "Japan_Static": {
+      "nodeName": "Japan_Static",
+      "purpose": "Outer 36m x 34m beveled sanctuary plinth (with central cabin cutout), tobi-ishi stepping stones, Karesansui raked gravel bed, Koi pond basin, Taiko-bashi bridge, Inari terrace/stairs, perimeter boulders, and static landmark structures.",
+      "castShadow": true,
+      "receiveShadow": true,
+      "visibleInRuntime": true
+    },
+    "Japan_Foliage": {
+      "nodeName": "Japan_Foliage",
+      "purpose": "Arashiyama Moso bamboo grove, weeping sakura canopies, Japanese maple (momiji), and perimeter black pines with shared RGBA alpha-card botanical atlas.",
+      "castShadow": true,
+      "receiveShadow": true,
+      "visibleInRuntime": true
+    },
+    "Japan_Emissive": {
+      "nodeName": "Japan_Emissive",
+      "purpose": "Warm 2300K stone lantern fire-boxes, tea pavilion washi chochin, retro vending display panel, and submerged onsen rock glow meshes.",
+      "castShadow": false,
+      "receiveShadow": false,
+      "visibleInRuntime": true
+    },
+    "Japan_Water": {
+      "nodeName": "Japan_Water",
+      "purpose": "UV0-mapped water surfaces for Japan_Koi_Pond_Water and Japan_Onsen_Water driven by custom 1-draw-call reflective/geothermal ShaderMaterials.",
+      "castShadow": false,
+      "receiveShadow": false,
+      "visibleInRuntime": true
+    },
+    "Japan_Dynamic": {
+      "nodeName": "Japan_Dynamic",
+      "purpose": "Runtime-animated world meshes: 5 swimming Koi_Fish_0..4 and 8 hovering golden Collectible_Crane_0..7 origami cranes.",
+      "castShadow": false,
+      "receiveShadow": true,
+      "visibleInRuntime": true
+    },
+    "Col_Japan_Floors": {
+      "nodeName": "Col_Japan_Floors",
+      "purpose": "Invisible smooth walkable collision surfaces for outer sanctuary ground, Taiko-bashi arched bridge ramp, tea pavilion engawa, Inari stone stairs, shrine terrace, and onsen deck.",
+      "castShadow": false,
+      "receiveShadow": false,
+      "visibleInRuntime": false
+    },
+    "Col_Japan_Blockers": {
+      "nodeName": "Col_Japan_Blockers",
+      "purpose": "Invisible low-poly collider boxes for perimeter cliff walls, koi pond/onsen rims, bridge railings, shrine retaining walls, landmark solid bases, and major boulders/trunks.",
+      "castShadow": false,
+      "receiveShadow": false,
+      "visibleInRuntime": false
+    }
+  },
+  "zones": [
+    {
+      "id": "torii_plaza",
+      "labelZh": "朱紅鳥居與深夜自販機廣場",
+      "labelEn": "Torii Plaza & Jihanki",
+      "shortLabelZh": "鳥居廣場",
+      "shortLabelEn": "Torii Plaza",
+      "accentHex": "#c93b2b",
+      "boundsXZ": { "minX": -15.0, "maxX": 6.0, "minZ": 8.0, "maxZ": 16.5 },
+      "box3": { "min": [-15.0, 0.0, 8.0], "max": [6.0, 6.0, 16.5] },
+      "spawnPosition": [-4.2, 0.0, 15.0],
+      "spawnLookTarget": [-4.2, 1.8, 10.5],
+      "cameraPos": [-3.2, 6.8, 22.4],
+      "cameraTarget": [-3.8, 1.6, 11.4],
+      "cameraFov": 38,
+      "propNames": ["Prop_Torii_Gate", "Prop_Vending_Machine", "Prop_Jizo_Shrine"],
+      "stampIds": ["stamp_torii", "stamp_vending", "stamp_jizo"],
+      "craneIndices": [0, 1, 2]
+    },
+    {
+      "id": "zen_garden",
+      "labelZh": "錦鯉拱橋・茶室與枯山水",
+      "labelEn": "Koi Pond, Tea Pavilion & Zen Garden",
+      "shortLabelZh": "枯山水茶庭",
+      "shortLabelEn": "Zen Garden",
+      "accentHex": "#7ca86e",
+      "boundsXZ": { "minX": 8.2, "maxX": 17.0, "minZ": -5.4, "maxZ": 11.5 },
+      "box3": { "min": [8.2, -0.55, -5.4], "max": [17.0, 5.5, 11.5] },
+      "spawnPosition": [9.0, 0.0, 4.8],
+      "spawnLookTarget": [13.4, 1.4, 5.2],
+      "cameraPos": [22.2, 7.2, 8.4],
+      "cameraTarget": [12.4, 1.0, 2.4],
+      "cameraFov": 38,
+      "propNames": ["Prop_Tea_Pavilion", "Prop_Shishi_Odoshi"],
+      "stampIds": ["stamp_tea", "stamp_zen"],
+      "craneIndices": [3, 4]
+    },
+    {
+      "id": "inari_shrine",
+      "labelZh": "稻荷神社與繪馬祈願所",
+      "labelEn": "Inari Shrine & Ema Terrace",
+      "shortLabelZh": "稻荷神社",
+      "shortLabelEn": "Inari Shrine",
+      "accentHex": "#d98b38",
+      "boundsXZ": { "minX": 6.4, "maxX": 16.6, "minZ": -16.2, "maxZ": -6.4 },
+      "box3": { "min": [6.4, 0.0, -16.2], "max": [16.6, 5.8, -6.4] },
+      "spawnPosition": [12.2, 0.6, -8.8],
+      "spawnLookTarget": [12.2, 2.0, -12.4],
+      "cameraPos": [18.8, 7.6, -4.6],
+      "cameraTarget": [11.6, 1.6, -11.8],
+      "cameraFov": 38,
+      "propNames": ["Prop_Inari_Shrine", "Prop_Ema_Board"],
+      "stampIds": ["stamp_shrine", "stamp_ema"],
+      "craneIndices": [5]
+    },
+    {
+      "id": "onsen_grove",
+      "labelZh": "嵐山竹林與露天柚子秘湯",
+      "labelEn": "Bamboo Grove & Yuzu Onsen",
+      "shortLabelZh": "竹林秘湯",
+      "shortLabelEn": "Onsen Grove",
+      "accentHex": "#5ec7be",
+      "boundsXZ": { "minX": -17.0, "maxX": -8.2, "minZ": -16.0, "maxZ": 5.0 },
+      "box3": { "min": [-17.0, 0.0, -16.0], "max": [-8.2, 7.5, 5.0] },
+      "spawnPosition": [-11.0, 0.0, -7.2],
+      "spawnLookTarget": [-12.6, 1.0, -10.8],
+      "cameraPos": [-20.8, 7.4, -4.8],
+      "cameraTarget": [-12.4, 1.0, -9.2],
+      "cameraFov": 38,
+      "propNames": ["Prop_Onsen_Pool"],
+      "stampIds": ["stamp_onsen"],
+      "craneIndices": [6, 7]
+    }
+  ],
+  "props": [
+    {
+      "nodeName": "Prop_Torii_Gate",
+      "zoneId": "torii_plaza",
+      "position": [-4.2, 0.0, 12.2],
+      "rotationYDeg": 0,
+      "interactionRadius": 3.4,
+      "stampId": "stamp_torii",
+      "actionType": "toggle_lanterns_bow",
+      "animatedChildNode": null,
+      "dimensions": { "width": 4.8, "clearSpan": 3.6, "height": 4.4, "pillarRadius": 0.19 },
+      "labelZh": "朱紅明神鳥居",
+      "labelEn": "Vermilion Myōjin Torii"
+    },
+    {
+      "nodeName": "Prop_Vending_Machine",
+      "zoneId": "torii_plaza",
+      "position": [3.4, 0.0, 10.6],
+      "rotationYDeg": -28,
+      "interactionRadius": 2.6,
+      "stampId": "stamp_vending",
+      "actionType": "dispense_drink",
+      "animatedChildNode": null,
+      "dimensions": { "width": 1.18, "height": 1.98, "depth": 0.72 },
+      "labelZh": "深夜復古自販機",
+      "labelEn": "Midnight Retro Jihanki"
+    },
+    {
+      "nodeName": "Prop_Jizo_Shrine",
+      "zoneId": "torii_plaza",
+      "position": [-11.8, 0.0, 10.2],
+      "rotationYDeg": 35,
+      "interactionRadius": 2.7,
+      "stampId": "stamp_jizo",
+      "actionType": "offer_jizo_blessing",
+      "animatedChildNode": null,
+      "dimensions": { "statueHeight": 0.72, "shelterWidth": 1.15, "shelterHeight": 1.45 },
+      "labelZh": "旅人地藏小祠",
+      "labelEn": "Traveler Jizo Shrine"
+    },
+    {
+      "nodeName": "Prop_Tea_Pavilion",
+      "zoneId": "zen_garden",
+      "position": [13.4, 0.0, 5.2],
+      "rotationYDeg": -90,
+      "interactionRadius": 3.2,
+      "stampId": "stamp_tea",
+      "actionType": "whisk_matcha",
+      "animatedChildNode": null,
+      "dimensions": { "footprintX": 4.0, "footprintZ": 3.8, "deckTopY": 0.32, "tatamiSize": 2.8 },
+      "labelZh": "臨池宇治茶亭",
+      "labelEn": "Engawa Tea Pavilion"
+    },
+    {
+      "nodeName": "Prop_Shishi_Odoshi",
+      "zoneId": "zen_garden",
+      "position": [12.0, 0.0, -2.4],
+      "rotationYDeg": 0,
+      "interactionRadius": 2.6,
+      "stampId": "stamp_zen",
+      "actionType": "clack_shishi_odoshi",
+      "animatedChildNode": "Shishi_Arm_Pivot",
+      "dimensions": { "basinRadius": 0.42, "height": 0.86 },
+      "labelZh": "枯山水鹿威竹筒",
+      "labelEn": "Shishi-Odoshi Bamboo Fountain"
+    },
+    {
+      "nodeName": "Prop_Inari_Shrine",
+      "zoneId": "inari_shrine",
+      "position": [12.2, 0.6, -12.4],
+      "rotationYDeg": 0,
+      "interactionRadius": 3.3,
+      "stampId": "stamp_shrine",
+      "actionType": "ring_bell_omikuji",
+      "animatedChildNode": "Shrine_Suzu_Pivot",
+      "dimensions": { "width": 3.6, "depth": 2.8, "height": 3.7, "terraceY": 0.6 },
+      "labelZh": "稻荷神社本殿",
+      "labelEn": "Inari Fox Shrine"
+    },
+    {
+      "nodeName": "Prop_Ema_Board",
+      "zoneId": "inari_shrine",
+      "position": [8.6, 0.6, -10.8],
+      "rotationYDeg": 28,
+      "interactionRadius": 2.7,
+      "stampId": "stamp_ema",
+      "actionType": "hang_ema",
+      "animatedChildNode": null,
+      "dimensions": { "width": 1.85, "height": 1.85, "plaqueCount": 18, "terraceY": 0.6 },
+      "labelZh": "祈願繪馬架",
+      "labelEn": "Ema Wooden Prayer Rack"
+    },
+    {
+      "nodeName": "Prop_Onsen_Pool",
+      "zoneId": "onsen_grove",
+      "position": [-12.6, 0.0, -10.8],
+      "rotationYDeg": 0,
+      "interactionRadius": 3.4,
+      "stampId": "stamp_onsen",
+      "actionType": "soak_onsen",
+      "animatedChildNode": null,
+      "dimensions": { "width": 5.4, "depth": 4.6, "waterY": 0.22, "yuzuCount": 6 },
+      "labelZh": "露天柚子秘湯",
+      "labelEn": "Yuzu Rotenburo Hot Spring"
+    }
+  ],
+  "collectibleCranes": [
+    { "index": 0, "nodeName": "Collectible_Crane_0", "zoneId": "torii_plaza", "position": [-4.2, 1.25, 14.4], "collectRadius": 1.7 },
+    { "index": 1, "nodeName": "Collectible_Crane_1", "zoneId": "torii_plaza", "position": [4.6, 1.25, 12.0], "collectRadius": 1.7 },
+    { "index": 2, "nodeName": "Collectible_Crane_2", "zoneId": "torii_plaza", "position": [-10.8, 1.25, 11.4], "collectRadius": 1.7 },
+    { "index": 3, "nodeName": "Collectible_Crane_3", "zoneId": "zen_garden", "position": [10.1, 1.85, 4.8], "collectRadius": 1.75 },
+    { "index": 4, "nodeName": "Collectible_Crane_4", "zoneId": "zen_garden", "position": [13.2, 1.35, -3.4], "collectRadius": 1.7 },
+    { "index": 5, "nodeName": "Collectible_Crane_5", "zoneId": "inari_shrine", "position": [14.8, 1.85, -13.6], "collectRadius": 1.75 },
+    { "index": 6, "nodeName": "Collectible_Crane_6", "zoneId": "onsen_grove", "position": [-12.2, 1.25, -1.8], "collectRadius": 1.7 },
+    { "index": 7, "nodeName": "Collectible_Crane_7", "zoneId": "onsen_grove", "position": [-14.2, 1.35, -12.6], "collectRadius": 1.7 }
+  ],
+  "lanternGlows": [
+    { "id": "Torii_Kasuga_L", "kind": "torii_kasuga", "zoneId": "torii_plaza", "position": [-6.4, 1.45, 12.8], "poolY": 0.02, "haloRadius": 0.88, "poolRadius": 1.95, "colorHex": "#ffb65c", "intensity": 1.05, "emissiveNodeHint": "Emissive_JP_Lantern_Torii_L" },
+    { "id": "Torii_Kasuga_R", "kind": "torii_kasuga", "zoneId": "torii_plaza", "position": [-2.0, 1.45, 12.8], "poolY": 0.02, "haloRadius": 0.88, "poolRadius": 1.95, "colorHex": "#ffb65c", "intensity": 1.05, "emissiveNodeHint": "Emissive_JP_Lantern_Torii_R" },
+    { "id": "Path_Yukimi_01", "kind": "path_yukimi", "zoneId": "torii_plaza", "position": [-1.2, 1.05, 9.4], "poolY": 0.02, "haloRadius": 0.68, "poolRadius": 1.55, "colorHex": "#ffb459", "intensity": 0.88, "emissiveNodeHint": "Emissive_JP_Lantern_Path_01" },
+    { "id": "Path_Yukimi_02", "kind": "path_yukimi", "zoneId": "torii_plaza", "position": [6.4, 1.05, 8.8], "poolY": 0.02, "haloRadius": 0.68, "poolRadius": 1.55, "colorHex": "#ffb459", "intensity": 0.88, "emissiveNodeHint": "Emissive_JP_Lantern_Path_02" },
+    { "id": "Path_Yukimi_03", "kind": "path_yukimi", "zoneId": "zen_garden", "position": [9.2, 1.05, 0.6], "poolY": 0.02, "haloRadius": 0.68, "poolRadius": 1.55, "colorHex": "#ffb459", "intensity": 0.88, "emissiveNodeHint": "Emissive_JP_Lantern_Path_03" },
+    { "id": "Path_Yukimi_04", "kind": "path_yukimi", "zoneId": "inari_shrine", "position": [11.0, 1.65, -8.8], "poolY": 0.62, "haloRadius": 0.72, "poolRadius": 1.6, "colorHex": "#ffb65c", "intensity": 0.94, "emissiveNodeHint": "Emissive_JP_Lantern_Path_04" },
+    { "id": "Path_Yukimi_05", "kind": "path_yukimi", "zoneId": "inari_shrine", "position": [13.4, 1.65, -8.8], "poolY": 0.62, "haloRadius": 0.72, "poolRadius": 1.6, "colorHex": "#ffb65c", "intensity": 0.94, "emissiveNodeHint": "Emissive_JP_Lantern_Path_05" },
+    { "id": "Path_Yukimi_06", "kind": "path_yukimi", "zoneId": "onsen_grove", "position": [-9.8, 1.05, 2.0], "poolY": 0.02, "haloRadius": 0.68, "poolRadius": 1.55, "colorHex": "#ffb459", "intensity": 0.88, "emissiveNodeHint": "Emissive_JP_Lantern_Path_06" },
+    { "id": "Path_Yukimi_07", "kind": "path_yukimi", "zoneId": "onsen_grove", "position": [-10.4, 1.05, -7.8], "poolY": 0.02, "haloRadius": 0.68, "poolRadius": 1.55, "colorHex": "#ffb459", "intensity": 0.88, "emissiveNodeHint": "Emissive_JP_Lantern_Path_07" },
+    { "id": "Path_Yukimi_08", "kind": "path_yukimi", "zoneId": "onsen_grove", "position": [-14.6, 1.05, -9.8], "poolY": 0.02, "haloRadius": 0.74, "poolRadius": 1.75, "colorHex": "#ffb65c", "intensity": 0.95, "emissiveNodeHint": "Emissive_JP_Lantern_Onsen" },
+    { "id": "Vending_Display", "kind": "vending", "zoneId": "torii_plaza", "position": [3.4, 1.15, 10.6], "poolY": 0.02, "haloRadius": 1.05, "poolRadius": 2.15, "colorHex": "#fff1d8", "intensity": 1.15, "emissiveNodeHint": "Emissive_JP_Vending_Display" },
+    { "id": "Tea_Pavilion_Chochin", "kind": "chochin", "zoneId": "zen_garden", "position": [13.4, 2.35, 5.2], "poolY": 0.34, "haloRadius": 0.92, "poolRadius": 2.25, "colorHex": "#ffae54", "intensity": 1.1, "emissiveNodeHint": "Emissive_JP_Chochin" },
+    { "id": "Inari_Shrine_Lantern_L", "kind": "shrine_lantern", "zoneId": "inari_shrine", "position": [10.8, 2.1, -11.6], "poolY": 0.62, "haloRadius": 0.85, "poolRadius": 1.85, "colorHex": "#ffb258", "intensity": 1.08, "emissiveNodeHint": "Emissive_JP_Lantern_Shrine_L" },
+    { "id": "Inari_Shrine_Lantern_R", "kind": "shrine_lantern", "zoneId": "inari_shrine", "position": [13.6, 2.1, -11.6], "poolY": 0.62, "haloRadius": 0.85, "poolRadius": 1.85, "colorHex": "#ffb258", "intensity": 1.08, "emissiveNodeHint": "Emissive_JP_Lantern_Shrine_R" },
+    { "id": "Jizo_Lantern", "kind": "jizo_lantern", "zoneId": "torii_plaza", "position": [-11.0, 1.1, 10.8], "poolY": 0.02, "haloRadius": 0.66, "poolRadius": 1.45, "colorHex": "#ffb459", "intensity": 0.86, "emissiveNodeHint": "Emissive_JP_Lantern_Jizo" }
+  ],
+  "waterFeatures": {
+    "koiPond": {
+      "waterMeshName": "Japan_Koi_Pond_Water",
+      "center": [11.8, -0.22, 4.9],
+      "rx": 2.2,
+      "rz": 2.6,
+      "boundsXZ": { "minX": 8.8, "maxX": 15.4, "minZ": 1.0, "maxZ": 8.6 },
+      "waterY": -0.16,
+      "basinFloorY": -0.55,
+      "stoneRimY": 0.04,
+      "lilyPadCount": 9,
+      "lotusBlossomCount": 3,
+      "koiFish": [
+        { "index": 0, "nodeName": "Koi_Fish_0", "varietyEn": "Kohaku", "bodyHex": "#f5f2eb", "accentHex": "#d93822", "orbitPhaseRad": 0.0, "orbitRadiusScale": 0.88, "angularSpeedRadPerSec": 0.34, "yOffset": 0.0 },
+        { "index": 1, "nodeName": "Koi_Fish_1", "varietyEn": "Taisho Sanke", "bodyHex": "#f2ede4", "accentHex": "#c8341e", "orbitPhaseRad": 1.26, "orbitRadiusScale": 0.72, "angularSpeedRadPerSec": 0.38, "yOffset": -0.02 },
+        { "index": 2, "nodeName": "Koi_Fish_2", "varietyEn": "Yamabuki Ogon", "bodyHex": "#ebb43d", "accentHex": "#f9df8b", "orbitPhaseRad": 2.51, "orbitRadiusScale": 0.95, "angularSpeedRadPerSec": 0.31, "yOffset": 0.01 },
+        { "index": 3, "nodeName": "Koi_Fish_3", "varietyEn": "Showa", "bodyHex": "#25262b", "accentHex": "#dc4524", "orbitPhaseRad": 3.77, "orbitRadiusScale": 0.64, "angularSpeedRadPerSec": 0.42, "yOffset": -0.03 },
+        { "index": 4, "nodeName": "Koi_Fish_4", "varietyEn": "Tancho", "bodyHex": "#faf8f4", "accentHex": "#cc291b", "orbitPhaseRad": 5.03, "orbitRadiusScale": 0.8, "angularSpeedRadPerSec": 0.36, "yOffset": -0.01 }
+      ]
+    },
+    "onsenPool": {
+      "waterMeshName": "Japan_Onsen_Water",
+      "propNodeName": "Prop_Onsen_Pool",
+      "center": [-12.6, 0.0, -10.8],
+      "width": 5.4,
+      "depth": 4.6,
+      "waterY": 0.22,
+      "steamOrigin": [-12.6, 0.25, -10.8],
+      "yuzuCount": 6,
+      "emissiveGlowNode": "Emissive_JP_Onsen_Glow"
+    }
+  },
+  "terrainFeatures": {
+    "thresholds": [
+      { "id": "Threshold_South_Torii", "position": [-4.2, 0.0, 7.5], "direction": "+Z", "width": 2.6 },
+      { "id": "Threshold_SouthEast_Vending", "position": [3.4, 0.0, 7.5], "direction": "+Z", "width": 2.2 },
+      { "id": "Threshold_East_Bridge", "position": [8.0, 0.0, 4.8], "direction": "+X", "width": 2.2 },
+      { "id": "Threshold_West_Bamboo", "position": [-8.0, 0.0, 0.5], "direction": "-X", "width": 2.0 },
+      { "id": "Threshold_NorthWest_Onsen", "position": [-8.0, 0.0, -5.5], "direction": "-X", "width": 2.0 }
+    ],
+    "taikoBashiBridge": {
+      "nodeName": "Japan_Arch_Bridge",
+      "xRange": [8.2, 11.8],
+      "centerZ": 4.8,
+      "width": 1.55,
+      "crestY": 0.72,
+      "eastLandingY": 0.32
+    },
+    "karesansuiZenGarden": {
+      "boundsXZ": { "minX": 9.0, "maxX": 15.6, "minZ": -5.2, "maxZ": -0.2 },
+      "surfaceY": 0.02,
+      "iwakuraStoneCount": 3
+    },
+    "inariShrineTerrace": {
+      "boundsXZ": { "minX": 6.8, "maxX": 16.4, "minZ": -15.8, "maxZ": -8.4 },
+      "topY": 0.6,
+      "stairsBoundsXZ": { "minX": 10.8, "maxX": 13.6, "minZ": -8.4, "maxZ": -6.6 },
+      "stairsStartY": 0.0,
+      "stairsEndY": 0.6,
+      "senbonToriiPositions": [
+        [12.2, 0.14, -7.0],
+        [12.2, 0.38, -7.8],
+        [12.2, 0.6, -8.6]
+      ]
+    },
+    "bambooGrove": {
+      "boundsXZ": { "minX": -16.2, "maxX": -8.8, "minZ": -6.0, "maxZ": 5.2 },
+      "clearPathXRange": [-12.6, -10.6],
+      "culmCount": 34
+    },
+    "weepingSakuraTrees": [
+      { "id": "Weeping_Sakura_SW", "position": [-13.6, 0.0, 12.6], "zoneId": "torii_plaza" },
+      { "id": "Weeping_Sakura_NE", "position": [15.8, 0.6, -9.8], "zoneId": "inari_shrine" }
+    ],
+    "perimeterTrees": [
+      { "id": "Tree_JP_Momiji_SW", "species": "momiji", "position": [-16.0, 0.0, 14.5] },
+      { "id": "Tree_JP_BlackPine_SE", "species": "black_pine", "position": [15.5, 0.0, 13.8] },
+      { "id": "Tree_JP_Momiji_NE", "species": "momiji", "position": [16.0, 0.0, -15.0] },
+      { "id": "Tree_JP_BlackPine_NW", "species": "black_pine", "position": [-16.2, 0.0, -14.8] },
+      { "id": "Tree_JP_BlackPine_N1", "species": "black_pine", "position": [-2.5, 0.0, -14.8] },
+      { "id": "Tree_JP_Momiji_N2", "species": "momiji", "position": [4.5, 0.0, -14.5] }
+    ],
+    "steppingStoneLoop": [
+      [-4.2, 7.5],
+      [-4.2, 12.2],
+      [3.4, 10.6],
+      [8.4, 4.8],
+      [13.4, 5.2],
+      [12.0, -2.4],
+      [12.2, -7.5],
+      [12.2, -12.4],
+      [0.0, -13.8],
+      [-12.6, -10.8],
+      [-11.6, -2.0],
+      [-11.8, 10.2],
+      [-4.2, 12.2]
+    ]
+  },
+  "materialPalette": {
+    "maxOpaqueMaterials": 24,
+    "forbidPhysicalExtensionsOnOpaque": ["KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_specular"],
+    "sharedMaterials": {
+      "Mat_JP_Vermilion": { "hex": "#b82e1f", "roughness": 0.48, "metallic": 0.0 },
+      "Mat_JP_Cedar_Dark": { "hex": "#2d221c", "roughness": 0.78, "metallic": 0.0 },
+      "Mat_JP_Hinoki_Warm": { "hex": "#b88a58", "roughness": 0.62, "metallic": 0.0 },
+      "Mat_JP_Kawara_Tile": { "hex": "#1e2128", "roughness": 0.44, "metallic": 0.08 },
+      "Mat_JP_Stone_Mossy": { "hex": "#5a5e5a", "roughness": 0.86, "metallic": 0.0 },
+      "Mat_JP_Basalt_Dark": { "hex": "#282b30", "roughness": 0.82, "metallic": 0.0 },
+      "Mat_JP_Bamboo_Green": { "hex": "#4c743d", "roughness": 0.52, "metallic": 0.0 },
+      "Mat_JP_Bamboo_Dry": { "hex": "#9e8756", "roughness": 0.72, "metallic": 0.0 },
+      "Mat_JP_Tatami": { "hex": "#a9a26e", "roughness": 0.88, "metallic": 0.0 },
+      "Mat_JP_Gold_Brass": { "hex": "#cfa24a", "roughness": 0.32, "metallic": 0.82 },
+      "Mat_JP_Cloth_Red": { "hex": "#a82422", "roughness": 0.9, "metallic": 0.0 },
+      "Mat_JP_Vending_Body": { "hex": "#e6dfd2", "roughness": 0.34, "metallic": 0.15 },
+      "Mat_JP_Glass_Vending": { "hex": "#dfe9f0", "roughness": 0.08, "alpha": 0.28, "blendMode": "BLEND" },
+      "Mat_JP_Emissive_Lantern": { "hex": "#ffb65c", "emissive": true },
+      "Mat_JP_Emissive_Vending": { "hex": "#fff1d8", "emissive": true },
+      "Mat_JP_Emissive_Onsen": { "hex": "#66d9cc", "emissive": true },
+      "Mat_JP_Emissive_Crane": { "hex": "#ffe296", "emissive": true },
+      "Mat_JP_Sakura_Blossom": { "atlas": "Japan_Foliage_Atlas", "alphaMode": "MASK", "alphaCutoff": 0.45, "doubleSided": true }
+    }
+  },
+  "optimizationTargets": {
+    "desktop": {
+      "outputPath": "home-src/public/models/japan_sanctuary.glb",
+      "maxBytes": 2516582,
+      "maxMaterials": 24,
+      "atlasMaxPx": 512
+    },
+    "mobile": {
+      "outputPath": "home-src/public/models/japan_sanctuary_mobile.glb",
+      "maxBytes": 1205862,
+      "targetTrianglesRange": [35000, 60000],
+      "maxMaterials": 24,
+      "atlasMaxPx": 512
+    },
+    "preservedNodeNames": [
+      "Japan_Static",
+      "Japan_Foliage",
+      "Japan_Emissive",
+      "Japan_Water",
+      "Japan_Dynamic",
+      "Col_Japan_Floors",
+      "Col_Japan_Blockers",
+      "Prop_Torii_Gate",
+      "Prop_Vending_Machine",
+      "Prop_Jizo_Shrine",
+      "Prop_Tea_Pavilion",
+      "Prop_Shishi_Odoshi",
+      "Prop_Inari_Shrine",
+      "Prop_Ema_Board",
+      "Prop_Onsen_Pool",
+      "Shishi_Arm_Pivot",
+      "Shrine_Suzu_Pivot",
+      "Koi_Fish_0",
+      "Koi_Fish_1",
+      "Koi_Fish_2",
+      "Koi_Fish_3",
+      "Koi_Fish_4",
+      "Collectible_Crane_0",
+      "Collectible_Crane_1",
+      "Collectible_Crane_2",
+      "Collectible_Crane_3",
+      "Collectible_Crane_4",
+      "Collectible_Crane_5",
+      "Collectible_Crane_6",
+      "Collectible_Crane_7",
+      "Japan_Koi_Pond_Water",
+      "Japan_Onsen_Water",
+      "Japan_Arch_Bridge"
+    ],
+    "maxPivotDriftMeters": 0.0001
+  },
+  "cameraPresets": {
+    "estateOverview": {
+      "position": [24.0, 20.5, 25.5],
+      "target": [0.0, 1.2, 0.4],
+      "fov": 34,
+      "minDistance": 8.5,
+      "maxDistance": 52.0
+    },
+    "titleHero": {
+      "position": [-12.5, 8.8, 24.5],
+      "target": [-1.6, 1.8, 6.2],
+      "fov": 38
+    },
+    "initialWalkSpawn": {
+      "position": [-4.2, 0.0, 15.0],
+      "lookTarget": [-4.2, 1.8, 10.5],
+      "floorY": 0.0
+    }
+  },
+  "walkConstraints": {
+    "expandedWalkBoundsXZ": {
+      "minX": -17.3,
+      "maxX": 17.3,
+      "minZ": -16.3,
+      "maxZ": 16.3
+    },
+    "craneAutoCollectRadius": 1.7,
+    "defaultPropInteractRadius": 3.0,
+    "hopImpulseHeight": 0.42,
+    "hopDurationMs": 420
+  },
+  "minimap": {
+    "worldBoundsXZ": {
+      "minX": -18.0,
+      "maxX": 18.0,
+      "minZ": -17.0,
+      "maxZ": 17.0,
+      "width": 36.0,
+      "depth": 34.0
+    },
+    "innerCabinBoundsXZ": {
+      "minX": -8.05,
+      "maxX": 8.05,
+      "minZ": -7.55,
+      "maxZ": 7.55
+    }
+  }
+}

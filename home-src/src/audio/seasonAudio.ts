@@ -20,7 +20,16 @@ export type SfxKind =
   | 'chime'
   | 'shutter'
   | 'blinds'
-  | 'mirror_touch';
+  | 'mirror_touch'
+  | 'suzu_bell'
+  | 'shishi_clack'
+  | 'vending_clunk'
+  | 'crane_collect'
+  | 'stamp_hanko'
+  | 'matcha_whisk'
+  | 'onsen_splash'
+  | 'hop'
+  | 'matsuri_fanfare';
 
 export interface AudioFrameParams {
   enabled: boolean;
@@ -1549,6 +1558,120 @@ export function createSeasonAudio(): SeasonAudioEngine {
       }
     };
 
+    const playFmBell = (opts: {
+      carrierHz: number;
+      modRatio: number;
+      modIndexHz: number;
+      delay?: number;
+      dur: number;
+      attack?: number;
+      peak: number;
+      pan?: number;
+    }): void => {
+      const startAt = baseNow + (opts.delay ?? 0);
+      const carrier = ctx.createOscillator();
+      carrier.type = 'sine';
+      carrier.frequency.setValueAtTime(opts.carrierHz, startAt);
+
+      const modulator = ctx.createOscillator();
+      modulator.type = 'sine';
+      modulator.frequency.setValueAtTime(opts.carrierHz * opts.modRatio, startAt);
+
+      const modGain = ctx.createGain();
+      const modPeak = Math.max(1, opts.modIndexHz);
+      modGain.gain.setValueAtTime(modPeak, startAt);
+      modGain.gain.exponentialRampToValueAtTime(0.5, startAt + opts.dur * 0.65);
+
+      const env = ctx.createGain();
+      const attack = opts.attack ?? 0.002;
+      env.gain.setValueAtTime(0.0001, startAt);
+      env.gain.linearRampToValueAtTime(opts.peak, startAt + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, startAt + opts.dur);
+
+      let tail: AudioNode = env;
+      let panner: StereoPannerNode | null = null;
+      if (opts.pan !== undefined && typeof ctx.createStereoPanner === 'function') {
+        panner = ctx.createStereoPanner();
+        panner.pan.value = clamp(opts.pan, -1, 1);
+        env.connect(panner);
+        tail = panner;
+      }
+
+      modulator.connect(modGain);
+      modGain.connect(carrier.frequency);
+      carrier.connect(env);
+      tail.connect(g.sfxBus);
+
+      let remaining = 2;
+      const cleanupFm = (): void => {
+        remaining -= 1;
+        if (remaining > 0) return;
+        try {
+          modulator.disconnect();
+          modGain.disconnect();
+          carrier.disconnect();
+          env.disconnect();
+          panner?.disconnect();
+        } catch {
+          // Ignore cleanup errors
+        }
+      };
+
+      trackTransient(carrier, cleanupFm);
+      trackTransient(modulator, cleanupFm);
+
+      try {
+        modulator.start(startAt);
+        carrier.start(startAt);
+        modulator.stop(startAt + opts.dur + 0.015);
+        carrier.stop(startAt + opts.dur + 0.015);
+      } catch {
+        transientSources.delete(carrier);
+        transientSources.delete(modulator);
+      }
+    };
+
+    const playKotoNote = (opts: {
+      freq: number;
+      delay?: number;
+      dur: number;
+      peak: number;
+      pan?: number;
+      shimmer?: boolean;
+    }): void => {
+      // Plucked silk-string koto body (warm triangle + slight pitch settle) + harmonic sparkle
+      playTone({
+        type: 'triangle',
+        freqStart: opts.freq * 1.008,
+        freqEnd: opts.freq,
+        delay: opts.delay,
+        dur: opts.dur,
+        attack: 0.0025,
+        peak: opts.peak,
+        pan: opts.pan,
+      });
+      playTone({
+        type: 'sine',
+        freqStart: opts.freq * 2.0,
+        delay: opts.delay,
+        dur: opts.dur * 0.62,
+        attack: 0.002,
+        peak: opts.peak * 0.42,
+        pan: opts.pan,
+      });
+      if (opts.shimmer) {
+        playTone({
+          type: 'sine',
+          freqStart: opts.freq * 3.0,
+          delay: (opts.delay ?? 0) + 0.006,
+          dur: opts.dur * 0.45,
+          attack: 0.002,
+          peak: opts.peak * 0.22,
+          pan: opts.pan,
+        });
+      }
+    };
+
     switch (kind) {
       case 'click':
         playTone({ freqStart: 195, freqEnd: 92, dur: 0.018, attack: 0.002, peak: 0.05 });
@@ -1837,6 +1960,440 @@ export function createSeasonAudio(): SeasonAudioEngine {
           peak: 0.025,
         });
         return;
+
+      case 'suzu_bell':
+        // Soft braided hemp rope (suzu-o) rustle before brass shrine bell cluster jingles
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 680,
+          freqEnd: 1180,
+          q: 1.3,
+          dur: 0.14,
+          attack: 0.018,
+          peak: 0.032,
+        });
+        // Three staggered inharmonic FM shrine brass bell bursts
+        playFmBell({
+          carrierHz: 1185,
+          modRatio: 1.414,
+          modIndexHz: 460,
+          delay: 0.035,
+          dur: 0.34,
+          peak: 0.040,
+          pan: -0.18,
+        });
+        playFmBell({
+          carrierHz: 1560,
+          modRatio: 2.73,
+          modIndexHz: 620,
+          delay: 0.075,
+          dur: 0.38,
+          peak: 0.038,
+          pan: 0.20,
+        });
+        playFmBell({
+          carrierHz: 1940,
+          modRatio: 1.618,
+          modIndexHz: 520,
+          delay: 0.13,
+          dur: 0.44,
+          peak: 0.034,
+          pan: -0.06,
+        });
+        // Delicate metallic high-partial shimmer tail
+        playTone({
+          freqStart: 3120,
+          delay: 0.08,
+          dur: 0.28,
+          attack: 0.003,
+          peak: 0.014,
+          pan: 0.12,
+        });
+        return;
+
+      case 'shishi_clack':
+        // Gentle water spill prior to tip
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 1420,
+          freqEnd: 780,
+          q: 1.5,
+          dur: 0.085,
+          attack: 0.008,
+          peak: 0.026,
+        });
+        // Iconic hollow bamboo strike on basalt stone: crisp transient + 520Hz / 1080Hz modes
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 1850,
+          q: 2.4,
+          delay: 0.03,
+          dur: 0.014,
+          attack: 0.001,
+          peak: 0.068,
+        });
+        playTone({
+          type: 'triangle',
+          freqStart: 545,
+          freqEnd: 512,
+          delay: 0.03,
+          dur: 0.115,
+          attack: 0.0015,
+          peak: 0.082,
+        });
+        playTone({
+          type: 'sine',
+          freqStart: 1110,
+          freqEnd: 1065,
+          delay: 0.03,
+          dur: 0.068,
+          attack: 0.0015,
+          peak: 0.044,
+        });
+        playTone({
+          type: 'triangle',
+          freqStart: 190,
+          freqEnd: 92,
+          delay: 0.03,
+          dur: 0.042,
+          attack: 0.0015,
+          peak: 0.048,
+        });
+        // Soft secondary bamboo rebound tap + water splash
+        playTone({
+          type: 'triangle',
+          freqStart: 522,
+          freqEnd: 505,
+          delay: 0.145,
+          dur: 0.075,
+          attack: 0.0015,
+          peak: 0.028,
+        });
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 1150,
+          freqEnd: 640,
+          q: 1.3,
+          delay: 0.065,
+          dur: 0.13,
+          attack: 0.012,
+          peak: 0.024,
+        });
+        return;
+
+      case 'vending_clunk':
+        // Tactile backlit jihanki button click + crisp Japanese chime beep
+        playNoise({
+          buffer: g.whiteBuffer,
+          filterType: 'bandpass',
+          freqStart: 2800,
+          q: 2.2,
+          dur: 0.010,
+          attack: 0.001,
+          peak: 0.045,
+        });
+        playTone({
+          freqStart: 1760,
+          delay: 0.008,
+          dur: 0.055,
+          attack: 0.002,
+          peak: 0.036,
+        });
+        playTone({
+          freqStart: 2349,
+          delay: 0.058,
+          dur: 0.062,
+          attack: 0.002,
+          peak: 0.028,
+        });
+        // Chute drop rattle + heavy chilled drink can tumble clunk into tray
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 780,
+          freqEnd: 540,
+          q: 1.6,
+          delay: 0.145,
+          dur: 0.055,
+          attack: 0.003,
+          peak: 0.038,
+        });
+        playTone({
+          type: 'triangle',
+          freqStart: 138,
+          freqEnd: 62,
+          delay: 0.21,
+          dur: 0.078,
+          attack: 0.002,
+          peak: 0.088,
+        });
+        playTone({
+          type: 'sine',
+          freqStart: 445,
+          freqEnd: 380,
+          delay: 0.21,
+          dur: 0.075,
+          attack: 0.002,
+          peak: 0.032,
+        });
+        playTone({
+          type: 'triangle',
+          freqStart: 162,
+          freqEnd: 78,
+          delay: 0.27,
+          dur: 0.048,
+          attack: 0.002,
+          peak: 0.046,
+        });
+        return;
+
+      case 'crane_collect': {
+        // Ascending Japanese Hirajoshi pentatonic koto/chime arpeggio (D5 -> E5 -> F5 -> A5 -> D6)
+        const hirajoshi = [
+          { freq: 587.33, delay: 0.0, dur: 0.34, pan: -0.24 },
+          { freq: 659.25, delay: 0.065, dur: 0.34, pan: -0.12 },
+          { freq: 698.46, delay: 0.13, dur: 0.36, pan: 0.0 },
+          { freq: 880.0, delay: 0.195, dur: 0.42, pan: 0.14 },
+          { freq: 1174.66, delay: 0.265, dur: 0.62, pan: 0.24 },
+        ];
+        for (let i = 0; i < hirajoshi.length; i++) {
+          const n = hirajoshi[i]!;
+          playKotoNote({
+            freq: n.freq,
+            delay: n.delay,
+            dur: n.dur,
+            peak: i === hirajoshi.length - 1 ? 0.052 : 0.042,
+            pan: n.pan,
+            shimmer: true,
+          });
+        }
+        return;
+      }
+
+      case 'stamp_hanko':
+        // Tactile warm washi-paper cushion + carved hanko seal press thud + tiny zen bell shimmer
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'lowpass',
+          freqStart: 920,
+          q: 0.8,
+          dur: 0.045,
+          attack: 0.004,
+          peak: 0.032,
+        });
+        playTone({
+          type: 'triangle',
+          freqStart: 162,
+          freqEnd: 66,
+          delay: 0.022,
+          dur: 0.072,
+          attack: 0.002,
+          peak: 0.088,
+        });
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 1650,
+          q: 1.8,
+          delay: 0.022,
+          dur: 0.022,
+          attack: 0.001,
+          peak: 0.040,
+        });
+        playTone({
+          freqStart: 1046.5,
+          delay: 0.085,
+          dur: 0.36,
+          attack: 0.003,
+          peak: 0.028,
+        });
+        playTone({
+          freqStart: 2093.0,
+          delay: 0.085,
+          dur: 0.22,
+          attack: 0.003,
+          peak: 0.011,
+        });
+        return;
+
+      case 'matcha_whisk':
+        // Soft rhythmic bamboo chasen whisking M-strokes in ceramic chawan bowl
+        for (let stroke = 0; stroke < 4; stroke++) {
+          const isEven = stroke % 2 === 0;
+          playNoise({
+            buffer: g.pinkBuffer,
+            filterType: 'bandpass',
+            freqStart: isEven ? 1320 : 1850,
+            freqEnd: isEven ? 2050 : 1240,
+            q: 1.4,
+            delay: stroke * 0.092,
+            dur: 0.074,
+            attack: 0.014,
+            peak: isEven ? 0.048 : 0.040,
+            pan: isEven ? -0.14 : 0.14,
+          });
+        }
+        playTone({
+          freqStart: 392,
+          delay: 0.045,
+          dur: 0.15,
+          attack: 0.008,
+          peak: 0.012,
+        });
+        return;
+
+      case 'onsen_splash':
+        // Soothing warm low-pass geothermal water swirl
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'lowpass',
+          freqStart: 280,
+          freqEnd: 620,
+          q: 0.9,
+          dur: 0.22,
+          attack: 0.04,
+          peak: 0.068,
+          pan: -0.12,
+        });
+        playNoise({
+          buffer: g.brownBuffer,
+          filterType: 'lowpass',
+          freqStart: 540,
+          freqEnd: 240,
+          q: 0.85,
+          delay: 0.14,
+          dur: 0.28,
+          attack: 0.03,
+          peak: 0.072,
+          pan: 0.12,
+        });
+        playTone({
+          freqStart: 360,
+          freqEnd: 520,
+          delay: 0.06,
+          dur: 0.065,
+          attack: 0.006,
+          peak: 0.020,
+          pan: -0.16,
+        });
+        playTone({
+          freqStart: 440,
+          freqEnd: 630,
+          delay: 0.15,
+          dur: 0.06,
+          attack: 0.006,
+          peak: 0.018,
+          pan: 0.18,
+        });
+        return;
+
+      case 'hop':
+        // Playful ultra-light soft footstep hop whoosh
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'bandpass',
+          freqStart: 420,
+          freqEnd: 940,
+          q: 1.1,
+          dur: 0.065,
+          attack: 0.008,
+          peak: 0.030,
+        });
+        playTone({
+          freqStart: 215,
+          freqEnd: 325,
+          dur: 0.055,
+          attack: 0.004,
+          peak: 0.022,
+        });
+        playNoise({
+          buffer: g.brownBuffer,
+          filterType: 'lowpass',
+          freqStart: 360,
+          q: 0.8,
+          delay: 0.085,
+          dur: 0.028,
+          attack: 0.002,
+          peak: 0.028,
+        });
+        return;
+
+      case 'matsuri_fanfare': {
+        // Soft ceremonial taiko drum swell + celebratory Japanese pentatonic koto cascade
+        playNoise({
+          buffer: g.pinkBuffer,
+          filterType: 'lowpass',
+          freqStart: 230,
+          freqEnd: 95,
+          q: 0.85,
+          dur: 0.22,
+          attack: 0.035,
+          peak: 0.052,
+        });
+        playTone({
+          type: 'triangle',
+          freqStart: 88,
+          freqEnd: 54,
+          delay: 0.03,
+          dur: 0.34,
+          attack: 0.006,
+          peak: 0.092,
+        });
+        playTone({
+          type: 'triangle',
+          freqStart: 94,
+          freqEnd: 58,
+          delay: 0.31,
+          dur: 0.28,
+          attack: 0.006,
+          peak: 0.068,
+        });
+
+        const fanfareNotes = [
+          { freq: 293.66, delay: 0.06, dur: 0.45, pan: -0.26, shimmer: false },
+          { freq: 440.0, delay: 0.13, dur: 0.45, pan: -0.16, shimmer: false },
+          { freq: 587.33, delay: 0.20, dur: 0.50, pan: -0.06, shimmer: true },
+          { freq: 659.25, delay: 0.27, dur: 0.48, pan: 0.06, shimmer: true },
+          { freq: 698.46, delay: 0.34, dur: 0.50, pan: 0.16, shimmer: true },
+          { freq: 880.0, delay: 0.42, dur: 0.65, pan: 0.24, shimmer: true },
+          { freq: 1174.66, delay: 0.50, dur: 0.85, pan: 0.0, shimmer: true },
+        ];
+        for (let i = 0; i < fanfareNotes.length; i++) {
+          const n = fanfareNotes[i]!;
+          playKotoNote({
+            freq: n.freq,
+            delay: n.delay,
+            dur: n.dur,
+            peak: i >= 5 ? 0.052 : 0.042,
+            pan: n.pan,
+            shimmer: n.shimmer,
+          });
+        }
+        // Luminous Matsuri festival lantern-chime chord tail
+        playFmBell({
+          carrierHz: 1174.66,
+          modRatio: 2.0,
+          modIndexHz: 240,
+          delay: 0.52,
+          dur: 0.62,
+          peak: 0.024,
+          pan: -0.18,
+        });
+        playFmBell({
+          carrierHz: 1760.0,
+          modRatio: 1.5,
+          modIndexHz: 260,
+          delay: 0.56,
+          dur: 0.64,
+          peak: 0.020,
+          pan: 0.18,
+        });
+        return;
+      }
 
       default: {
         const exhaustive: never = kind;
