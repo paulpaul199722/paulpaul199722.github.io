@@ -1,0 +1,180 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "Kyoto Arashiyama Sanctuary Art Enrichment Pipeline",
+  "pipeline": {
+    "platesDir": "blender/art_pipeline/plates",
+    "atlasPath": "blender/textures/Sanctuary_Art_Atlas.png",
+    "uvManifestPath": "blender/textures/sanctuary_art_uv.json",
+    "blenderBinary": "/Applications/Blender.app/Contents/MacOS/Blender",
+    "blenderScript": "blender/export_japan_world.py",
+    "rawGlbPath": "blender/japan_sanctuary_raw.glb",
+    "optimizeScript": "scripts/optimize-japan-glb.mjs"
+  },
+  "atlas": {
+    "filename": "Sanctuary_Art_Atlas.png",
+    "width": 1024,
+    "height": 1024,
+    "mobileWidth": 512,
+    "mobileHeight": 512,
+    "background": { "r": 24, "g": 21, "b": 19 },
+    "webpBudgets": {
+      "desktopMaxKb": 180,
+      "desktopMaxBytes": 184320,
+      "desktopQualities": [86, 80, 74, 68, 62, 56, 50],
+      "mobileMaxKb": 80,
+      "mobileMaxBytes": 81920,
+      "mobileQualities": [80, 74, 68, 62, 56, 50]
+    }
+  },
+  "plates": {
+    "fusuma_gold.png": {
+      "description": "Kyoto Rimpa Gold-Leaf Pine, Maple & Red-Crowned Cranes sliding screen",
+      "sourceBrainFile": "/Users/paul/.gemini/antigravity/brain/62e8b6c2-90fe-4ab0-bf1a-3bc662cc50c8/raw_fusuma_gold_1796988991187.jpg",
+      "tiles": ["fusuma_gold"]
+    },
+    "sanctuary_map.png": {
+      "description": "Hand-painted Kyoto woodblock illustrated Sanctuary map with top banner strip",
+      "sourceBrainFile": "/Users/paul/.gemini/antigravity/brain/62e8b6c2-90fe-4ab0-bf1a-3bc662cc50c8/raw_sanctuary_map_1796988992401.jpg",
+      "tiles": ["sanctuary_map"]
+    },
+    "karesansui_gravel.png": {
+      "description": "Seamless top-down raked Shirakawa Zen white gravel waves",
+      "sourceBrainFile": "/Users/paul/.gemini/antigravity/brain/62e8b6c2-90fe-4ab0-bf1a-3bc662cc50c8/raw_karesansui_gravel_1796988992271.jpg",
+      "tiles": ["karesansui_gravel"]
+    },
+    "noren_scroll.png": {
+      "description": "Top 50%: Indigo Aizome linen + Seigaiha wave border; Bottom 50%: Sumi-e misty Arashiyama mountains & crescent moon ink scroll",
+      "sourceBrainFile": "/Users/paul/.gemini/antigravity/brain/62e8b6c2-90fe-4ab0-bf1a-3bc662cc50c8/raw_noren_scroll_1796988991545.jpg",
+      "tiles": ["noren_tea", "noren_onsen", "tokonoma_scroll"]
+    }
+  },
+  "tiles": {
+    "fusuma_gold": {
+      "quadrant": "Q1_TopLeft",
+      "plate": "fusuma_gold.png",
+      "atlasRect": [0, 0, 512, 512],
+      "insetPx": 8,
+      "targetMeshes": ["Prop_Tea_Pavilion (Fusuma sliding screens)"],
+      "treatment": {
+        "type": "plate"
+      }
+    },
+    "sanctuary_map": {
+      "quadrant": "Q2_TopRight",
+      "plate": "sanctuary_map.png",
+      "atlasRect": [512, 0, 512, 512],
+      "insetPx": 6,
+      "targetMeshes": ["South Plaza Kyoto Sanctuary Illustrated Map Signboard"],
+      "treatment": {
+        "type": "map_header_calligraphy",
+        "title": "京都嵐山・和風秘境案內圖",
+        "seal": "印",
+        "fontFamily": "YuMincho, Hiragino Mincho ProN, Songti TC, serif",
+        "fontSize": 18.5,
+        "letterSpacing": 1.6,
+        "inkColor": "#231d17",
+        "sealBgColor": "#a8281d",
+        "sealTextColor": "#f6ebcf",
+        "headerCenterY": 21.5
+      }
+    },
+    "karesansui_gravel": {
+      "quadrant": "Q3_BottomLeft",
+      "plate": "karesansui_gravel.png",
+      "atlasRect": [0, 512, 512, 512],
+      "insetPx": 8,
+      "targetMeshes": ["Prop_Shishi_Odoshi (Raked Shirakawa Karesansui Zen Gravel)"],
+      "treatment": {
+        "type": "plate"
+      }
+    },
+    "noren_tea": {
+      "quadrant": "Q4_BottomRight",
+      "plate": "noren_scroll.png",
+      "atlasRect": [512, 512, 256, 256],
+      "insetPx": 6,
+      "cropPx": [257, 0, 510, 510],
+      "targetMeshes": ["Prop_Tea_Pavilion (Indigo Noren entrance curtain)"],
+      "treatment": {
+        "type": "noren_crest",
+        "character": "茶",
+        "fontFamily": "YuMincho, Hiragino Mincho ProN, Songti TC, serif",
+        "fontSize": 66,
+        "inkColor": "#f8f2e4",
+        "crestColor": "#f2ead9",
+        "crestCenter": [128, 104],
+        "crestRadius": 51
+      }
+    },
+    "noren_onsen": {
+      "quadrant": "Q4_BottomRight",
+      "plate": "noren_scroll.png",
+      "atlasRect": [768, 512, 256, 256],
+      "insetPx": 6,
+      "cropPx": [128, 0, 510, 510],
+      "targetMeshes": ["Prop_Onsen_Pool (Indigo Noren entrance curtain)"],
+      "treatment": {
+        "type": "noren_crest",
+        "character": "ゆ",
+        "fontFamily": "YuMincho, Hiragino Mincho ProN, Songti TC, serif",
+        "fontSize": 68,
+        "charOffset": [-1, -3],
+        "inkColor": "#f8f2e4",
+        "crestColor": "#f2ead9",
+        "crestCenter": [128, 104],
+        "crestRadius": 51
+      }
+    },
+    "tokonoma_scroll": {
+      "quadrant": "Q4_BottomRight",
+      "plate": "noren_scroll.png",
+      "atlasRect": [512, 768, 256, 256],
+      "insetPx": 6,
+      "cropPx": [112, 522, 700, 496],
+      "targetMeshes": ["Prop_Tea_Pavilion (Tokonoma hanging kakejiku scroll)"],
+      "treatment": {
+        "type": "scroll_mount",
+        "windowRect": [16, 48, 224, 160],
+        "silkTopColor": "#e2d5b7",
+        "silkBottomColor": "#cfc09b",
+        "ichimonjiColor": "#b8964c",
+        "seal": "印",
+        "fontFamily": "YuMincho, Hiragino Mincho ProN, Songti TC, serif"
+      }
+    },
+    "nobori_inari": {
+      "quadrant": "Q4_BottomRight",
+      "plate": null,
+      "atlasRect": [768, 768, 128, 256],
+      "insetPx": 6,
+      "targetMeshes": ["Prop_Inari_Shrine (Left Vermilion Nobori Banner)"],
+      "treatment": {
+        "type": "nobori_banner",
+        "text": "稻荷大社",
+        "baseColor": "#a6221b",
+        "trimColor": "#d9b05b",
+        "textColorTop": "#fcf4dc",
+        "textColorBottom": "#ecd191",
+        "fontFamily": "YuMincho, Hiragino Mincho ProN, Songti TC, serif",
+        "fontSize": 37
+      }
+    },
+    "nobori_arashiyama": {
+      "quadrant": "Q4_BottomRight",
+      "plate": null,
+      "atlasRect": [896, 768, 128, 256],
+      "insetPx": 6,
+      "targetMeshes": ["Prop_Inari_Shrine (Right Vermilion Nobori Banner)"],
+      "treatment": {
+        "type": "nobori_banner",
+        "text": "嵐山秘境",
+        "baseColor": "#a6221b",
+        "trimColor": "#d9b05b",
+        "textColorTop": "#fcf4dc",
+        "textColorBottom": "#ecd191",
+        "fontFamily": "YuMincho, Hiragino Mincho ProN, Songti TC, serif",
+        "fontSize": 37
+      }
+    }
+  }
+}
