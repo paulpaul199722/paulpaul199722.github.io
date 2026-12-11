@@ -116,14 +116,17 @@ function isNoSyncQuery(): boolean {
   }
 }
 
-function createWebGL2Renderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
+function createWebGL2Renderer(
+  canvas: HTMLCanvasElement,
+  enableNativeAntialias: boolean,
+): THREE.WebGLRenderer {
   if (typeof WebGL2RenderingContext === 'undefined') {
     throw new Error('WebGL2RenderingContext is unavailable');
   }
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: false,
+    antialias: enableNativeAntialias,
     powerPreference: 'high-performance',
     alpha: false,
     stencil: false,
@@ -264,7 +267,9 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   // 2. Boot WebGL2 renderer with accessible fallback
   let renderer: THREE.WebGLRenderer;
   try {
-    renderer = createWebGL2Renderer(canvas);
+    // Native hardware MSAA on single-pass Mobile Eco eliminates sub-pixel plank/chimney aliasing
+    // at near-zero TBDR tile cost while Desktop Ultra uses EffectComposer MSAA.
+    renderer = createWebGL2Renderer(canvas, store.getState().qualityMode === 'eco');
   } catch {
     stopWeatherSync();
     lifecycle.dispose();
@@ -563,6 +568,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     isMobile: initialReducedQuality,
     singlePass: initialSinglePass,
     reducedMotion: initialState.reducedMotion,
+    skyMistColor: null,
   };
 
   applyQualityMode = (mode: QualityMode): void => {
@@ -723,6 +729,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     //    Vending glass, Onsen glow) appear crisply without triggering indoor-cabin LOD culling,
     //    and 'isometric' on wide aerial overview (>= 18m) to save draw calls.
     if (japanWorld) {
+      const sceneFog = scene.fog;
       japanWorldFrame.time = elapsed;
       japanWorldFrame.dt = dt;
       japanWorldFrame.seasonValue = state.seasonValue;
@@ -737,6 +744,10 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       japanWorldFrame.isMobile = isReducedQuality;
       japanWorldFrame.singlePass = singlePass;
       japanWorldFrame.reducedMotion = state.reducedMotion;
+      japanWorldFrame.skyMistColor =
+        sceneFog instanceof THREE.Fog || sceneFog instanceof THREE.FogExp2
+          ? sceneFog.color
+          : null;
       japanWorld.update(japanWorldFrame);
     }
   };

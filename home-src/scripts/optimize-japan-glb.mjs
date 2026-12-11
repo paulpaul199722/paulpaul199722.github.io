@@ -108,8 +108,24 @@ const DEFAULT_DRY_TEST_INPUT = path.join(
 const BYTES_PER_MB = 1_000_000;
 const PIVOT_TOLERANCE_M = 1e-4;
 const DETAIL_ATLAS_PATTERN = /detail[_\-\s]?atlas|japan[_\-\s]?detail|sanctuary[_\-\s]?art/i;
+const SEAMLESS_PBR_ALBEDO_PATTERN = /Japan_(?:Moss|Granite|Lacquer|Cedar|Kawara|Bamboo)_Albedo/i;
 const BOTANICAL_ATLAS_PATTERN = /foliage[_\-\s]?atlas|japan[_\-\s]?foliage|\bfoliage\b/i;
 const DETAIL_MATERIAL_PATTERN = /detail[_\-\s]?atlas|detail[_\-\s]?emissive|japan[_\-\s]?detail|sanctuary[_\-\s]?art/i;
+const SEAMLESS_PBR_MATERIAL_NAMES = new Set([
+  'Mat_JP_Moss_Ground',
+  'Mat_JP_Granite_Stone',
+  'Mat_JP_Granite_Dark',
+  'Mat_JP_Vermilion_Lacquer',
+  'Mat_JP_Cedar_Timber',
+  'Mat_JP_Cedar_Dark_Tex',
+  'Mat_JP_Kawara_Roof',
+  'Mat_JP_Bamboo_Stalk',
+]);
+const STATIC_BAKED_UV2_MATERIALS = new Set([
+  ...SEAMLESS_PBR_MATERIAL_NAMES,
+  'Mat_JP_Detail_Atlas',
+  'Mat_JP_Sanctuary_Art',
+]);
 const PROCEDURAL_TEX_PATTERN = /^Tex_/i;
 const BOTANICAL_WEBP_ALPHA_QUALITY = 95;
 const DETAIL_ATLAS_DESKTOP_MAX_DIM = 1024;
@@ -117,7 +133,13 @@ const DETAIL_ATLAS_DESKTOP_MAX_BYTES = 184_320;
 const DETAIL_ATLAS_DESKTOP_QUALITIES = [86, 80, 74, 68, 62, 56, 50, 44];
 const DETAIL_ATLAS_MOBILE_MAX_DIM = 512;
 const DETAIL_ATLAS_MOBILE_MAX_BYTES = 81_920;
-const DETAIL_ATLAS_MOBILE_QUALITIES = [80, 74, 68, 62, 56, 50, 44];
+const DETAIL_ATLAS_MOBILE_QUALITIES = [76, 72, 66, 60, 54, 48, 42];
+const SEAMLESS_PBR_DESKTOP_MAX_DIM = 512;
+const SEAMLESS_PBR_DESKTOP_MAX_BYTES = 46_080; // < 45 KB
+const SEAMLESS_PBR_DESKTOP_QUALITIES = [84, 78, 72, 66, 60, 54, 48, 42];
+const SEAMLESS_PBR_MOBILE_MAX_DIM = 256;
+const SEAMLESS_PBR_MOBILE_MAX_BYTES = 18_432; // < 18 KB
+const SEAMLESS_PBR_MOBILE_QUALITIES = [68, 64, 58, 52, 46, 40];
 const NON_ATLAS_MAX_DIM = 512;
 const LINEAR_RESIZE_THRESHOLD_BYTES = 35_000;
 const LINEAR_FALLBACK_CAP = 256;
@@ -127,6 +149,24 @@ const DISTINCT_EMISSIVE_NAMES = new Set([
   'Emissive_JP_Chochin',
   'Emissive_JP_Onsen_Glow',
 ]);
+
+// Noren/Nobori fabric art merges into Japan_Static_Merged's Mat_JP_Sanctuary_Art (-3 draw calls);
+// japanWorld.ts already animates their top/pole-anchored breeze by exact world bounds when merged!
+const DISTINCT_FABRIC_ART_NAMES = new Set([]);
+
+// Keep each Prop_*'s primary hero clickable/highlightable material under the Prop_* node
+// while promoting secondary architectural shell materials (kawara roofs, basalt footings,
+// boulders, bamboo fences, flanking lanterns, cedar frames) into Japan_Static_Merged (<= 42 visible draws).
+const PROP_HERO_KEPT_MATERIALS = {
+  Prop_Torii_Gate: new Set(['Mat_JP_Vermilion_Lacquer']),
+  Prop_Vending_Machine: new Set(['Mat_JP_Lacquer_Semi']),
+  Prop_Jizo_Shrine: new Set(['Mat_JP_Granite_Stone']),
+  Prop_Tea_Pavilion: new Set(['Mat_JP_Cedar_Timber']),
+  Prop_Shishi_Odoshi: new Set(['Mat_JP_Granite_Stone']),
+  Prop_Inari_Shrine: new Set(['Mat_JP_Vermilion_Lacquer']),
+  Prop_Ema_Board: new Set(['Mat_JP_Detail_Atlas']),
+  Prop_Onsen_Pool: new Set(['Mat_JP_Granite_Dark']),
+};
 
 const CANONICAL_JAPAN_GROUPS = [
   'Japan_Static',
@@ -174,12 +214,14 @@ const PROFILE_DEFAULTS = {
     maxTexSize: 512,
     maxDetailAtlasDim: DETAIL_ATLAS_DESKTOP_MAX_DIM,
     maxDetailAtlasBytes: DETAIL_ATLAS_DESKTOP_MAX_BYTES,
+    maxSeamlessPbrDim: SEAMLESS_PBR_DESKTOP_MAX_DIM,
+    maxSeamlessPbrBytes: SEAMLESS_PBR_DESKTOP_MAX_BYTES,
     maxProceduralTexSize: 512,
     webpQuality: 84,
     maxSizeMb: 2.6,
     warnSizeMb: 2.4,
-    maxMaterials: 16,
-    maxVisiblePrims: 46,
+    maxMaterials: 20,
+    maxVisiblePrims: 48,
     minTriangles: null,
     maxTriangles: null,
   },
@@ -188,16 +230,18 @@ const PROFILE_DEFAULTS = {
     maxTexSize: 512,
     maxDetailAtlasDim: DETAIL_ATLAS_MOBILE_MAX_DIM,
     maxDetailAtlasBytes: DETAIL_ATLAS_MOBILE_MAX_BYTES,
+    maxSeamlessPbrDim: SEAMLESS_PBR_MOBILE_MAX_DIM,
+    maxSeamlessPbrBytes: SEAMLESS_PBR_MOBILE_MAX_BYTES,
     maxProceduralTexSize: 256,
     webpQuality: 78,
     maxSizeMb: 1.35,
     warnSizeMb: 1.2,
-    maxMaterials: 16,
-    maxVisiblePrims: 46,
+    maxMaterials: 20,
+    maxVisiblePrims: 48,
     minTriangles: 28_000,
-    maxTriangles: 64_000,
+    maxTriangles: 66_000,
     softMinTriangles: 35_000,
-    softMaxTriangles: 64_000,
+    softMaxTriangles: 66_000,
   },
 };
 
@@ -307,6 +351,8 @@ function resolveProfileOpts(rawOpts, profileName) {
     maxTexSize: Math.min(NON_ATLAS_MAX_DIM, rawOpts.maxTexSize ?? defaults.maxTexSize),
     maxDetailAtlasDim: defaults.maxDetailAtlasDim,
     maxDetailAtlasBytes: defaults.maxDetailAtlasBytes,
+    maxSeamlessPbrDim: defaults.maxSeamlessPbrDim,
+    maxSeamlessPbrBytes: defaults.maxSeamlessPbrBytes,
     maxProceduralTexSize: rawOpts.maxProceduralTexSize ?? defaults.maxProceduralTexSize,
     webpQuality: rawOpts.webpQuality ?? defaults.webpQuality,
     maxSizeMb: rawOpts.maxSizeMb ?? defaults.maxSizeMb,
@@ -468,8 +514,14 @@ function isDetailAtlasTexture(tex) {
   return DETAIL_ATLAS_PATTERN.test(text);
 }
 
-function isFoliageAtlasTexture(tex) {
+function isSeamlessPbrTexture(tex) {
   if (!tex || isDetailAtlasTexture(tex)) return false;
+  const text = `${tex.getName() || ''} ${tex.getURI() || ''}`;
+  return SEAMLESS_PBR_ALBEDO_PATTERN.test(text);
+}
+
+function isFoliageAtlasTexture(tex) {
+  if (!tex || isDetailAtlasTexture(tex) || isSeamlessPbrTexture(tex)) return false;
   const text = `${tex.getName() || ''} ${tex.getURI() || ''}`;
   return BOTANICAL_ATLAS_PATTERN.test(text) || /atlas/i.test(text);
 }
@@ -484,8 +536,24 @@ function isDetailAtlasMaterial(material) {
   );
 }
 
-function isFoliageProtectedMaterial(material) {
+function isSeamlessPbrMaterial(material) {
   if (!material || isDetailAtlasMaterial(material)) return false;
+  const matName = material.getName() || '';
+  if (SEAMLESS_PBR_MATERIAL_NAMES.has(matName)) return true;
+  return isSeamlessPbrTexture(material.getBaseColorTexture());
+}
+
+function isColor0ForbiddenMaterial(material) {
+  if (!material) return false;
+  if (isDetailAtlasMaterial(material) || isSeamlessPbrMaterial(material)) return true;
+  if (material.getMetallicFactor() >= 0.5) return true;
+  const matName = material.getName() || '';
+  if (/glass|gold|brass/i.test(matName)) return true;
+  return false;
+}
+
+function isFoliageProtectedMaterial(material) {
+  if (!material || isDetailAtlasMaterial(material) || isSeamlessPbrMaterial(material)) return false;
   const matName = material.getName() || '';
   if (/sakura|maple|bamboo[_\-\s]?leaf|foliage|blossom|bloom|fern|pine[_\-\s]?foliage/i.test(matName)) {
     return true;
@@ -802,7 +870,7 @@ function getMaterialTextureSignature(mat, texIdx) {
 
 function isProtectedMaterialForConsolidation(mat) {
   if (!mat) return true;
-  if (isDetailAtlasMaterial(mat) || isFoliageProtectedMaterial(mat)) return true;
+  if (isDetailAtlasMaterial(mat) || isSeamlessPbrMaterial(mat) || isFoliageProtectedMaterial(mat)) return true;
   const name = mat.getName() || '';
   if (
     /glass|water|sakura|maple|bamboo[_\-\s]?leaf|foliage|blossom|bloom|fern|emissive|crane|collider|mirror_reflective/i.test(
@@ -835,49 +903,31 @@ function isUniformWhiteColor0(acc, minThreshold = 0.99) {
 
 function stripRedundantWhiteColor0(doc, { detailAtlasOnly = false } = {}) {
   let stripped = 0;
-  const detailMatPrims = new Map();
 
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
       const mat = prim.getMaterial();
       const colorAcc = prim.getAttribute('COLOR_0');
-      if (!mat) continue;
+      if (!mat || !colorAcc) continue;
 
-      if (isDetailAtlasMaterial(mat)) {
-        if (!detailMatPrims.has(mat)) detailMatPrims.set(mat, []);
-        detailMatPrims.get(mat).push(prim);
+      // Unconditionally strip COLOR_0 from ALL seamless PBR materials, Detail/Art Atlases,
+      // and Mat_JP_Gold_Brass / Glass so ALL opaque textured materials share 1 compiled WebGL2 program!
+      if (isColor0ForbiddenMaterial(mat)) {
+        prim.setAttribute('COLOR_0', null);
+        if (colorAcc.listParents().length === 0) colorAcc.dispose();
+        stripped++;
         continue;
       }
-      if (detailAtlasOnly || !colorAcc) continue;
+      if (detailAtlasOnly) continue;
 
       const matName = mat.getName() || '';
       const isSpecial =
-        mat.getAlphaMode() !== 'OPAQUE' ||
+        (mat.getAlphaMode() !== 'OPAQUE' && !isFoliageProtectedMaterial(mat)) ||
         /glass|water|emissive|collider/i.test(matName) ||
         mat.getEmissiveFactor().some((v) => v > 1e-4);
       if (isSpecial && isUniformWhiteColor0(colorAcc, 0.99)) {
         prim.setAttribute('COLOR_0', null);
         if (colorAcc.listParents().length === 0) colorAcc.dispose();
-        stripped++;
-      }
-    }
-  }
-
-  // Strip white / near-white grounding COLOR_0 consistently across all primitives of a
-  // Detail_Atlas material so Three.js never compiles duplicate USE_COLOR shader variants.
-  for (const prims of detailMatPrims.values()) {
-    const hasAnyColor = prims.some((p) => Boolean(p.getAttribute('COLOR_0')));
-    if (!hasAnyColor) continue;
-    const allEffectivelyWhite = prims.every((p) => {
-      const acc = p.getAttribute('COLOR_0');
-      return !acc || isUniformWhiteColor0(acc, 0.97);
-    });
-    for (const p of prims) {
-      const acc = p.getAttribute('COLOR_0');
-      if (!acc) continue;
-      if (allEffectivelyWhite || isUniformWhiteColor0(acc, 0.992)) {
-        p.setAttribute('COLOR_0', null);
-        if (acc.listParents().length === 0) acc.dispose();
         stripped++;
       }
     }
@@ -888,7 +938,7 @@ function stripRedundantWhiteColor0(doc, { detailAtlasOnly = false } = {}) {
 function normalizeOpaquePbrDoubleSided(doc) {
   let updated = 0;
   for (const mat of doc.getRoot().listMaterials()) {
-    if (isProtectedMaterialForConsolidation(mat)) continue;
+    if (isProtectedMaterialForConsolidation(mat) && !isSeamlessPbrMaterial(mat)) continue;
     if (mat.getDoubleSided()) {
       mat.setDoubleSided(false);
       updated++;
@@ -983,7 +1033,10 @@ const PBR_BAND_SPECS = {
 
 function classifyPbrBand(item) {
   if (item.m >= 0.5) return 'metal';
-  return item.r >= 0.6 ? 'matte' : 'semi';
+  // Consolidate all remaining non-metal untextured accent materials (Vending enamel, Koi,
+  // red cloth bib/cord, shimenawa rope, lotus) into ONE vertex-colored Mat_JP_Lacquer_Semi
+  // so total GLB material count stays cleanly <= 20 alongside the 8 seamless PBR materials!
+  return 'semi';
 }
 
 function consolidatePbrMaterialsWithVertexColor(doc, isDryTest = false) {
@@ -1072,18 +1125,19 @@ function consolidatePbrMaterialsWithVertexColor(doc, isDryTest = false) {
     }
   }
 
-  // Ensure every primitive sharing a consolidated vertex-colored material carries COLOR_0.
+  // Ensure every primitive sharing a consolidated vertex-colored material carries COLOR_0,
+  // while NEVER adding COLOR_0 to textured PBR/atlas/metal materials.
   const colorEnabledMats = new Set();
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
       const m = prim.getMaterial();
-      if (m && !isDetailAtlasMaterial(m) && prim.getAttribute('COLOR_0')) colorEnabledMats.add(m);
+      if (m && !isColor0ForbiddenMaterial(m) && prim.getAttribute('COLOR_0')) colorEnabledMats.add(m);
     }
   }
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
       const m = prim.getMaterial();
-      if (m && !isDetailAtlasMaterial(m) && colorEnabledMats.has(m) && !prim.getAttribute('COLOR_0')) {
+      if (m && !isColor0ForbiddenMaterial(m) && colorEnabledMats.has(m) && !prim.getAttribute('COLOR_0')) {
         applyMaterialColorToPrimitive(doc, prim, [1, 1, 1]);
       }
     }
@@ -1091,31 +1145,35 @@ function consolidatePbrMaterialsWithVertexColor(doc, isDryTest = false) {
   return consolidated;
 }
 
-function enforceMaterialCountBudget(doc, maxMaterials = 16) {
+function enforceMaterialCountBudget(doc, maxMaterials = 20) {
   let dropped = 0;
   const root = doc.getRoot();
   if (root.listMaterials().length <= maxMaterials) return 0;
 
-  // 1. Japan_Koi_Pond_Water is immediately replaced with a custom ShaderMaterial in japanWorld.ts,
-  //    so if over budget we can safely reuse Mat_JP_Lacquer_Semi / Mat_JP_Glass_Vending.
-  const koiWaterMat = root.listMaterials().find((m) => /^Mat_JP_Koi_Water$/i.test(m.getName() || ''));
-  const semiMat =
-    root.listMaterials().find((m) => (m.getName() || '') === 'Mat_JP_Lacquer_Semi') ??
-    root.listMaterials().find((m) => (m.getName() || '') === 'Mat_JP_Glass_Vending');
-  if (koiWaterMat && semiMat && koiWaterMat !== semiMat) {
-    replaceMaterialReferences(doc, new Map([[koiWaterMat, semiMat]]));
-    dropped++;
+  // 1. Japan_Koi_Pond_Water & Japan_Onsen_Water are immediately replaced with custom
+  //    ShaderMaterials in japanWorld.ts, so if over budget reuse Mat_JP_Glass_Vending.
+  const glassMat =
+    root.listMaterials().find((m) => (m.getName() || '') === 'Mat_JP_Glass_Vending') ??
+    root.listMaterials().find((m) => (m.getName() || '') === 'Mat_JP_Lacquer_Semi');
+  for (const waterRe of [/^Mat_JP_Koi_Water$/i, /^Mat_JP_Onsen_Water$/i]) {
+    if (root.listMaterials().length <= maxMaterials) break;
+    const wMat = root.listMaterials().find((m) => waterRe.test(m.getName() || ''));
+    if (wMat && glassMat && wMat !== glassMat) {
+      replaceMaterialReferences(doc, new Map([[wMat, glassMat]]));
+      dropped++;
+    }
   }
 
   if (root.listMaterials().length <= maxMaterials) return dropped;
 
-  // 2. Col_Japan_* meshes are set visible=false at load time in japanWorld.ts; reuse matte PBR if needed.
+  // 2. Col_Japan_* meshes are set visible=false at load time in japanWorld.ts; reuse
+  //    untextured Mat_JP_Gold_Brass (zero textures, zero COLOR_0) so zero shader bloat occurs.
   const colMat = root.listMaterials().find((m) => /^Mat_JP_Collider$/i.test(m.getName() || ''));
-  const matteMat =
-    root.listMaterials().find((m) => (m.getName() || '') === 'Mat_JP_Stone_Matte') ??
-    semiMat;
-  if (colMat && matteMat && colMat !== matteMat) {
-    replaceMaterialReferences(doc, new Map([[colMat, matteMat]]));
+  const colFallbackMat =
+    root.listMaterials().find((m) => (m.getName() || '') === 'Mat_JP_Gold_Brass') ??
+    glassMat;
+  if (colMat && colFallbackMat && colMat !== colFallbackMat) {
+    replaceMaterialReferences(doc, new Map([[colMat, colFallbackMat]]));
     dropped++;
   }
 
@@ -1342,22 +1400,35 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
     const nonGroupLeaf = name || '';
     const inFoliageGroup = pathTokens.includes('Japan_Foliage');
     const underArchProp = ancestors.some((a) => ARCH_PROP_ANCESTOR_SET.has(a));
+    const isCurvedSculptMesh =
+      nonGroupLeaf === 'Onsen_Pool_Sculpt' ||
+      nonGroupLeaf === 'Japan_Zen_Garden' ||
+      nonGroupLeaf === 'Jizo_Shrine_Sculpt' ||
+      nonGroupLeaf === 'Inari_Shrine_Sculpt' ||
+      nonGroupLeaf === 'Torii_Gate_Sculpt' ||
+      nonGroupLeaf === 'Tea_Pavilion_Sculpt' ||
+      nonGroupLeaf === 'Shishi_Odoshi_Stand' ||
+      nonGroupLeaf === 'Japan_Path_Lanterns' ||
+      nonGroupLeaf === 'Japan_Arch_Bridge';
     const isPlanarArch =
-      PLANAR_ARCH_PROTECTION_RE.test(nonGroupLeaf) ||
-      (underArchProp && !ROCK_BOULDER_RE.test(nonGroupLeaf));
-    const isOrganic = inFoliageGroup || ORGANIC_CURVED_RE.test(nonGroupLeaf);
+      !isCurvedSculptMesh &&
+      (PLANAR_ARCH_PROTECTION_RE.test(nonGroupLeaf) ||
+        (underArchProp && !ROCK_BOULDER_RE.test(nonGroupLeaf)));
+    const isOrganic = inFoliageGroup || isCurvedSculptMesh || ORGANIC_CURVED_RE.test(nonGroupLeaf);
 
     if (isPlanarArch || !isOrganic) {
       protectedMeshes.add(mesh);
       return;
     }
 
-    const tier = /boulder|rock|iwakura|pebble|pond_basin|moss|stone_rim/i.test(nonGroupLeaf)
-      ? 'boulder'
-      : !/blossom|foliage|leaf|leaves|lotus|fern/i.test(nonGroupLeaf) &&
-          /trunk|branch|bamboo|culm|sakura/i.test(nonGroupLeaf)
-        ? 'trunk'
-        : 'foliage';
+    const tier = isCurvedSculptMesh
+      ? 'sculpt_curved'
+      : /boulder|rock|iwakura|pebble|stepping_stone|pond_basin|moss|stone_rim/i.test(nonGroupLeaf)
+        ? 'boulder'
+        : !/blossom|foliage|leaf|leaves|lotus|fern/i.test(nonGroupLeaf) &&
+            /trunk|branch|bamboo|culm|sakura/i.test(nonGroupLeaf)
+          ? 'trunk'
+          : 'foliage';
     if (!eligibleMeshes.has(mesh)) {
       eligibleMeshes.set(mesh, tier);
       eligibleTris += meshTris;
@@ -1405,6 +1476,19 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
         ) {
           continue;
         }
+        // On mixed landmark sculpt meshes, ONLY simplify curved stone/boulder/moss/bamboo/brass
+        // lathe & organic primitives (strictly protecting Kawara roofs, Cedar decks, Lacquer beams,
+        // Detail_Atlas, Sanctuary_Art, Vending, and Ema!).
+        if (
+          tier === 'sculpt_curved' &&
+          matName !== 'Mat_JP_Granite_Stone' &&
+          matName !== 'Mat_JP_Granite_Dark' &&
+          matName !== 'Mat_JP_Moss_Ground' &&
+          matName !== 'Mat_JP_Bamboo_Stalk' &&
+          matName !== 'Mat_JP_Gold_Brass'
+        ) {
+          continue;
+        }
         const primTris = getPrimitiveTriangleCount(prim);
         if (primTris <= 48) continue;
         const { ratio, error } = getParams(tier);
@@ -1415,30 +1499,32 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
     }
   };
 
+  // Target ~56k-58.5k tris on Mobile Eco (strictly ['LockBorder'] ONLY — never 'Permissive'!)
+  const targetMobileCeiling = 58_500;
   runOrganicPass(new Set(['boulder', 'trunk', 'foliage']), (tier) => ({
     ratio:
       tier === 'boulder'
-        ? Math.max(0.20, Math.min(0.62, globalScale * 0.86))
+        ? Math.max(0.20, Math.min(0.55, globalScale * 0.80))
         : tier === 'trunk'
-          ? Math.max(0.24, Math.min(0.68, globalScale * 0.94))
-          : Math.max(0.32, Math.min(0.75, globalScale * 1.02)),
-    error: tier === 'boulder' ? 0.058 : tier === 'trunk' ? 0.044 : 0.036,
+          ? Math.max(0.24, Math.min(0.62, globalScale * 0.88))
+          : Math.max(0.32, Math.min(0.72, globalScale * 0.96)),
+    error: tier === 'boulder' ? 0.068 : tier === 'trunk' ? 0.052 : 0.040,
   }));
 
   let afterTris = countSceneTris();
-  // Safe LockBorder-only Pass 2/3 when landmark detail leaves mobile > 60k tris.
-  // Never uses 'Permissive' and never touches Props, Detail_Atlas, or planar arch.
-  if (afterTris > Math.min(60_000, maxMobileTris - 3_000)) {
-    runOrganicPass(new Set(['boulder', 'trunk']), (tier) => ({
-      ratio: tier === 'boulder' ? 0.35 : 0.45,
-      error: tier === 'boulder' ? 0.095 : 0.072,
+  // Safe LockBorder-only Pass 2: gently reduce curved granite/basalt/moss/bamboo/brass lathe rings
+  // inside landmarks if still above ~58.5k tris (never touches roofs, wood, lacquer, or atlases).
+  if (afterTris > targetMobileCeiling) {
+    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk']), (tier) => ({
+      ratio: tier === 'sculpt_curved' ? 0.56 : tier === 'boulder' ? 0.34 : 0.42,
+      error: tier === 'sculpt_curved' ? 0.048 : tier === 'boulder' ? 0.11 : 0.082,
     }));
     afterTris = countSceneTris();
   }
-  if (afterTris > maxMobileTris - 1_000) {
-    runOrganicPass(new Set(['boulder', 'trunk', 'foliage']), (tier) => ({
-      ratio: tier === 'boulder' ? 0.38 : tier === 'trunk' ? 0.45 : 0.60,
-      error: tier === 'boulder' ? 0.14 : tier === 'trunk' ? 0.105 : 0.068,
+  if (afterTris > targetMobileCeiling) {
+    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'foliage']), (tier) => ({
+      ratio: tier === 'sculpt_curved' ? 0.48 : tier === 'boulder' ? 0.30 : tier === 'trunk' ? 0.38 : 0.54,
+      error: tier === 'sculpt_curved' ? 0.082 : tier === 'boulder' ? 0.18 : tier === 'trunk' ? 0.14 : 0.08,
     }));
     afterTris = countSceneTris();
   }
@@ -1451,12 +1537,25 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
 // ---------------------------------------------------------------------------
 
 function unifyColorAttributesBeforeJoin(doc, prims, mat = null) {
-  if (isDetailAtlasMaterial(mat)) return;
+  if (isColor0ForbiddenMaterial(mat)) return;
   const hasAnyColor = prims.some((p) => Boolean(p.getAttribute('COLOR_0')));
   if (!hasAnyColor) return;
   for (const p of prims) {
     if (!p.getAttribute('COLOR_0')) {
       applyMaterialColorToPrimitive(doc, p, [1, 1, 1]);
+    }
+  }
+}
+
+function detachSharedTransformAccessors(prim, entryPrimSet) {
+  for (const semantic of ['POSITION', 'NORMAL', 'TANGENT']) {
+    const acc = prim.getAttribute(semantic);
+    if (!acc) continue;
+    const sharedOutside = acc
+      .listParents()
+      .some((p) => p.propertyType === 'Primitive' && !entryPrimSet.has(p));
+    if (sharedOutside) {
+      prim.setAttribute(semantic, acc.clone());
     }
   }
 }
@@ -1483,8 +1582,12 @@ function mergePrimitiveEntriesIntoTarget(doc, entries, targetParentNode, targetM
     beforePrims += entry.prims.length;
     const relMat = getMatrixRelativeToAncestor(entry.node, targetParentNode);
     const needsXform = !isIdentityMat4(relMat);
+    const entryPrimSet = new Set(entry.prims);
     for (const prim of entry.prims) {
-      if (needsXform) transformPrimitive(prim, relMat);
+      if (needsXform) {
+        detachSharedTransformAccessors(prim, entryPrimSet);
+        transformPrimitive(prim, relMat);
+      }
       const key = `${getMatKey(prim.getMaterial())}|${prim.getMode()}`;
       if (!byMatMode.has(key)) byMatMode.set(key, []);
       byMatMode.get(key).push({ prim, oldMesh: entry.mesh });
@@ -1549,8 +1652,21 @@ function mergePrimitiveEntriesIntoTarget(doc, entries, targetParentNode, targetM
 }
 
 function isProtectedSubtreeNode(name, ancestors) {
-  if (DYNAMIC_PROTECTED_EXACT.has(name) || DISTINCT_EMISSIVE_NAMES.has(name)) return true;
-  if (ancestors.some((a) => DYNAMIC_PROTECTED_EXACT.has(a) || DISTINCT_EMISSIVE_NAMES.has(a))) {
+  if (
+    DYNAMIC_PROTECTED_EXACT.has(name) ||
+    DISTINCT_EMISSIVE_NAMES.has(name) ||
+    DISTINCT_FABRIC_ART_NAMES.has(name)
+  ) {
+    return true;
+  }
+  if (
+    ancestors.some(
+      (a) =>
+        DYNAMIC_PROTECTED_EXACT.has(a) ||
+        DISTINCT_EMISSIVE_NAMES.has(a) ||
+        DISTINCT_FABRIC_ART_NAMES.has(a),
+    )
+  ) {
     return true;
   }
   if (
@@ -1637,6 +1753,22 @@ function mergeStaticSiblings(doc) {
                 !isTransparentGlass(name, ancestors, p.getMaterial()) &&
                 !isWaterPathOrMaterial(name, ancestors, p.getMaterial()),
             );
+            const trickleGlassPrims =
+              ownerName.startsWith('Prop_') && name !== 'Vending_Showcase_Glass'
+                ? prims.filter(
+                    (p) =>
+                      isTransparentGlass(name, ancestors, p.getMaterial()) &&
+                      !isWaterPathOrMaterial(name, ancestors, p.getMaterial()),
+                  )
+                : [];
+            if (trickleGlassPrims.length > 0 && japanStaticRoot) {
+              addBucketEntry(
+                'Japan_Static::WaterTrickles',
+                japanStaticRoot,
+                'Japan_Water_Trickles_Glass',
+                { node, mesh, prims: trickleGlassPrims },
+              );
+            }
 
             if (eligiblePrims.length > 0) {
               if (ownerName === 'Japan_Emissive' && isEmissive) {
@@ -1681,23 +1813,65 @@ function mergeStaticSiblings(doc) {
                   { node, mesh, prims: eligiblePrims },
                 );
               } else if (ownerName === 'Japan_Arch_Bridge' && !isEmissive) {
-                addBucketEntry(
-                  'Japan_Arch_Bridge',
-                  ownerNode,
-                  'Japan_Arch_Bridge_Static_Merged',
-                  { node, mesh, prims: eligiblePrims },
-                );
+                if (japanStaticRoot) {
+                  // Promote static bridge geometry into Japan_Static_Merged while preserving
+                  // the named Japan_Arch_Bridge anchor node at its exact pivot!
+                  addBucketEntry(
+                    'Japan_Static',
+                    japanStaticRoot,
+                    'Japan_Static_Merged',
+                    { node, mesh, prims: eligiblePrims },
+                  );
+                } else {
+                  addBucketEntry(
+                    'Japan_Arch_Bridge',
+                    ownerNode,
+                    'Japan_Arch_Bridge_Static_Merged',
+                    { node, mesh, prims: eligiblePrims },
+                  );
+                }
               } else if (ownerName.startsWith('Prop_')) {
-                const subTag = isEmissive ? 'Emissive' : 'Static';
-                const targetMeshName = isEmissive
-                  ? `Emissive_${ownerName}_Merged`
-                  : `${ownerName}_Static_Merged`;
-                addBucketEntry(
-                  `${ownerName}::${subTag}`,
-                  ownerNode,
-                  targetMeshName,
-                  { node, mesh, prims: eligiblePrims },
-                );
+                if (isEmissive) {
+                  addBucketEntry(
+                    `${ownerName}::Emissive`,
+                    ownerNode,
+                    `Emissive_${ownerName}_Merged`,
+                    { node, mesh, prims: eligiblePrims },
+                  );
+                } else {
+                  const keptSet = PROP_HERO_KEPT_MATERIALS[ownerName];
+                  if (keptSet && japanStaticRoot) {
+                    const heroPrims = eligiblePrims.filter((p) =>
+                      keptSet.has(p.getMaterial()?.getName() || ''),
+                    );
+                    const secondaryPrims = eligiblePrims.filter(
+                      (p) => !keptSet.has(p.getMaterial()?.getName() || ''),
+                    );
+                    if (heroPrims.length > 0) {
+                      addBucketEntry(
+                        `${ownerName}::Static`,
+                        ownerNode,
+                        `${ownerName}_Static_Merged`,
+                        { node, mesh, prims: heroPrims },
+                      );
+                    }
+                    if (secondaryPrims.length > 0) {
+                      addBucketEntry(
+                        'Japan_Static',
+                        japanStaticRoot,
+                        'Japan_Static_Merged',
+                        { node, mesh, prims: secondaryPrims },
+                      );
+                    }
+                  } else {
+                    addBucketEntry(
+                      `${ownerName}::Static`,
+                      ownerNode,
+                      `${ownerName}_Static_Merged`,
+                      { node, mesh, prims: eligiblePrims },
+                    );
+                  }
+                }
               }
             }
           }
@@ -1750,11 +1924,19 @@ function countVisiblePrimitivesInScene(doc) {
   return vis;
 }
 
-function foldSmallPropAccents(doc, maxVisiblePrims = 46) {
+function foldSmallPropAccents(doc, maxVisiblePrims = 48) {
   const isFoldableMaterial = (mat, nodeName) => {
-    if (!mat || isDetailAtlasMaterial(mat) || isFoliageProtectedMaterial(mat)) return false;
+    if (
+      !mat ||
+      isDetailAtlasMaterial(mat) ||
+      isSeamlessPbrMaterial(mat) ||
+      isFoliageProtectedMaterial(mat) ||
+      mat.getBaseColorTexture()
+    ) {
+      return false;
+    }
     const mName = mat.getName() || '';
-    if (/emissive|collider|water/i.test(mName)) return false;
+    if (/emissive|collider|water|glass/i.test(mName)) return false;
     if (mat.getEmissiveFactor().some((v) => v > 1e-4)) return false;
     if (nodeName === 'Vending_Showcase_Glass') return false;
     return true;
@@ -1789,8 +1971,10 @@ function foldSmallPropAccents(doc, maxVisiblePrims = 46) {
           m &&
           m.getAlphaMode() === 'OPAQUE' &&
           !isDetailAtlasMaterial(m) &&
+          !isSeamlessPbrMaterial(m) &&
+          !m.getBaseColorTexture() &&
           m.getMetallicFactor() < 0.5 &&
-          !/emissive|water|collider/i.test(m.getName() || '')
+          !/emissive|water|collider|glass/i.test(m.getName() || '')
         );
       })
       .sort((a, b) => getPrimitiveTriangleCount(b) - getPrimitiveTriangleCount(a));
@@ -1992,6 +2176,52 @@ async function compressDetailAtlas(texture, srcImage, size, opts) {
   return { quality: chosenQuality, maxDim, maxBytes };
 }
 
+async function compressSeamlessPbrAlbedo(texture, srcImage, size, opts) {
+  const mime = texture.getMimeType();
+  const uri = texture.getURI() || '';
+  const isMobile = opts.profile === 'mobile';
+  const maxDim =
+    opts.maxSeamlessPbrDim ?? (isMobile ? SEAMLESS_PBR_MOBILE_MAX_DIM : SEAMLESS_PBR_DESKTOP_MAX_DIM);
+  const maxBytes =
+    opts.maxSeamlessPbrBytes ?? (isMobile ? SEAMLESS_PBR_MOBILE_MAX_BYTES : SEAMLESS_PBR_DESKTOP_MAX_BYTES);
+  const qualities = isMobile ? SEAMLESS_PBR_MOBILE_QUALITIES : SEAMLESS_PBR_DESKTOP_QUALITIES;
+  const exceedsDim = size[0] > maxDim || size[1] > maxDim;
+  const [dstW, dstH] = fitWithinDimensions(size[0], size[1], maxDim, maxDim);
+
+  let chosenBuffer = null;
+  let chosenQuality = qualities[qualities.length - 1];
+
+  for (const quality of qualities) {
+    let pipeline = sharp(srcImage);
+    if (exceedsDim) {
+      pipeline = pipeline.resize(dstW, dstH, {
+        fit: 'fill',
+        kernel: sharp.kernel.lanczos3,
+      });
+    }
+    const buf = await pipeline
+      .removeAlpha()
+      .webp({
+        quality,
+        effort: 6,
+      })
+      .toBuffer();
+    chosenBuffer = buf;
+    chosenQuality = quality;
+    if (buf.byteLength < maxBytes) break;
+  }
+
+  if (chosenBuffer) {
+    texture
+      .setImage(new Uint8Array(chosenBuffer.buffer, chosenBuffer.byteOffset, chosenBuffer.byteLength))
+      .setMimeType('image/webp');
+    if (uri && mime !== 'image/webp') {
+      texture.setURI(replaceTextureUriExtension(uri, 'webp'));
+    }
+  }
+  return { quality: chosenQuality, maxDim, maxBytes };
+}
+
 async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSize, isMobile) {
   const mime = texture.getMimeType();
   const uri = texture.getURI() || '';
@@ -2096,6 +2326,7 @@ async function optimizeTextures(doc, opts) {
 
     const beforeBytes = srcImage.byteLength;
     const isDetailAtlas = isDetailAtlasTexture(texture);
+    const isSeamlessPbr = isSeamlessPbrTexture(texture);
     const isFoliageAtlas = isFoliageAtlasTexture(texture);
     let mode;
     let detailQuality = null;
@@ -2108,6 +2339,13 @@ async function optimizeTextures(doc, opts) {
           : `${atlasTag}-desktop-1024-webp`;
       const detailRes = await compressDetailAtlas(texture, srcImage, size, opts);
       detailQuality = detailRes.quality;
+    } else if (isSeamlessPbr) {
+      mode =
+        opts.profile === 'mobile'
+          ? 'seamless-pbr-mobile-256-webp'
+          : 'seamless-pbr-desktop-512-webp';
+      const pbrRes = await compressSeamlessPbrAlbedo(texture, srcImage, size, opts);
+      detailQuality = pbrRes.quality;
     } else if (isFoliageAtlas) {
       mode = 'japan-foliage-atlas-rgba';
       await compressBotanicalAtlas(texture, srcImage, srcMeta, size, opts.maxTexSize, opts.profile === 'mobile');
@@ -2506,6 +2744,20 @@ function countSceneDetailAtlasUv0Prims(doc) {
   return count;
 }
 
+function countSceneUv2Prims(doc) {
+  let count = 0;
+  traverseScene(doc, (node) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    for (const prim of mesh.listPrimitives()) {
+      if (prim.getAttribute('TEXCOORD_1')) {
+        count++;
+      }
+    }
+  });
+  return count;
+}
+
 function countPrimitiveNonManifoldEdges(prim) {
   if (prim.getMode() !== 4) return 0;
   const pos = prim.getAttribute('POSITION');
@@ -2543,6 +2795,11 @@ async function collectMetrics(doc) {
   let protectedUv0PrimCount = 0;
   let detailAtlasUv0PrimCount = 0;
   let detailAtlasWhiteColor0PrimCount = 0;
+  let texturedColor0LeakCount = 0;
+  let uv2PrimCount = 0;
+  let uv2MeshCount = 0;
+  const staticMissingUv2 = [];
+  const invalidUv2Meshes = [];
   let colFloorsMeshes = 0;
   let colFloorsTris = 0;
   let colBlockersMeshes = 0;
@@ -2565,6 +2822,9 @@ async function collectMetrics(doc) {
     const inFloors = name === 'Col_Japan_Floors' || ancestors.includes('Col_Japan_Floors');
     const inBlockers = name === 'Col_Japan_Blockers' || ancestors.includes('Col_Japan_Blockers');
     const inCollision = inFloors || inBlockers;
+    const inDynamic = name === 'Japan_Dynamic' || ancestors.includes('Japan_Dynamic');
+    const inEmissive = name === 'Japan_Emissive' || ancestors.includes('Japan_Emissive') || name.startsWith('Emissive_');
+    const inWater = name === 'Japan_Water' || ancestors.includes('Japan_Water') || WATER_NAME_SET.has(name);
 
     if (inFloors) colFloorsMeshes++;
     if (inBlockers) colBlockersMeshes++;
@@ -2572,6 +2832,7 @@ async function collectMetrics(doc) {
     drawCallEstimate += prims.length;
     if (!inCollision) visibleDrawCalls += prims.length;
 
+    let meshHasUv2 = false;
     for (const prim of prims) {
       const primTris = getPrimitiveTriangleCount(prim);
       totalTriangles += primTris * instances;
@@ -2579,6 +2840,7 @@ async function collectMetrics(doc) {
       if (inBlockers) colBlockersTris += primTris * instances;
       if (inCollision) colNonManifoldEdges += countPrimitiveNonManifoldEdges(prim);
       const mat = prim.getMaterial();
+      const matName = mat?.getName() || '';
       if (isUv0ProtectedPath(name, ancestors, mat) && prim.getAttribute('TEXCOORD_0')) {
         protectedUv0PrimCount++;
       }
@@ -2589,7 +2851,38 @@ async function collectMetrics(doc) {
           detailAtlasWhiteColor0PrimCount++;
         }
       }
+      if (isColor0ForbiddenMaterial(mat) && prim.getAttribute('COLOR_0')) {
+        texturedColor0LeakCount++;
+      }
+      const uv2 = prim.getAttribute('TEXCOORD_1');
+      if (uv2) {
+        uv2PrimCount++;
+        meshHasUv2 = true;
+        const arr = uv2.getArray();
+        let bad = !arr || arr.length === 0;
+        if (!bad) {
+          const isNormU16 = uv2.getComponentType() === 5123 && uv2.getNormalized();
+          const scale = isNormU16 ? 1 / 65535 : 1;
+          for (let i = 0; i < arr.length; i++) {
+            const v = arr[i] * scale;
+            if (!Number.isFinite(v) || v < -0.02 || v > 1.02) {
+              bad = true;
+              break;
+            }
+          }
+        }
+        if (bad) invalidUv2Meshes.push(`${name || mesh.getName() || 'mesh'}(${matName})`);
+      } else if (
+        !inCollision &&
+        !inDynamic &&
+        !inEmissive &&
+        !inWater &&
+        STATIC_BAKED_UV2_MATERIALS.has(matName)
+      ) {
+        staticMissingUv2.push(`${name || mesh.getName() || 'mesh'}(${matName})`);
+      }
     }
+    if (meshHasUv2) uv2MeshCount++;
   });
 
   const matsWithForbiddenExts = [];
@@ -2626,6 +2919,7 @@ async function collectMetrics(doc) {
       bytes: img?.byteLength ?? 0,
       kb: Number(((img?.byteLength ?? 0) / 1024).toFixed(2)),
       isDetailAtlas: isDetailAtlasTexture(tex),
+      isSeamlessPbr: isSeamlessPbrTexture(tex),
       isFoliageAtlas: isFoliageAtlasTexture(tex),
     });
   }
@@ -2651,6 +2945,11 @@ async function collectMetrics(doc) {
     protectedUv0PrimCount,
     detailAtlasUv0PrimCount,
     detailAtlasWhiteColor0PrimCount,
+    texturedColor0LeakCount,
+    uv2PrimCount,
+    uv2MeshCount,
+    staticMissingUv2,
+    invalidUv2Meshes,
     matsWithForbiddenExts,
     colFloorsMeshes,
     colFloorsTris,
@@ -2695,6 +2994,7 @@ function auditOutput({
   inMetrics,
   expectedUv0Prims,
   expectedDetailUv0Prims,
+  expectedUv2Prims,
   outMetrics,
   contract,
   opts,
@@ -2726,6 +3026,14 @@ function auditOutput({
     );
   }
 
+  const inSeamlessPbr = inMetrics.textureInfos.filter((t) => t.isSeamlessPbr);
+  const outSeamlessPbr = outMetrics.textureInfos.filter((t) => t.isSeamlessPbr);
+  if (inSeamlessPbr.length > 0 && outSeamlessPbr.length < inSeamlessPbr.length) {
+    errors.push(
+      `Seamless PBR albedo texture dropped during optimization: input=${inSeamlessPbr.length}, output=${outSeamlessPbr.length}`,
+    );
+  }
+
   for (const tex of outMetrics.textureInfos) {
     const texLabel = tex.name || tex.uri || 'unnamed';
     const maxDim = tex.size ? Math.max(tex.size[0], tex.size[1]) : 0;
@@ -2745,6 +3053,23 @@ function auditOutput({
       if (tex.bytes >= opts.maxDetailAtlasBytes) {
         errors.push(
           `Atlas "${texLabel}" size ${tex.bytes} B (${tex.kb} KB) must be < ${opts.maxDetailAtlasBytes} B (${Math.round(opts.maxDetailAtlasBytes / 1024)} KB)`,
+        );
+      }
+    } else if (tex.isSeamlessPbr) {
+      if (tex.mimeType !== 'image/webp') {
+        errors.push(`Seamless PBR "${texLabel}" must be WebP, got ${tex.mimeType}`);
+      }
+      if (tex.hasAlpha !== false) {
+        errors.push(`Seamless PBR "${texLabel}" must be opaque WebP (hasAlpha=false), got ${tex.hasAlpha}`);
+      }
+      if (maxDim > opts.maxSeamlessPbrDim) {
+        errors.push(
+          `Seamless PBR "${texLabel}" dimensions ${tex.size?.join('x')} exceed ${opts.maxSeamlessPbrDim}px`,
+        );
+      }
+      if (tex.bytes >= opts.maxSeamlessPbrBytes) {
+        errors.push(
+          `Seamless PBR "${texLabel}" size ${tex.bytes} B (${tex.kb} KB) must be < ${opts.maxSeamlessPbrBytes} B (${Math.round(opts.maxSeamlessPbrBytes / 1024)} KB)`,
         );
       }
     } else if (tex.isFoliageAtlas) {
@@ -2777,6 +3102,30 @@ function auditOutput({
   if (outMetrics.detailAtlasWhiteColor0PrimCount > 0) {
     errors.push(
       `Found ${outMetrics.detailAtlasWhiteColor0PrimCount} Detail_Atlas primitive(s) carrying redundant white COLOR_0`,
+    );
+  }
+  if (outMetrics.texturedColor0LeakCount > 0) {
+    errors.push(
+      `Found ${outMetrics.texturedColor0LeakCount} seamless PBR / atlas / metallic primitive(s) leaking forbidden COLOR_0`,
+    );
+  }
+  if (!opts.dryTest) {
+    if (outMetrics.uv2PrimCount === 0) {
+      errors.push('Output GLB contains 0 TEXCOORD_1 (UV2 lightmap) primitives (expected > 0)');
+    } else if (outMetrics.uv2PrimCount < expectedUv2Prims) {
+      errors.push(
+        `TEXCOORD_1 (UV2) stripped during quantization/meshopt: expected=${expectedUv2Prims}, output=${outMetrics.uv2PrimCount}`,
+      );
+    }
+    if (outMetrics.staticMissingUv2.length > 0) {
+      errors.push(
+        `Static baked primitives missing TEXCOORD_1 (UV2): ${outMetrics.staticMissingUv2.slice(0, 8).join(', ')}`,
+      );
+    }
+  }
+  if (outMetrics.invalidUv2Meshes.length > 0) {
+    errors.push(
+      `Invalid/out-of-range TEXCOORD_1 detected on: ${outMetrics.invalidUv2Meshes.slice(0, 8).join(', ')}`,
     );
   }
 
@@ -2862,6 +3211,11 @@ function auditOutput({
     for (const emName of DISTINCT_EMISSIVE_NAMES) {
       if (inMetrics.nodePositions.has(emName) && !outMetrics.nodePositions.has(emName)) {
         errors.push(`Distinct emissive node ${emName} missing from output`);
+      }
+    }
+    for (const fabName of DISTINCT_FABRIC_ART_NAMES) {
+      if (inMetrics.nodePositions.has(fabName) && !outMetrics.nodePositions.has(fabName)) {
+        errors.push(`Distinct breezy fabric node ${fabName} missing from output`);
       }
     }
 
@@ -2969,7 +3323,7 @@ function printReport(report) {
     ...texLines,
     `Groups / Props    : ${report.preservedGroups.length}/${report.expectedGroupsCount} groups, ${report.preservedProps.length}/${report.expectedPropsCount} props (maxDrift=${report.maxPivotDriftM.toExponential(2)}m)`,
     `Dynamic / Water   : pivots=${report.preservedAnimatedPivots.length}/2, koi=${report.preservedKoi.length}/5, cranes=${report.preservedCranes.length} (optional), water=${report.preservedWater.length}/2`,
-    `Colliders / UV0   : floors=${report.colFloorsTris} tris, blockers=${report.colBlockersTris} tris, uv0Protected=${report.protectedUv0PrimsCount}, detailAtlasUv0=${report.detailAtlasUv0PrimsCount}`,
+    `Colliders / UV    : floors=${report.colFloorsTris} tris, blockers=${report.colBlockersTris} tris, uv0Protected=${report.protectedUv0PrimsCount}, detailAtlasUv0=${report.detailAtlasUv0PrimsCount}, uv2Prims=${report.uv2PrimCount} (${report.uv2MeshCount} meshes)`,
     '------------------------------------------------------------------------',
     'JSON Audit:',
     JSON.stringify(report, null, 2),
@@ -3041,6 +3395,7 @@ async function runOptimizationProfile(opts, contract, io) {
       : 0;
     const expectedUv0Prims = countSceneProtectedUv0Prims(doc);
     const expectedDetailUv0Prims = countSceneDetailAtlasUv0Prims(doc);
+    const expectedUv2Prims = countSceneUv2Prims(doc);
 
     await doc.transform(
       dedup({ keepUniqueNames: true }),
@@ -3094,6 +3449,7 @@ async function runOptimizationProfile(opts, contract, io) {
       inMetrics,
       expectedUv0Prims,
       expectedDetailUv0Prims,
+      expectedUv2Prims,
       outMetrics,
       contract,
       opts,
@@ -3175,6 +3531,9 @@ async function runOptimizationProfile(opts, contract, io) {
       colNonManifoldEdges: outMetrics.colNonManifoldEdges,
       protectedUv0PrimsCount: outMetrics.protectedUv0PrimCount,
       detailAtlasUv0PrimsCount: outMetrics.detailAtlasUv0PrimCount,
+      uv2PrimCount: outMetrics.uv2PrimCount,
+      uv2MeshCount: outMetrics.uv2MeshCount,
+      texturedColor0LeakCount: outMetrics.texturedColor0LeakCount,
       warnings: audit.warnings,
     };
   } finally {

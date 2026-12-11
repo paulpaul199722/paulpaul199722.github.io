@@ -73,13 +73,13 @@ export interface PostPipeline {
   dispose(): void;
 }
 
-const DEFAULT_EXPOSURE = 1.08;
-const DEFAULT_BLOOM_INTENSITY = 0.78;
-const DEFAULT_BLOOM_THRESHOLD = 1.05;
-const DEFAULT_BLOOM_SMOOTHING = 0.26;
-const DEFAULT_BLOOM_RADIUS = 0.62;
-const DEFAULT_VIGNETTE_OFFSET = 0.30;
-const DEFAULT_VIGNETTE_DARKNESS = 0.48;
+const DEFAULT_EXPOSURE = 1.00;
+const DEFAULT_BLOOM_INTENSITY = 0.76;
+const DEFAULT_BLOOM_THRESHOLD = 1.02;
+const DEFAULT_BLOOM_SMOOTHING = 0.28;
+const DEFAULT_BLOOM_RADIUS = 0.68;
+const DEFAULT_VIGNETTE_OFFSET = 0.32;
+const DEFAULT_VIGNETTE_DARKNESS = 0.44;
 
 interface TierConfig {
   readonly multisampling: number;

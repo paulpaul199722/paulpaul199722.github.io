@@ -225,8 +225,11 @@ def _get_or_make_fallback_pbr(
 def _resolve_shared_materials(
     passed_mats: dict[str, bpy.types.Material] | None,
 ) -> dict[str, bpy.types.Material]:
-    """Reuse canonical Japanese architectural materials without inflating material count."""
+    """Reuse canonical Nano Banana seamless Japanese PBR materials without inflating material count."""
+    from build_japan_landmarks import get_or_create_japan_pbr_materials
+
     src = passed_mats if isinstance(passed_mats, dict) else {}
+    pbr = get_or_create_japan_pbr_materials()
 
     def _pick(key: str, mat_name: str, hex_col: str, rough: float, metal: float = 0.0) -> bpy.types.Material:
         if key in src and src[key] is not None:
@@ -238,13 +241,13 @@ def _resolve_shared_materials(
 
     return {
         "sanctuary_art": get_or_create_sanctuary_art_material(),
-        "cedar_dark": _pick("cedar_dark", "Mat_JP_Cedar_Dark", "#2d221c", 0.78),
-        "hinoki": _pick("hinoki", "Mat_JP_Hinoki_Warm", "#b88a58", 0.62),
-        "kawara": _pick("kawara", "Mat_JP_Kawara_Tile", "#1e2128", 0.44, 0.08),
-        "basalt_dark": _pick("basalt_dark", "Mat_JP_Basalt_Dark", "#282b30", 0.82),
-        "stone_mossy": _pick("stone_mossy", "Mat_JP_Stone_Mossy", "#5a5e5a", 0.86),
-        "bamboo_green": _pick("bamboo_green", "Mat_JP_Bamboo_Green", "#4c743d", 0.52),
-        "bamboo_dry": _pick("bamboo_dry", "Mat_JP_Bamboo_Dry", "#9e8756", 0.72),
+        "cedar_dark": pbr["cedar_dark_tex"],
+        "hinoki": pbr["cedar_timber"],
+        "kawara": pbr["kawara_roof"],
+        "basalt_dark": pbr["granite_dark"],
+        "stone_mossy": pbr["granite_stone"],
+        "bamboo_green": pbr["bamboo_stalk"],
+        "bamboo_dry": pbr["bamboo_stalk"],
         "gold_brass": _pick("gold_brass", "Mat_JP_Gold_Brass", "#cfa24a", 0.32, 0.82),
         "collider": _pick("collider", "Mat_JP_Collider", "#444444", 0.90),
     }
@@ -591,7 +594,21 @@ def _add_curved_mini_roof(
         [_pt(-1.0 + 2.0 * i / (nx_st - 1), -1.0 + 2.0 * j / (ny_st * 2), -0.024) for j in range(ny_st * 2 + 1)]
         for i in range(nx_st)
     ]
-    _bm_add_loft(bm, top_secs, mat_idx=tile_idx, cap_start=False, cap_end=False, close_ring=False)
+    top_faces = _bm_add_loft(bm, top_secs, mat_idx=tile_idx, cap_start=False, cap_end=False, close_ring=False)
+    # Explicit slope-aligned Kawara tile UVs (U parallel to eaves along X, V running up slope from eave to ridge!)
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = bm.faces.layers.int.get("_explicit_uv") or bm.faces.layers.int.new("_explicit_uv")
+    slope_ratio = math.hypot(hy, max(0.05, ridge_z - eave_z)) / max(hy, 1e-4)
+    tile_scale = 0.90
+    for f in top_faces:
+        if not f.is_valid:
+            continue
+        f[tag_layer] = 1
+        for loop in f.loops:
+            co = loop.vert.co
+            u_m = co.x - cx
+            v_m = max(0.0, hy - abs(co.y - cy)) * slope_ratio
+            loop[uv_layer].uv = (u_m * tile_scale, v_m * tile_scale)
     _bm_add_loft(bm, [list(reversed(sec)) for sec in bot_secs], mat_idx=hinoki_idx, cap_start=False, cap_end=False, close_ring=False)
 
     # Front & back dark-cedar eave fascia bands
@@ -628,20 +645,64 @@ def _add_curved_mini_roof(
         )
 
 
-def _apply_box_uv(mesh: bpy.types.Mesh, scale: float = 0.8) -> None:
+_ENRICH_PBR_UV_SCALE: dict[str, float] = {
+    "Mat_JP_Moss_Ground": 0.28,
+    "Mat_JP_Granite_Stone": 0.70,
+    "Mat_JP_Granite_Dark": 0.70,
+    "Mat_JP_Vermilion_Lacquer": 0.65,
+    "Mat_JP_Cedar_Timber": 0.75,
+    "Mat_JP_Cedar_Dark_Tex": 0.75,
+    "Mat_JP_Kawara_Roof": 0.90,
+    "Mat_JP_Bamboo_Stalk": 0.70,
+}
+
+
+def _bm_apply_box_uv_untagged(
+    bm: bmesh.types.BMesh,
+    materials: Sequence[bpy.types.Material],
+    default_scale: float = 0.75,
+) -> None:
+    """Apply per-material world-scale box UVs to untagged faces while preserving explicit roof/art UVs."""
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = bm.faces.layers.int.get("_explicit_uv")
+    mat_scales = [
+        _ENRICH_PBR_UV_SCALE.get(m.name if m is not None else "", default_scale)
+        for m in materials
+    ]
+    for f in bm.faces:
+        if tag_layer is not None and f[tag_layer] == 1:
+            continue
+        sc = mat_scales[f.material_index] if (0 <= f.material_index < len(mat_scales)) else default_scale
+        nx, ny, nz = abs(f.normal.x), abs(f.normal.y), abs(f.normal.z)
+        for loop in f.loops:
+            v = loop.vert.co
+            if nz >= nx and nz >= ny:
+                loop[uv_layer].uv = (v.x * sc, v.y * sc)
+            elif nx >= ny:
+                loop[uv_layer].uv = (v.y * sc, v.z * sc)
+            else:
+                loop[uv_layer].uv = (v.x * sc, v.z * sc)
+
+
+def _apply_box_uv(mesh: bpy.types.Mesh, scale: float = 0.75) -> None:
     uv_layer = mesh.uv_layers.get("UVMap") or mesh.uv_layers.new(name="UVMap")
     uv_data = uv_layer.data
     verts = mesh.vertices
+    mat_scales = [
+        _ENRICH_PBR_UV_SCALE.get(m.name if m is not None else "", scale)
+        for m in mesh.materials
+    ]
     for poly in mesh.polygons:
+        sc = mat_scales[poly.material_index] if (0 <= poly.material_index < len(mat_scales)) else scale
         nx, ny, nz = abs(poly.normal.x), abs(poly.normal.y), abs(poly.normal.z)
         for li in poly.loop_indices:
             v = verts[mesh.loops[li].vertex_index].co
             if nz >= nx and nz >= ny:
-                uv_data[li].uv = (v.x * scale, v.y * scale)
+                uv_data[li].uv = (v.x * sc, v.y * sc)
             elif nx >= ny:
-                uv_data[li].uv = (v.y * scale, v.z * scale)
+                uv_data[li].uv = (v.y * sc, v.z * sc)
             else:
-                uv_data[li].uv = (v.x * scale, v.z * scale)
+                uv_data[li].uv = (v.x * sc, v.z * sc)
 
 
 def _finalize_enrichment_mesh(
@@ -659,6 +720,12 @@ def _finalize_enrichment_mesh(
     """Finalize enrichment mesh cleanly; art meshes strictly keep explicit UV0 and ZERO COLOR_0."""
     if not is_art_mesh:
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
+    tag_layer = bm.faces.layers.int.get("_explicit_uv")
+    if not is_art_mesh and not is_collider:
+        _bm_apply_box_uv_untagged(bm, materials, default_scale=0.75)
+    if tag_layer is not None:
+        bm.faces.layers.int.remove(tag_layer)
 
     if sharp_angle_deg > 0.0 and not is_collider:
         thresh = math.radians(sharp_angle_deg)
@@ -682,7 +749,7 @@ def _finalize_enrichment_mesh(
         while len(mesh.color_attributes) > 0:
             mesh.color_attributes.remove(mesh.color_attributes[0])
     elif not is_collider and len(mesh.uv_layers) == 0:
-        _apply_box_uv(mesh, scale=0.8)
+        _apply_box_uv(mesh, scale=0.75)
 
     if len(mesh.polygons) > 0:
         mesh.polygons.foreach_set("use_smooth", [not is_collider] * len(mesh.polygons))

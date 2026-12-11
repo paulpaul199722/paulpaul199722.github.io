@@ -50,6 +50,7 @@ export interface LightingRig {
   readonly rimLight: THREE.DirectionalLight;
   readonly hemiLight: THREE.HemisphereLight;
   readonly backdropMesh: THREE.Mesh;
+  readonly fogColor: THREE.Color;
   update(params: LightingFrameParams): void;
   setQuality(isMobile: boolean, perfTier?: LightingPerfTier): void;
   setPerfTier(tier: LightingPerfTier): void;
@@ -70,86 +71,269 @@ interface SeasonWeights {
   winter: number;
 }
 
-interface BackdropPalette {
-  readonly voidColor: THREE.Color;
-  readonly midColor: THREE.Color;
-  readonly glowInner: THREE.Color;
-  readonly glowOuter: THREE.Color;
-  readonly floorBounce: THREE.Color;
+interface SkyDomePalette {
+  readonly zenith: THREE.Color;
+  readonly midSky: THREE.Color;
+  readonly horizon: THREE.Color;
+  readonly sunGlow: THREE.Color;
+  readonly mountainNear: THREE.Color;
+  readonly mountainMid: THREE.Color;
+  readonly mountainFar: THREE.Color;
+  readonly nadir: THREE.Color;
+  readonly moonTint: THREE.Color;
 }
 
-const BACKDROP_VERTEX_SHADER = /* glsl */ `
-varying vec2 vUv;
+const SKY_DOME_VERTEX_SHADER = /* glsl */ `
+varying vec3 vWorldDir;
 
 void main() {
-  vUv = uv;
-  gl_Position = vec4(position.xy, 0.9999, 1.0);
+  vec3 dir = normalize(position);
+  vWorldDir = dir;
+  // Orient the infinite world-space sky sphere around the camera and pin clip depth
+  // cleanly inside [0, 1) so camera.far (180m) never clips the r = 185m sky dome.
+  vec3 viewDir = mat3(viewMatrix) * (dir * 100.0);
+  vec4 clipPos = projectionMatrix * vec4(viewDir, 1.0);
+  gl_Position = vec4(clipPos.xy, clipPos.w * 0.9999, clipPos.w);
 }
 `;
 
-const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
-uniform vec3 uVoidColor;
+const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
+uniform vec3 uZenithColor;
 uniform vec3 uMidColor;
-uniform vec3 uGlowInner;
-uniform vec3 uGlowOuter;
-uniform vec3 uFloorBounce;
-uniform vec2 uGlowCenter;
-uniform vec2 uGlowRadii;
-uniform float uGlowStrength;
+uniform vec3 uHorizonColor;
+uniform vec3 uSunGlowColor;
+uniform vec3 uMountainNear;
+uniform vec3 uMountainMid;
+uniform vec3 uMountainFar;
+uniform vec3 uNadirColor;
+uniform vec3 uMoonTint;
+uniform vec3 uSunDir;
+uniform vec3 uMoonDir;
+uniform float uSunGlowStrength;
+uniform float uMoonStrength;
+uniform float uStarVisibility;
 uniform float uDayFactor;
+uniform float uTime;
 
-varying vec2 vUv;
+varying vec3 vWorldDir;
 
-float hash12(vec2 p) {
+float safePow(float x, float p) {
+  return x > 0.0 ? pow(x, p) : 0.0;
+}
+
+float skyHash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
 
+float skyHash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float skyNoise2D(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = skyHash12(i);
+  float b = skyHash12(i + vec2(1.0, 0.0));
+  float c = skyHash12(i + vec2(0.0, 1.0));
+  float d = skyHash12(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Smooth 4-octave forested Kyoto Arashiyama mountain ridge evaluated on the unit circle
+// so the 360-degree skyline is 100% seamless with zero +/-PI wrap discontinuity.
+float ridgeFbm(vec2 dirXZ, float freq, vec2 seedOffset) {
+  vec2 p = dirXZ * freq + seedOffset;
+  float sum = 0.0;
+  float amp = 0.52;
+  float norm = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float n = skyNoise2D(p);
+    float ridge = 1.0 - abs(n * 2.0 - 1.0);
+    float softHill = mix(n, ridge * ridge, 0.42);
+    sum += softHill * amp;
+    norm += amp;
+    p = mat2(0.80, -0.60, 0.60, 0.80) * p * 2.06 + vec2(3.7, 1.9);
+    amp *= 0.48;
+  }
+  return sum / norm;
+}
+
+float cloudFbm(vec2 p) {
+  float a = skyNoise2D(p);
+  float b = skyNoise2D(mat2(0.80, -0.60, 0.60, 0.80) * p * 2.15 + vec2(7.3, 4.1));
+  return a * 0.64 + b * 0.36;
+}
+
 void main() {
-  // Vertical architectural studio gradient (zenith -> horizon -> grounded dark floor).
-  float y = clamp(vUv.y, 0.0, 1.0);
-  float horizonBand = smoothstep(0.06, 0.62, y);
-  float zenithBand = smoothstep(0.48, 1.0, y);
+  vec3 rd = normalize(vWorldDir);
 
-  vec3 nightBase = mix(uVoidColor, uMidColor, horizonBand * 0.68);
-  vec3 dayBase = mix(uFloorBounce, uMidColor, smoothstep(0.0, 0.44, y));
-  dayBase = mix(dayBase, uVoidColor, zenithBand);
+  // Subtle valley-bowl horizon dip ONLY when flying high above the estate (camY > 3.5m),
+  // keeping low/eye-level views at exact geometric horizon while framing distant Arashiyama
+  // peaks & twilight glow gracefully in high aerial panorama shots.
+  float aerialDip = clamp((cameraPosition.y - 3.5) * 0.014, 0.0, 0.165);
+  float elev = rd.y + aerialDip;
 
-  vec3 col = mix(nightBase, dayBase, uDayFactor);
+  vec2 horiz = rd.xz;
+  float hLen = length(horiz);
+  vec2 horizDir = hLen > 1e-4 ? horiz / hLen : vec2(0.0, -1.0);
+  vec3 skyDir = normalize(vec3(rd.x, elev, rd.z));
 
-  // Signature elliptical upper-left luxury bronze / seasonal studio aura.
-  vec2 delta = vUv - uGlowCenter;
-  // Subtle diagonal tilt so the glow sweeps softly toward the cabin roofline.
-  float angle = -0.34;
-  float cs = cos(angle);
-  float sn = sin(angle);
-  vec2 rotDelta = vec2(delta.x * cs - delta.y * sn, delta.x * sn + delta.y * cs);
-  vec2 norm = rotDelta / max(uGlowRadii, vec2(0.001));
-  float distSq = dot(norm, norm);
+  vec3 sunDir = normalize(uSunDir);
+  vec3 moonDir = normalize(uMoonDir);
+  vec2 sunXZ = normalize(sunDir.xz + vec2(1e-5, 0.0));
+  vec2 moonXZ = normalize(moonDir.xz + vec2(1e-5, 0.0));
 
-  float outerHalo = exp(-distSq * 1.15);
-  float innerCore = exp(-distSq * 3.10);
-  vec3 glowCol = mix(uGlowOuter, uGlowInner, innerCore);
-  col += glowCol * outerHalo * uGlowStrength;
+  float up = clamp(elev, 0.0, 1.0);
+  float sunCos = max(dot(skyDir, sunDir), 0.0);
+  float moonCos = max(dot(skyDir, moonDir), 0.0);
 
-  // Subtle grounded studio bounce beneath the floating plinth silhouette (shifted lower-left per reference).
-  vec2 floorDelta = (vUv - vec2(0.32, 0.14)) / vec2(0.42, 0.20);
-  float floorMask = exp(-dot(floorDelta, floorDelta) * 1.35);
-  col += uFloorBounce * floorMask * mix(0.28, 0.10, uDayFactor);
+  // --- 1. Blue-Hour Rayleigh / Mie Kyoto Twilight Sky Gradient ---
+  // Tighter elevation transition puts deep cobalt-indigo zenith (night) & crisp Kyoto cerulean (day)
+  // squarely in the upper third of hero camera angles while keeping a delicate misty horizon band.
+  vec3 col = mix(uMidColor, uZenithColor, safePow(clamp(up * mix(1.95, 2.25, uDayFactor), 0.0, 1.0), 0.76));
+  float horizonScatter = safePow(1.0 - up, mix(6.4, 7.4, uDayFactor));
+  col = mix(col, uHorizonColor, horizonScatter * mix(0.84, 0.86, uDayFactor));
 
-  // Soft edge framing toward obsidian corners (night) / architectural vignette (day).
-  vec2 centered = (vUv - 0.5) * vec2(1.18, 1.08);
-  float edgeFalloff = smoothstep(0.32, 0.96, length(centered));
-  col *= mix(1.0, mix(0.64, 0.84, uDayFactor), edgeFalloff);
+  // Localized West-Northwest directional sunset / morning sun Mie afterglow
+  // Tightly hugged to the WNW horizon valley pass so the upper twilight sky stays pure cobalt-indigo
+  // and the morning daylight zenith stays luminous Kyoto cerulean blue without turning grey.
+  float azSun = safePow(sunCos, mix(5.8, 5.2, uDayFactor));
+  float horizMask = exp(-max(elev, 0.0) * mix(13.5, 11.0, uDayFactor)) * smoothstep(-0.12, 0.025, elev);
+  float bandPeak = exp(-safePow(abs(elev - mix(0.042, 0.055, uDayFactor)) / mix(0.055, 0.075, uDayFactor), 2.0));
+  float mieCore = safePow(sunCos, mix(18.0, 22.0, uDayFactor)) * bandPeak * smoothstep(-0.08, 0.02, elev);
+  col += uSunGlowColor * (azSun * horizMask * mix(0.42, 0.24, uDayFactor)
+    + mieCore * mix(0.48, 0.34, uDayFactor)) * uSunGlowStrength;
 
-  // Triangular dither in linear space to eliminate dark-gradient 8-bit banding.
-  float n1 = hash12(gl_FragCoord.xy);
-  float n2 = hash12(gl_FragCoord.xy + vec2(17.13, 41.71));
+  // Painterly wispy twilight stratocumulus streaks catching warm sunset underglow near WNW
+  if (elev > 0.015 && elev < 0.62) {
+    vec2 cloudUv = rd.xz / (elev + 0.15) * vec2(0.42, 0.68) + vec2(uTime * 0.0020, -uTime * 0.0008);
+    float cShape = cloudFbm(cloudUv);
+    float cMask = smoothstep(0.46, 0.84, cShape)
+      * smoothstep(0.015, 0.10, elev)
+      * smoothstep(0.54, 0.18, elev);
+    float cloudSunLit = safePow(sunCos, 4.2) * smoothstep(0.24, 0.03, elev) * uSunGlowStrength;
+    vec3 coolCloud = mix(uMidColor, uHorizonColor, mix(0.30, 0.78, uDayFactor));
+    vec3 litCloud = mix(coolCloud, uSunGlowColor, clamp(cloudSunLit * mix(0.82, 0.52, uDayFactor), 0.0, 0.85));
+    col = mix(col, litCloud, cMask * mix(0.32, 0.26, uDayFactor));
+  }
+
+  // --- 2. Twinkling Upper-Sky Twilight Stars (fade cleanly to 0 in daylight) ---
+  float nightVis = smoothstep(0.44, 0.0, uDayFactor);
+  if (nightVis > 0.005 && elev > 0.07) {
+    float starAltMask = smoothstep(0.07, 0.24, elev);
+    float glareSuppress = 1.0 - clamp(azSun * horizMask * 1.4, 0.0, 0.90);
+    vec3 starGrid = skyDir * 154.0;
+    vec3 starCell = floor(starGrid);
+    vec3 starLocal = fract(starGrid) - 0.5;
+    float sSeed = skyHash13(starCell);
+    if (sSeed > 0.985) {
+      vec3 jitter = vec3(
+        skyHash13(starCell + vec3(13.1, 0.0, 0.0)),
+        skyHash13(starCell + vec3(0.0, 29.7, 0.0)),
+        skyHash13(starCell + vec3(0.0, 0.0, 47.3))
+      ) - 0.5;
+      float d = length(starLocal - jitter * 0.52);
+      float pinpoint = smoothstep(0.22, 0.02, d);
+      float mag = smoothstep(0.985, 0.9995, sSeed);
+      float twinkle = 0.72 + 0.28 * sin(uTime * (1.2 + mag * 2.4) + sSeed * 120.0);
+      vec3 starTint = mix(vec3(0.76, 0.87, 1.0), vec3(1.0, 0.92, 0.80), fract(sSeed * 91.7));
+      col += starTint * pinpoint * (0.20 + 0.52 * mag) * twinkle * starAltMask * glareSuppress * nightVis * uStarVisibility;
+    }
+  }
+
+  // --- 3. Luminous Twilight Moon & Soft Silvery Atmospheric Halo ---
+  float moonVis = uMoonStrength * smoothstep(0.76, 0.0, uDayFactor);
+  if (moonVis > 0.005 && elev > -0.02) {
+    float moonHaloWide = safePow(moonCos, 22.0) * 0.095;
+    float moonHaloInner = safePow(moonCos, 180.0) * 0.24;
+    float moonDisc = smoothstep(0.99968, 0.99983, moonCos);
+    vec3 moonSide = normalize(cross(vec3(0.0, 1.0, 0.0), moonDir));
+    vec3 crescentOffset = normalize(moonDir + moonSide * 0.0122 + vec3(0.0, 0.0045, 0.0));
+    float crescentCut = smoothstep(0.99963, 0.99978, dot(skyDir, crescentOffset));
+    float crescent = clamp(moonDisc * (1.0 - crescentCut * 0.88), 0.0, 1.0);
+    float discGlow = crescent * 0.62 + moonDisc * 0.05;
+    col += uMoonTint * (moonHaloWide + moonHaloInner + discGlow) * moonVis * smoothstep(-0.02, 0.06, elev);
+  }
+
+  // --- 4. Three Layered Misty Distant Kyoto Arashiyama Mountain Ridges (-0.02..+0.19) ---
+  // Valley mist color synchronized directly with scene.fog so distant trees melt seamlessly.
+  vec3 valleyMistCol = mix(uHorizonColor, uMountainNear, mix(0.42, 0.22, uDayFactor));
+  vec3 ridgeVeilMist = mix(uHorizonColor, uMountainFar, mix(0.18, 0.14, uDayFactor));
+
+  if (elev < 0.22 && elev > -0.36) {
+    // True multi-plane 3D parallax across the 3 receding Arashiyama mountain ranges
+    vec2 farDir = normalize(horizDir * 340.0 + cameraPosition.xz);
+    vec2 midDir = normalize(horizDir * 210.0 + cameraPosition.xz);
+    vec2 nearDir = normalize(horizDir * 130.0 + cameraPosition.xz);
+
+    // Scenic Arashiyama river-valley saddle opening toward the WNW sunset glow
+    float passFar = 1.0 - 0.34 * safePow(max(dot(farDir, sunXZ), 0.0), 3.2);
+    float passMid = 1.0 - 0.42 * safePow(max(dot(midDir, sunXZ), 0.0), 2.8);
+    float passNear = 1.0 - 0.50 * safePow(max(dot(nearDir, sunXZ), 0.0), 2.4);
+
+    float rFar = (0.002 + 0.190 * ridgeFbm(farDir, 2.35, vec2(4.2, 1.7))) * passFar;
+    float rMid = (-0.006 + 0.152 * ridgeFbm(midDir, 3.10, vec2(11.3, 6.9))) * passMid;
+    float canopyMicro = 0.0042 * (skyNoise2D(nearDir * 26.0 + vec2(2.1, 5.4)) - 0.5);
+    float rNear = max(0.008, (-0.010 + 0.114 * ridgeFbm(nearDir, 4.15, vec2(19.4, 14.2))) * passNear + canopyMicro);
+
+    // Subtle drifting Kyoto valley mist strata softening the lower forested foothills
+    float mistWisp = skyNoise2D(vec2(horizDir.x * 3.8 + horizDir.y * 2.4 + uTime * 0.004, elev * 14.0 + 1.3));
+    float mistWispSoft = smoothstep(0.30, 0.78, mistWisp);
+
+    // Layer 3: Farthest Arashiyama range (strongest aerial perspective haze)
+    float mFarMask = smoothstep(rFar + 0.0055, rFar - 0.0040, elev);
+    if (mFarMask > 0.001) {
+      float crestProx = smoothstep(rFar - 0.055, rFar, elev);
+      vec3 farCol = mix(uMountainFar, uHorizonColor, mix(0.42, 0.54, uDayFactor));
+      farCol += uSunGlowColor * safePow(max(dot(farDir, sunXZ), 0.0), 4.5) * crestProx * mix(0.16, 0.10, uDayFactor) * uSunGlowStrength;
+      float baseMist = exp(-max(elev + 0.01, 0.0) * 16.0) * mix(0.42, 0.50, uDayFactor);
+      farCol = mix(farCol, ridgeVeilMist, baseMist);
+      col = mix(col, farCol, mFarMask * mix(0.86, 0.78, uDayFactor));
+    }
+
+    // Layer 2: Mid misty ridge with luminous Kyoto valley-mist separation
+    float mMidMask = smoothstep(rMid + 0.0045, rMid - 0.0032, elev);
+    if (mMidMask > 0.001) {
+      float crestRim = smoothstep(rMid - 0.032, rMid, elev);
+      vec3 midCol = mix(uMountainMid, uHorizonColor, mix(0.18, 0.30, uDayFactor));
+      midCol += uSunGlowColor * safePow(max(dot(midDir, sunXZ), 0.0), 5.0) * crestRim * 0.09 * uSunGlowStrength;
+      midCol += uMoonTint * safePow(max(dot(midDir, moonXZ), 0.0), 4.0) * crestRim * 0.05 * uMoonStrength * (1.0 - uDayFactor);
+      float valleyFog = smoothstep(rMid, rMid - 0.068, elev) * mix(0.36, 0.42, uDayFactor) * (0.78 + 0.22 * mistWispSoft);
+      midCol = mix(midCol, ridgeVeilMist, valleyFog);
+      col = mix(col, midCol, mMidMask * 0.94);
+    }
+
+    // Layer 1: Near pine-shadow foothill ridge with soft misty valley ribbons at its base
+    float mNearMask = smoothstep(rNear + 0.0038, rNear - 0.0028, elev);
+    if (mNearMask > 0.001) {
+      float slopeShade = smoothstep(rNear - 0.055, rNear, elev);
+      vec3 nearCol = mix(uMountainNear * 0.76, uMountainNear, slopeShade);
+      // Soft misty forest trough veil hovering gently around elev = -0.02..+0.03
+      float troughRibbon = exp(-safePow(abs(elev - 0.004) / 0.048, 2.0)) * (0.65 + 0.35 * mistWispSoft);
+      nearCol = mix(nearCol, valleyMistCol, troughRibbon * mix(0.36, 0.44, uDayFactor));
+      col = mix(col, nearCol, mNearMask);
+    }
+  }
+
+  // --- 5. Ground Hemisphere Below Horizon (velvety seamless valley floor mist) ---
+  float belowMask = smoothstep(0.006, -0.24, elev);
+  if (belowMask > 0.001) {
+    vec3 valleyFloor = mix(valleyMistCol * mix(0.74, 0.88, uDayFactor), uNadirColor, smoothstep(-0.02, -0.34, elev));
+    col = mix(col, valleyFloor, belowMask);
+  }
+
+  // --- 6. Triangular Linear Dither (0.6/255) & Bloom-Safe Radiance Clamp ---
+  float n1 = skyHash12(gl_FragCoord.xy);
+  float n2 = skyHash12(gl_FragCoord.xy + vec2(17.13, 41.71));
   col += (n1 - n2) * (0.6 / 255.0);
 
-  // Clamp strictly below selective bloom threshold (1.08) so backdrop never blooms while day sky breathes.
-  col = clamp(col, vec3(0.0), vec3(mix(0.78, 0.94, uDayFactor)));
+  // Stay strictly below selective bloom threshold (1.02) so sky never blooms
+  col = clamp(col, vec3(0.0), vec3(mix(0.84, 0.94, uDayFactor)));
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -1679,9 +1863,9 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
     weights: SeasonWeights,
   ): void => {
     const day = clamp01(params.dayFactor);
-    // Keep monitor emissive cleanly below bloom threshold (1.05) so text stays razor-crisp.
+    // Keep monitor emissive cleanly below bloom threshold (1.02) so text stays razor-crisp.
     const screenIntensity =
-      THREE.MathUtils.lerp(0.98, 0.86, day) *
+      THREE.MathUtils.lerp(0.94, 0.84, day) *
       (1.0 + 0.015 * Math.sin(params.time * 1.4));
     if (leftBinding) {
       leftBinding.clonedMaterial.emissiveIntensity = screenIntensity;
@@ -1922,30 +2106,49 @@ export function createLightingRig(
   pmremGenerator.dispose();
 
   scene.environment = envRenderTarget.texture;
-  scene.environmentIntensity = 0.10;
+  scene.environmentIntensity = 0.16;
   scene.background = null;
 
-  // --- 2. Atmospheric Studio Backdrop Quad (`Backdrop_Void`) ---
+  // --- 1b. Subtle Color-Synced Atmospheric Distance Haze (THREE.FogExp2) ---
+  // Gently melts outer bamboo, distant pines & estate edges into the Kyoto horizon mist
+  // while leaving close/mid foreground blacks and architectural contrast crisp.
+  const sceneFog = new THREE.FogExp2(0x1f2b40, 0.0050);
+  scene.fog = sceneFog;
+
+  // --- 2. True 3D World-Space Kyoto Twilight Sky Dome (`SphereGeometry(185, 36, 20), THREE.BackSide`) ---
+  const skySunDirNight = new THREE.Vector3(-0.74, 0.068, -0.669).normalize();
+  const skySunDirDay = new THREE.Vector3(-0.66, 0.24, -0.712).normalize();
+  const skyMoonDir = new THREE.Vector3(0.46, 0.27, -0.846).normalize();
+
   const backdropUniforms = {
-    uVoidColor: { value: new THREE.Color('#040406') },
-    uMidColor: { value: new THREE.Color('#0c0b10') },
-    uGlowInner: { value: new THREE.Color('#6c2f13') },
-    uGlowOuter: { value: new THREE.Color('#291207') },
-    uFloorBounce: { value: new THREE.Color('#261208') },
-    uGlowCenter: { value: new THREE.Vector2(0.14, 0.80) },
-    uGlowRadii: { value: new THREE.Vector2(0.62, 0.54) },
-    uGlowStrength: { value: 1.0 },
+    uZenithColor: { value: new THREE.Color('#0d172c') },
+    uMidColor: { value: new THREE.Color('#21314d') },
+    uHorizonColor: { value: new THREE.Color('#2c3952') },
+    uSunGlowColor: { value: new THREE.Color('#c67b4e') },
+    uMountainNear: { value: new THREE.Color('#0c1522') },
+    uMountainMid: { value: new THREE.Color('#18263a') },
+    uMountainFar: { value: new THREE.Color('#293a52') },
+    uNadirColor: { value: new THREE.Color('#070d17') },
+    uMoonTint: { value: new THREE.Color('#c8daf5') },
+    uSunDir: { value: skySunDirNight.clone() },
+    uMoonDir: { value: skyMoonDir.clone() },
+    uSunGlowStrength: { value: 1.0 },
+    uMoonStrength: { value: 0.88 },
+    uStarVisibility: { value: 0.78 },
     uDayFactor: { value: 0.0 },
+    uTime: { value: 0.0 },
   };
 
-  const backdropGeo = new THREE.PlaneGeometry(2, 2);
+  const backdropGeo = new THREE.SphereGeometry(185, 36, 20);
   const backdropMat = new THREE.ShaderMaterial({
     name: 'Mat_Backdrop_Void',
-    vertexShader: BACKDROP_VERTEX_SHADER,
-    fragmentShader: BACKDROP_FRAGMENT_SHADER,
+    vertexShader: SKY_DOME_VERTEX_SHADER,
+    fragmentShader: SKY_DOME_FRAGMENT_SHADER,
     uniforms: backdropUniforms,
+    side: THREE.BackSide,
     depthWrite: false,
-    depthTest: false,
+    depthTest: true,
+    fog: false,
     toneMapped: true,
   });
   const backdropMesh = new THREE.Mesh(backdropGeo, backdropMat);
@@ -1956,34 +2159,34 @@ export function createLightingRig(
   backdropMesh.receiveShadow = false;
   group.add(backdropMesh);
 
-  // --- 3. Key + Rim + Hemisphere Lights (ONLY 1 Shadow Light!) ---
-  const keyLight = new THREE.DirectionalLight(0x8bb6f2, 0.88);
+  // --- 3. True Three-Point Blue-Hour Key / Moonlit Rim / Cobalt-Moss Hemisphere Rig (ONLY 1 Shadow Light!) ---
+  const keyLight = new THREE.DirectionalLight(0x98b8ea, 0.58);
   keyLight.name = 'Light_Key_Directional';
-  keyLight.position.set(-11.5, 13.5, 9.5);
+  keyLight.position.set(-13.8, 16.2, 11.4);
   keyLight.target.position.set(0.0, 1.4, 0.0);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(2048, 2048);
-  keyLight.shadow.camera.left = -11;
-  keyLight.shadow.camera.right = 11;
-  keyLight.shadow.camera.top = 11;
-  keyLight.shadow.camera.bottom = -11;
-  keyLight.shadow.camera.near = 1.0;
-  keyLight.shadow.camera.far = 42.0;
-  keyLight.shadow.bias = -0.00035;
-  keyLight.shadow.normalBias = 0.025;
-  keyLight.shadow.radius = 2.4;
+  keyLight.shadow.camera.left = -17.5;
+  keyLight.shadow.camera.right = 17.5;
+  keyLight.shadow.camera.top = 17.5;
+  keyLight.shadow.camera.bottom = -17.5;
+  keyLight.shadow.camera.near = 4.0;
+  keyLight.shadow.camera.far = 52.0;
+  keyLight.shadow.bias = -0.00075;
+  keyLight.shadow.normalBias = 0.052;
+  keyLight.shadow.radius = 2.6;
   group.add(keyLight);
   group.add(keyLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x7eaaf2, 0.94);
+  const rimLight = new THREE.DirectionalLight(0xa8bedc, 0.58);
   rimLight.name = 'Light_Rim_Directional';
-  rimLight.position.set(-13.5, 9.6, -10.2);
-  rimLight.target.position.set(0.0, 2.2, 0.0);
+  rimLight.position.set(-14.8, 9.2, -12.6);
+  rimLight.target.position.set(0.0, 2.0, 0.0);
   rimLight.castShadow = false;
   group.add(rimLight);
   group.add(rimLight.target);
 
-  const hemiLight = new THREE.HemisphereLight(0x2c446b, 0x070506, 0.11);
+  const hemiLight = new THREE.HemisphereLight(0x203559, 0x0d1510, 0.16);
   hemiLight.name = 'Light_Hemisphere_Fill';
   group.add(hemiLight);
 
@@ -1991,20 +2194,20 @@ export function createLightingRig(
   // Ultra (Desktop): 3 core PointLights (`hearthLight`, `livingStudyLight`, `loftLight`).
   // Eco (Mobile default): 1 core PointLight (`hearthLight` ONLY — `livingStudyLight` & `loftLight` detached from scene graph).
   // (a) Living hearth flickering 1950K firelight (always attached; broadened gently in 1-light Eco mode)
-  const hearthLight = new THREE.PointLight(0xff6616, 8.0, 9.4, 2);
+  const hearthLight = new THREE.PointLight(0xff6616, 8.2, 9.6, 2);
   hearthLight.name = 'Light_Interior_Hearth';
   hearthLight.position.set(-3.22, 1.04, 0.50);
   hearthLight.castShadow = false;
   group.add(hearthLight);
 
-  // (b) Living/Study/Wellness warm 2500K molten-gold interior fill (attached ONLY in Ultra 3-light mode)
-  const livingStudyLight = new THREE.PointLight(0xff9c42, 8.6, 14.5, 2);
+  // (b) Living/Study/Wellness warm 2450K molten honey-gold interior fill (attached ONLY in Ultra 3-light mode)
+  const livingStudyLight = new THREE.PointLight(0xff9e44, 8.8, 14.8, 2);
   livingStudyLight.name = 'Light_Interior_LivingStudy';
   livingStudyLight.position.set(0.55, 2.55, 0.18);
   livingStudyLight.castShadow = false;
 
-  // (c) Loft 2550K bedside/loft warm interior fill (attached ONLY in Ultra 3-light mode)
-  const loftLight = new THREE.PointLight(0xffa248, 7.8, 11.8, 2);
+  // (c) Loft 2550K bedside/loft warm honey-gold interior fill (attached ONLY in Ultra 3-light mode)
+  const loftLight = new THREE.PointLight(0xffa64d, 8.0, 12.0, 2);
   loftLight.name = 'Light_Interior_Loft';
   loftLight.position.set(2.15, 4.48, -1.25);
   loftLight.castShadow = false;
@@ -2020,6 +2223,7 @@ export function createLightingRig(
     opacity: 0.58,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    fog: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -2065,6 +2269,7 @@ export function createLightingRig(
     transparent: true,
     opacity: 0.72,
     depthWrite: false,
+    fog: false,
   });
   const contactShadowMesh = new THREE.InstancedMesh(
     contactShadowGeo,
@@ -2076,6 +2281,9 @@ export function createLightingRig(
   contactShadowMesh.receiveShadow = false;
   contactShadowMesh.frustumCulled = false;
   contactShadowMesh.renderOrder = -10;
+  // Buried at Y = -0.955 completely underneath the 36m x 34m Japan Sanctuary ground plinth;
+  // zero pixels visible from any aerial camera (y >= 0.90m). Keep hidden to save 1 steady draw call.
+  contactShadowMesh.visible = false;
   bollardPoolDummy.position.set(0, -0.955, 0);
   bollardPoolDummy.rotation.set(-Math.PI * 0.5, 0, 0);
   bollardPoolDummy.scale.set(1, 1, 1);
@@ -2084,21 +2292,21 @@ export function createLightingRig(
   contactShadowMesh.instanceMatrix.needsUpdate = true;
   group.add(contactShadowMesh);
 
-    // --- 7. Live Staggered 3Hz Study PC Dual Dashboards, Mirror IBL Default & Categorized HDR Emissives ---
-    for (const mirrorMesh of loadedCabin.mirrorMeshes) {
-      const mats = Array.isArray(mirrorMesh.material)
-        ? mirrorMesh.material
-        : [mirrorMesh.material];
-      for (const mat of mats) {
-        if (mat instanceof THREE.MeshStandardMaterial) {
-          mat.metalness = 0.94;
-          mat.roughness = 0.05;
-          mat.envMapIntensity = 1.58;
-        }
+  // --- 7. Live Staggered 3Hz Study PC Dual Dashboards, Mirror IBL Default & Categorized HDR Emissives ---
+  for (const mirrorMesh of loadedCabin.mirrorMeshes) {
+    const mats = Array.isArray(mirrorMesh.material)
+      ? mirrorMesh.material
+      : [mirrorMesh.material];
+    for (const mat of mats) {
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.metalness = 0.94;
+        mat.roughness = 0.05;
+        mat.envMapIntensity = 1.58;
       }
     }
-    const studyPcDashboards = createStudyPcDashboards(loadedCabin);
-    const emissiveMaterials = collectEmissiveMaterials(loadedCabin);
+  }
+  const studyPcDashboards = createStudyPcDashboards(loadedCabin);
+  const emissiveMaterials = collectEmissiveMaterials(loadedCabin);
 
   // --- 8. Single-InstancedMesh Soft Volumetric Soffit & Sconce Mist Cones ---
   const volumetricCones = createVolumetricLightCones(loadedCabin);
@@ -2108,100 +2316,142 @@ export function createLightingRig(
   const glowHalos = createSinglePassGlowHalos(loadedCabin);
   group.add(glowHalos.mesh);
 
-  // --- Pre-allocated Seasonal & Day/Night Palettes (zero per-frame allocations!) ---
-  const nightBackdrops: Record<'spring' | 'summer' | 'autumn' | 'winter', BackdropPalette> = {
+  // --- Pre-allocated 4-Season Kyoto Twilight & Daylight Sky Palettes (zero per-frame allocations!) ---
+  const nightSkyPalettes: Record<'spring' | 'summer' | 'autumn' | 'winter', SkyDomePalette> = {
     spring: {
-      voidColor: new THREE.Color('#05060b'),
-      midColor: new THREE.Color('#13111c'),
-      glowInner: new THREE.Color('#5a2440'),
-      glowOuter: new THREE.Color('#220e1e'),
-      floorBounce: new THREE.Color('#15101a'),
+      zenith: new THREE.Color('#14142b'),
+      midSky: new THREE.Color('#2b2948'),
+      horizon: new THREE.Color('#4c425e'),
+      sunGlow: new THREE.Color('#c97f8d'),
+      mountainNear: new THREE.Color('#151929'),
+      mountainMid: new THREE.Color('#272b44'),
+      mountainFar: new THREE.Color('#3d3b57'),
+      nadir: new THREE.Color('#0b0d1a'),
+      moonTint: new THREE.Color('#e2d6f0'),
     },
     summer: {
-      voidColor: new THREE.Color('#03060c'),
-      midColor: new THREE.Color('#0d1626'),
-      glowInner: new THREE.Color('#13354f'),
-      glowOuter: new THREE.Color('#08182a'),
-      floorBounce: new THREE.Color('#0d1421'),
+      zenith: new THREE.Color('#071124'),
+      midSky: new THREE.Color('#132642'),
+      horizon: new THREE.Color('#26415f'),
+      sunGlow: new THREE.Color('#4d7ea8'),
+      mountainNear: new THREE.Color('#0a1724'),
+      mountainMid: new THREE.Color('#152a3f'),
+      mountainFar: new THREE.Color('#223b57'),
+      nadir: new THREE.Color('#060d18'),
+      moonTint: new THREE.Color('#b8d8f8'),
     },
     autumn: {
-      voidColor: new THREE.Color('#040406'),
-      midColor: new THREE.Color('#0c0b10'),
-      glowInner: new THREE.Color('#6c2f13'),
-      glowOuter: new THREE.Color('#291207'),
-      floorBounce: new THREE.Color('#261208'),
+      zenith: new THREE.Color('#0d172c'),
+      midSky: new THREE.Color('#21314d'),
+      horizon: new THREE.Color('#2c3952'),
+      sunGlow: new THREE.Color('#c67b4e'),
+      mountainNear: new THREE.Color('#0c1522'),
+      mountainMid: new THREE.Color('#18263a'),
+      mountainFar: new THREE.Color('#293a52'),
+      nadir: new THREE.Color('#070d17'),
+      moonTint: new THREE.Color('#c8daf5'),
     },
     winter: {
-      voidColor: new THREE.Color('#03060d'),
-      midColor: new THREE.Color('#0d1624'),
-      glowInner: new THREE.Color('#15365e'),
-      glowOuter: new THREE.Color('#0c192c'),
-      floorBounce: new THREE.Color('#0e1726'),
+      zenith: new THREE.Color('#0a1a36'),
+      midSky: new THREE.Color('#1c3557'),
+      horizon: new THREE.Color('#455e7d'),
+      sunGlow: new THREE.Color('#8fb4d9'),
+      mountainNear: new THREE.Color('#112136'),
+      mountainMid: new THREE.Color('#243b57'),
+      mountainFar: new THREE.Color('#3a5473'),
+      nadir: new THREE.Color('#0a1424'),
+      moonTint: new THREE.Color('#e2eeff'),
     },
   };
 
-  const dayBackdrops: Record<'spring' | 'summer' | 'autumn' | 'winter', BackdropPalette> = {
+  const daySkyPalettes: Record<'spring' | 'summer' | 'autumn' | 'winter', SkyDomePalette> = {
     spring: {
-      voidColor: new THREE.Color('#354f6c'),
-      midColor: new THREE.Color('#8ba3b8'),
-      glowInner: new THREE.Color('#d4b4a8'),
-      glowOuter: new THREE.Color('#6f859c'),
-      floorBounce: new THREE.Color('#3b4552'),
+      zenith: new THREE.Color('#2462b0'),
+      midSky: new THREE.Color('#68a4dc'),
+      horizon: new THREE.Color('#d8dce4'),
+      sunGlow: new THREE.Color('#f7d8c2'),
+      mountainNear: new THREE.Color('#3c595c'),
+      mountainMid: new THREE.Color('#6a8ca6'),
+      mountainFar: new THREE.Color('#a4bfd4'),
+      nadir: new THREE.Color('#5a7585'),
+      moonTint: new THREE.Color('#fff8f2'),
     },
     summer: {
-      voidColor: new THREE.Color('#274d7a'),
-      midColor: new THREE.Color('#7da5cc'),
-      glowInner: new THREE.Color('#bfd6ea'),
-      glowOuter: new THREE.Color('#5a86b3'),
-      floorBounce: new THREE.Color('#364556'),
+      zenith: new THREE.Color('#1958ad'),
+      midSky: new THREE.Color('#5298de'),
+      horizon: new THREE.Color('#c4dceb'),
+      sunGlow: new THREE.Color('#f5e5c2'),
+      mountainNear: new THREE.Color('#305454'),
+      mountainMid: new THREE.Color('#5c86a4'),
+      mountainFar: new THREE.Color('#92b6d1'),
+      nadir: new THREE.Color('#4c7085'),
+      moonTint: new THREE.Color('#ffffff'),
     },
     autumn: {
-      voidColor: new THREE.Color('#1b2738'),
-      midColor: new THREE.Color('#6f5a4c'),
-      glowInner: new THREE.Color('#e8a258'),
-      glowOuter: new THREE.Color('#5b3c2b'),
-      floorBounce: new THREE.Color('#221d1c'),
+      zenith: new THREE.Color('#1b5fc0'),
+      midSky: new THREE.Color('#5c9ee0'),
+      horizon: new THREE.Color('#eedcc0'),
+      sunGlow: new THREE.Color('#ffc673'),
+      mountainNear: new THREE.Color('#2c474a'),
+      mountainMid: new THREE.Color('#567994'),
+      mountainFar: new THREE.Color('#8baac4'),
+      nadir: new THREE.Color('#4d6a78'),
+      moonTint: new THREE.Color('#fff6e8'),
     },
     winter: {
-      voidColor: new THREE.Color('#32455c'),
-      midColor: new THREE.Color('#869cb3'),
-      glowInner: new THREE.Color('#b6cce0'),
-      glowOuter: new THREE.Color('#5d748f'),
-      floorBounce: new THREE.Color('#374250'),
+      zenith: new THREE.Color('#25589e'),
+      midSky: new THREE.Color('#6c9ed1'),
+      horizon: new THREE.Color('#cddbe8'),
+      sunGlow: new THREE.Color('#ebe4d4'),
+      mountainNear: new THREE.Color('#3f576e'),
+      mountainMid: new THREE.Color('#6e8ba6'),
+      mountainFar: new THREE.Color('#a6bdd4'),
+      nadir: new THREE.Color('#586f85'),
+      moonTint: new THREE.Color('#f0f6ff'),
     },
   };
 
-  // Directional key light colors: Night moonlight vs Seasonal daylight sun
-  const keyNightSpring = new THREE.Color('#8fb5ee');
-  const keyNightSummer = new THREE.Color('#84b0f2');
-  const keyNightAutumn = new THREE.Color('#8bb6f2');
-  const keyNightWinter = new THREE.Color('#9ec6fc');
+  // Directional key light colors: Silvery cool-blue moonlight vs Kyoto golden/crisp morning sun
+  const keyNightSpring = new THREE.Color('#9eb7eb');
+  const keyNightSummer = new THREE.Color('#8cb4ed');
+  const keyNightAutumn = new THREE.Color('#98b8ea');
+  const keyNightWinter = new THREE.Color('#b2d2fa');
 
-  const keyDaySpring = new THREE.Color('#fff1e0'); // ~5200K
-  const keyDaySummer = new THREE.Color('#fff7ed'); // ~5600K
-  const keyDayAutumn = new THREE.Color('#ffc482'); // ~3400K golden raking sun
-  const keyDayWinter = new THREE.Color('#dcebff'); // ~6500K crisp arctic sun
+  const keyDaySpring = new THREE.Color('#fff2e2'); // ~5200K morning sun
+  const keyDaySummer = new THREE.Color('#fff8ef'); // ~5600K crisp daylight
+  const keyDayAutumn = new THREE.Color('#ffd096'); // ~3800K Kyoto golden morning sun
+  const keyDayWinter = new THREE.Color('#e2efff'); // ~6500K crisp winter sun
 
-  const keyPosNight = new THREE.Vector3(-11.5, 13.5, 9.5);
-  const keyPosDaySpring = new THREE.Vector3(-10.5, 14.2, 11.0);
-  const keyPosDaySummer = new THREE.Vector3(-9.6, 16.2, 11.4);
-  const keyPosDayAutumn = new THREE.Vector3(-13.5, 9.8, 10.2);
-  const keyPosDayWinter = new THREE.Vector3(-11.2, 10.4, 12.2);
+  const keyPosNight = new THREE.Vector3(-13.8, 16.2, 11.4);
+  const keyPosDaySpring = new THREE.Vector3(-12.6, 17.0, 13.2);
+  const keyPosDaySummer = new THREE.Vector3(-11.5, 19.2, 13.6);
+  const keyPosDayAutumn = new THREE.Vector3(-15.8, 12.2, 12.2);
+  const keyPosDayWinter = new THREE.Vector3(-13.4, 12.8, 14.5);
 
-  // Rim & Hemisphere seasonal colors
-  const rimNightColor = new THREE.Color('#7eaaf2');
-  const rimDaySpring = new THREE.Color('#c9dcf2');
-  const rimDaySummer = new THREE.Color('#b8d6f7');
-  const rimDayAutumn = new THREE.Color('#e0bfa0');
-  const rimDayWinter = new THREE.Color('#cde0f7');
+  // Rim & Hemisphere seasonal colors calibrated to blue-hour chiaroscuro
+  const rimNightSpring = new THREE.Color('#b6b8e6');
+  const rimNightSummer = new THREE.Color('#88b2eb');
+  const rimNightAutumn = new THREE.Color('#a8bedc');
+  const rimNightWinter = new THREE.Color('#c4dcf8');
 
-  const hemiSkyNight = new THREE.Color('#2c446b');
-  const hemiGroundNight = new THREE.Color('#070506');
+  const rimDaySpring = new THREE.Color('#cde0f4');
+  const rimDaySummer = new THREE.Color('#bddaf7');
+  const rimDayAutumn = new THREE.Color('#e8cca8');
+  const rimDayWinter = new THREE.Color('#d2e4f8');
+
+  const hemiSkyNightSpring = new THREE.Color('#263056');
+  const hemiSkyNightSummer = new THREE.Color('#1a3056');
+  const hemiSkyNightAutumn = new THREE.Color('#203559');
+  const hemiSkyNightWinter = new THREE.Color('#28426a');
+  const hemiGroundNightForest = new THREE.Color('#0d1510');
+  const hemiGroundNightWinter = new THREE.Color('#111a24');
+
   const hemiSkyDaySpring = new THREE.Color('#b7d0ea');
   const hemiSkyDaySummer = new THREE.Color('#a8ccf0');
-  const hemiSkyDayAutumn = new THREE.Color('#d6b99c');
-  const hemiSkyDayWinter = new THREE.Color('#c4d8ed');
-  const hemiGroundDay = new THREE.Color('#362d26');
+  const hemiSkyDayAutumn = new THREE.Color('#d8c0a6');
+  const hemiSkyDayWinter = new THREE.Color('#c6dbf0');
+  const hemiGroundDayForest = new THREE.Color('#343d2f');
+  const hemiGroundDayWinter = new THREE.Color('#4d5c6c');
 
   const hearthEmberDeep = new THREE.Color('#ff4d12');
   const hearthCoreWarm = new THREE.Color('#ff6616');
@@ -2361,7 +2611,9 @@ export function createLightingRig(
       }
       keyLight.shadow.needsUpdate = true;
     }
-    keyLight.shadow.radius = useCompactShadow ? 1.8 : 2.4;
+    keyLight.shadow.bias = useCompactShadow ? -0.00145 : -0.00075;
+    keyLight.shadow.normalBias = useCompactShadow ? 0.090 : 0.052;
+    keyLight.shadow.radius = useCompactShadow ? 2.2 : 2.6;
     shadowBootFramesRemaining = Math.max(shadowBootFramesRemaining, 2);
     if (renderer.shadowMap.enabled) {
       renderer.shadowMap.needsUpdate = true;
@@ -2486,112 +2738,202 @@ export function createLightingRig(
 
     const w = computeSeasonWeightsInto(params.seasonValue, seasonWeightsScratch);
 
-    // --- A. Backdrop Shader Uniforms ---
+    // --- A. 3D World-Space Kyoto Sky Dome Uniforms & Color-Synced Scene Fog (zero allocations) ---
     blendFourColors(
       tmpColorA,
-      nightBackdrops.spring.voidColor,
-      nightBackdrops.summer.voidColor,
-      nightBackdrops.autumn.voidColor,
-      nightBackdrops.winter.voidColor,
+      nightSkyPalettes.spring.zenith,
+      nightSkyPalettes.summer.zenith,
+      nightSkyPalettes.autumn.zenith,
+      nightSkyPalettes.winter.zenith,
       w,
     );
     blendFourColors(
       tmpColorB,
-      dayBackdrops.spring.voidColor,
-      dayBackdrops.summer.voidColor,
-      dayBackdrops.autumn.voidColor,
-      dayBackdrops.winter.voidColor,
+      daySkyPalettes.spring.zenith,
+      daySkyPalettes.summer.zenith,
+      daySkyPalettes.autumn.zenith,
+      daySkyPalettes.winter.zenith,
       w,
     );
-    backdropUniforms.uVoidColor.value.copy(tmpColorA).lerp(tmpColorB, day);
+    backdropUniforms.uZenithColor.value.copy(tmpColorA).lerp(tmpColorB, day);
 
     blendFourColors(
       tmpColorA,
-      nightBackdrops.spring.midColor,
-      nightBackdrops.summer.midColor,
-      nightBackdrops.autumn.midColor,
-      nightBackdrops.winter.midColor,
+      nightSkyPalettes.spring.midSky,
+      nightSkyPalettes.summer.midSky,
+      nightSkyPalettes.autumn.midSky,
+      nightSkyPalettes.winter.midSky,
       w,
     );
     blendFourColors(
       tmpColorB,
-      dayBackdrops.spring.midColor,
-      dayBackdrops.summer.midColor,
-      dayBackdrops.autumn.midColor,
-      dayBackdrops.winter.midColor,
+      daySkyPalettes.spring.midSky,
+      daySkyPalettes.summer.midSky,
+      daySkyPalettes.autumn.midSky,
+      daySkyPalettes.winter.midSky,
       w,
     );
     backdropUniforms.uMidColor.value.copy(tmpColorA).lerp(tmpColorB, day);
 
     blendFourColors(
       tmpColorA,
-      nightBackdrops.spring.glowInner,
-      nightBackdrops.summer.glowInner,
-      nightBackdrops.autumn.glowInner,
-      nightBackdrops.winter.glowInner,
+      nightSkyPalettes.spring.horizon,
+      nightSkyPalettes.summer.horizon,
+      nightSkyPalettes.autumn.horizon,
+      nightSkyPalettes.winter.horizon,
       w,
     );
     blendFourColors(
       tmpColorB,
-      dayBackdrops.spring.glowInner,
-      dayBackdrops.summer.glowInner,
-      dayBackdrops.autumn.glowInner,
-      dayBackdrops.winter.glowInner,
+      daySkyPalettes.spring.horizon,
+      daySkyPalettes.summer.horizon,
+      daySkyPalettes.autumn.horizon,
+      daySkyPalettes.winter.horizon,
       w,
     );
-    backdropUniforms.uGlowInner.value.copy(tmpColorA).lerp(tmpColorB, day);
+    backdropUniforms.uHorizonColor.value.copy(tmpColorA).lerp(tmpColorB, day);
 
     blendFourColors(
       tmpColorA,
-      nightBackdrops.spring.glowOuter,
-      nightBackdrops.summer.glowOuter,
-      nightBackdrops.autumn.glowOuter,
-      nightBackdrops.winter.glowOuter,
+      nightSkyPalettes.spring.sunGlow,
+      nightSkyPalettes.summer.sunGlow,
+      nightSkyPalettes.autumn.sunGlow,
+      nightSkyPalettes.winter.sunGlow,
       w,
     );
     blendFourColors(
       tmpColorB,
-      dayBackdrops.spring.glowOuter,
-      dayBackdrops.summer.glowOuter,
-      dayBackdrops.autumn.glowOuter,
-      dayBackdrops.winter.glowOuter,
+      daySkyPalettes.spring.sunGlow,
+      daySkyPalettes.summer.sunGlow,
+      daySkyPalettes.autumn.sunGlow,
+      daySkyPalettes.winter.sunGlow,
       w,
     );
-    backdropUniforms.uGlowOuter.value.copy(tmpColorA).lerp(tmpColorB, day);
+    backdropUniforms.uSunGlowColor.value.copy(tmpColorA).lerp(tmpColorB, day);
 
     blendFourColors(
       tmpColorA,
-      nightBackdrops.spring.floorBounce,
-      nightBackdrops.summer.floorBounce,
-      nightBackdrops.autumn.floorBounce,
-      nightBackdrops.winter.floorBounce,
+      nightSkyPalettes.spring.mountainNear,
+      nightSkyPalettes.summer.mountainNear,
+      nightSkyPalettes.autumn.mountainNear,
+      nightSkyPalettes.winter.mountainNear,
       w,
     );
     blendFourColors(
       tmpColorB,
-      dayBackdrops.spring.floorBounce,
-      dayBackdrops.summer.floorBounce,
-      dayBackdrops.autumn.floorBounce,
-      dayBackdrops.winter.floorBounce,
+      daySkyPalettes.spring.mountainNear,
+      daySkyPalettes.summer.mountainNear,
+      daySkyPalettes.autumn.mountainNear,
+      daySkyPalettes.winter.mountainNear,
       w,
     );
-    backdropUniforms.uFloorBounce.value.copy(tmpColorA).lerp(tmpColorB, day);
+    backdropUniforms.uMountainNear.value.copy(tmpColorA).lerp(tmpColorB, day);
 
+    blendFourColors(
+      tmpColorA,
+      nightSkyPalettes.spring.mountainMid,
+      nightSkyPalettes.summer.mountainMid,
+      nightSkyPalettes.autumn.mountainMid,
+      nightSkyPalettes.winter.mountainMid,
+      w,
+    );
+    blendFourColors(
+      tmpColorB,
+      daySkyPalettes.spring.mountainMid,
+      daySkyPalettes.summer.mountainMid,
+      daySkyPalettes.autumn.mountainMid,
+      daySkyPalettes.winter.mountainMid,
+      w,
+    );
+    backdropUniforms.uMountainMid.value.copy(tmpColorA).lerp(tmpColorB, day);
+
+    blendFourColors(
+      tmpColorA,
+      nightSkyPalettes.spring.mountainFar,
+      nightSkyPalettes.summer.mountainFar,
+      nightSkyPalettes.autumn.mountainFar,
+      nightSkyPalettes.winter.mountainFar,
+      w,
+    );
+    blendFourColors(
+      tmpColorB,
+      daySkyPalettes.spring.mountainFar,
+      daySkyPalettes.summer.mountainFar,
+      daySkyPalettes.autumn.mountainFar,
+      daySkyPalettes.winter.mountainFar,
+      w,
+    );
+    backdropUniforms.uMountainFar.value.copy(tmpColorA).lerp(tmpColorB, day);
+
+    blendFourColors(
+      tmpColorA,
+      nightSkyPalettes.spring.nadir,
+      nightSkyPalettes.summer.nadir,
+      nightSkyPalettes.autumn.nadir,
+      nightSkyPalettes.winter.nadir,
+      w,
+    );
+    blendFourColors(
+      tmpColorB,
+      daySkyPalettes.spring.nadir,
+      daySkyPalettes.summer.nadir,
+      daySkyPalettes.autumn.nadir,
+      daySkyPalettes.winter.nadir,
+      w,
+    );
+    backdropUniforms.uNadirColor.value.copy(tmpColorA).lerp(tmpColorB, day);
+
+    blendFourColors(
+      tmpColorA,
+      nightSkyPalettes.spring.moonTint,
+      nightSkyPalettes.summer.moonTint,
+      nightSkyPalettes.autumn.moonTint,
+      nightSkyPalettes.winter.moonTint,
+      w,
+    );
+    blendFourColors(
+      tmpColorB,
+      daySkyPalettes.spring.moonTint,
+      daySkyPalettes.summer.moonTint,
+      daySkyPalettes.autumn.moonTint,
+      daySkyPalettes.winter.moonTint,
+      w,
+    );
+    backdropUniforms.uMoonTint.value.copy(tmpColorA).lerp(tmpColorB, day);
+
+    backdropUniforms.uSunDir.value
+      .copy(skySunDirNight)
+      .lerp(skySunDirDay, day)
+      .normalize();
     backdropUniforms.uDayFactor.value = day;
-    // Autumn night carries the richest warm bronze upper-left studio aura; daylight lifts golden horizon glow.
-    const nightAuraStrength = blendFourNumbers(0.92, 0.86, 1.12, 0.90, w);
-    backdropUniforms.uGlowStrength.value = THREE.MathUtils.lerp(
-      nightAuraStrength,
-      0.72,
+    backdropUniforms.uTime.value = reducedMotion ? 0 : t;
+
+    const nightSunGlow = blendFourNumbers(0.86, 0.48, 1.0, 0.62, w);
+    const daySunGlow = blendFourNumbers(0.82, 0.78, 0.92, 0.74, w);
+    backdropUniforms.uSunGlowStrength.value = THREE.MathUtils.lerp(
+      nightSunGlow,
+      daySunGlow,
       day,
     );
+    backdropUniforms.uMoonStrength.value = blendFourNumbers(0.82, 0.78, 0.88, 1.38, w);
+    backdropUniforms.uStarVisibility.value = blendFourNumbers(0.72, 1.05, 0.78, 0.92, w);
 
-    // --- B. PMREM Environment Intensity ---
-    const winterDayLift = w.winter * day * 0.04;
+    // Sync scene.fog directly to the sky dome's live Kyoto valley mist color (zero allocations)
+    sceneFog.color
+      .copy(backdropUniforms.uHorizonColor.value)
+      .lerp(backdropUniforms.uMountainNear.value, THREE.MathUtils.lerp(0.42, 0.22, day));
+    const nightFogDensity = blendFourNumbers(0.0052, 0.0048, 0.0050, 0.0056, w);
+    const dayFogDensity = blendFourNumbers(0.0036, 0.0034, 0.0036, 0.0042, w);
+    sceneFog.density = THREE.MathUtils.lerp(nightFogDensity, dayFogDensity, day);
+
+    // --- B. PMREM Environment Intensity (velvety blue-hour specular without lifting dark blacks) ---
+    const nightEnvIntensity = blendFourNumbers(0.16, 0.15, 0.16, 0.20, w);
+    const dayEnvIntensity = blendFourNumbers(0.30, 0.31, 0.29, 0.32, w);
     scene.environmentIntensity =
-      THREE.MathUtils.lerp(0.10, 0.46, day) + winterDayLift + cutaway * 0.03;
+      THREE.MathUtils.lerp(nightEnvIntensity, dayEnvIntensity, day) +
+      cutaway * 0.02;
 
-    // --- C. Key Directional Light (Sole Shadow Caster) ---
+    // --- C. Key Directional Light (Silvery Cool-Blue Moonlight -> Golden Kyoto Sun, Sole Shadow Caster) ---
     blendFourColors(
       tmpColorA,
       keyNightSpring,
@@ -2620,8 +2962,8 @@ export function createLightingRig(
     );
     keyLight.position.copy(keyPosNight).lerp(tmpVecA, day);
 
-    const nightKeyIntensity = blendFourNumbers(0.86, 0.82, 0.88, 1.14, w);
-    const dayKeyIntensity = blendFourNumbers(2.85, 2.95, 3.10, 2.75, w);
+    const nightKeyIntensity = blendFourNumbers(0.56, 0.52, 0.58, 0.78, w);
+    const dayKeyIntensity = blendFourNumbers(2.75, 2.85, 2.95, 2.65, w);
     keyLight.intensity = THREE.MathUtils.lerp(
       nightKeyIntensity,
       dayKeyIntensity,
@@ -2721,7 +3063,15 @@ export function createLightingRig(
       }
     }
 
-    // --- D. Rim & Hemisphere Fill ---
+    // --- D. Grazing Moonlit Rim & Velvety Cobalt-Moss Hemisphere Fill ---
+    blendFourColors(
+      tmpColorA,
+      rimNightSpring,
+      rimNightSummer,
+      rimNightAutumn,
+      rimNightWinter,
+      w,
+    );
     blendFourColors(
       tmpColorC,
       rimDaySpring,
@@ -2730,9 +3080,18 @@ export function createLightingRig(
       rimDayWinter,
       w,
     );
-    rimLight.color.copy(rimNightColor).lerp(tmpColorC, day);
-    rimLight.intensity = THREE.MathUtils.lerp(0.94, 0.84, day);
+    rimLight.color.copy(tmpColorA).lerp(tmpColorC, day);
+    const nightRimIntensity = blendFourNumbers(0.54, 0.50, 0.58, 0.72, w);
+    rimLight.intensity = THREE.MathUtils.lerp(nightRimIntensity, 0.78, day);
 
+    blendFourColors(
+      tmpColorA,
+      hemiSkyNightSpring,
+      hemiSkyNightSummer,
+      hemiSkyNightAutumn,
+      hemiSkyNightWinter,
+      w,
+    );
     blendFourColors(
       tmpColorD,
       hemiSkyDaySpring,
@@ -2741,9 +3100,17 @@ export function createLightingRig(
       hemiSkyDayWinter,
       w,
     );
-    hemiLight.color.copy(hemiSkyNight).lerp(tmpColorD, day);
-    hemiLight.groundColor.copy(hemiGroundNight).lerp(hemiGroundDay, day);
-    hemiLight.intensity = THREE.MathUtils.lerp(0.11, 0.44, day);
+    hemiLight.color.copy(tmpColorA).lerp(tmpColorD, day);
+    tmpColorA.copy(hemiGroundNightForest).lerp(hemiGroundNightWinter, w.winter);
+    tmpColorB.copy(hemiGroundDayForest).lerp(hemiGroundDayWinter, w.winter);
+    hemiLight.groundColor.copy(tmpColorA).lerp(tmpColorB, day);
+    const nightHemiIntensity = blendFourNumbers(0.15, 0.14, 0.16, 0.22, w);
+    const dayHemiIntensity = blendFourNumbers(0.44, 0.46, 0.42, 0.48, w);
+    hemiLight.intensity = THREE.MathUtils.lerp(
+      nightHemiIntensity,
+      dayHemiIntensity,
+      day,
+    );
 
     // --- E. Interior & Deck Non-Shadow PointLights (ZERO Shadow-Casting PointLights!) ---
     const nightBoost = 1.0 - 0.58 * day;
@@ -2768,7 +3135,7 @@ export function createLightingRig(
         nightBoost *
         (1.0 + cutaway * 0.22);
       hearthLight.intensity =
-        hearthLightDrive * 8.8 * hearthFlicker * (1.0 - 0.42 * day) + interiorFallback;
+        hearthLightDrive * 9.0 * hearthFlicker * (1.0 - 0.42 * day) + interiorFallback;
       const fireShare = clamp01(hearthLightDrive * 1.15);
       tmpColorA.copy(hearthEmberDeep).lerp(hearthCoreWarm, hearthFlameCurve);
       tmpColorB.copy(tmpColorA).lerp(
@@ -2786,7 +3153,7 @@ export function createLightingRig(
       );
     } else {
       hearthLight.intensity =
-        hearthLightDrive * 8.0 * hearthFlicker * (1.0 - 0.45 * day);
+        hearthLightDrive * 8.2 * hearthFlicker * (1.0 - 0.45 * day);
       tmpColorA.copy(hearthEmberDeep).lerp(hearthCoreWarm, hearthFlameCurve);
       hearthLight.color
         .copy(tmpColorA)
@@ -2797,21 +3164,21 @@ export function createLightingRig(
         0.50 + 0.03 * flickerAmp * Math.cos(t * 8.3),
       );
 
-      // Living/Study/Wellness warm 2500K molten-gold fill (gently compensates removed deskLampLight & stringLightsFill)
+      // Living/Study/Wellness warm 2450K molten honey-gold fill singing against cool blue-hour twilight
       livingStudyLight.intensity =
-        (dimmer * 7.8 +
-          atriumPendantFactor * 1.2 +
+        (dimmer * 8.2 +
+          atriumPendantFactor * 1.25 +
           hearthLightDrive * 1.15 +
           deskFactor * 1.15 +
-          stringLightsFactor * 0.45) *
+          stringLightsFactor * 0.48) *
         nightBoost *
         (1.0 + cutaway * 0.28);
 
-      // Loft warm 2550K fill (bedside lamp + dimmer + gentle compensation for removed terraceLight)
+      // Loft warm 2550K honey-gold fill (bedside lamp + dimmer + terrace tub spill)
       const loftDrive = dimmer * 0.42 + bedsideFactor * 0.58;
       const blindsCozyBoost = 1.0 + (1.0 - blinds) * 0.12;
       loftLight.intensity =
-        (loftDrive * 7.8 + tubFactor * 0.65) *
+        (loftDrive * 8.0 + tubFactor * 0.68) *
         nightBoost *
         blindsCozyBoost *
         (1.0 + cutaway * 0.28);
@@ -3081,6 +3448,9 @@ export function createLightingRig(
     if (scene.environment === envRenderTarget.texture) {
       scene.environment = null;
     }
+    if (scene.fog === sceneFog) {
+      scene.fog = null;
+    }
     envRenderTarget.dispose();
 
     glowHalos.dispose();
@@ -3112,6 +3482,7 @@ export function createLightingRig(
     rimLight,
     hemiLight,
     backdropMesh,
+    fogColor: sceneFog.color,
     update,
     setQuality,
     setPerfTier,

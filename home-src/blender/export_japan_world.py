@@ -56,6 +56,31 @@ DEFAULT_LAYOUT_PATH = SCRIPT_DIR / "japan_layout.json"
 DEFAULT_BLEND_PATH = SCRIPT_DIR / "japan_sanctuary.blend"
 DEFAULT_GLB_PATH = SCRIPT_DIR / "japan_sanctuary_raw.glb"
 DEFAULT_RENDERS_DIR = SCRIPT_DIR / "renders_tmp"
+DEFAULT_LIGHTMAP_WEBP = HOME_SRC_DIR / "public" / "textures" / "japan_lightmap.webp"
+DEFAULT_LIGHTMAP_MOBILE_WEBP = HOME_SRC_DIR / "public" / "textures" / "japan_lightmap_mobile.webp"
+
+REQUIRED_SEAMLESS_PBR_MATERIALS: tuple[str, ...] = (
+    "Mat_JP_Moss_Ground",
+    "Mat_JP_Granite_Stone",
+    "Mat_JP_Granite_Dark",
+    "Mat_JP_Vermilion_Lacquer",
+    "Mat_JP_Cedar_Timber",
+    "Mat_JP_Cedar_Dark_Tex",
+    "Mat_JP_Kawara_Roof",
+    "Mat_JP_Bamboo_Stalk",
+)
+REQUIRED_ATLAS_MATERIALS: tuple[str, ...] = (
+    "Mat_JP_Detail_Atlas",
+    "Mat_JP_Detail_Emissive",
+    "Mat_JP_Sanctuary_Art",
+)
+STATIC_BAKED_PBR_MATERIALS: frozenset[str] = frozenset(
+    (
+        *REQUIRED_SEAMLESS_PBR_MATERIALS,
+        "Mat_JP_Detail_Atlas",
+        "Mat_JP_Sanctuary_Art",
+    )
+)
 
 CANONICAL_JAPAN_GROUPS: tuple[str, ...] = (
     "Japan_Static",
@@ -150,6 +175,35 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Skip applying subtle linear vertex-color ambient grounding.",
     )
     parser.add_argument(
+        "--skip-bake",
+        action="store_true",
+        help="Skip Cycles 2K UV2 lightmap baking (still packs unified UVMap_Light).",
+    )
+    parser.add_argument(
+        "--bake-samples",
+        type=int,
+        default=48,
+        help="Cycles CPU samples per lightmap bake pass (default: 48).",
+    )
+    parser.add_argument(
+        "--bake-res",
+        type=int,
+        default=2048,
+        help="Desktop Cycles lightmap resolution in pixels (default: 2048).",
+    )
+    parser.add_argument(
+        "--lightmap-out",
+        type=Path,
+        default=DEFAULT_LIGHTMAP_WEBP,
+        help="Output path for Desktop 2K RGB WebP lightmap.",
+    )
+    parser.add_argument(
+        "--lightmap-mobile-out",
+        type=Path,
+        default=DEFAULT_LIGHTMAP_MOBILE_WEBP,
+        help="Output path for Mobile 1K RGB WebP lightmap.",
+    )
+    parser.add_argument(
         "--samples",
         type=int,
         default=36,
@@ -200,6 +254,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     args = parser.parse_args(raw)
     args.samples = max(1, int(args.samples))
+    args.bake_samples = max(4, int(args.bake_samples))
+    args.bake_res = max(256, int(args.bake_res))
     args.render_width = max(64, int(args.render_width))
     args.render_height = max(64, int(args.render_height))
     return args
@@ -426,6 +482,8 @@ def material_is_alpha_foliage(mat: Any) -> bool:
     """Detect alpha-masked botanical foliage card materials."""
     if mat is None:
         return False
+    if mat.name in REQUIRED_SEAMLESS_PBR_MATERIALS or mat.name in REQUIRED_ATLAS_MATERIALS:
+        return False
     if _FOLIAGE_MAT_RE.search(mat.name):
         return True
     nt = mat.node_tree
@@ -435,6 +493,35 @@ def material_is_alpha_foliage(mat: Any) -> bool:
         if node.type == "BSDF_PRINCIPLED":
             alpha = node.inputs.get("Alpha")
             if alpha is not None and alpha.is_linked:
+                return True
+    return False
+
+
+def material_has_image_texture(mat: Any) -> bool:
+    """Return True if material uses any image texture (seamless PBR albedo or detail/art atlas)."""
+    if mat is None:
+        return False
+    if mat.name in REQUIRED_SEAMLESS_PBR_MATERIALS or mat.name in REQUIRED_ATLAS_MATERIALS:
+        return True
+    nt = mat.node_tree
+    if nt is None:
+        return False
+    return any(node.type == "TEX_IMAGE" and getattr(node, "image", None) is not None for node in nt.nodes)
+
+
+def material_is_metal(mat: Any) -> bool:
+    """Return True for high-metallic materials (e.g. Mat_JP_Gold_Brass) that must stay COLOR_0-free."""
+    if mat is None:
+        return False
+    if "gold" in mat.name.lower() or "brass" in mat.name.lower():
+        return True
+    nt = mat.node_tree
+    if nt is None:
+        return False
+    for node in nt.nodes:
+        if node.type == "BSDF_PRINCIPLED":
+            m_sock = node.inputs.get("Metallic")
+            if m_sock is not None and not m_sock.is_linked and float(m_sock.default_value) >= 0.5:
                 return True
     return False
 
@@ -731,7 +818,9 @@ def apply_vertex_color_grounding(groups: dict[str, Any]) -> dict[str, int]:
 
             mats = [m for m in mesh.materials if m is not None]
             if any(
-                material_is_alpha_foliage(m)
+                material_has_image_texture(m)
+                or material_is_metal(m)
+                or material_is_alpha_foliage(m)
                 or material_is_emissive(m)
                 or material_is_glass(m)
                 or material_is_water(m)
@@ -858,6 +947,9 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         raise RuntimeError(f"Exported raw GLB missing required nodes: {missing}")
     if "Debug_Cabin_Cutout_Box" in node_names:
         raise RuntimeError("Exported raw GLB leaked temporary Debug_Cabin_Cutout_Box!")
+    leaked_tmp_nodes = sorted(n for n in node_names if n.startswith("_Tmp_JP_") or n.startswith("Debug_Cabin_"))
+    if leaked_tmp_nodes:
+        raise RuntimeError(f"Exported raw GLB leaked temporary proxy/light nodes: {leaked_tmp_nodes}")
 
     meshes = gltf.get("meshes", [])
     mats = gltf.get("materials", [])
@@ -874,10 +966,13 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
 
     non_glass_exts: list[str] = []
     atlas_mat_indices: dict[int, str] = {}
+    seamless_pbr_indices: dict[int, str] = {}
     for idx, m in enumerate(mats):
         mname = str(m.get("name", ""))
-        if mname in ("Mat_JP_Detail_Atlas", "Mat_JP_Detail_Emissive", "Mat_JP_Sanctuary_Art"):
+        if mname in REQUIRED_ATLAS_MATERIALS:
             atlas_mat_indices[idx] = mname
+        if mname in REQUIRED_SEAMLESS_PBR_MATERIALS:
+            seamless_pbr_indices[idx] = mname
         if "glass" in mname.lower() or m.get("alphaMode") == "BLEND":
             continue
         exts = set((m.get("extensions") or {}).keys())
@@ -885,30 +980,58 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         if bad:
             non_glass_exts.append(f"{mname}:{sorted(bad)}")
 
-    missing_atlas_mats = [
-        name for name in ("Mat_JP_Detail_Atlas", "Mat_JP_Detail_Emissive", "Mat_JP_Sanctuary_Art")
-        if name not in atlas_mat_indices.values()
-    ]
+    missing_atlas_mats = [name for name in REQUIRED_ATLAS_MATERIALS if name not in atlas_mat_indices.values()]
     if missing_atlas_mats:
         raise RuntimeError(f"Exported raw GLB missing required atlas materials: {missing_atlas_mats}")
 
-    atlas_color0_leaks: list[str] = []
+    missing_pbr_mats = [name for name in REQUIRED_SEAMLESS_PBR_MATERIALS if name not in seamless_pbr_indices.values()]
+    if missing_pbr_mats:
+        raise RuntimeError(f"Exported raw GLB missing required seamless PBR materials: {missing_pbr_mats}")
+
+    vcol_enamel_indices = {
+        idx for idx, m in enumerate(mats) if str(m.get("name", "")) == "Mat_JP_Vending_Body"
+    }
+    textured_no_color0_indices: dict[int, str] = {**atlas_mat_indices, **seamless_pbr_indices}
+    color0_leaks: list[str] = []
+    missing_uv2_static: list[str] = []
     atlas_prim_count = 0
+    seamless_pbr_prim_count = 0
+    uv2_prim_count = 0
+
     for mesh in meshes:
         mesh_name = str(mesh.get("name", "<unnamed>"))
+        if mesh_name.startswith("Col_"):
+            continue
+        mesh_uses_vcol_enamel = any(
+            p.get("material") in vcol_enamel_indices for p in mesh.get("primitives", [])
+        )
         for prim in mesh.get("primitives", []):
+            attrs = prim.get("attributes", {})
+            if "TEXCOORD_1" in attrs:
+                uv2_prim_count += 1
             m_idx = prim.get("material")
-            if m_idx in atlas_mat_indices:
-                atlas_prim_count += 1
-                attrs = prim.get("attributes", {})
+            if m_idx in textured_no_color0_indices:
+                m_label = textured_no_color0_indices[m_idx]
+                if m_idx in atlas_mat_indices:
+                    atlas_prim_count += 1
+                if m_idx in seamless_pbr_indices:
+                    seamless_pbr_prim_count += 1
                 if "TEXCOORD_0" not in attrs:
-                    raise RuntimeError(f"Atlas primitive in mesh `{mesh_name}` missing TEXCOORD_0!")
-                if "COLOR_0" in attrs:
-                    atlas_color0_leaks.append(f"{mesh_name}({atlas_mat_indices[m_idx]})")
+                    raise RuntimeError(f"Textured primitive in mesh `{mesh_name}` ({m_label}) missing TEXCOORD_0!")
+                if "COLOR_0" in attrs and (m_idx in atlas_mat_indices or not mesh_uses_vcol_enamel):
+                    color0_leaks.append(f"{mesh_name}({m_label})")
+                if m_label in STATIC_BAKED_PBR_MATERIALS and "TEXCOORD_1" not in attrs:
+                    missing_uv2_static.append(f"{mesh_name}({m_label})")
 
-    if atlas_color0_leaks:
+    if color0_leaks:
         raise RuntimeError(
-            f"Redundant COLOR_0 detected on atlas material primitives: {atlas_color0_leaks}"
+            f"Redundant COLOR_0 detected on textured PBR/atlas primitives: {color0_leaks[:12]}"
+        )
+    if uv2_prim_count == 0:
+        raise RuntimeError("Exported raw GLB has 0 TEXCOORD_1 (UVMap_Light) primitives!")
+    if missing_uv2_static:
+        raise RuntimeError(
+            f"Static baked PBR/atlas primitives missing TEXCOORD_1 in raw GLB: {missing_uv2_static[:12]}"
         )
 
     info = {
@@ -919,13 +1042,17 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         "materials": len(mats),
         "textures": len(gltf.get("textures", [])),
         "atlas_materials": sorted(atlas_mat_indices.values()),
+        "seamless_pbr_materials": sorted(seamless_pbr_indices.values()),
         "atlas_primitives": atlas_prim_count,
+        "seamless_pbr_primitives": seamless_pbr_prim_count,
+        "uv2_primitives": uv2_prim_count,
         "non_glass_pbr_exts": non_glass_exts,
     }
     print(
         f"  - Raw GLB check: {info['bytes'] / 1024:.1f} KB, {info['nodes']} nodes, "
         f"{info['meshes']} meshes, {info['materials']} materials, {info['textures']} textures, "
-        f"atlas_prims={atlas_prim_count} (0 COLOR_0 leaks)"
+        f"pbr_prims={seamless_pbr_prim_count}, atlas_prims={atlas_prim_count}, "
+        f"uv2_prims={uv2_prim_count} (0 COLOR_0 leaks)"
     )
     if non_glass_exts:
         print(f"  - [warn] Non-glass materials still carry physical extensions: {non_glass_exts}")
@@ -933,14 +1060,18 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
 
 
 def pack_all_external_images() -> list[dict[str, Any]]:
-    """Ensure all file-backed images (Japan_Detail_Atlas.png & Sanctuary_Art_Atlas.png) are cleanly packed."""
+    """Ensure all file-backed images (6 Japan_*_Albedo + Japan_Detail_Atlas + Sanctuary_Art_Atlas) are packed."""
     import bpy
 
     packed_info: list[dict[str, Any]] = []
     for img in bpy.data.images:
         if img.source != "FILE":
             continue
-        if img.name.startswith("Japan_Detail_Atlas") or img.name.startswith("Sanctuary_Art_Atlas"):
+        if (
+            img.name.startswith("Japan_Detail_Atlas")
+            or img.name.startswith("Sanctuary_Art_Atlas")
+            or ("_Albedo" in img.name and img.name.startswith("Japan_"))
+        ):
             img.colorspace_settings.name = "sRGB"
         if img.packed_file is None:
             try:
@@ -1438,6 +1569,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     print("Japanese Sanctuary Blender Exporter & Cycles CPU Verification Pipeline")
     print(
         f"  Blender {bpy.app.version_string} | samples={args.samples} | "
+        f"bake={args.bake_res}px@{args.bake_samples}spp (skip_bake={args.skip_bake}) | "
         f"skip_renders={args.skip_renders} | skip_grounding={args.skip_grounding}"
     )
     print("=" * 76)
@@ -1450,6 +1582,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         print(f"[Layout] Note: {args.layout} not found; passing empty layout {{}} to builders.")
 
     # Lazy-import modular builders so standalone syntax/CLI checks work without Blender/siblings.
+    from bake_japan_lightmap import bake_japan_lightmap
     from build_japan_enrichment import build_japan_enrichment
     from build_japan_landmarks import build_japan_landmarks
     from build_japan_terrain import build_japan_terrain
@@ -1477,6 +1610,17 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     grounding_res: dict[str, int] = {"tinted_meshes": 0, "preserved_existing": 0}
     if not args.skip_grounding:
         grounding_res = apply_vertex_color_grounding(groups)
+
+    bake_res = bake_japan_lightmap(
+        scene=scene,
+        groups=groups,
+        layout=layout,
+        lightmap_out=args.lightmap_out,
+        lightmap_mobile_out=args.lightmap_mobile_out,
+        bake_res=args.bake_res,
+        bake_samples=args.bake_samples,
+        skip_bake=args.skip_bake,
+    )
 
     glb_res = save_blend_and_export_glb(
         blend_out=args.blend_out,
@@ -1512,6 +1656,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         "contract": contract_res,
         "materials": mat_res,
         "grounding": grounding_res,
+        "lightmap_bake": bake_res,
         "glb": glb_res,
         "renders": [str(p) for p in rendered_files],
         "elapsed_sec": elapsed,

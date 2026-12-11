@@ -26,11 +26,14 @@ export interface JapanWorldFrameParams {
   readonly isMobile: boolean;
   readonly singlePass: boolean;
   readonly reducedMotion: boolean;
+  readonly skyMistColor?: THREE.Color | null;
 }
 
 export interface LoadedJapanWorld {
   readonly root: THREE.Group;
   readonly assetVariant: 'mobile' | 'desktop';
+  readonly lightmapVariant: 'mobile-webp' | 'webp' | 'none';
+  readonly hasLightmap: boolean;
   readonly props: Partial<Record<JapanPropName, THREE.Object3D>>;
   readonly floorColliderMeshes: readonly THREE.Mesh[];
   readonly blockerColliderMeshes: readonly THREE.Mesh[];
@@ -85,32 +88,34 @@ interface LanternGlowSpec {
   readonly poolRadius: number;
   readonly weight: number;
   readonly colorMix: number;
-  readonly group: 0 | 1; // 0 = sanctuary lantern (toggled by lanternsLit), 1 = vending showcase (24/7)
+  readonly group: 0 | 1 | 2; // 0 = sanctuary lantern, 1 = vending showcase (24/7), 2 = onsen geothermal mist haze
 }
 
-// All 15 canonical Japanese lantern, shrine, Chochin & Jihanki glow coordinates
+// All 16 canonical Japanese lantern, shrine, Chochin, Jihanki & Onsen atmospheric glow coordinates
 const JAPAN_LANTERN_GLOW_SPECS: readonly LanternGlowSpec[] = [
   // Torii Kasuga Stone Lanterns (L & R)
-  { pos: [-6.4, 1.45, 12.8], groundY: 0.0, haloRadius: 0.72, poolRadius: 1.85, weight: 0.34, colorMix: 0.05, group: 0 },
-  { pos: [-2.0, 1.45, 12.8], groundY: 0.0, haloRadius: 0.72, poolRadius: 1.85, weight: 0.34, colorMix: 0.05, group: 0 },
+  { pos: [-6.4, 1.45, 12.8], groundY: 0.0, haloRadius: 0.92, poolRadius: 1.90, weight: 0.36, colorMix: 0.05, group: 0 },
+  { pos: [-2.0, 1.45, 12.8], groundY: 0.0, haloRadius: 0.92, poolRadius: 1.90, weight: 0.36, colorMix: 0.05, group: 0 },
   // 8 Path Yukimi & Stone Lanterns
-  { pos: [-1.2, 1.05, 9.4], groundY: 0.0, haloRadius: 0.62, poolRadius: 1.55, weight: 0.30, colorMix: 0.0, group: 0 },
-  { pos: [6.4, 1.05, 8.8], groundY: 0.0, haloRadius: 0.62, poolRadius: 1.55, weight: 0.30, colorMix: 0.0, group: 0 },
-  { pos: [9.2, 1.05, 0.6], groundY: 0.0, haloRadius: 0.62, poolRadius: 1.55, weight: 0.30, colorMix: 0.0, group: 0 },
-  { pos: [11.0, 1.65, -8.8], groundY: 0.60, haloRadius: 0.64, poolRadius: 1.60, weight: 0.31, colorMix: 0.05, group: 0 },
-  { pos: [13.4, 1.65, -8.8], groundY: 0.60, haloRadius: 0.64, poolRadius: 1.60, weight: 0.31, colorMix: 0.05, group: 0 },
-  { pos: [-9.8, 1.05, 2.0], groundY: 0.0, haloRadius: 0.62, poolRadius: 1.55, weight: 0.30, colorMix: 0.0, group: 0 },
-  { pos: [-10.4, 1.05, -7.8], groundY: 0.0, haloRadius: 0.62, poolRadius: 1.55, weight: 0.30, colorMix: 0.0, group: 0 },
-  { pos: [-14.6, 1.05, -9.8], groundY: 0.0, haloRadius: 0.68, poolRadius: 1.75, weight: 0.32, colorMix: 0.12, group: 0 },
+  { pos: [-1.2, 1.05, 9.4], groundY: 0.0, haloRadius: 0.78, poolRadius: 1.60, weight: 0.32, colorMix: 0.0, group: 0 },
+  { pos: [6.4, 1.05, 8.8], groundY: 0.0, haloRadius: 0.78, poolRadius: 1.60, weight: 0.32, colorMix: 0.0, group: 0 },
+  { pos: [9.2, 1.05, 0.6], groundY: 0.0, haloRadius: 0.78, poolRadius: 1.60, weight: 0.32, colorMix: 0.0, group: 0 },
+  { pos: [11.0, 1.65, -8.8], groundY: 0.60, haloRadius: 0.80, poolRadius: 1.65, weight: 0.33, colorMix: 0.05, group: 0 },
+  { pos: [13.4, 1.65, -8.8], groundY: 0.60, haloRadius: 0.80, poolRadius: 1.65, weight: 0.33, colorMix: 0.05, group: 0 },
+  { pos: [-9.8, 1.05, 2.0], groundY: 0.0, haloRadius: 0.78, poolRadius: 1.60, weight: 0.32, colorMix: 0.0, group: 0 },
+  { pos: [-10.4, 1.05, -7.8], groundY: 0.0, haloRadius: 0.78, poolRadius: 1.60, weight: 0.32, colorMix: 0.0, group: 0 },
+  { pos: [-14.6, 1.05, -9.8], groundY: 0.0, haloRadius: 0.84, poolRadius: 1.75, weight: 0.34, colorMix: 0.12, group: 0 },
   // Retro Jihanki Vending Machine showcase glow (24/7 cool-warm nocturnal beacon)
-  { pos: [3.4, 1.15, 10.6], groundY: 0.0, haloRadius: 0.96, poolRadius: 2.15, weight: 0.26, colorMix: 0.85, group: 1 },
+  { pos: [3.4, 1.15, 10.6], groundY: 0.0, haloRadius: 1.15, poolRadius: 2.15, weight: 0.27, colorMix: 0.85, group: 1 },
   // Tea Pavilion Washi Chochin Paper Lantern
-  { pos: [13.4, 2.35, 5.2], groundY: 0.32, haloRadius: 0.84, poolRadius: 2.05, weight: 0.36, colorMix: 0.35, group: 0 },
+  { pos: [13.4, 2.35, 5.2], groundY: 0.32, haloRadius: 1.08, poolRadius: 2.10, weight: 0.38, colorMix: 0.32, group: 0 },
   // Inari Shrine Twin Lanterns
-  { pos: [10.8, 2.10, -11.6], groundY: 0.60, haloRadius: 0.72, poolRadius: 1.85, weight: 0.35, colorMix: 0.28, group: 0 },
-  { pos: [13.6, 2.10, -11.6], groundY: 0.60, haloRadius: 0.72, poolRadius: 1.85, weight: 0.35, colorMix: 0.28, group: 0 },
+  { pos: [10.8, 2.10, -11.6], groundY: 0.60, haloRadius: 0.90, poolRadius: 1.85, weight: 0.36, colorMix: 0.25, group: 0 },
+  { pos: [13.6, 2.10, -11.6], groundY: 0.60, haloRadius: 0.90, poolRadius: 1.85, weight: 0.36, colorMix: 0.25, group: 0 },
   // Jizo Shrine Lantern
-  { pos: [-11.0, 1.10, 10.8], groundY: 0.0, haloRadius: 0.64, poolRadius: 1.60, weight: 0.30, colorMix: 0.10, group: 0 },
+  { pos: [-11.0, 1.10, 10.8], groundY: 0.0, haloRadius: 0.80, poolRadius: 1.60, weight: 0.32, colorMix: 0.10, group: 0 },
+  // Onsen Rotenburo soft warm-mist twilight air scatter
+  { pos: [-12.6, 0.52, -10.8], groundY: 0.22, haloRadius: 1.85, poolRadius: 0.0, weight: 0.24, colorMix: 0.42, group: 2 },
 ];
 
 type EmissiveBucket = 'lantern' | 'vending' | 'onsen' | 'crane';
@@ -346,22 +351,44 @@ function classifyEmissiveBucket(
 function classifyFoliageBucket(
   mesh: THREE.Mesh,
   matName: string,
+  inFoliageGroup: boolean,
 ): FoliageBucket | null {
   const lowerMat = matName.toLowerCase();
   if (
     lowerMat.includes('bark') ||
     lowerMat.includes('cedar') ||
+    lowerMat.includes('timber') ||
     lowerMat.includes('wood') ||
     lowerMat.includes('trunk') ||
+    lowerMat.includes('stalk') ||
+    lowerMat.includes('culm') ||
+    lowerMat.includes('pole') ||
+    lowerMat.includes('dry') ||
+    lowerMat.includes('fence') ||
     lowerMat.includes('stone') ||
+    lowerMat.includes('granite') ||
+    lowerMat.includes('kawara') ||
+    lowerMat.includes('roof') ||
+    lowerMat.includes('moss') ||
     lowerMat.includes('basalt') ||
     lowerMat.includes('gold') ||
     lowerMat.includes('vermilion') ||
+    lowerMat.includes('lacquer') ||
     lowerMat.includes('cloth') ||
     lowerMat.includes('tatami') ||
     lowerMat.includes('hinoki') ||
-    lowerMat.includes('soil')
+    lowerMat.includes('soil') ||
+    lowerMat.includes('atlas') ||
+    lowerMat.includes('sanctuary_art')
   ) {
+    return null;
+  }
+  const isFoliageNamedMat =
+    inFoliageGroup ||
+    lowerMat.includes('foliage') ||
+    lowerMat.includes('leaf') ||
+    lowerMat.includes('blossom');
+  if (!isFoliageNamedMat) {
     return null;
   }
   if (lowerMat.includes('sakura') || lowerMat.includes('blossom')) return 'sakura';
@@ -372,7 +399,7 @@ function classifyFoliageBucket(
   const meshName = mesh.name || '';
   const parentName = mesh.parent?.name || '';
   const combined = `${parentName} ${meshName}`.toLowerCase();
-  if (combined.includes('trunk') || combined.includes('bark')) return null;
+  if (combined.includes('trunk') || combined.includes('bark') || combined.includes('stalk')) return null;
   if (lowerMat.includes('foliage') || lowerMat.includes('leaf') || lowerMat === '') {
     if (combined.includes('sakura') || combined.includes('blossom')) return 'sakura';
     if (combined.includes('maple') || combined.includes('momiji')) return 'maple';
@@ -400,22 +427,688 @@ function disposeMaterialAndTextures(
 }
 
 // ---------------------------------------------------------------------------
+// 0. Master Look-Dev Cycles UV2 RGB Lightmap & Foliage Shaders (+0 WebGL Programs!)
+// ---------------------------------------------------------------------------
+
+interface SharedJapanLookdevUniforms {
+  readonly uMotionTime: { value: number };
+  readonly uDayFactor: { value: number };
+  readonly uWinterWeight: { value: number };
+  readonly uLanternDrive: { value: number };
+  readonly uMatsuriBoost: { value: number };
+  readonly uHasLightmap: { value: number };
+  readonly uLanternBounceStrength: { value: number };
+  readonly uSkyBounceColor: { value: THREE.Color };
+  readonly uSkyBounceStrength: { value: number };
+  readonly uRimColor: { value: THREE.Color };
+  readonly uRimStrength: { value: number };
+  readonly uMistColor: { value: THREE.Color };
+  readonly uMistStrength: { value: number };
+  readonly uReducedMotion: { value: number };
+}
+
+// Calibrated linear colors matching master_lighting_bible_1796998853127.jpg
+// Night skylight bounce: deep velvety cobalt-blue twilight (linear vec3(0.28, 0.44, 0.78))
+const NIGHT_JP_SKY_BOUNCE = new THREE.Color().setRGB(0.28, 0.44, 0.78);
+// Seasonal daylight crisp warm ivory-sky bounce (linear RGB)
+const DAY_JP_SKY_BOUNCE: readonly THREE.Color[] = [
+  new THREE.Color().setRGB(0.90, 0.91, 0.88), // 0: Spring luminous ivory-sky
+  new THREE.Color().setRGB(0.84, 0.90, 0.94), // 1: Summer crisp cerulean-ivory
+  new THREE.Color().setRGB(0.94, 0.90, 0.82), // 2: Autumn warm golden ivory
+  new THREE.Color().setRGB(0.88, 0.93, 0.98), // 3: Winter glacial ivory-blue
+];
+const DAY_JP_SKY_STRENGTH: readonly number[] = [0.80, 0.84, 0.78, 0.86];
+const NIGHT_JP_SKY_STRENGTH = 0.18;
+
+// Cool moonlit silver-blue grazing rim (linear vec3(0.55, 0.72, 1.0)) -> soft ivory daylight rim
+const NIGHT_JP_RIM_COLOR = new THREE.Color().setRGB(0.55, 0.72, 1.0);
+const DAY_JP_RIM_COLOR = new THREE.Color().setRGB(0.92, 0.94, 0.98);
+
+// Fallback Kyoto valley mist color when scene.fog is not yet attached
+const NIGHT_JP_MIST_FALLBACK = new THREE.Color('#27354d');
+const DAY_JP_MIST_FALLBACK = new THREE.Color('#9ab2c8');
+
+const SCRATCH_JP_SKY_A = new THREE.Color();
+const SCRATCH_JP_SKY_B = new THREE.Color();
+const SCRATCH_JP_MIST = new THREE.Color();
+
+// Per-material surface flag presets: vec4(dampSheen, windSway, useLightmap, rimWeight)
+const SURFACE_FLAGS_DETAIL_EMISSIVE = new THREE.Vector4(0.0, 0.0, 0.0, 0.0);
+
+function injectSafe(source: string, anchor: string, replacement: string): string {
+  if (!source.includes(anchor)) {
+    return source;
+  }
+  return source.replace(anchor, replacement);
+}
+
+function createFallbackLightmapTexture(): THREE.DataTexture {
+  const tex = new THREE.DataTexture(
+    new Uint8Array([255, 196, 0, 255]),
+    1,
+    1,
+    THREE.RGBAFormat,
+  );
+  tex.name = 'Japan_Fallback_Lightmap_1x1';
+  tex.channel = 1;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.flipY = false;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function resolveJapanSurfaceFlags(
+  matName: string,
+  meshName: string,
+  isDetailEmissive: boolean,
+): THREE.Vector4 {
+  if (isDetailEmissive) {
+    return SURFACE_FLAGS_DETAIL_EMISSIVE.clone();
+  }
+  const lower = `${matName} ${meshName}`.toLowerCase();
+  const hasFabricSway =
+    lower.includes('sanctuary_art') ||
+    lower.includes('noren') ||
+    lower.includes('nobori');
+
+  if (lower.includes('kawara') || lower.includes('roof')) {
+    return new THREE.Vector4(0.48, 0.0, 1.0, 0.65);
+  }
+  if (lower.includes('granite') || lower.includes('basalt') || lower.includes('stone_mossy')) {
+    return new THREE.Vector4(0.84, 0.0, 1.0, 1.0);
+  }
+  if (lower.includes('vermilion') || (lower.includes('lacquer') && !lower.includes('semi'))) {
+    return new THREE.Vector4(0.72, 0.0, 1.0, 0.95);
+  }
+  if (lower.includes('cedar') || lower.includes('hinoki') || lower.includes('timber')) {
+    return new THREE.Vector4(0.34, 0.0, 1.0, 0.85);
+  }
+  if (lower.includes('bamboo')) {
+    return new THREE.Vector4(0.32, 0.0, 1.0, 0.82);
+  }
+  if (lower.includes('moss')) {
+    return new THREE.Vector4(0.20, 0.0, 1.0, 0.52);
+  }
+  if (hasFabricSway) {
+    return new THREE.Vector4(0.16, 1.0, 1.0, 0.62);
+  }
+  if (lower.includes('detail_atlas')) {
+    return new THREE.Vector4(0.22, 0.0, 1.0, 0.68);
+  }
+  if (lower.includes('lacquer_semi')) {
+    return new THREE.Vector4(0.62, 0.0, 1.0, 0.88);
+  }
+  if (lower.includes('stone_matte')) {
+    return new THREE.Vector4(0.45, 0.0, 1.0, 0.78);
+  }
+  return new THREE.Vector4(0.30, 0.0, 1.0, 0.75);
+}
+
+/**
+ * Shared Master Look-Dev Shader (`japan-master-lookdev-v1`) compiled into ONE SINGLE WebGL2
+ * shader program across ALL opaque textured `Japan_Static` materials (+ `Mat_JP_Detail_Emissive`):
+ *  - Cycles UV2 (`uv1` / `TEXCOORD_1`) 3-channel RGB lightmap:
+ *      R = Contact & Architectural AO (`mix(0.20, 1.0, smoothstep(0.02, 0.96, lm.r))`)
+ *      G = Twilight Blue-Hour / Daylight Sky Hemisphere Bounce
+ *      B = Path-Traced 2350K Honey-Amber Lantern & Chochin GI (`pow(lm.b, 1.39)`) + Damp Specular Kiss
+ *  - Cool Moonlit Silver-Blue Grazing Rim Light (blue-hour chiaroscuro silhouettes)
+ *  - World-Space Altitude-Attenuated Kyoto Valley Mist (synced to `scene.fog.color`)
+ *  - Top-Anchored Fabric Breeze Motion strictly on `Enrich_Tea_Noren`, `Enrich_Onsen_Noren`,
+ *    and `Enrich_Shrine_Nobori` (scale-safe under `KHR_mesh_quantization`)
+ *  - Upward-Normal Winter Frost-Snow Lift gated by Cycles sky openness (`uWinterWeight > 0.004`)
+ */
+function patchJapanMasterLookdevMaterial(
+  mat: THREE.MeshStandardMaterial,
+  activeLightmapTex: THREE.Texture,
+  uniforms: SharedJapanLookdevUniforms,
+  surfaceFlags: THREE.Vector4,
+  isDetailEmissive: boolean,
+): void {
+  if (mat.userData.__japanLookdevPatched) return;
+  mat.userData.__japanLookdevPatched = true;
+
+  // Bind Cycles RGB lightmap on channel 1 (`uv1` / glTF `TEXCOORD_1`); neutralize Three's raw addition.
+  mat.lightMap = activeLightmapTex;
+  mat.lightMapIntensity = 0.0;
+
+  if (mat.map) {
+    mat.vertexColors = false;
+    mat.side = THREE.FrontSide;
+    mat.toneMapped = true;
+    if (!isDetailEmissive) {
+      // Unify ALL opaque textured Japan_Static materials with Mat_JP_Detail_Emissive into ONE shader program!
+      mat.emissiveMap = mat.map;
+      mat.emissive.setHex(0x000000);
+      mat.emissiveIntensity = 0;
+      // Deepen damp Kyoto temple moss into velvety emerald instead of dusty chalky grey
+      if (mat.name === 'Mat_JP_Moss_Ground') {
+        mat.color.setHex(0xbfd4b4);
+      }
+    }
+  } else {
+    mat.side = THREE.FrontSide;
+  }
+
+  const surfaceFlagsUniform = { value: surfaceFlags };
+  mat.customProgramCacheKey = () => 'japan-master-lookdev-v1';
+
+  const prevOnBeforeCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile(shader, renderer);
+    }
+
+    shader.uniforms.uMotionTime = uniforms.uMotionTime;
+    shader.uniforms.uDayFactor = uniforms.uDayFactor;
+    shader.uniforms.uWinterWeight = uniforms.uWinterWeight;
+    shader.uniforms.uLanternDrive = uniforms.uLanternDrive;
+    shader.uniforms.uMatsuriBoost = uniforms.uMatsuriBoost;
+    shader.uniforms.uHasLightmap = uniforms.uHasLightmap;
+    shader.uniforms.uLanternBounceStrength = uniforms.uLanternBounceStrength;
+    shader.uniforms.uSkyBounceColor = uniforms.uSkyBounceColor;
+    shader.uniforms.uSkyBounceStrength = uniforms.uSkyBounceStrength;
+    shader.uniforms.uRimColor = uniforms.uRimColor;
+    shader.uniforms.uRimStrength = uniforms.uRimStrength;
+    shader.uniforms.uMistColor = uniforms.uMistColor;
+    shader.uniforms.uMistStrength = uniforms.uMistStrength;
+    shader.uniforms.uReducedMotion = uniforms.uReducedMotion;
+    shader.uniforms.uSurfaceFlags = surfaceFlagsUniform;
+
+    // --- Vertex Shader ---
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uMotionTime;
+uniform float uReducedMotion;
+uniform vec4 uSurfaceFlags;
+
+varying vec3 vJpWorldPos;
+varying vec3 vJpWorldNormal;
+`,
+    );
+
+    // Top-anchored organic breeze wave ONLY on Enrich_Tea_Noren, Enrich_Onsen_Noren & Enrich_Shrine_Nobori
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <begin_vertex>',
+      /* glsl */ `
+#include <begin_vertex>
+if ( uSurfaceFlags.y > 0.5 ) {
+  vec3 jpInitWp = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+  float jpCalm = mix( 1.0, 0.25, uReducedMotion );
+  vec3 jpWorldSway = vec3( 0.0 );
+
+  // 1) Enrich_Tea_Noren (West Tea Pavilion lintel: X~11.70, Z in [4.3..6.1], top pinned Y=2.385)
+  if ( abs( jpInitWp.x - 11.70 ) < 0.35 && abs( jpInitWp.z - 5.20 ) < 1.05 && jpInitWp.y > 1.72 && jpInitWp.y < 2.42 ) {
+    float drop = clamp( ( 2.385 - jpInitWp.y ) / 0.56, 0.0, 1.0 );
+    float flex = drop * drop;
+    float wave = sin( uMotionTime * 1.9 + jpInitWp.x * 1.7 + jpInitWp.z * 2.1 + drop * 1.8 )
+               + 0.32 * sin( uMotionTime * 3.4 - jpInitWp.z * 3.2 );
+    jpWorldSway = vec3( wave * 0.038 * flex * jpCalm, 0.0, wave * 0.008 * flex * jpCalm );
+  }
+  // 2) Enrich_Onsen_Noren (SE Onsen arch: [-8.85, -9.75], top pinned Y=1.868, normal ~ (0.829, 0, 0.559))
+  else if ( length( jpInitWp.xz - vec2( -8.85, -9.75 ) ) < 1.05 && jpInitWp.y > 1.20 && jpInitWp.y < 1.91 ) {
+    float drop = clamp( ( 1.868 - jpInitWp.y ) / 0.56, 0.0, 1.0 );
+    float flex = drop * drop;
+    float wave = sin( uMotionTime * 1.9 + jpInitWp.x * 1.7 + jpInitWp.z * 1.5 + drop * 1.9 )
+               + 0.30 * cos( uMotionTime * 3.1 + jpInitWp.x * 2.8 );
+    jpWorldSway = vec3( 0.829, 0.0, 0.559 ) * ( wave * 0.036 * flex * jpCalm );
+  }
+  // 3) Enrich_Shrine_Nobori (Twin Inari banners at X=9.8 & 14.6, Z=-7.2; top Y=2.384 & pole edges pinned!)
+  else if ( abs( jpInitWp.z + 7.20 ) < 0.45 && ( abs( jpInitWp.x - 9.48 ) < 0.45 || abs( jpInitWp.x - 14.92 ) < 0.45 ) && jpInitWp.y > 0.78 && jpInitWp.y < 2.42 ) {
+    float drop = clamp( ( 2.384 - jpInitWp.y ) / 1.54, 0.0, 1.0 );
+    float poleX = jpInitWp.x < 12.2 ? 9.80 : 14.60;
+    float poleDist = clamp( ( abs( jpInitWp.x - poleX ) - 0.042 ) / 0.56, 0.0, 1.0 );
+    float flex = pow( max( poleDist, 0.0001 ), 1.15 ) * ( 0.25 + 0.75 * drop ) * smoothstep( 0.0, 0.08, drop );
+    float wave = sin( uMotionTime * 1.9 + jpInitWp.x * 1.7 + drop * 3.1 )
+               + 0.35 * sin( uMotionTime * 3.5 + jpInitWp.y * 2.9 - jpInitWp.x * 1.4 );
+    jpWorldSway = vec3( wave * 0.012 * flex * jpCalm, 0.0, wave * 0.048 * flex * jpCalm );
+  }
+
+  if ( dot( jpWorldSway, jpWorldSway ) > 1e-10 ) {
+    // Quantization-safe world-meter -> local-space conversion (inverse orthogonal column projection)
+    mat3 jpSwayM3 = mat3( modelMatrix );
+    vec3 jpLocalSway = vec3(
+      dot( jpWorldSway, jpSwayM3[0] ) / max( dot( jpSwayM3[0], jpSwayM3[0] ), 1e-6 ),
+      dot( jpWorldSway, jpSwayM3[1] ) / max( dot( jpSwayM3[1], jpSwayM3[1] ), 1e-6 ),
+      dot( jpWorldSway, jpSwayM3[2] ) / max( dot( jpSwayM3[2], jpSwayM3[2] ), 1e-6 )
+    );
+    transformed += jpLocalSway;
+  }
+}
+`,
+    );
+
+    // Exact world position & inverse-transpose world normal (safe under non-uniform KHR_mesh_quantization scales!)
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <worldpos_vertex>',
+      /* glsl */ `
+#include <worldpos_vertex>
+vec4 jpWp = vec4( transformed, 1.0 );
+#ifdef USE_BATCHING
+  jpWp = batchingMatrix * jpWp;
+#endif
+#ifdef USE_INSTANCING
+  jpWp = instanceMatrix * jpWp;
+#endif
+jpWp = modelMatrix * jpWp;
+vJpWorldPos = jpWp.xyz;
+
+vec3 jpObjNorm = objectNormal;
+#ifdef USE_BATCHING
+  jpObjNorm = mat3( batchingMatrix ) * jpObjNorm;
+#endif
+#ifdef USE_INSTANCING
+  jpObjNorm = mat3( instanceMatrix ) * jpObjNorm;
+#endif
+mat3 jpNormM3 = mat3( modelMatrix );
+vec3 jpCol0 = jpNormM3[0];
+vec3 jpCol1 = jpNormM3[1];
+vec3 jpCol2 = jpNormM3[2];
+vec3 jpInvSqNorm = vec3(
+  dot( jpCol0, jpCol0 ) > 1e-6 ? jpObjNorm.x / dot( jpCol0, jpCol0 ) : 0.0,
+  dot( jpCol1, jpCol1 ) > 1e-6 ? jpObjNorm.y / dot( jpCol1, jpCol1 ) : 0.0,
+  dot( jpCol2, jpCol2 ) > 1e-6 ? jpObjNorm.z / dot( jpCol2, jpCol2 ) : 0.0
+);
+vec3 jpWorldNormRaw = jpNormM3 * jpInvSqNorm;
+vJpWorldNormal = length( jpWorldNormRaw ) > 1e-5 ? normalize( jpWorldNormRaw ) : vec3( 0.0, 1.0, 0.0 );
+`,
+    );
+
+    // --- Fragment Shader ---
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uMotionTime;
+uniform float uDayFactor;
+uniform float uWinterWeight;
+uniform float uLanternDrive;
+uniform float uMatsuriBoost;
+uniform float uHasLightmap;
+uniform float uLanternBounceStrength;
+uniform vec3 uSkyBounceColor;
+uniform float uSkyBounceStrength;
+uniform vec3 uRimColor;
+uniform float uRimStrength;
+uniform vec3 uMistColor;
+uniform float uMistStrength;
+uniform vec4 uSurfaceFlags;
+
+varying vec3 vJpWorldPos;
+varying vec3 vJpWorldNormal;
+`,
+    );
+
+    // Sample Cycles UV2 lightmap once + winter upward-normal frost-snow dusting
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <color_fragment>',
+      /* glsl */ `
+#include <color_fragment>
+vec3 jpLm = vec3( 1.0, 0.72, 0.0 );
+float jpHasValidLm = 0.0;
+#ifdef USE_LIGHTMAP
+  if ( uHasLightmap > 0.5 && uSurfaceFlags.z > 0.5 && dot( vLightMapUv, vLightMapUv ) > 1e-6 ) {
+    jpLm = texture2D( lightMap, vLightMapUv ).rgb;
+    jpHasValidLm = 1.0;
+  }
+#endif
+
+vec3 jpWorldN = length( vJpWorldNormal ) > 1e-5 ? normalize( vJpWorldNormal ) : vec3( 0.0, 1.0, 0.0 );
+if ( !gl_FrontFacing ) {
+  jpWorldN = -jpWorldN;
+}
+
+float jpSnowMask = 0.0;
+if ( uWinterWeight > 0.004 && uSurfaceFlags.w > 0.05 ) {
+  float jpUpDot = dot( jpWorldN, vec3( 0.0, 1.0, 0.0 ) );
+  float jpSnowVar = sin( vJpWorldPos.x * 2.3 + vJpWorldPos.z * 1.9 ) * 0.07
+                  + cos( vJpWorldPos.x * 5.1 - vJpWorldPos.z * 4.3 ) * 0.04;
+  // Gate winter snow by Cycles sky openness so sheltered eaves & pavilion tatami stay dry!
+  float jpSkyOpen = mix( 1.0, smoothstep( 0.14, 0.62, jpLm.g ), jpHasValidLm );
+  // Subtle radiant thaw right beside warm glowing lanterns
+  float jpLanternMelt = mix( 1.0, 1.0 - smoothstep( 0.25, 0.85, jpLm.b ) * 0.45, jpHasValidLm );
+  jpSnowMask = smoothstep( 0.46, 0.80, jpUpDot + jpSnowVar ) * jpSkyOpen * jpLanternMelt * uWinterWeight;
+  vec3 jpSnowLinear = vec3( 0.828, 0.891, 0.956 );
+  diffuseColor.rgb = mix( diffuseColor.rgb, jpSnowLinear, jpSnowMask * 0.88 );
+}
+`,
+    );
+
+    // Damp Kyoto twilight micro-sheen on granite, Kawara roof tiles & lacquer; matte frost on winter snow
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <roughnessmap_fragment>',
+      /* glsl */ `
+#include <roughnessmap_fragment>
+if ( uSurfaceFlags.x > 0.05 ) {
+  float jpDampUp = smoothstep( 0.08, 0.82, jpWorldN.y );
+  float jpDampMask = uSurfaceFlags.x * jpDampUp * ( 1.0 - jpSnowMask ) * mix( 1.0, 0.45, uDayFactor );
+  roughnessFactor = mix( roughnessFactor, max( 0.18, roughnessFactor * 0.62 ), jpDampMask * 0.55 );
+}
+if ( uWinterWeight > 0.004 ) {
+  roughnessFactor = mix( roughnessFactor, 0.86, jpSnowMask );
+}
+`,
+    );
+
+    // Dielectric matte snow over slightly metallic Kawara roof tiles
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <metalnessmap_fragment>',
+      /* glsl */ `
+#include <metalnessmap_fragment>
+if ( uWinterWeight > 0.004 ) {
+  metalnessFactor = mix( metalnessFactor, 0.0, jpSnowMask );
+}
+`,
+    );
+
+    // Channel G: Cycles Indirect Sky Hemisphere Bounce (velvety cobalt blue-hour -> warm ivory daylight)
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <lights_fragment_maps>',
+      /* glsl */ `
+#include <lights_fragment_maps>
+#if defined( RE_IndirectDiffuse )
+  if ( jpHasValidLm > 0.5 ) {
+    irradiance = irradiance * mix( 0.38, 1.0, smoothstep( 0.04, 0.92, jpLm.g ) )
+               + uSkyBounceColor * ( jpLm.g * uSkyBounceStrength );
+  }
+#endif
+`,
+    );
+
+    // Channel R (Contact AO) + Channel B (2350K Honey-Amber Lantern GI + Damp Golden Shimmer) + Moonlit Rim
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <aomap_fragment>',
+      /* glsl */ `
+#include <aomap_fragment>
+vec3 jpViewRaw = cameraPosition - vJpWorldPos;
+vec3 jpViewDirW = length( jpViewRaw ) > 1e-5 ? normalize( jpViewRaw ) : vec3( 0.0, 0.0, 1.0 );
+float jpNdotV = clamp( dot( jpWorldN, jpViewDirW ), 0.0, 1.0 );
+float jpFresnel = pow( max( 1.0 - jpNdotV, 0.0001 ), 3.2 );
+
+float jpAo = 1.0;
+if ( jpHasValidLm > 0.5 ) {
+  // 1) Channel R: Deep Cycles Contact & Architectural Ambient Occlusion
+  jpAo = mix( 0.14, 1.0, smoothstep( 0.04, 0.94, jpLm.r ) );
+  reflectedLight.indirectDiffuse *= jpAo;
+  reflectedLight.directDiffuse *= mix( 1.0, jpAo, 0.58 );
+  #if defined( USE_ENVMAP ) && defined( STANDARD )
+    float jpSpecDotNV = saturate( dot( geometryNormal, geometryViewDir ) );
+    reflectedLight.indirectSpecular *= computeSpecularOcclusion( jpSpecDotNV, jpAo, material.roughness );
+  #else
+    reflectedLight.indirectSpecular *= mix( 1.0, jpAo, 0.62 );
+  #endif
+
+  // 2) Channel B: Path-Traced 2350K Honey-Amber Lantern & Chochin GI Bounce (pow(lm.b, 1.39) decode)
+  float jpBounce = pow( clamp( jpLm.b, 0.0, 1.0 ), 1.39 );
+  float jpLanternMod = uLanternDrive * ( 1.0 - 0.68 * uDayFactor ) * ( 1.0 + 0.32 * uMatsuriBoost );
+  vec3 jpBounceTint = mix( vec3( 1.0, 0.56, 0.21 ), vec3( 1.0, 0.44, 0.14 ), uMatsuriBoost * 0.45 );
+  vec3 jpBounceAlbedo = max( diffuseColor.rgb, vec3( 0.065, 0.056, 0.048 ) );
+  reflectedLight.indirectDiffuse += jpBounceAlbedo * jpBounceTint * jpBounce * uLanternBounceStrength * jpLanternMod * mix( 1.0, jpAo, 0.30 );
+
+  // Sumptuous warm golden grazing shimmer on damp granite stepping stones, Kawara tiles & lacquer near lanterns
+  if ( uSurfaceFlags.x > 0.05 && jpBounce > 0.008 ) {
+    float jpGrazing = pow( max( 1.0 - jpNdotV, 0.0001 ), 2.2 );
+    float jpUpCatch = smoothstep( 0.05, 0.75, jpWorldN.y );
+    float jpWarmKiss = jpBounce * jpLanternMod * uSurfaceFlags.x
+                     * ( 0.16 + 0.84 * jpGrazing )
+                     * ( 0.35 + 0.65 * jpUpCatch )
+                     * ( 1.0 - jpSnowMask * 0.8 );
+    reflectedLight.indirectSpecular += vec3( 1.0, 0.62, 0.24 ) * jpWarmKiss * 0.68;
+  }
+}
+
+// 3) Cool Moonlit Silver-Blue Grazing Rim Light (Blue-Hour Chiaroscuro!)
+if ( uSurfaceFlags.w > 0.05 ) {
+  float jpSkyVis = mix( 0.72, smoothstep( 0.06, 0.85, jpLm.g ), jpHasValidLm );
+  float jpUpMod = clamp( jpWorldN.y * 0.65 + 0.45, 0.0, 1.0 );
+  float jpRimFactor = jpFresnel * jpSkyVis * jpUpMod * uSurfaceFlags.w * uRimStrength;
+  float jpSnowRimLift = 1.0 + jpSnowMask * 0.45;
+  reflectedLight.indirectSpecular += uRimColor * jpRimFactor * jpSnowRimLift;
+}
+`,
+    );
+
+    // 4) World-Space Altitude-Attenuated Kyoto Valley Mist (pushed past 16m to avoid double-fog milky wash!)
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <opaque_fragment>',
+      /* glsl */ `
+if ( uMistStrength > 0.001 ) {
+  float jpCamDist = length( cameraPosition - vJpWorldPos );
+  float jpDistFactor = smoothstep( 16.0, 48.0, jpCamDist );
+  float jpAltFactor = 1.0 - smoothstep( -0.35, 2.35, vJpWorldPos.y );
+  float jpMistWisp = 0.84 + 0.16 * sin( vJpWorldPos.x * 0.26 + vJpWorldPos.z * 0.21 + uMotionTime * 0.18 );
+  float jpValleyMist = clamp( jpDistFactor * jpAltFactor * jpMistWisp * uMistStrength, 0.0, 0.24 );
+  outgoingLight = mix( outgoingLight, uMistColor, jpValleyMist );
+}
+#include <opaque_fragment>
+`,
+    );
+  };
+
+  mat.needsUpdate = true;
+}
+
+/**
+ * Shared Japan Foliage Look-Dev Shader (`japan-foliage-lookdev-v1`) compiled into ONE SINGLE WebGL2
+ * program across ALL 4 `Japan_Foliage` materials (+0 extra programs vs unpatched alpha-masked cards):
+ *  - Scale-safe gentle canopy wind rustle (`KHR_mesh_quantization` inverse-column safe)
+ *  - Clean DoubleSide backface normal softening (zero harsh black leaf backfaces)
+ *  - Subtle moonlit / sunlit leaf-edge translucency, winter frost dusting & Kyoto valley mist
+ */
+function patchJapanFoliageMaterial(
+  mat: THREE.MeshStandardMaterial,
+  uniforms: SharedJapanLookdevUniforms,
+): void {
+  if (mat.userData.__japanFoliagePatched) return;
+  mat.userData.__japanFoliagePatched = true;
+
+  mat.side = THREE.DoubleSide;
+  mat.customProgramCacheKey = () => 'japan-foliage-lookdev-v1';
+
+  const prevOnBeforeCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile(shader, renderer);
+    }
+
+    shader.uniforms.uMotionTime = uniforms.uMotionTime;
+    shader.uniforms.uDayFactor = uniforms.uDayFactor;
+    shader.uniforms.uWinterWeight = uniforms.uWinterWeight;
+    shader.uniforms.uRimColor = uniforms.uRimColor;
+    shader.uniforms.uMistColor = uniforms.uMistColor;
+    shader.uniforms.uMistStrength = uniforms.uMistStrength;
+    shader.uniforms.uReducedMotion = uniforms.uReducedMotion;
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uMotionTime;
+uniform float uReducedMotion;
+
+varying vec3 vJpFolWorldPos;
+varying vec3 vJpFolWorldNormal;
+`,
+    );
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <begin_vertex>',
+      /* glsl */ `
+#include <begin_vertex>
+vec3 jpFolInitWp = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+float jpFolCalm = mix( 1.0, 0.22, uReducedMotion );
+float jpFolHeightW = smoothstep( 0.65, 4.4, jpFolInitWp.y );
+float jpFolPhase = uMotionTime * 1.48 + jpFolInitWp.x * 0.72 + jpFolInitWp.z * 0.64;
+float jpFolGust = sin( jpFolPhase ) + 0.36 * sin( jpFolPhase * 2.15 + jpFolInitWp.y * 1.6 );
+float jpFolCross = cos( jpFolPhase * 0.88 - jpFolInitWp.z * 0.82 ) * 0.62;
+float jpFolAmp = 0.036 * jpFolHeightW * jpFolCalm;
+vec3 jpFolWorldOff = vec3(
+  jpFolGust * jpFolAmp,
+  sin( jpFolPhase * 1.7 + jpFolInitWp.x ) * jpFolAmp * 0.20,
+  jpFolCross * jpFolAmp
+);
+mat3 jpFolM3 = mat3( modelMatrix );
+vec3 jpFolLocalOff = vec3(
+  dot( jpFolWorldOff, jpFolM3[0] ) / max( dot( jpFolM3[0], jpFolM3[0] ), 1e-6 ),
+  dot( jpFolWorldOff, jpFolM3[1] ) / max( dot( jpFolM3[1], jpFolM3[1] ), 1e-6 ),
+  dot( jpFolWorldOff, jpFolM3[2] ) / max( dot( jpFolM3[2], jpFolM3[2] ), 1e-6 )
+);
+transformed += jpFolLocalOff;
+`,
+    );
+
+    shader.vertexShader = injectSafe(
+      shader.vertexShader,
+      '#include <worldpos_vertex>',
+      /* glsl */ `
+#include <worldpos_vertex>
+vec4 jpFolWp = modelMatrix * vec4( transformed, 1.0 );
+vJpFolWorldPos = jpFolWp.xyz;
+mat3 jpFolNormM3 = mat3( modelMatrix );
+vec3 jpFCol0 = jpFolNormM3[0];
+vec3 jpFCol1 = jpFolNormM3[1];
+vec3 jpFCol2 = jpFolNormM3[2];
+vec3 jpFInvSq = vec3(
+  dot( jpFCol0, jpFCol0 ) > 1e-6 ? objectNormal.x / dot( jpFCol0, jpFCol0 ) : 0.0,
+  dot( jpFCol1, jpFCol1 ) > 1e-6 ? objectNormal.y / dot( jpFCol1, jpFCol1 ) : 0.0,
+  dot( jpFCol2, jpFCol2 ) > 1e-6 ? objectNormal.z / dot( jpFCol2, jpFCol2 ) : 0.0
+);
+vec3 jpFolNormRaw = jpFolNormM3 * jpFInvSq;
+vJpFolWorldNormal = length( jpFolNormRaw ) > 1e-5 ? normalize( jpFolNormRaw ) : vec3( 0.0, 1.0, 0.0 );
+`,
+    );
+
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uMotionTime;
+uniform float uDayFactor;
+uniform float uWinterWeight;
+uniform vec3 uRimColor;
+uniform vec3 uMistColor;
+uniform float uMistStrength;
+
+varying vec3 vJpFolWorldPos;
+varying vec3 vJpFolWorldNormal;
+`,
+    );
+
+    // Upward winter snow-frost dusting on canopy tops (uniform-guarded: 0 ALU outside winter)
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <color_fragment>',
+      /* glsl */ `
+#include <color_fragment>
+vec3 jpFolWN = length( vJpFolWorldNormal ) > 1e-5 ? normalize( vJpFolWorldNormal ) : vec3( 0.0, 1.0, 0.0 );
+if ( !gl_FrontFacing ) {
+  jpFolWN = normalize( mix( jpFolWN, vec3( 0.0, 1.0, 0.0 ), 0.28 ) );
+}
+float jpFolFrost = 0.0;
+if ( uWinterWeight > 0.004 ) {
+  float jpFUp = dot( jpFolWN, vec3( 0.0, 1.0, 0.0 ) );
+  float jpFNoise = sin( vJpFolWorldPos.x * 2.7 + vJpFolWorldPos.z * 2.1 ) * 0.12;
+  jpFolFrost = smoothstep( 0.28, 0.78, jpFUp + jpFNoise ) * uWinterWeight * 0.72;
+  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.828, 0.891, 0.956 ), jpFolFrost );
+}
+`,
+    );
+
+    // Prevent harsh inverted dark backfaces on DoubleSide leaf cards
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <normal_fragment_begin>',
+      /* glsl */ `
+#include <normal_fragment_begin>
+if ( !gl_FrontFacing ) {
+  #ifndef FLAT_SHADED
+    vec3 jpRawViewNorm = length( vNormal ) > 1e-5 ? normalize( vNormal ) : normal;
+  #else
+    vec3 jpRawViewNorm = normal;
+  #endif
+  vec3 jpViewUpRaw = ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz;
+  vec3 jpViewUpDir = length( jpViewUpRaw ) > 1e-5 ? normalize( jpViewUpRaw ) : vec3( 0.0, 1.0, 0.0 );
+  vec3 jpSoftBack = normalize( mix( jpRawViewNorm, jpViewUpDir, 0.30 ) );
+  normal = normalize( mix( jpSoftBack, normal, 0.20 ) );
+  nonPerturbedNormal = normal;
+}
+`,
+    );
+
+    // Subtle moonlit rim & backlit canopy leaf translucency
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <aomap_fragment>',
+      /* glsl */ `
+#include <aomap_fragment>
+vec3 jpFolViewRaw = cameraPosition - vJpFolWorldPos;
+vec3 jpFolViewDir = length( jpFolViewRaw ) > 1e-5 ? normalize( jpFolViewRaw ) : vec3( 0.0, 0.0, 1.0 );
+float jpFolFresnel = pow( max( 1.0 - clamp( dot( jpFolWN, jpFolViewDir ), 0.0, 1.0 ), 0.0001 ), 3.0 );
+float jpFolUpLift = clamp( jpFolWN.y * 0.55 + 0.45, 0.0, 1.0 );
+vec3 jpFolSssTint = mix( uRimColor * 0.65, vec3( 1.12, 0.95, 0.64 ), uDayFactor );
+reflectedLight.indirectDiffuse += diffuseColor.rgb * jpFolSssTint * ( jpFolFresnel * 0.32 + 0.06 ) * jpFolUpLift * mix( 0.28, 0.44, uDayFactor );
+`,
+    );
+
+    // Altitude-attenuated Kyoto valley mist so bamboo grove & outer trees melt softly without double-fog wash
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <opaque_fragment>',
+      /* glsl */ `
+if ( uMistStrength > 0.001 ) {
+  float jpFCamDist = length( cameraPosition - vJpFolWorldPos );
+  float jpFDist = smoothstep( 16.0, 48.0, jpFCamDist );
+  float jpFAlt = 1.0 - smoothstep( 0.2, 5.2, vJpFolWorldPos.y );
+  float jpFMist = clamp( jpFDist * ( 0.35 + 0.65 * jpFAlt ) * uMistStrength * 0.72, 0.0, 0.22 );
+  outgoingLight = mix( outgoingLight, uMistColor, jpFMist );
+}
+#include <opaque_fragment>
+`,
+    );
+  };
+
+  mat.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------------------
 // 1. 1-Draw-Call Japanese Lantern Glow Halos & Ground Light-Pool Layer
 // ---------------------------------------------------------------------------
 
 const JAPAN_HALO_VERTEX_SHADER = /* glsl */ `
-attribute vec4 aHaloMeta; // x = group (0 lantern, 1 vending), y = radius, z = colorMix, w = modeWeight (>=0 air halo, <0 ground pool)
+attribute vec4 aHaloMeta; // x = group (0 lantern, 1 vending, 2 onsen mist), y = radius, z = colorMix, w = modeWeight (>=0 air halo, <0 ground pool)
 
 uniform float uTime;
 uniform float uLanternDrive;
 uniform float uVendingDrive;
+uniform float uOnsenDrive;
 uniform float uMatsuriBoost;
+uniform float uHasLightmap;
 uniform float uReducedMotion;
 
 varying vec2 vUv;
 varying float vIntensity;
 varying float vColorMix;
 varying float vIsPool;
+varying float vGroupId;
 
 void main() {
   vUv = uv;
@@ -424,26 +1117,29 @@ void main() {
   vColorMix = aHaloMeta.z;
   float signedWeight = aHaloMeta.w;
   vIsPool = signedWeight < 0.0 ? 1.0 : 0.0;
+  vGroupId = groupId;
   float weight = abs(signedWeight);
 
-  float baseDrive = groupId > 0.5 ? uVendingDrive : uLanternDrive;
+  float baseDrive = groupId > 1.5 ? uOnsenDrive : (groupId > 0.5 ? uVendingDrive : uLanternDrive);
   // Gentle organic candle / washi lantern shimmer (paused in reducedMotion)
   vec3 centerWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
   float seed = centerWorld.x * 1.7 + centerWorld.z * 2.3;
   float calm = mix(1.0, 0.15, uReducedMotion);
   float flicker = groupId > 0.5
-    ? 1.0
-    : 1.0 + (0.055 * sin(uTime * 2.7 + seed) + 0.035 * cos(uTime * 4.3 - seed * 1.3)) * calm;
+    ? (groupId > 1.5 ? (0.94 + 0.06 * sin(uTime * 1.2 + seed)) : 1.0)
+    : 1.0 + (0.048 * sin(uTime * 2.7 + seed) + 0.030 * cos(uTime * 4.3 - seed * 1.3)) * calm;
 
-  float festivalBoost = groupId > 0.5 ? 1.0 : (1.0 + uMatsuriBoost * 0.48);
-  vIntensity = baseDrive * weight * flicker * festivalBoost;
+  float festivalBoost = groupId > 0.5 ? 1.0 : (1.0 + uMatsuriBoost * 0.45);
+  // When true Cycles UV2 path-traced lightmap is active, keep ground pools whisper-subtle so real contact AO shines!
+  float poolLightmapAtten = vIsPool > 0.5 ? mix(1.0, 0.30, uHasLightmap) : 1.0;
+  vIntensity = baseDrive * weight * flicker * festivalBoost * poolLightmapAtten;
 
   if (vIntensity <= 0.002) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
 
-  float effRadius = radius * (0.90 + 0.14 * clamp(baseDrive * festivalBoost, 0.0, 1.6));
+  float effRadius = radius * (0.92 + 0.14 * clamp(baseDrive * festivalBoost, 0.0, 1.6));
 
   if (vIsPool > 0.5) {
     // Horizontal ground-hugging light pool disc on stone/gravel
@@ -452,7 +1148,7 @@ void main() {
     return;
   }
 
-  // Camera-facing soft lantern glow halo billboard pulled slightly toward camera
+  // Camera-facing soft volumetric mist halo billboard pulled slightly toward camera
   vec3 toCam = cameraPosition - centerWorld;
   float camDist = max(length(toCam), 0.001);
   vec3 viewDir = toCam / camDist;
@@ -466,14 +1162,17 @@ void main() {
 
 const JAPAN_HALO_FRAGMENT_SHADER = /* glsl */ `
 uniform vec3 uWarmLantern;
+uniform vec3 uLanternAirTail;
 uniform vec3 uFestivalCoral;
 uniform vec3 uVendingGlow;
+uniform vec3 uOnsenMistGlow;
 uniform float uMatsuriBoost;
 
 varying vec2 vUv;
 varying float vIntensity;
 varying float vColorMix;
 varying float vIsPool;
+varying float vGroupId;
 
 void main() {
   if (vIntensity <= 0.002) discard;
@@ -482,16 +1181,22 @@ void main() {
   float r2 = dot(p, p);
   if (r2 >= 1.0) discard;
 
-  float edgeFeather = smoothstep(1.0, 0.36, r2);
+  // Silky C1-continuous quadratic-exponential atmospheric mist falloff (zero hard circle edges!)
+  float outerFeather = pow(max(1.0 - r2, 0.0), 2.2);
+  float airCore = exp(-r2 * 8.5) * 0.44;
+  float airMist = exp(-r2 * 3.8) * 0.56;
   float radial = vIsPool > 0.5
-    ? exp(-r2 * 3.1) * edgeFeather * 0.72
-    : (exp(-r2 * 6.2) * 0.58 + exp(-r2 * 2.2) * 0.42) * edgeFeather;
+    ? exp(-r2 * 3.8) * outerFeather * 0.62
+    : (vGroupId > 1.5 ? exp(-r2 * 3.4) * outerFeather * 0.78 : (airCore + airMist) * outerFeather);
 
-  float alpha = min(vIsPool > 0.5 ? 0.36 : 0.48, radial * vIntensity);
+  float alpha = min(vIsPool > 0.5 ? 0.28 : 0.40, radial * vIntensity);
   if (alpha <= 0.001) discard;
 
-  vec3 lanternCol = mix(uWarmLantern, uFestivalCoral, clamp(vColorMix * 0.55 + uMatsuriBoost * 0.38, 0.0, 1.0));
+  // Warm glowing honey core transitioning smoothly into misty twilight amber scatter toward outer rim
+  vec3 baseWarm = mix(uWarmLantern, uLanternAirTail, smoothstep(0.05, 0.62, r2));
+  vec3 lanternCol = mix(baseWarm, uFestivalCoral, clamp(vColorMix * 0.48 + uMatsuriBoost * 0.38, 0.0, 1.0));
   vec3 col = mix(lanternCol, uVendingGlow, smoothstep(0.60, 0.95, vColorMix));
+  col = mix(col, uOnsenMistGlow, step(1.5, vGroupId));
 
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
@@ -500,9 +1205,9 @@ void main() {
 `;
 
 function createJapanGlowHalos() {
-  const totalInstances = JAPAN_LANTERN_GLOW_SPECS.length * 2;
+  const maxInstances = JAPAN_LANTERN_GLOW_SPECS.length * 2;
   const quadGeo = new THREE.PlaneGeometry(1, 1);
-  const metaArray = new Float32Array(totalInstances * 4);
+  const metaArray = new Float32Array(maxInstances * 4);
   const metaAttr = new THREE.InstancedBufferAttribute(metaArray, 4);
   quadGeo.setAttribute('aHaloMeta', metaAttr);
 
@@ -510,11 +1215,15 @@ function createJapanGlowHalos() {
     uTime: { value: 0 },
     uLanternDrive: { value: 1 },
     uVendingDrive: { value: 1 },
+    uOnsenDrive: { value: 1 },
     uMatsuriBoost: { value: 0 },
+    uHasLightmap: { value: 0 },
     uReducedMotion: { value: 0 },
-    uWarmLantern: { value: new THREE.Color('#ffb860') },
+    uWarmLantern: { value: new THREE.Color('#ffcb7d') },
+    uLanternAirTail: { value: new THREE.Color('#df7c34') },
     uFestivalCoral: { value: new THREE.Color('#ff7a3c') },
-    uVendingGlow: { value: new THREE.Color('#dff2ff') },
+    uVendingGlow: { value: new THREE.Color('#d8eeff') },
+    uOnsenMistGlow: { value: new THREE.Color('#78a8b2') },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -530,7 +1239,7 @@ function createJapanGlowHalos() {
     toneMapped: true,
   });
 
-  const mesh = new THREE.InstancedMesh(quadGeo, material, totalInstances);
+  const mesh = new THREE.InstancedMesh(quadGeo, material, maxInstances);
   mesh.name = 'Japan_Glow_Halos';
   mesh.castShadow = false;
   mesh.receiveShadow = false;
@@ -543,7 +1252,7 @@ function createJapanGlowHalos() {
   for (let i = 0; i < JAPAN_LANTERN_GLOW_SPECS.length; i++) {
     const spec = JAPAN_LANTERN_GLOW_SPECS[i]!;
 
-    // 1. Camera-facing lantern air glow halo
+    // 1. Camera-facing lantern / Onsen volumetric mist halo
     dummy.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
@@ -555,15 +1264,17 @@ function createJapanGlowHalos() {
     metaArray[idx * 4 + 3] = spec.weight;
     idx += 1;
 
-    // 2. Ground-hugging light pool directly beneath lantern
-    dummy.position.set(spec.pos[0], spec.groundY, spec.pos[2]);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(idx, dummy.matrix);
-    metaArray[idx * 4] = spec.group;
-    metaArray[idx * 4 + 1] = spec.poolRadius;
-    metaArray[idx * 4 + 2] = spec.colorMix;
-    metaArray[idx * 4 + 3] = -(spec.weight * 0.65);
-    idx += 1;
+    // 2. Ground-hugging light pool directly beneath lantern (skipped when poolRadius <= 0)
+    if (spec.poolRadius > 0.01) {
+      dummy.position.set(spec.pos[0], spec.groundY, spec.pos[2]);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx, dummy.matrix);
+      metaArray[idx * 4] = spec.group;
+      metaArray[idx * 4 + 1] = spec.poolRadius;
+      metaArray[idx * 4 + 2] = spec.colorMix;
+      metaArray[idx * 4 + 3] = -(spec.weight * 0.62);
+      idx += 1;
+    }
   }
 
   mesh.count = idx;
@@ -614,7 +1325,7 @@ float jpFbm3(vec2 p) {
 }
 `;
 
-function createKoiPondWaterMaterial() {
+function createKoiPondWaterMaterial(lookdevUniforms: SharedJapanLookdevUniforms) {
   const uniforms = {
     uTime: { value: 0 },
     uDayFactor: { value: 0 },
@@ -622,6 +1333,8 @@ function createKoiPondWaterMaterial() {
     uLanternDrive: { value: 1 },
     uMatsuriBoost: { value: 0 },
     uReducedMotion: { value: 0 },
+    uMistColor: lookdevUniforms.uMistColor,
+    uMistStrength: lookdevUniforms.uMistStrength,
   };
 
   const material = new THREE.ShaderMaterial({
@@ -636,7 +1349,17 @@ function createKoiPondWaterMaterial() {
         vUv = uv;
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vWorldPos = worldPos.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        mat3 m3 = mat3(modelMatrix);
+        vec3 c0 = m3[0];
+        vec3 c1 = m3[1];
+        vec3 c2 = m3[2];
+        vec3 invSqN = vec3(
+          dot(c0, c0) > 1e-6 ? normal.x / dot(c0, c0) : 0.0,
+          dot(c1, c1) > 1e-6 ? normal.y / dot(c1, c1) : 0.0,
+          dot(c2, c2) > 1e-6 ? normal.z / dot(c2, c2) : 0.0
+        );
+        vec3 wn = m3 * invSqN;
+        vWorldNormal = length(wn) > 1e-5 ? normalize(wn) : vec3(0.0, 1.0, 0.0);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -647,20 +1370,39 @@ function createKoiPondWaterMaterial() {
       uniform float uLanternDrive;
       uniform float uMatsuriBoost;
       uniform float uReducedMotion;
+      uniform vec3 uMistColor;
+      uniform float uMistStrength;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
 
+      // Anisotropic rippled reflection streak column (crisp broken golden ripple bars matching master_lighting_bible.jpg!)
+      float koiLanternStreak(vec3 wp, vec3 R, vec3 V, vec3 N, vec3 lightPos, float rangeScale, float rippleBar) {
+        vec3 toLight = lightPos - wp;
+        float distXZ = max(length(toLight.xz), 0.15);
+        vec3 L = normalize(toLight);
+        // Tight horizontal azimuthal alignment along reflection ray R, broken into crisp horizontal ripple bars
+        vec2 rXZ = length(R.xz) > 1e-4 ? normalize(R.xz) : vec2(0.0, 1.0);
+        vec2 lXZ = toLight.xz / distXZ;
+        float azimAlign = max(dot(rXZ, lXZ), 0.0);
+        float streakCol = pow(azimAlign, 44.0) * smoothstep(-0.08, 0.72, R.y);
+        // Sharp Blinn-Phong ripple-crest sparkle + high-contrast horizontal water-bar breakup
+        float spec = pow(max(dot(N, normalize(L + V)), 0.0001), 96.0);
+        float barWave = pow(max(0.0, 0.5 + 0.5 * sin(distXZ * 22.0 + rippleBar * 24.0)), 2.2);
+        float atten = exp(-distXZ * rangeScale);
+        return (streakCol * barWave * 0.92 + spec * 1.15) * atten;
+      }
+
       void main() {
         float calm = mix(1.0, 0.16, uReducedMotion);
         float t = uTime * calm;
 
-        // Normalized pond coordinates relative to pond center [12.1, 4.8] & approximate UV
+        // Normalized pond coordinates relative to pond center [12.1, 4.8]
         vec2 pondLocal = (vWorldPos.xz - vec2(12.1, 4.8)) / vec2(3.3, 3.8);
         float edgeDist = clamp(length(pondLocal), 0.0, 1.15);
 
-        // Twin concentric gentle ripples (bridge arch & koi swim zone) + capillary wavelets
+        // Twin concentric gentle ripples (bridge arch & koi swim zone) + fine capillary wavelets
         vec2 rCenterA = vWorldPos.xz - vec2(11.4, 4.6);
         vec2 rCenterB = vWorldPos.xz - vec2(12.6, 5.7);
         float dA = length(rCenterA);
@@ -671,64 +1413,80 @@ function createKoiPondWaterMaterial() {
 
         vec2 dir1 = vec2(0.84, 0.54);
         vec2 dir2 = vec2(-0.58, 0.81);
+        vec2 dir3 = vec2(0.28, -0.96);
         float w1 = dot(vWorldPos.xz, dir1) * 6.5 + t * 1.15;
-        float w2 = dot(vWorldPos.xz, dir2) * 8.2 - t * 1.42;
+        float w2 = dot(vWorldPos.xz, dir2) * 8.6 - t * 1.42;
+        float w3 = dot(vWorldPos.xz, dir3) * 14.5 + t * 1.95;
 
         vec2 slope = (
-          (rCenterA / max(dA, 0.04)) * (cos(dA * 7.8 - t * 1.85) * exp(-dA * 0.34) * 0.042)
-          + (rCenterB / max(dB, 0.04)) * (cos(dB * 9.2 - t * 2.15 + 1.4) * exp(-dB * 0.38) * 0.036)
-          + dir1 * (cos(w1) * 0.026)
-          + dir2 * (cos(w2) * 0.022)
+          (rCenterA / max(dA, 0.04)) * (cos(dA * 7.8 - t * 1.85) * exp(-dA * 0.34) * 0.044)
+          + (rCenterB / max(dB, 0.04)) * (cos(dB * 9.2 - t * 2.15 + 1.4) * exp(-dB * 0.38) * 0.038)
+          + dir1 * (cos(w1) * 0.028)
+          + dir2 * (cos(w2) * 0.024)
+          + dir3 * (cos(w3) * 0.015)
         ) * calm;
 
         vec3 baseN = normalize(vWorldNormal);
         vec3 N = normalize(baseN + vec3(-slope.x, 0.0, slope.y));
         vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 R = reflect(-V, N);
         float ndotv = clamp(dot(N, V), 0.0, 1.0);
-        float fresnel = pow(max(1.0 - ndotv, 0.0001), 3.4);
+        float fresnel = pow(max(1.0 - ndotv, 0.0001), 3.3);
         float schlick = 0.05 + 0.95 * fresnel;
 
-        // Sleek dark reflective pond water + subtle depth vignette
-        float depthVignette = smoothstep(0.15, 0.98, edgeDist);
-        vec3 nightDeep = vec3(0.015, 0.038, 0.052);
-        vec3 dayDeep = vec3(0.034, 0.095, 0.112);
-        vec3 shallowEdge = mix(vec3(0.032, 0.064, 0.072), vec3(0.078, 0.155, 0.152), uDayFactor);
-        vec3 bodyCol = mix(mix(nightDeep, dayDeep, uDayFactor), shallowEdge, depthVignette * 0.55);
+        // Deep obsidian-emerald reflective pond base for crisp golden ripple bar contrast
+        float depthVignette = smoothstep(0.14, 0.98, edgeDist);
+        vec3 nightDeep = vec3(0.004, 0.014, 0.020);
+        vec3 dayDeep = vec3(0.018, 0.056, 0.068);
+        vec3 shallowEdge = mix(vec3(0.012, 0.030, 0.034), vec3(0.048, 0.112, 0.108), uDayFactor);
+        vec3 bodyCol = mix(mix(nightDeep, dayDeep, uDayFactor), shallowEdge, depthVignette * 0.44);
 
-        // Sky / twilight reflection
-        vec3 nightSky = vec3(0.085, 0.145, 0.245);
-        vec3 daySky = vec3(0.36, 0.52, 0.68);
+        // Velvety blue-hour twilight sky reflection -> crisp Kyoto morning reflection
+        vec3 nightSky = vec3(0.052, 0.098, 0.192);
+        vec3 daySky = vec3(0.30, 0.46, 0.64);
         vec3 skyRefl = mix(nightSky, daySky, uDayFactor);
         skyRefl = mix(skyRefl, skyRefl * vec3(0.95, 1.0, 1.08), uWinterWeight * 0.4);
 
-        // Warm amber specular glints from Tea Pavilion Chochin [13.4, 2.35, 5.2] & Path Lantern [9.2, 1.05, 0.6]
-        vec3 lanternPosA = vec3(13.4, 2.35, 5.2);
-        vec3 lanternDirA = normalize(lanternPosA - vWorldPos);
-        float specA = pow(max(dot(N, normalize(lanternDirA + V)), 0.0001), 46.0);
-        float distAttenA = exp(-length(lanternPosA.xz - vWorldPos.xz) * 0.28);
+        // Shimmering animated golden-amber lantern reflection streaks across the ripples!
+        float rippleBar = slope.x * 1.4 + slope.y * 1.1 + ringA * 0.18 + ringB * 0.16;
+        float streakChochin = koiLanternStreak(vWorldPos, R, V, N, vec3(13.4, 2.35, 5.2), 0.24, rippleBar);
+        float streakPathN = koiLanternStreak(vWorldPos, R, V, N, vec3(9.2, 1.05, 0.6), 0.30, rippleBar + 0.4);
+        float streakPathS = koiLanternStreak(vWorldPos, R, V, N, vec3(6.4, 1.05, 8.8), 0.32, rippleBar - 0.3);
 
-        vec3 lanternPosB = vec3(9.2, 1.05, 0.6);
-        vec3 lanternDirB = normalize(lanternPosB - vWorldPos);
-        float specB = pow(max(dot(N, normalize(lanternDirB + V)), 0.0001), 54.0);
-        float distAttenB = exp(-length(lanternPosB.xz - vWorldPos.xz) * 0.34);
+        // Subtle dark vermilion-amber bridge arch reflection beneath Japan_Arch_Bridge (X~9.2..11.2, Z~4.8)
+        float bridgeFootX = 1.0 - smoothstep(0.55, 1.65, abs(vWorldPos.x - 10.2));
+        float bridgeFootZ = 1.0 - smoothstep(0.45, 1.55, abs(vWorldPos.z - 4.8));
+        float bridgeReflMask = bridgeFootX * bridgeFootZ * (0.65 + 0.35 * sin(w2 * 1.3 + t * 0.8));
+        vec3 bridgeRefl = vec3(0.24, 0.048, 0.024) * bridgeReflMask * mix(0.28, 0.46, uDayFactor);
 
         vec3 moonSunDir = normalize(mix(vec3(-0.35, 0.72, -0.58), vec3(0.45, 0.80, 0.35), uDayFactor));
-        float skySpec = pow(max(dot(N, normalize(moonSunDir + V)), 0.0001), 72.0) * (0.20 + 0.36 * uDayFactor);
+        float skySpec = pow(max(dot(N, normalize(moonSunDir + V)), 0.0001), 84.0) * (0.20 + 0.34 * uDayFactor);
 
-        vec3 amberGlintCol = mix(vec3(1.18, 0.64, 0.22), vec3(1.25, 0.48, 0.16), uMatsuriBoost * 0.5);
-        float lanternStrength = uLanternDrive * (0.65 + 0.45 * uMatsuriBoost);
-        vec3 lanternGlints = amberGlintCol * (specA * distAttenA * 0.95 + specB * distAttenB * 0.72) * lanternStrength;
+        vec3 amberGlintCol = mix(vec3(1.28, 0.68, 0.20), vec3(1.34, 0.50, 0.15), uMatsuriBoost * 0.48);
+        float lanternStrength = uLanternDrive * (0.85 + 0.45 * uMatsuriBoost) * (1.0 - 0.55 * uDayFactor);
+        vec3 lanternReflections = amberGlintCol
+          * (streakChochin * 1.25 + streakPathN * 0.92 + streakPathS * 0.78)
+          * lanternStrength;
 
         // Subtle animated caustic shimmer along ripple crests
         float crest = pow(clamp(0.5 + 0.5 * (ringA + ringB) * 0.65, 0.0, 1.0), 3.0);
-        vec3 finalCol = mix(bodyCol, skyRefl, schlick * 0.52)
+        vec3 finalCol = mix(bodyCol, skyRefl, schlick * 0.44)
+          + bridgeRefl
           + skyRefl * (skySpec + crest * 0.04)
-          + lanternGlints;
-        finalCol *= (1.0 - 0.25 * smoothstep(0.86, 1.05, edgeDist));
-        finalCol = min(finalCol, vec3(1.28, 1.08, 0.96));
+          + lanternReflections;
+        finalCol *= (1.0 - 0.28 * smoothstep(0.84, 1.06, edgeDist));
+
+        // Synced Kyoto valley mist along distant water surfaces (pushed past 16m to avoid double-fog wash)
+        if (uMistStrength > 0.001) {
+          float camDist = length(cameraPosition - vWorldPos);
+          float mistFac = clamp(smoothstep(16.0, 48.0, camDist) * uMistStrength * 0.80, 0.0, 0.22);
+          finalCol = mix(finalCol, uMistColor, mistFac);
+        }
+
+        finalCol = min(finalCol, vec3(1.35, 1.12, 0.96));
 
         // Translucent enough looking down so swimming Koi_Fish_0..4 at Y=-0.22 read cleanly beneath Y=-0.16!
-        float alpha = clamp(mix(0.46, 0.84, schlick) + depthVignette * 0.14, 0.44, 0.88);
+        float alpha = clamp(mix(0.48, 0.88, schlick) + depthVignette * 0.14, 0.46, 0.90);
         gl_FragColor = vec4(finalCol, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -743,13 +1501,16 @@ function createKoiPondWaterMaterial() {
   return { material, uniforms };
 }
 
-function createOnsenWaterMaterial() {
+function createOnsenWaterMaterial(lookdevUniforms: SharedJapanLookdevUniforms) {
   const uniforms = {
     uTime: { value: 0 },
     uDayFactor: { value: 0 },
     uWinterWeight: { value: 0 },
     uOnsenSteaming: { value: 1 },
+    uLanternDrive: { value: 1 },
     uReducedMotion: { value: 0 },
+    uMistColor: lookdevUniforms.uMistColor,
+    uMistStrength: lookdevUniforms.uMistStrength,
   };
 
   const material = new THREE.ShaderMaterial({
@@ -777,7 +1538,17 @@ function createOnsenWaterMaterial() {
 
         vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
         vWorldPos = worldPos.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        mat3 m3 = mat3(modelMatrix);
+        vec3 c0 = m3[0];
+        vec3 c1 = m3[1];
+        vec3 c2 = m3[2];
+        vec3 invSqN = vec3(
+          dot(c0, c0) > 1e-6 ? normal.x / dot(c0, c0) : 0.0,
+          dot(c1, c1) > 1e-6 ? normal.y / dot(c1, c1) : 0.0,
+          dot(c2, c2) > 1e-6 ? normal.z / dot(c2, c2) : 0.0
+        );
+        vec3 wn = m3 * invSqN;
+        vWorldNormal = length(wn) > 1e-5 ? normalize(wn) : vec3(0.0, 1.0, 0.0);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -786,7 +1557,10 @@ function createOnsenWaterMaterial() {
       uniform float uDayFactor;
       uniform float uWinterWeight;
       uniform float uOnsenSteaming;
+      uniform float uLanternDrive;
       uniform float uReducedMotion;
+      uniform vec3 uMistColor;
+      uniform float uMistStrength;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
@@ -821,31 +1595,47 @@ function createOnsenWaterMaterial() {
         float ndotv = clamp(dot(N, V), 0.0, 1.0);
         float fresnel = pow(max(1.0 - ndotv, 0.0001), 3.2);
 
-        // Milky turquoise-jade geothermal hot spring (nigori-yu)
-        vec3 jadeDeep = mix(vec3(0.065, 0.22, 0.23), vec3(0.11, 0.34, 0.34), uDayFactor);
-        vec3 turquoiseMilky = mix(vec3(0.18, 0.48, 0.46), vec3(0.32, 0.66, 0.62), uDayFactor);
-        vec3 steamCream = vec3(0.56, 0.78, 0.75);
+        // Translucent dark smoky mineral geothermal spring so golden floating Yuzu & lantern shimmer shine!
+        vec3 jadeDeep = mix(vec3(0.018, 0.058, 0.072), vec3(0.065, 0.20, 0.21), uDayFactor);
+        vec3 turquoiseMilky = mix(vec3(0.045, 0.135, 0.148), vec3(0.16, 0.36, 0.35), uDayFactor);
+        vec3 steamCream = vec3(0.24, 0.34, 0.36);
 
         vec3 waterCol = mix(jadeDeep, turquoiseMilky, smoothstep(0.25, 0.82, mineralSwirl));
-        waterCol = mix(waterCol, steamCream, smoothstep(0.66, 0.94, mineralSwirl) * 0.42 * activity);
+        waterCol = mix(waterCol, steamCream, smoothstep(0.66, 0.94, mineralSwirl) * 0.24 * activity);
 
-        // Glowing submerged amber/teal rim around boulder shelf
+        // Subtle submerged mineral/amber glow around volcanic boulder shelf (never opaque mint!)
         float rimBand = smoothstep(0.42, 0.80, dist) * (1.0 - smoothstep(0.85, 1.08, dist));
         float pulse = 0.88 + 0.12 * sin(t * 1.3);
-        vec3 tealSubGlow = vec3(0.18, 0.78, 0.72) * rimBand * 0.52 * activity * pulse;
-        vec3 amberSubGlow = vec3(1.02, 0.58, 0.18) * (exp(-dist * dist * 2.2) * 0.30 + rimBand * 0.38) * activity * pulse * (1.0 - 0.45 * uDayFactor);
+        vec3 tealSubGlow = vec3(0.14, 0.68, 0.66) * rimBand * 0.18 * activity * pulse;
+        vec3 amberSubGlow = vec3(1.04, 0.58, 0.18) * (exp(-dist * dist * 2.2) * 0.20 + rimBand * 0.26) * activity * pulse * (1.0 - 0.52 * uDayFactor);
 
-        // Specular & cool sky sheen
-        vec3 skyRefl = mix(vec3(0.20, 0.34, 0.46), vec3(0.52, 0.70, 0.82), uDayFactor);
+        // Crisp warm golden lantern shimmer across Onsen ripples from flanking stone lanterns
+        vec3 onsenLanternA = normalize(vec3(-14.6, 1.05, -9.8) - vWorldPos);
+        vec3 onsenLanternB = normalize(vec3(-10.4, 1.05, -7.8) - vWorldPos);
+        float onsenSpecA = pow(max(dot(N, normalize(onsenLanternA + V)), 0.0001), 54.0) * exp(-length(vec2(-14.6, -9.8) - vWorldPos.xz) * 0.30);
+        float onsenSpecB = pow(max(dot(N, normalize(onsenLanternB + V)), 0.0001), 62.0) * exp(-length(vec2(-10.4, -7.8) - vWorldPos.xz) * 0.28);
+        vec3 lanternShimmer = vec3(1.24, 0.68, 0.22) * (onsenSpecA * 1.05 + onsenSpecB * 0.82) * uLanternDrive * (1.0 - 0.58 * uDayFactor);
+
+        // Specular & cool blue-hour sky sheen
+        vec3 skyRefl = mix(vec3(0.10, 0.20, 0.34), vec3(0.42, 0.60, 0.74), uDayFactor);
         vec3 lightDir = normalize(mix(vec3(-0.32, 0.75, -0.52), vec3(0.42, 0.82, 0.36), uDayFactor));
-        float spec = pow(max(dot(N, normalize(lightDir + V)), 0.0001), 64.0) * (0.22 + 0.28 * uDayFactor);
+        float spec = pow(max(dot(N, normalize(lightDir + V)), 0.0001), 72.0) * (0.20 + 0.26 * uDayFactor);
 
-        vec3 finalCol = mix(waterCol + tealSubGlow + amberSubGlow, skyRefl, fresnel * 0.38)
-          + skyRefl * (spec + max(spoutRipples, 0.0) * 0.08);
-        finalCol *= (1.0 - 0.28 * smoothstep(0.86, 1.06, dist));
-        finalCol = min(finalCol, vec3(1.22, 1.12, 1.06));
+        vec3 finalCol = mix(waterCol + tealSubGlow + amberSubGlow, skyRefl, fresnel * 0.36)
+          + skyRefl * (spec + max(spoutRipples, 0.0) * 0.08)
+          + lanternShimmer;
+        finalCol *= (1.0 - 0.32 * smoothstep(0.84, 1.06, dist));
 
-        float alpha = clamp(mix(0.76, 0.94, fresnel) + smoothstep(0.6, 0.95, mineralSwirl) * 0.06, 0.74, 0.96);
+        // Synced Kyoto valley mist (pushed past 16m to avoid double-fog wash)
+        if (uMistStrength > 0.001) {
+          float camDist = length(cameraPosition - vWorldPos);
+          float mistFac = clamp(smoothstep(16.0, 48.0, camDist) * uMistStrength * 0.75, 0.0, 0.22);
+          finalCol = mix(finalCol, uMistColor, mistFac);
+        }
+
+        finalCol = min(finalCol, vec3(1.24, 1.12, 1.06));
+
+        float alpha = clamp(mix(0.52, 0.80, fresnel) + smoothstep(0.65, 0.95, mineralSwirl) * 0.04, 0.50, 0.82);
         gl_FragColor = vec4(finalCol, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -1082,6 +1872,58 @@ interface LoadedGlbResult {
   readonly variant: 'mobile' | 'desktop';
 }
 
+interface LoadedJapanLightmapResult {
+  readonly texture: THREE.Texture | null;
+  readonly variant: 'mobile-webp' | 'webp' | 'none';
+}
+
+function configureJapanLightmapTexture(tex: THREE.Texture): THREE.Texture {
+  tex.name = 'japan_lightmap';
+  tex.channel = 1;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.flipY = false;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+async function loadJapanLightmapWithFallback(
+  textureLoader: THREE.TextureLoader,
+  preferMobile: boolean,
+  mobileUrl: string,
+  desktopUrl: string,
+): Promise<LoadedJapanLightmapResult> {
+  if (preferMobile) {
+    try {
+      const texture = await textureLoader.loadAsync(mobileUrl);
+      return { texture: configureJapanLightmapTexture(texture), variant: 'mobile-webp' };
+    } catch {
+      // Fall back gracefully to desktop 2K lightmap if mobile variant is absent
+    }
+  }
+  try {
+    const texture = await textureLoader.loadAsync(desktopUrl);
+    return { texture: configureJapanLightmapTexture(texture), variant: 'webp' };
+  } catch {
+    // Graceful null fallback when japan_lightmap.webp is not yet present
+    return { texture: null, variant: 'none' };
+  }
+}
+
+function isFabricBreezeMesh(mesh: THREE.Mesh): boolean {
+  const combined = `${mesh.parent?.name || ''} ${mesh.name || ''}`;
+  if (combined.includes('_Frame')) return false;
+  return (
+    combined.includes('Enrich_Tea_Noren') ||
+    combined.includes('Enrich_Onsen_Noren') ||
+    combined.includes('Enrich_Shrine_Nobori')
+  );
+}
+
 async function loadJapanGlbWithFallback(
   gltfLoader: GLTFLoader,
   preferMobile: boolean,
@@ -1114,27 +1956,65 @@ export async function loadJapanSanctuary(
 
   const mobileGlbUrl = resolveAssetUrl('models/japan_sanctuary_mobile.glb', baseUrl);
   const desktopGlbUrl = resolveAssetUrl('models/japan_sanctuary.glb', baseUrl);
+  const mobileLightmapUrl = resolveAssetUrl('textures/japan_lightmap_mobile.webp', baseUrl);
+  const desktopLightmapUrl = resolveAssetUrl('textures/japan_lightmap.webp', baseUrl);
 
   let glbResult: LoadedGlbResult | null = null;
+  let lightmapResult: LoadedJapanLightmapResult = { texture: null, variant: 'none' };
   try {
     await MeshoptDecoder.ready;
     const gltfLoader = new GLTFLoader();
     gltfLoader.setMeshoptDecoder(MeshoptDecoder);
-    glbResult = await loadJapanGlbWithFallback(
-      gltfLoader,
-      preferMobile,
-      mobileGlbUrl,
-      desktopGlbUrl,
-    );
+    const textureLoader = new THREE.TextureLoader();
+    const [loadedGlb, loadedLightmap] = await Promise.all([
+      loadJapanGlbWithFallback(
+        gltfLoader,
+        preferMobile,
+        mobileGlbUrl,
+        desktopGlbUrl,
+      ),
+      loadJapanLightmapWithFallback(
+        textureLoader,
+        preferMobile,
+        mobileLightmapUrl,
+        desktopLightmapUrl,
+      ),
+    ]);
+    glbResult = loadedGlb;
+    lightmapResult = loadedLightmap;
   } catch {
     return null;
   }
 
   if (!glbResult) {
+    lightmapResult.texture?.dispose();
     return null;
   }
 
   const { gltf, variant: assetVariant } = glbResult;
+  const japanLightmapTex = lightmapResult.texture;
+  const lightmapVariant = lightmapResult.variant;
+  const hasLightmap = japanLightmapTex !== null;
+  const fallbackLightmapTex = hasLightmap ? null : createFallbackLightmapTexture();
+  const activeLightmapTex: THREE.Texture = japanLightmapTex ?? fallbackLightmapTex!;
+
+  const lookdevUniforms: SharedJapanLookdevUniforms = {
+    uMotionTime: { value: 0 },
+    uDayFactor: { value: 0 },
+    uWinterWeight: { value: 0 },
+    uLanternDrive: { value: 1 },
+    uMatsuriBoost: { value: 0 },
+    uHasLightmap: { value: hasLightmap ? 1.0 : 0.0 },
+    uLanternBounceStrength: { value: preferMobile ? 3.55 : 3.25 },
+    uSkyBounceColor: { value: NIGHT_JP_SKY_BOUNCE.clone() },
+    uSkyBounceStrength: { value: NIGHT_JP_SKY_STRENGTH },
+    uRimColor: { value: NIGHT_JP_RIM_COLOR.clone() },
+    uRimStrength: { value: 0.15 },
+    uMistColor: { value: NIGHT_JP_MIST_FALLBACK.clone() },
+    uMistStrength: { value: 0.18 },
+    uReducedMotion: { value: 0 },
+  };
+
   const root = gltf.scene;
   root.name = 'Japan_Sanctuary_Root';
   root.updateMatrixWorld(true);
@@ -1168,9 +2048,12 @@ export async function loadJapanSanctuary(
   const replacedPhysicalMaterials = new Set<THREE.Material>();
   const emissiveBindings: EmissiveBinding[] = [];
   const isolatedEmissiveCache = new Map<string, THREE.MeshStandardMaterial>();
+  const fabricMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
   const foliageBindings: FoliageBinding[] = [];
   const seenFoliageMaterials = new Set<THREE.Material>();
   const farDetailCullables: FarDetailCullItem[] = [];
+  let foundSeparateFabricNode = false;
+  let sanctuaryArtSharedFlags: THREE.Vector4 | null = null;
 
   const isDescendantOf = (
     node: THREE.Object3D,
@@ -1194,7 +2077,7 @@ export async function loadJapanSanctuary(
     return false;
   };
 
-  // Traverse scene graph: colliders, Physical->Standard downgrade, shadows, emissives, foliage, LOD cullables
+  // Traverse scene graph: colliders, Physical->Standard downgrade, shadows, emissives, Master Look-Dev, foliage, LOD
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
 
@@ -1271,7 +2154,7 @@ export async function loadJapanSanctuary(
         if (mat instanceof THREE.MeshStandardMaterial && mat.name.includes('Glass_Vending')) {
           mat.vertexColors = false;
           mat.side = THREE.FrontSide;
-          if (obj.geometry && obj.geometry.getAttribute('color')) {
+          if (!Array.isArray(obj.material) && obj.geometry && obj.geometry.getAttribute('color')) {
             obj.geometry.deleteAttribute('color');
           }
         }
@@ -1308,7 +2191,21 @@ export async function loadJapanSanctuary(
         if (!isolated) {
           isolated = mat.clone();
           isolated.name = `${mat.name || 'Mat_JP_Emissive'}__${bucket}`;
-          isolated.toneMapped = preferMobile;
+          delete isolated.userData.__japanLookdevPatched;
+          isolated.onBeforeCompile = THREE.Material.prototype.onBeforeCompile;
+          // Textured emissives (Vending display & Chochin) ALWAYS stay AgX tone-mapped AND share
+          // the single 'japan-master-lookdev-v1' WebGL2 shader program (+0 extra programs!).
+          const isTexturedEmissive = isolated.map !== null && isolated.emissiveMap !== null;
+          isolated.toneMapped = isTexturedEmissive ? true : preferMobile;
+          if (isTexturedEmissive) {
+            patchJapanMasterLookdevMaterial(
+              isolated,
+              activeLightmapTex,
+              lookdevUniforms,
+              SURFACE_FLAGS_DETAIL_EMISSIVE,
+              true,
+            );
+          }
           isolatedEmissiveCache.set(key, isolated);
           emissiveBindings.push({
             material: isolated,
@@ -1316,6 +2213,9 @@ export async function loadJapanSanctuary(
             baseColor: isolated.emissive.clone(),
             baseIntensity: Math.max(0.6, isolated.emissiveIntensity || 1.0),
           });
+        }
+        if (isolated.map && isolated.emissiveMap && !Array.isArray(obj.material) && obj.geometry?.getAttribute('color')) {
+          obj.geometry.deleteAttribute('color');
         }
         updatedMats.push(isolated);
         if (isolated !== mat) matsReassigned = true;
@@ -1341,39 +2241,117 @@ export async function loadJapanSanctuary(
       return;
     }
 
-    // Track foliage materials for seasonal Sakura/Maple tinting + unify Detail_Atlas/Glass shader permutations
-    const inFoliage = isDescendantOf(obj, japanFoliageGroup);
-    for (const mat of getMaterials(obj.material)) {
-      if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
-      // Unify Mat_JP_Detail_Atlas & Mat_JP_Sanctuary_Art with Mat_JP_Detail_Emissive (+0 extra WebGL2 shader programs!)
-      if (
-        (mat.name.includes('Detail_Atlas') || mat.name.includes('Sanctuary_Art')) &&
-        mat.map &&
-        !mat.emissiveMap
-      ) {
-        mat.emissiveMap = mat.map;
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0;
-      }
-      // Uniform single-color Mat_JP_Gold_Brass doesn't need vertexColors (-1 shader program on Mobile Eco)
-      if (mat.name.includes('Gold_Brass') && mat.vertexColors) {
-        mat.vertexColors = false;
-        mat.color.setHex(0xcfa24a);
-        if (obj.geometry && obj.geometry.getAttribute('color')) {
-          obj.geometry.deleteAttribute('color');
+    // Separate Enrich_*_Noren / Enrich_Shrine_Nobori fabric meshes get a cloned Mat_JP_Sanctuary_Art__fabric
+    // sharing the exact same single 'japan-master-lookdev-v1' shader program with windSway = 1.0!
+    const isFabricMesh = isFabricBreezeMesh(obj);
+    if (isFabricMesh) {
+      foundSeparateFabricNode = true;
+      const curMats = getMaterials(obj.material);
+      let fabricReplaced = false;
+      const nextFabricMats = curMats.map((mat) => {
+        if (!(mat instanceof THREE.MeshStandardMaterial) || !mat.map) return mat;
+        let fabricClone = fabricMaterialCache.get(mat.uuid);
+        if (!fabricClone) {
+          fabricClone = mat.clone();
+          fabricClone.name = `${mat.name || 'Mat_JP_Sanctuary_Art'}__fabric`;
+          delete fabricClone.userData.__japanLookdevPatched;
+          fabricClone.onBeforeCompile = THREE.Material.prototype.onBeforeCompile;
+          patchJapanMasterLookdevMaterial(
+            fabricClone,
+            activeLightmapTex,
+            lookdevUniforms,
+            new THREE.Vector4(0.16, 1.0, 1.0, 0.62),
+            false,
+          );
+          fabricMaterialCache.set(mat.uuid, fabricClone);
         }
-      }
-      const foliageBucket = classifyFoliageBucket(obj, mat.name || '');
-      if (foliageBucket && !seenFoliageMaterials.has(mat)) {
-        seenFoliageMaterials.add(mat);
-        foliageBindings.push({ material: mat, bucket: foliageBucket });
-      }
-      if (inFoliage && mat.alphaTest > 0) {
-        mat.side = THREE.DoubleSide;
+        fabricReplaced = true;
+        return fabricClone;
+      });
+      if (fabricReplaced) {
+        obj.material = Array.isArray(obj.material) ? nextFabricMats : nextFabricMats[0]!;
       }
     }
 
-    // Selective directional shadows: architectural structures & trees cast shadows; flat terrain/gravel only receives
+    // Patch Foliage (`japan-foliage-lookdev-v1`) and Static PBR (`japan-master-lookdev-v1`) -> +0 extra WebGL2 programs!
+    const inFoliage = isDescendantOf(obj, japanFoliageGroup);
+    const isSingleMatMesh = !Array.isArray(obj.material);
+
+    for (const mat of getMaterials(obj.material)) {
+      if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+      const matName = mat.name || '';
+
+      // 1) Uniform single-color Mat_JP_Gold_Brass stays vertexColors=false on standard untextured program
+      if (matName.includes('Gold_Brass')) {
+        if (mat.vertexColors) {
+          mat.vertexColors = false;
+          if (mat.color.r > 0.95 && mat.color.g > 0.95 && mat.color.b > 0.95) {
+            mat.color.setHex(0xcfa24a);
+          }
+        }
+        if (isSingleMatMesh && obj.geometry && obj.geometry.getAttribute('color')) {
+          obj.geometry.deleteAttribute('color');
+        }
+        continue;
+      }
+
+      // 2) Botanical alpha-masked foliage cards (`Japan_Foliage` ONLY; never `Mat_JP_Bamboo_Stalk`!)
+      const isAlphaFoliage = inFoliage || mat.alphaTest > 0;
+      const foliageBucket = isAlphaFoliage ? classifyFoliageBucket(obj, matName, inFoliage) : null;
+      if (foliageBucket) {
+        if (!seenFoliageMaterials.has(mat)) {
+          seenFoliageMaterials.add(mat);
+          foliageBindings.push({ material: mat, bucket: foliageBucket });
+          patchJapanFoliageMaterial(mat, lookdevUniforms);
+        }
+        if (mat.alphaTest > 0) {
+          mat.side = THREE.DoubleSide;
+        }
+        continue;
+      }
+
+      // 3) ALL opaque baked textured Japan_Static materials (6+ Nano Banana PBR + Detail_Atlas + Sanctuary_Art)
+      //    compile into ONE SINGLE 'japan-master-lookdev-v1' WebGL2 shader program!
+      if (mat.map && !mat.transparent && mat.alphaTest === 0) {
+        if (isSingleMatMesh && obj.geometry && obj.geometry.getAttribute('color')) {
+          obj.geometry.deleteAttribute('color');
+        }
+        if (!mat.userData.__japanLookdevPatched) {
+          const flags = resolveJapanSurfaceFlags(matName, name, false);
+          // Rigid Sanctuary_Art starts with windSway = 0.0 (flipped to 1.0 only if merged GLB has no separate Noren/Nobori nodes)
+          if (matName.includes('Sanctuary_Art') && !matName.includes('__fabric')) {
+            flags.y = 0.0;
+            sanctuaryArtSharedFlags = flags;
+          }
+          patchJapanMasterLookdevMaterial(
+            mat,
+            activeLightmapTex,
+            lookdevUniforms,
+            flags,
+            false,
+          );
+        }
+        continue;
+      }
+
+      // 4) Any remaining opaque untextured vertex-colored Japan_Static material (Mat_JP_Stone_Matte / Mat_JP_Lacquer_Semi)
+      //    replaces its own single vertexColors program 1-for-1 (+0 extra programs; UV2-guarded for Koi_Fish!).
+      if (!mat.map && !mat.transparent && mat.alphaTest === 0 && mat.vertexColors) {
+        if (!mat.userData.__japanLookdevPatched) {
+          const flags = resolveJapanSurfaceFlags(matName, name, false);
+          flags.y = 0.0;
+          patchJapanMasterLookdevMaterial(
+            mat,
+            activeLightmapTex,
+            lookdevUniforms,
+            flags,
+            false,
+          );
+        }
+      }
+    }
+
+    // Selective directional shadows: architectural structures & trees cast shadows; flat terrain/moss/gravel only receives
     const combinedNames = `${parentName} ${name}`;
     const isFlatGroundOrDetail =
       combinedNames.includes('Plinth') ||
@@ -1385,7 +2363,8 @@ export async function loadJapanSanctuary(
       combinedNames.includes('Tobi') ||
       combinedNames.includes('Pebble') ||
       combinedNames.includes('Moss') ||
-      combinedNames.includes('Basin');
+      combinedNames.includes('Basin') ||
+      hasMaterialName(obj, (m) => m === 'Mat_JP_Moss_Ground');
 
     obj.castShadow = !isFlatGroundOrDetail;
     obj.receiveShadow = true;
@@ -1425,15 +2404,21 @@ export async function loadJapanSanctuary(
     }
   });
 
+  // Legacy merged-GLB compatibility: if Noren/Nobori were merged into Japan_Static_Merged,
+  // enable world-anchored fabric breeze regions on Mat_JP_Sanctuary_Art (Fusuma/Map/Gravel stay 100% rigid!).
+  if (!foundSeparateFabricNode && sanctuaryArtSharedFlags !== null) {
+    (sanctuaryArtSharedFlags as THREE.Vector4).y = 1.0;
+  }
+
   // Dispose replaced MeshPhysicalMaterial wrappers
   for (const oldMat of replacedPhysicalMaterials) {
     oldMat.dispose();
   }
   replacedPhysicalMaterials.clear();
 
-  // Bind custom Koi Pond & Onsen animated water shaders
+  // Bind custom Koi Pond & Onsen animated water shaders (sharing live Kyoto valley mist uniform!)
   const koiPondWaterMesh = findNamedMesh(japanWaterGroup ?? undefined, root, 'Japan_Koi_Pond_Water');
-  const koiPondWater = createKoiPondWaterMaterial();
+  const koiPondWater = createKoiPondWaterMaterial(lookdevUniforms);
   if (koiPondWaterMesh) {
     koiPondWaterMesh.material = koiPondWater.material;
     koiPondWaterMesh.castShadow = false;
@@ -1442,7 +2427,7 @@ export async function loadJapanSanctuary(
   }
 
   const onsenWaterMesh = findNamedMesh(japanWaterGroup ?? undefined, root, 'Japan_Onsen_Water');
-  const onsenWater = createOnsenWaterMaterial();
+  const onsenWater = createOnsenWaterMaterial(lookdevUniforms);
   if (onsenWaterMesh) {
     onsenWaterMesh.material = onsenWater.material;
     onsenWaterMesh.castShadow = false;
@@ -1450,17 +2435,21 @@ export async function loadJapanSanctuary(
     onsenWaterMesh.renderOrder = 2;
   }
 
-  // 1-draw-call lantern glow halos & ground light pools (0 extra PointLights!)
+  // 1-draw-call feathered atmospheric lantern & Onsen mist halos (0 extra PointLights!)
   const glowHalos = createJapanGlowHalos();
+  glowHalos.uniforms.uHasLightmap.value = hasLightmap ? 1.0 : 0.0;
   root.add(glowHalos.mesh);
 
   // GPU Onsen Steam Plume (28 mobile / 44 desktop)
   const onsenSteam = createOnsenSteamPlume(preferMobile);
   root.add(onsenSteam.points);
 
-  // Optional tiny meshes hidden only in wide isometric diorama (100% visible in 3P/cutaway)
+  // Optional tiny meshes hidden only in wide isometric diorama (100% visible when < 18m close)
   const vendingGlassMesh = findNamedMesh(props.Prop_Vending_Machine, root, 'Vending_Showcase_Glass');
   const onsenGlowMesh = findNamedMesh(japanEmissiveGroup ?? undefined, root, 'Emissive_JP_Onsen_Glow');
+  const waterTricklesGlassMesh = findNamedMesh(japanWaterGroup ?? undefined, root, 'Japan_Water_Trickles_Glass');
+  const shishiStandMesh = findNamedMesh(props.Prop_Shishi_Odoshi, root, 'Shishi_Odoshi_Stand');
+  const jizoSculptMesh = findNamedMesh(props.Prop_Jizo_Shrine, root, 'Jizo_Shrine_Sculpt');
 
   // Resolve 5 Swimming Koi (`Koi_Fish_0..4`)
   const koiConfigs: KoiOrbitConfig[] = [];
@@ -1643,6 +2632,15 @@ export async function loadJapanSanctuary(
     if (onsenGlowMesh && onsenGlowMesh.visible === hideTinyInWideDiorama) {
       onsenGlowMesh.visible = !hideTinyInWideDiorama;
     }
+    if (waterTricklesGlassMesh && waterTricklesGlassMesh.visible === hideTinyInWideDiorama) {
+      waterTricklesGlassMesh.visible = !hideTinyInWideDiorama;
+    }
+    if (shishiStandMesh && shishiStandMesh.visible === hideTinyInWideDiorama) {
+      shishiStandMesh.visible = !hideTinyInWideDiorama;
+    }
+    if (jizoSculptMesh && jizoSculptMesh.visible === hideTinyInWideDiorama) {
+      jizoSculptMesh.visible = !hideTinyInWideDiorama;
+    }
 
     const playerStrictlyInside =
       params.viewMode === 'interior' &&
@@ -1696,13 +2694,54 @@ export async function loadJapanSanctuary(
     const nightBoost = 1.0 - 0.72 * dayFactor;
     const lanternDrive = effectiveLanternDrive * nightBoost;
     const vendingDrive = 0.24 + 0.86 * (1.0 - dayFactor);
+    const onsenHaloDrive = effectiveOnsenSteam * (0.35 + 0.65 * (1.0 - dayFactor));
 
     glowHalos.uniforms.uTime.value = motionTime;
     glowHalos.uniforms.uLanternDrive.value = lanternDrive;
     glowHalos.uniforms.uVendingDrive.value = vendingDrive;
+    glowHalos.uniforms.uOnsenDrive.value = onsenHaloDrive;
     glowHalos.uniforms.uMatsuriBoost.value = effectiveMatsuriBoost;
     glowHalos.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
-    glowHalos.mesh.visible = lanternDrive > 0.004 || vendingDrive > 0.004;
+    glowHalos.mesh.visible =
+      lanternDrive > 0.004 || vendingDrive > 0.004 || onsenHaloDrive > 0.004;
+
+    // 2B. Sync Master Look-Dev Cycles UV2 RGB Lightmap, Moonlit Rim & Kyoto Valley Mist uniforms (0 allocations!)
+    const seasonIdxA = Math.floor(seasonWrapped) % 4;
+    const seasonIdxB = (seasonIdxA + 1) % 4;
+    const seasonFrac = seasonWrapped - Math.floor(seasonWrapped);
+    SCRATCH_JP_SKY_A.copy(DAY_JP_SKY_BOUNCE[seasonIdxA]!);
+    SCRATCH_JP_SKY_B.copy(DAY_JP_SKY_BOUNCE[seasonIdxB]!);
+    SCRATCH_JP_SKY_A.lerp(SCRATCH_JP_SKY_B, seasonFrac);
+    const daySkyStr =
+      DAY_JP_SKY_STRENGTH[seasonIdxA]! * (1 - seasonFrac) +
+      DAY_JP_SKY_STRENGTH[seasonIdxB]! * seasonFrac;
+    const nightSkyStr = NIGHT_JP_SKY_STRENGTH + winterWeight * 0.10;
+
+    lookdevUniforms.uMotionTime.value = motionTime;
+    lookdevUniforms.uDayFactor.value = dayFactor;
+    lookdevUniforms.uWinterWeight.value = winterWeight;
+    lookdevUniforms.uLanternDrive.value = effectiveLanternDrive;
+    lookdevUniforms.uMatsuriBoost.value = effectiveMatsuriBoost;
+    lookdevUniforms.uLanternBounceStrength.value = params.singlePass ? 3.55 : 3.25;
+    lookdevUniforms.uSkyBounceColor.value
+      .copy(NIGHT_JP_SKY_BOUNCE)
+      .lerp(SCRATCH_JP_SKY_A, dayFactor);
+    lookdevUniforms.uSkyBounceStrength.value =
+      nightSkyStr + (daySkyStr - nightSkyStr) * dayFactor;
+    lookdevUniforms.uRimColor.value
+      .copy(NIGHT_JP_RIM_COLOR)
+      .lerp(DAY_JP_RIM_COLOR, dayFactor);
+    lookdevUniforms.uRimStrength.value =
+      (0.15 + 0.06 * winterWeight) * (1.0 - 0.68 * dayFactor);
+    if (params.skyMistColor) {
+      lookdevUniforms.uMistColor.value.copy(params.skyMistColor);
+    } else {
+      SCRATCH_JP_MIST.copy(NIGHT_JP_MIST_FALLBACK).lerp(DAY_JP_MIST_FALLBACK, dayFactor);
+      lookdevUniforms.uMistColor.value.copy(SCRATCH_JP_MIST);
+    }
+    lookdevUniforms.uMistStrength.value =
+      (0.18 + 0.04 * Math.max(autumnWeight, winterWeight)) * (1.0 - 0.72 * dayFactor);
+    lookdevUniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
 
     // 3. Sync GLB emissive materials (with singlePass AgX toneMapped parity)
     const singlePassChanged = lastSinglePass !== params.singlePass;
@@ -1760,6 +2799,7 @@ export async function loadJapanSanctuary(
     onsenWater.uniforms.uDayFactor.value = dayFactor;
     onsenWater.uniforms.uWinterWeight.value = winterWeight;
     onsenWater.uniforms.uOnsenSteaming.value = effectiveOnsenSteam;
+    onsenWater.uniforms.uLanternDrive.value = effectiveLanternDrive;
     onsenWater.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
 
     // 5. Onsen GPU Steam Plume (28 mobile / 44 desktop; paused when strictly indoors)
@@ -1947,11 +2987,22 @@ export async function loadJapanSanctuary(
         disposeMaterialAndTextures(mat, disposedMaterials, disposedTextures);
       }
     });
+
+    if (japanLightmapTex && !disposedTextures.has(japanLightmapTex)) {
+      disposedTextures.add(japanLightmapTex);
+      japanLightmapTex.dispose();
+    }
+    if (fallbackLightmapTex && !disposedTextures.has(fallbackLightmapTex)) {
+      disposedTextures.add(fallbackLightmapTex);
+      fallbackLightmapTex.dispose();
+    }
   };
 
   return {
     root,
     assetVariant,
+    lightmapVariant,
+    hasLightmap,
     props,
     floorColliderMeshes,
     blockerColliderMeshes,

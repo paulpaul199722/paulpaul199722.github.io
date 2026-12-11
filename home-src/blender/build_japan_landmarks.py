@@ -34,7 +34,19 @@ from mathutils import Euler, Matrix, Vector
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _ATLAS_IMAGE_PATH = _SCRIPT_DIR / "textures" / "Japan_Detail_Atlas.png"
 _ATLAS_UV_JSON_PATH = _SCRIPT_DIR / "textures" / "japan_atlas_uv.json"
+_PBR_DIR = _SCRIPT_DIR / "textures" / "pbr"
 _ATLAS_UV_CACHE: dict[str, tuple[float, float, float, float]] | None = None
+
+_PBR_MATERIAL_UV_SCALE: dict[str, float] = {
+    "Mat_JP_Moss_Ground": 0.28,
+    "Mat_JP_Granite_Stone": 0.70,
+    "Mat_JP_Granite_Dark": 0.70,
+    "Mat_JP_Vermilion_Lacquer": 0.65,
+    "Mat_JP_Cedar_Timber": 0.75,
+    "Mat_JP_Cedar_Dark_Tex": 0.75,
+    "Mat_JP_Kawara_Roof": 0.90,
+    "Mat_JP_Bamboo_Stalk": 0.70,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -259,18 +271,157 @@ def _make_atlas_pbr(
     return mat
 
 
+def _load_pbr_albedo_image(filename: str) -> bpy.types.Image:
+    """Load one seamless 512x512 Nano Banana PBR albedo image once in sRGB and pack cleanly."""
+    stem = Path(filename).stem
+    img = bpy.data.images.get(filename) or bpy.data.images.get(stem)
+    if img is None:
+        img_path = _PBR_DIR / filename
+        if not img_path.exists():
+            raise FileNotFoundError(f"Missing seamless Japanese PBR albedo texture: {img_path}")
+        img = bpy.data.images.load(str(img_path), check_existing=True)
+    img.name = filename
+    img.colorspace_settings.name = "sRGB"
+    if img.packed_file is None:
+        try:
+            img.pack()
+        except Exception:
+            pass
+    return img
+
+
+def _make_textured_pbr(
+    name: str,
+    image_filename: str,
+    *,
+    roughness: float,
+    metallic: float = 0.0,
+    tint_hex: str | None = None,
+) -> bpy.types.Material:
+    """Create/reuse a lightweight Principled BSDF material backed by a seamless PBR albedo texture.
+
+    Strictly ZERO Coat/Sheen/Specular extensions and ZERO Vertex Color multiply links so
+    all textured Japan_Static PBR materials compile into 1 shared WebGL2 shader program!
+    Optional `tint_hex` multiplies via RGBA Mix (exported by Blender 5.3 as `baseColorFactor`
+    sharing the exact same embedded image!).
+    """
+    existing = bpy.data.materials.get(name)
+    if existing is not None:
+        return existing
+
+    img = _load_pbr_albedo_image(image_filename)
+    mat = bpy.data.materials.new(name=name)
+    mat.use_backface_culling = True
+    nt = _ensure_mat_nodes(mat)
+    bsdf = nt.nodes.get("Principled BSDF")
+    if bsdf is None:
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        out = nt.nodes.get("Material Output") or nt.nodes.new("ShaderNodeOutputMaterial")
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    tex.extension = "REPEAT"
+    tex.interpolation = "Linear"
+    tex.location = (-520, 220)
+
+    if tint_hex is not None:
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MULTIPLY"
+        mix.inputs["Factor"].default_value = 1.0
+        mix.inputs["B"].default_value = hex_to_linear_rgba(tint_hex, 1.0)
+        mix.location = (-240, 220)
+        nt.links.new(tex.outputs["Color"], mix.inputs["A"])
+        nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+    else:
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+
+    bsdf.inputs["Roughness"].default_value = float(roughness)
+    bsdf.inputs["Metallic"].default_value = float(metallic)
+    for sock_name, val in (
+        ("Coat Weight", 0.0),
+        ("Sheen Weight", 0.0),
+        ("Specular IOR Level", 0.5),
+        ("IOR", 1.5),
+    ):
+        sock = bsdf.inputs.get(sock_name)
+        if sock is not None:
+            sock.default_value = val
+
+    return mat
+
+
+def get_or_create_japan_pbr_materials() -> dict[str, bpy.types.Material]:
+    """Create or reuse the 6 seamless Nano Banana PBR materials (+2 dark-tinted shared-image variants)."""
+    return {
+        "moss_ground": _make_textured_pbr(
+            "Mat_JP_Moss_Ground",
+            "Japan_Moss_Albedo.png",
+            roughness=0.90,
+            metallic=0.0,
+        ),
+        "granite_stone": _make_textured_pbr(
+            "Mat_JP_Granite_Stone",
+            "Japan_Granite_Albedo.png",
+            roughness=0.78,
+            metallic=0.02,
+        ),
+        "granite_dark": _make_textured_pbr(
+            "Mat_JP_Granite_Dark",
+            "Japan_Granite_Albedo.png",
+            roughness=0.78,
+            metallic=0.02,
+            tint_hex="#565c62",
+        ),
+        "vermilion_lacquer": _make_textured_pbr(
+            "Mat_JP_Vermilion_Lacquer",
+            "Japan_Lacquer_Albedo.png",
+            roughness=0.40,
+            metallic=0.04,
+        ),
+        "cedar_timber": _make_textured_pbr(
+            "Mat_JP_Cedar_Timber",
+            "Japan_Cedar_Albedo.png",
+            roughness=0.66,
+            metallic=0.0,
+        ),
+        "cedar_dark_tex": _make_textured_pbr(
+            "Mat_JP_Cedar_Dark_Tex",
+            "Japan_Cedar_Albedo.png",
+            roughness=0.66,
+            metallic=0.0,
+            tint_hex="#524236",
+        ),
+        "kawara_roof": _make_textured_pbr(
+            "Mat_JP_Kawara_Roof",
+            "Japan_Kawara_Albedo.png",
+            roughness=0.36,
+            metallic=0.14,
+        ),
+        "bamboo_stalk": _make_textured_pbr(
+            "Mat_JP_Bamboo_Stalk",
+            "Japan_Bamboo_Albedo.png",
+            roughness=0.48,
+            metallic=0.0,
+        ),
+    }
+
+
 def _build_japan_materials() -> dict[str, bpy.types.Material]:
     """Create/reuse the concise shared Japanese Sanctuary material palette."""
     atlas_img = _load_japan_atlas_image()
+    pbr = get_or_create_japan_pbr_materials()
     return {
-        "vermilion": _make_clean_pbr("Mat_JP_Vermilion", "#b82e1f", roughness=0.48),
-        "cedar_dark": _make_clean_pbr("Mat_JP_Cedar_Dark", "#2d221c", roughness=0.78),
-        "hinoki": _make_clean_pbr("Mat_JP_Hinoki_Warm", "#b88a58", roughness=0.62),
-        "kawara": _make_clean_pbr("Mat_JP_Kawara_Tile", "#1e2128", roughness=0.44, metallic=0.08),
-        "stone_mossy": _make_clean_pbr("Mat_JP_Stone_Mossy", "#5a5e5a", roughness=0.86),
-        "basalt_dark": _make_clean_pbr("Mat_JP_Basalt_Dark", "#282b30", roughness=0.82),
-        "bamboo_green": _make_clean_pbr("Mat_JP_Bamboo_Green", "#4c743d", roughness=0.52),
-        "bamboo_dry": _make_clean_pbr("Mat_JP_Bamboo_Dry", "#9e8756", roughness=0.72),
+        "moss_ground": pbr["moss_ground"],
+        "vermilion": pbr["vermilion_lacquer"],
+        "cedar_dark": pbr["cedar_dark_tex"],
+        "hinoki": pbr["cedar_timber"],
+        "kawara": pbr["kawara_roof"],
+        "stone_mossy": pbr["granite_stone"],
+        "basalt_dark": pbr["granite_dark"],
+        "bamboo_green": pbr["bamboo_stalk"],
+        "bamboo_dry": pbr["bamboo_stalk"],
         "tatami": _make_clean_pbr("Mat_JP_Tatami", "#a9a26e", roughness=0.88),
         "gold_brass": _make_clean_pbr("Mat_JP_Gold_Brass", "#cfa24a", roughness=0.32, metallic=0.82),
         "cloth_red": _make_clean_pbr("Mat_JP_Cloth_Red", "#a82422", roughness=0.90),
@@ -297,13 +448,6 @@ def _build_japan_materials() -> dict[str, bpy.types.Material]:
             emission_hex="#ffb65c",
             emission_strength=5.5,
         ),
-        "em_vending": _make_clean_pbr(
-            "Mat_JP_Emissive_Vending",
-            "#fff1d8",
-            roughness=0.25,
-            emission_hex="#fff1d8",
-            emission_strength=4.8,
-        ),
         "em_onsen": _make_clean_pbr(
             "Mat_JP_Emissive_Onsen",
             "#66d9cc",
@@ -327,7 +471,7 @@ def _build_japan_materials() -> dict[str, bpy.types.Material]:
     }
 
 
-_VCOL_MAT_NAMES = frozenset({"Mat_JP_Vending_Body", "Mat_JP_Glass_Vending"})
+_VCOL_MAT_NAMES = frozenset({"Mat_JP_Vending_Body"})
 
 
 # ---------------------------------------------------------------------------
@@ -389,22 +533,68 @@ def _ensure_explicit_uv_tag(bm: bmesh.types.BMesh):
     return layer
 
 
-def _bm_apply_box_uv_untagged(bm: bmesh.types.BMesh, scale: float = 1.0) -> None:
-    """Apply box UV projection ONLY to BMesh faces without explicit atlas UVs."""
+def _bm_apply_box_uv_untagged(
+    bm: bmesh.types.BMesh,
+    scale: float = 1.0,
+    materials: Sequence[bpy.types.Material] | None = None,
+) -> None:
+    """Apply world-scale box UV projection ONLY to BMesh faces without explicit atlas/roof UVs."""
     uv_layer = _ensure_uv_layer(bm)
     tag_layer = bm.faces.layers.int.get("_explicit_uv")
+    mat_scales: list[float] = []
+    if materials is not None:
+        for m in materials:
+            mname = m.name if m is not None else ""
+            mat_scales.append(_PBR_MATERIAL_UV_SCALE.get(mname, scale))
     for f in bm.faces:
         if tag_layer is not None and f[tag_layer] == 1:
             continue
+        f_scale = mat_scales[f.material_index] if (materials is not None and 0 <= f.material_index < len(mat_scales)) else scale
         nx, ny, nz = abs(f.normal.x), abs(f.normal.y), abs(f.normal.z)
         for loop in f.loops:
             co = loop.vert.co
             if nz >= nx and nz >= ny:
-                loop[uv_layer].uv = (co.x * scale, co.y * scale)
+                loop[uv_layer].uv = (co.x * f_scale, co.y * f_scale)
             elif nx >= ny:
-                loop[uv_layer].uv = (co.y * scale, co.z * scale)
+                loop[uv_layer].uv = (co.y * f_scale, co.z * f_scale)
             else:
-                loop[uv_layer].uv = (co.x * scale, co.z * scale)
+                loop[uv_layer].uv = (co.x * f_scale, co.z * f_scale)
+
+
+def _bm_tag_bamboo_stalk_uv(
+    bm: bmesh.types.BMesh,
+    faces: Sequence[bmesh.types.BMFace],
+    *,
+    axis: str = "Z",
+    center_xy: tuple[float, float] = (0.0, 0.0),
+    col_index: int = 2,
+    v_scale: float = 0.65,
+) -> None:
+    """Map individual cylindrical bamboo stalks onto ONE clean culm column of Japan_Bamboo_Albedo."""
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = _ensure_explicit_uv_tag(bm)
+    col = col_index % 14
+    u_base = (col + 0.12) / 14.0
+    u_span = 0.76 / 14.0
+    c0, c1 = center_xy
+    for f in faces:
+        if not f.is_valid:
+            continue
+        f[tag_layer] = 1
+        for loop in f.loops:
+            co = loop.vert.co
+            if axis == "Z":
+                ang = math.atan2(co.y - c1, co.x - c0)
+                v = co.z * v_scale
+            elif axis == "Y":
+                ang = math.atan2(co.z - c1, co.x - c0)
+                v = co.y * v_scale
+            else:
+                ang = math.atan2(co.z - c1, co.y - c0)
+                v = co.x * v_scale
+            # Triangle-wave u wrap around cylinder [0..1..0] so zero seam jump inside the single bamboo stalk!
+            t = abs(((ang / math.pi) + 1.0) % 2.0 - 1.0)
+            loop[uv_layer].uv = (u_base + t * u_span, v)
 
 
 def _bm_add_uv_quad(
@@ -1143,16 +1333,20 @@ def _finalize_object(
     if recalc_normals:
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
-    # Guarantee any mesh referencing a vertex-color-multiplied material carries a clean Color layer
+    # Guarantee meshes using vertex-colored enamel carry Color, while stripping unused legacy
+    # vertex color layers from all textured PBR / atlas / metal sculpt meshes (0 COLOR_0 leaks!).
     uses_vcol = any(m.name in _VCOL_MAT_NAMES for m in materials)
-    if uses_vcol and bm.loops.layers.color.get("Color") is None:
-        _init_white_vcol(bm)
+    if uses_vcol:
+        if bm.loops.layers.color.get("Color") is None:
+            _init_white_vcol(bm)
+    else:
+        for col_layer in list(bm.loops.layers.color):
+            bm.loops.layers.color.remove(col_layer)
 
-    # If any faces already carry explicit atlas UVs, fill ONLY untagged faces with box UVs before export
-    has_bm_uv = bm.loops.layers.uv.get("UVMap") is not None
+    # Apply per-material world-scale box UVs to ALL untagged faces (preserving explicit atlas/roof/bamboo UVs!)
     tag_layer = bm.faces.layers.int.get("_explicit_uv")
-    if has_bm_uv and custom_uv_fn is None:
-        _bm_apply_box_uv_untagged(bm, scale=uv_scale)
+    if custom_uv_fn is None and not is_collider:
+        _bm_apply_box_uv_untagged(bm, scale=uv_scale, materials=materials)
     if tag_layer is not None:
         bm.faces.layers.int.remove(tag_layer)
 
@@ -1508,7 +1702,7 @@ def _add_curved_gabled_roof(
             return (cx + u_ridge * half_w, cy + v_slope * half_d, z_curve + dz)
         return (cx + v_slope * half_w, cy + u_ridge * half_d, z_curve + dz)
 
-    # Roof shell stations along ridge (-1..+1)
+    # Roof shell stations along ridge (-1..+1) with explicit slope-aligned Kawara UVs (U along eave, V up slope!)
     u_vals = [-1.0, -0.55, 0.0, 0.55, 1.0]
     v_vals = [(-1.0 + 2.0 * i / (steps_slope * 2)) for i in range(steps_slope * 2 + 1)]
     sections: list[list[tuple[float, float, float]]] = []
@@ -1521,7 +1715,28 @@ def _add_curved_gabled_roof(
         for v in reversed(v_vals):
             ring.append(_pt(u, v, -thick * 0.5))
         sections.append(ring)
-    _bm_add_loft(bm, sections, mat_idx=tile_idx, cap_start=True, cap_end=True, close_ring=True)
+    roof_faces = _bm_add_loft(bm, sections, mat_idx=tile_idx, cap_start=True, cap_end=True, close_ring=True)
+
+    # Align Kawara tile courses parallel to eaves: U = along ridge * 0.90, V = up slope from eave * 0.90
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = _ensure_explicit_uv_tag(bm)
+    slope_half = half_d if ridge_axis == "X" else half_w
+    slope_len = math.hypot(slope_half, max(0.05, ridge_z - eave_z))
+    slope_ratio = slope_len / max(slope_half, 1e-4)
+    tile_scale = 0.90
+    for f in roof_faces:
+        if not f.is_valid:
+            continue
+        f[tag_layer] = 1
+        for loop in f.loops:
+            co = loop.vert.co
+            if ridge_axis == "X":
+                u_m = co.x - cx
+                dist_from_eave = max(0.0, slope_half - abs(co.y - cy)) * slope_ratio
+            else:
+                u_m = co.y - cy
+                dist_from_eave = max(0.0, slope_half - abs(co.x - cx)) * slope_ratio
+            loop[uv_layer].uv = (u_m * tile_scale, dist_from_eave * tile_scale)
 
     # Raised kawara cylindrical tile ribs (marugawara) running down both slopes
     for ri in range(n_ribs):
@@ -1630,7 +1845,7 @@ def _add_mini_torii(
             mat_idx=vermilion_idx,
         )
         # Dark collar ring (daiwa)
-        _bm_add_cylinder(bm, p_rad * 1.02, p_rad * 1.06, 0.07, segments=10, center=(px_top, cy, p_top_z - 0.03), mat_idx=kawara_idx)
+        _bm_add_cylinder(bm, p_rad * 1.02, p_rad * 1.06, 0.07, segments=10, center=(px_top, cy, p_top_z - 0.03), mat_idx=basalt_idx)
         # Wooden wedge (kusabi) on nuki
         _bm_add_box(bm, (0.24, 0.08, 0.06), center=(px_bot - side * 0.04, cy, cz + height_z - 0.72), mat_idx=cedar_idx)
 
@@ -1680,7 +1895,7 @@ def _add_mini_torii(
             (x, cy - 0.15 * taper, z_ka + 0.08),
         ])
     _bm_add_loft(bm, shimaki_secs, mat_idx=vermilion_idx, cap_start=True, cap_end=True)
-    _bm_add_loft(bm, kasagi_secs, mat_idx=kawara_idx, cap_start=True, cap_end=True)
+    _bm_add_loft(bm, kasagi_secs, mat_idx=basalt_idx, cap_start=True, cap_end=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1725,8 +1940,8 @@ def _build_torii_gate(
             (0.22, 0.56),
         ]
         _bm_add_lathe(bm, kame_prof, segments=12, center=(px_bot, 0.0, 0.0), mat_idx=1, cap_bottom=True, cap_top=True)
-        # Blackened copper base collar sleeve (nemaki) + brass trim band
-        _bm_add_cylinder(bm, 0.215, 0.205, 0.36, segments=18, center=(px_bot, 0.0, 0.72), mat_idx=2)
+        # Blackened stone/copper base collar sleeve (nemaki) + brass trim band
+        _bm_add_cylinder(bm, 0.215, 0.205, 0.36, segments=18, center=(px_bot, 0.0, 0.72), mat_idx=1)
         _bm_add_cylinder(bm, 0.212, 0.212, 0.045, segments=18, center=(px_bot, 0.0, 0.90), mat_idx=4)
 
         # 2. Tapered inward-canting vermilion pillar (hashira)
@@ -1743,7 +1958,7 @@ def _build_torii_gate(
         )
 
         # 3. Top collar rings (daiwa) + brass ring accent
-        _bm_add_cylinder(bm, 0.185, 0.195, 0.11, segments=20, center=(px_top, 0.0, pillar_top_z - 0.05), mat_idx=2)
+        _bm_add_cylinder(bm, 0.185, 0.195, 0.11, segments=20, center=(px_top, 0.0, pillar_top_z - 0.05), mat_idx=1)
         _bm_add_cylinder(bm, 0.198, 0.198, 0.032, segments=20, center=(px_top, 0.0, pillar_top_z - 0.11), mat_idx=4)
 
         # 4. Protruding wooden locking wedges (kusabi) & mortise shoulders on nuki
@@ -1799,7 +2014,7 @@ def _build_torii_gate(
         ])
 
     _bm_add_loft(bm, shimaki_secs, mat_idx=0, cap_start=True, cap_end=True)
-    _bm_add_loft(bm, kasagi_secs, mat_idx=2, cap_start=True, cap_end=True)
+    _bm_add_loft(bm, kasagi_secs, mat_idx=1, cap_start=True, cap_end=True)
     # Central bronze crest cap along top kasagi ridge
     _bm_add_box(bm, (0.46, 0.14, 0.06), center=(0.0, 0.0, 4.21), mat_idx=4, bevel=0.012)
 
@@ -1899,11 +2114,8 @@ def _build_vending_machine(
     root = _create_empty("Prop_Vending_Machine", pivot_bl, groups["Japan_Static"], rot_euler=(0.0, 0.0, rot_z))
 
     mat_list = [
-        mats["vending_body"],  # 0 (vertex-color enabled; white = #e6dfd2 ivory enamel)
-        mats["vermilion"],     # 1 (retro Japanese red header/trim stripe)
-        mats["basalt_dark"],   # 2 (recesses, plinth, louvers, bin openings)
-        mats["gold_brass"],    # 3 (coin slot, metallic trim, caps)
-        mats["kawara"],        # 4 (dark chrome bezel & feet)
+        mats["vending_body"],  # 0 (vertex-color enabled retro painted enamel metal!)
+        mats["gold_brass"],    # 1 (coin slot, metallic trim, caps)
     ]
     bm = bmesh.new()
     _init_white_vcol(bm)
@@ -1911,12 +2123,15 @@ def _build_vending_machine(
     # Dimensions: 1.18m W x 1.98m H x 0.72m D (local -Y = front facing +Z Three.js)
     W, H, D = 1.18, 1.98, 0.72
     white = "#ffffff"
+    enamel_red = "#bf2f20"
+    dark_trim = "#22252b"
+    chrome_dark = "#1c1f25"
 
     # 1. Leveling feet & base shadow kick-plinth
     for fx in (-0.48, 0.48):
         for fy in (-0.26, 0.26):
-            _bm_add_cylinder(bm, 0.042, 0.045, 0.055, segments=8, center=(fx, fy, 0.027), mat_idx=4)
-    _bm_add_box(bm, (W - 0.06, D - 0.06, 0.09), center=(0.0, 0.0, 0.095), mat_idx=2)
+            _bm_add_cylinder(bm, 0.042, 0.045, 0.055, segments=8, center=(fx, fy, 0.027), mat_idx=0, color=chrome_dark)
+    _bm_add_box(bm, (W - 0.06, D - 0.06, 0.09), center=(0.0, 0.0, 0.095), mat_idx=0, color=dark_trim)
 
     # 2. Sculpted main retro enamel cabinet built around the recessed upper display & lower dispense bay
     # Back core (y = -0.10 .. +0.36)
@@ -1930,40 +2145,40 @@ def _build_vending_machine(
     _bm_add_box(bm, (0.20, 0.24, 0.34), center=(-0.44, -0.23, 0.30), mat_idx=0, color=white)
     _bm_add_box(bm, (0.20, 0.24, 0.34), center=(0.44, -0.23, 0.30), mat_idx=0, color=white)
     _bm_add_box(bm, (W - 0.16, 0.24, 0.09), center=(0.0, -0.23, 0.175), mat_idx=0, color=white)
-    # Retro Vermilion Red Crown Header & Signature Accent Band
-    _bm_add_box(bm, (W + 0.015, D + 0.015, 0.17), center=(0.0, 0.0, 1.895), mat_idx=1, bevel=0.020)
-    _bm_add_box(bm, (W + 0.01, 0.04, 0.065), center=(0.0, -0.352, 0.915), mat_idx=1)
+    # Retro Vermilion Red Crown Header (+0.004m Z offset -> top at z=1.984m, zero z-fighting with 1.980m body!)
+    _bm_add_box(bm, (W + 0.015, D + 0.015, 0.17), center=(0.0, 0.0, 1.899), mat_idx=0, bevel=0.020, color=enamel_red)
+    _bm_add_box(bm, (W + 0.01, 0.04, 0.065), center=(0.0, -0.352, 0.915), mat_idx=0, color=enamel_red)
     # Dark recessed interior showcase surround & slim inner chrome trim behind showcase plane (y=-0.320)
-    _bm_add_box(bm, (0.98, 0.02, 0.85), center=(0.0, -0.305, 1.385), mat_idx=2)
+    _bm_add_box(bm, (0.98, 0.02, 0.85), center=(0.0, -0.305, 1.385), mat_idx=0, color=dark_trim)
     for sx_b in (-0.48, 0.48):
-        _bm_add_box(bm, (0.022, 0.045, 0.85), center=(sx_b, -0.328, 1.385), mat_idx=4)
+        _bm_add_box(bm, (0.022, 0.045, 0.85), center=(sx_b, -0.328, 1.385), mat_idx=0, color=chrome_dark)
     for sz_b in (0.968, 1.802):
-        _bm_add_box(bm, (0.98, 0.045, 0.020), center=(0.0, -0.328, sz_b), mat_idx=4)
+        _bm_add_box(bm, (0.98, 0.045, 0.020), center=(0.0, -0.328, sz_b), mat_idx=0, color=chrome_dark)
 
     # 3. Interactive Control Cluster (right mid-panel: coin slot, bill acceptor, return lever, return cup)
-    _bm_add_box(bm, (0.34, 0.035, 0.34), center=(0.30, -0.365, 0.70), mat_idx=4)
+    _bm_add_box(bm, (0.34, 0.035, 0.34), center=(0.30, -0.365, 0.70), mat_idx=0, color=chrome_dark)
     # Coin slot disc & vertical slit
-    _bm_add_cylinder(bm, 0.026, 0.026, 0.024, segments=10, center=(0.39, -0.382, 0.78), rot=(math.pi * 0.5, 0.0, 0.0), mat_idx=3)
+    _bm_add_cylinder(bm, 0.026, 0.026, 0.024, segments=10, center=(0.39, -0.382, 0.78), rot=(math.pi * 0.5, 0.0, 0.0), mat_idx=1)
     # Bill acceptor bezel
-    _bm_add_box(bm, (0.12, 0.028, 0.042), center=(0.24, -0.382, 0.77), mat_idx=2)
+    _bm_add_box(bm, (0.12, 0.028, 0.042), center=(0.24, -0.382, 0.77), mat_idx=0, color=dark_trim)
     # Digital price display window
-    _bm_add_box(bm, (0.11, 0.020, 0.036), center=(0.24, -0.380, 0.83), mat_idx=1)
+    _bm_add_box(bm, (0.11, 0.020, 0.036), center=(0.24, -0.380, 0.83), mat_idx=0, color=enamel_red)
     # Coin return lever & recessed coin return cup
-    _bm_add_box(bm, (0.045, 0.036, 0.022), center=(0.39, -0.386, 0.71), mat_idx=3)
-    _bm_add_box(bm, (0.11, 0.045, 0.095), center=(0.34, -0.362, 0.60), mat_idx=2)
+    _bm_add_box(bm, (0.045, 0.036, 0.022), center=(0.39, -0.386, 0.71), mat_idx=1)
+    _bm_add_box(bm, (0.11, 0.045, 0.095), center=(0.34, -0.362, 0.60), mat_idx=0, color=dark_trim)
     # Decorative retro typography badge on left mid-panel
-    _bm_add_box(bm, (0.42, 0.024, 0.16), center=(-0.22, -0.360, 0.72), mat_idx=1)
+    _bm_add_box(bm, (0.42, 0.024, 0.16), center=(-0.22, -0.360, 0.72), mat_idx=0, color=enamel_red)
     _bm_add_box(bm, (0.34, 0.026, 0.08), center=(-0.22, -0.366, 0.72), mat_idx=0, color=white)
 
     # 5. Recessed Bottom Dispense Tray & Angled Push-Flap Door
-    _bm_add_box(bm, (0.70, 0.24, 0.28), center=(0.0, -0.22, 0.34), mat_idx=2)
+    _bm_add_box(bm, (0.70, 0.24, 0.28), center=(0.0, -0.22, 0.34), mat_idx=0, color=dark_trim)
     # Angled dark hinged push-flap with silver grip bar
-    _bm_add_box(bm, (0.64, 0.022, 0.22), center=(0.0, -0.33, 0.36), rot=(math.radians(14.0), 0.0, 0.0), mat_idx=4)
-    _bm_add_box(bm, (0.56, 0.028, 0.024), center=(0.0, -0.348, 0.30), mat_idx=3)
+    _bm_add_box(bm, (0.64, 0.022, 0.22), center=(0.0, -0.33, 0.36), rot=(math.radians(14.0), 0.0, 0.0), mat_idx=0, color=chrome_dark)
+    _bm_add_box(bm, (0.56, 0.028, 0.024), center=(0.0, -0.348, 0.30), mat_idx=1)
 
     # Side subtle ventilation louver slats
     for lv in range(4):
-        _bm_add_box(bm, (0.02, 0.34, 0.018), center=(-W * 0.5 - 0.004, 0.08, 0.28 + lv * 0.048), mat_idx=2)
+        _bm_add_box(bm, (0.02, 0.34, 0.018), center=(-W * 0.5 - 0.004, 0.08, 0.28 + lv * 0.048), mat_idx=0, color=dark_trim)
 
     # 6. Authentic Side Bottle/Can Recycle Bin (local x = +0.84m)
     bx_bin = 0.84
@@ -1974,7 +2189,7 @@ def _build_vending_machine(
         [(bx_bin - 0.20, -0.19, 0.76), (bx_bin + 0.20, -0.19, 0.76), (bx_bin + 0.20, 0.27, 0.86), (bx_bin - 0.20, 0.27, 0.86)],
         [(bx_bin - 0.16, -0.12, 0.84), (bx_bin + 0.16, -0.12, 0.84), (bx_bin + 0.16, 0.24, 0.88), (bx_bin - 0.16, 0.24, 0.88)],
     ]
-    _bm_add_loft(bm, hood_secs, mat_idx=1, cap_start=True, cap_end=True)
+    _bm_add_loft(bm, hood_secs, mat_idx=0, cap_start=True, cap_end=True, color=enamel_red)
     for hx in (bx_bin - 0.095, bx_bin + 0.095):
         _bm_add_cylinder(
             bm,
@@ -1984,7 +2199,8 @@ def _build_vending_machine(
             segments=12,
             center=(hx, -0.12, 0.795),
             rot=(math.radians(38.0), 0.0, 0.0),
-            mat_idx=2,
+            mat_idx=0,
+            color=dark_trim,
         )
 
     _finalize_object(bm, "Vending_Machine_Sculpt", mat_list, root, sharp_angle_deg=45.0, uv_scale=1.0)
@@ -2097,6 +2313,7 @@ def _build_jizo_shrine(
         mats["gold_brass"],    # 6 (gable accent)
         mats["bamboo_green"],  # 7 (flower tubes)
         mats["vending_body"],  # 8 (white rice & orange tangerine offering!)
+        mats["moss_ground"],   # 9 (mossy cushion atop boulder pedestal)
     ]
     bm = bmesh.new()
     _init_white_vcol(bm)
@@ -2111,7 +2328,7 @@ def _build_jizo_shrine(
         flat_top_z=0.26,
         flat_bottom_z=-0.22,
         mat_idx=0,
-        moss_mat_idx=0,
+        moss_mat_idx=9,
     )
     # Flat chiseled dark-basalt altar top slab at z = 0.36..0.42m
     _bm_add_box(bm, (0.96, 0.78, 0.065), center=(0.0, 0.0, 0.39), mat_idx=1, bevel=0.016)
@@ -2562,13 +2779,13 @@ def _build_tea_pavilion(
         mats["cedar_dark"],    # 0 (posts, fascia, chabudai, kumiko waist, tatami borders)
         mats["hinoki"],        # 1 (engawa veranda planks, kumiko lattice, exposed rafters)
         mats["tatami"],        # 2 (woven igusa reed inlay)
-        mats["kawara"],        # 3 (curved hipped roof tiles & cast-iron tetsubin)
-        mats["basalt_dark"],   # 4 (submerged piers, stepping stones, chawan bowl)
+        mats["kawara"],        # 3 (curved hipped roof tiles)
+        mats["basalt_dark"],   # 4 (submerged piers, stepping stones, chawan bowl, cast-iron tetsubin)
         mats["gold_brass"],    # 5 (post collars, roof finial, chochin hook, teapot knob)
         mats["cloth_red"],     # 6 (zabuton cushion 1)
         mats["bamboo_dry"],    # 7 (chasen matcha whisk)
         mats["vending_body"],  # 8 (frothy green matcha tea & ceramic teacups)
-        mats["stone_mossy"],   # 9 (stepping stone moss accent)
+        mats["moss_ground"],   # 9 (stepping stone moss accent)
     ]
     bm = bmesh.new()
     _init_white_vcol(bm)
@@ -2593,10 +2810,19 @@ def _build_tea_pavilion(
             px_p = side * (1.40 + 0.062 + pi * 0.124)
             _bm_add_box(bm, (0.118, 4.02, 0.022), center=(px_p, 0.0, deck_top - 0.011), mat_idx=1)
     # North & South engawa plank borders (each 0.60m wide, between x = -1.40..+1.40)
+    # Rotate UV 90 deg so cedar plank seams run cleanly along X plank length!
+    uv_layer_eng = _ensure_uv_layer(bm)
+    tag_layer_eng = _ensure_explicit_uv_tag(bm)
     for side in (-1.0, 1.0):
         for pi in range(4):
             py_p = side * (1.40 + 0.075 + pi * 0.150)
-            _bm_add_box(bm, (2.82, 0.142, 0.022), center=(0.0, py_p, deck_top - 0.011), mat_idx=1)
+            ns_faces = _bm_add_box(bm, (2.82, 0.142, 0.022), center=(0.0, py_p, deck_top - 0.011), mat_idx=1)
+            for f in ns_faces:
+                if abs(f.normal.z) > 0.7:
+                    f[tag_layer_eng] = 1
+                    for loop in f.loops:
+                        co = loop.vert.co
+                        loop[uv_layer_eng].uv = (co.y * 0.75, co.x * 0.75)
 
     # 2. Central 2.80m x 2.80m Woven Tatami Mat Inlay (5 pinwheel mats using Mat_JP_Detail_Atlas Q3!)
     # Outer dark heri frame
@@ -2735,7 +2961,31 @@ def _build_tea_pavilion(
         roof_rings_top.append(_hip_ring_pts(t, 0.045))
         roof_rings_bot.append(_hip_ring_pts(t, -0.045))
 
-    _bm_add_loft(bm, roof_rings_top, mat_idx=3, cap_start=False, cap_end=True, close_ring=True)
+    hip_top_faces = _bm_add_loft(bm, roof_rings_top, mat_idx=3, cap_start=False, cap_end=True, close_ring=True)
+    # Assign explicit slope-aligned Kawara tile UVs on all 4 curved hipped slopes (U parallel to each eave, V up slope!)
+    uv_hip = _ensure_uv_layer(bm)
+    tag_hip = _ensure_explicit_uv_tag(bm)
+    hip_slope_scale = 0.90
+    slope_len_x = math.hypot(eave_rx - 0.04, ridge_z - eave_z) / max(eave_rx - 0.04, 1e-4)
+    slope_len_y = math.hypot(eave_ry - ridge_half_y, ridge_z - eave_z) / max(eave_ry - ridge_half_y, 1e-4)
+    for f in hip_top_faces:
+        if not f.is_valid:
+            continue
+        f[tag_hip] = 1
+        fc = f.calc_center_median()
+        # Determine which of the 4 hip quadrants (East/West vs North/South) this face belongs to
+        nx_q = abs(fc.x) / max(eave_rx, 1e-4)
+        ny_q = max(0.0, abs(fc.y) - ridge_half_y) / max(eave_ry - ridge_half_y, 1e-4)
+        is_we_slope = nx_q >= ny_q
+        for loop in f.loops:
+            co = loop.vert.co
+            if is_we_slope:
+                u_m = co.y if fc.x >= 0.0 else -co.y
+                v_m = max(0.0, eave_rx - abs(co.x)) * slope_len_x
+            else:
+                u_m = -co.x if fc.y >= 0.0 else co.x
+                v_m = max(0.0, eave_ry - abs(co.y)) * slope_len_y
+            loop[uv_hip].uv = (u_m * hip_slope_scale, v_m * hip_slope_scale)
     _bm_add_loft(bm, list(reversed(roof_rings_bot)), mat_idx=1, cap_start=True, cap_end=False, close_ring=True)
     _bm_add_loft(bm, [roof_rings_bot[0], roof_rings_top[0]], mat_idx=0, cap_start=False, cap_end=False, close_ring=True)
 
@@ -2894,7 +3144,7 @@ def _build_tea_pavilion(
         (0.046, tbl_top_z + 0.126),
         (0.012, tbl_top_z + 0.132),
     ]
-    _bm_add_lathe(bm, tetsubin_prof, segments=14, center=(tp_x, tp_y, 0.0), mat_idx=3, cap_bottom=True, cap_top=True)
+    _bm_add_lathe(bm, tetsubin_prof, segments=14, center=(tp_x, tp_y, 0.0), mat_idx=4, cap_bottom=True, cap_top=True)
     # Trivet mat & brass lid finial knob
     _bm_add_cylinder(bm, 0.074, 0.074, 0.010, segments=12, center=(tp_x, tp_y, tbl_top_z + 0.005), mat_idx=7)
     _bm_add_sphere(bm, (0.014, 0.014, 0.014), center=(tp_x, tp_y, tbl_top_z + 0.142), u_segments=8, v_segments=5, mat_idx=5)
@@ -2908,7 +3158,7 @@ def _build_tea_pavilion(
         ],
         [0.018, 0.013, 0.009],
         segments=7,
-        mat_idx=3,
+        mat_idx=4,
     )
     # Arched cast-iron overhead bail handle
     handle_pts = [
@@ -3017,14 +3267,17 @@ def _build_shishi_odoshi(
     # 3. Vertical Bamboo Fulcrum Support Posts (x = +-0.125m, y = +0.16m, fulcrum height z = 0.50m)
     fulc_y = 0.16
     fulc_z = 0.50
-    for side in (-1.0, 1.0):
+    for idx_s, side in enumerate((-1.0, 1.0)):
         px_p = side * 0.125
-        _bm_add_cylinder(bm, 0.034, 0.031, 0.58, segments=10, center=(px_p, fulc_y, 0.29), mat_idx=2)
+        f_post = _bm_add_cylinder(bm, 0.034, 0.031, 0.58, segments=10, center=(px_p, fulc_y, 0.29), mat_idx=2)
+        _bm_tag_bamboo_stalk_uv(bm, f_post, axis="Z", center_xy=(px_p, fulc_y), col_index=3 + idx_s, v_scale=0.65)
         # Raised bamboo node rings
         for nz in (0.18, 0.38, 0.54):
-            _bm_add_cylinder(bm, 0.038, 0.038, 0.018, segments=10, center=(px_p, fulc_y, nz), mat_idx=3)
+            f_nr = _bm_add_cylinder(bm, 0.038, 0.038, 0.018, segments=10, center=(px_p, fulc_y, nz), mat_idx=3)
+            _bm_tag_bamboo_stalk_uv(bm, f_nr, axis="Z", center_xy=(px_p, fulc_y), col_index=3 + idx_s, v_scale=0.65)
     # Cross fulcrum axle dowel pin (running along X through pivot (0, fulc_y, fulc_z))
-    _bm_add_cylinder(bm, 0.012, 0.012, 0.34, segments=8, center=(0.0, fulc_y, fulc_z), rot=(0.0, math.pi * 0.5, 0.0), mat_idx=3)
+    f_pin = _bm_add_cylinder(bm, 0.012, 0.012, 0.34, segments=8, center=(0.0, fulc_y, fulc_z), rot=(0.0, math.pi * 0.5, 0.0), mat_idx=3)
+    _bm_tag_bamboo_stalk_uv(bm, f_pin, axis="X", center_xy=(fulc_y, fulc_z), col_index=6, v_scale=0.65)
     # Black twine lashings around post tops
     for side in (-1.0, 1.0):
         _bm_add_cylinder(bm, 0.039, 0.039, 0.040, segments=10, center=(side * 0.125, fulc_y, fulc_z), mat_idx=4)
@@ -3043,16 +3296,19 @@ def _build_shishi_odoshi(
 
     # 5. Tall Bamboo Water-Inlet Stand & Spout (Kakehi) pouring into the open front tip of Shishi_Arm_Pivot
     stand_x, stand_y = -0.22, 0.28
-    _bm_add_cylinder(bm, 0.042, 0.038, 0.96, segments=10, center=(stand_x, stand_y, 0.48), mat_idx=2)
+    f_stand = _bm_add_cylinder(bm, 0.042, 0.038, 0.96, segments=10, center=(stand_x, stand_y, 0.48), mat_idx=2)
+    _bm_tag_bamboo_stalk_uv(bm, f_stand, axis="Z", center_xy=(stand_x, stand_y), col_index=1, v_scale=0.65)
     for nz in (0.24, 0.50, 0.76, 0.94):
-        _bm_add_cylinder(bm, 0.046, 0.046, 0.020, segments=10, center=(stand_x, stand_y, nz), mat_idx=3)
+        f_sn = _bm_add_cylinder(bm, 0.046, 0.046, 0.020, segments=10, center=(stand_x, stand_y, nz), mat_idx=3)
+        _bm_tag_bamboo_stalk_uv(bm, f_sn, axis="Z", center_xy=(stand_x, stand_y), col_index=1, v_scale=0.65)
     # Angled protruding bamboo spout pipe aimed cleanly above front bevel of tilting tube (0.0, -0.14, 0.62)
     spout_pts = [
         (stand_x - 0.02, stand_y + 0.04, 0.86),
         (stand_x * 0.45, 0.08, 0.78),
         (0.0, -0.10, 0.71),
     ]
-    _bm_add_tube(bm, spout_pts, [0.028, 0.026, 0.024], segments=10, mat_idx=2)
+    f_spout = _bm_add_tube(bm, spout_pts, [0.028, 0.026, 0.024], segments=10, mat_idx=2)
+    _bm_tag_bamboo_stalk_uv(bm, f_spout, axis="Y", center_xy=(stand_x * 0.5, 0.78), col_index=5, v_scale=0.65)
     # Twine collar wrapping spout junction
     _bm_add_cylinder(bm, 0.052, 0.052, 0.055, segments=10, center=(stand_x, stand_y, 0.85), mat_idx=4)
     # Delicate glistening trickle stream descending neatly into the hollow rocker scoop
@@ -3132,7 +3388,7 @@ def _build_shishi_odoshi(
         segments=n_seg,
         center=(0.0, 0.0, 0.0),
         rot=(math.pi * 0.5, 0.0, 0.0),
-        mat_idx=2,
+        mat_idx=1,
     )
     # Dark closed butt plug on tail end (y = +0.345)
     _bm_add_cylinder(
@@ -3146,6 +3402,8 @@ def _build_shishi_odoshi(
         mat_idx=1,
     )
 
+    # Apply clean single-culm cylindrical bamboo UV across the entire tilting bamboo rocker arm
+    _bm_tag_bamboo_stalk_uv(bm_arm, list(bm_arm.faces), axis="Y", center_xy=(0.0, 0.0), col_index=2, v_scale=0.65)
     _finalize_object(
         bm_arm,
         "Shishi_Arm_Pivot",
@@ -3154,7 +3412,7 @@ def _build_shishi_odoshi(
         location=(0.0, fulc_y, fulc_z),
         rotation=(math.radians(-10.0), 0.0, 0.0),
         sharp_angle_deg=50.0,
-        uv_scale=1.5,
+        uv_scale=0.70,
     )
 
     # Compact collider
@@ -4088,7 +4346,7 @@ def _build_onsen_pool(
 
     mat_list = [
         mats["basalt_dark"],   # 0 (volcanic boulders & pool basin)
-        mats["stone_mossy"],   # 1 (mossy boulder crowns & Yukimi lantern)
+        mats["stone_mossy"],   # 1 (Yukimi stone lantern)
         mats["bamboo_dry"],    # 2 (curved woven Takegaki bamboo fence & spout)
         mats["bamboo_green"],  # 3 (fresh bamboo water spout collar & yuzu stems)
         mats["cedar_dark"],    # 4 (fence posts & dark rope lashings)
@@ -4096,6 +4354,7 @@ def _build_onsen_pool(
         mats["gold_brass"],    # 6 (copper/brass oke bucket hoops)
         mats["vending_body"],  # 7 (6 bright yellow Yuzu citrus fruits & folded white bath towel!)
         mats["glass_vending"], # 8 (kakehi pouring water stream)
+        mats["moss_ground"],   # 9 (moss cushions draped atop volcanic boulders)
     ]
     bm = bmesh.new()
     _init_white_vcol(bm)
@@ -4141,7 +4400,7 @@ def _build_onsen_pool(
             subdivisions=2,
             flat_bottom_z=-0.38,
             mat_idx=0,
-            moss_mat_idx=1 if bi % 2 == 0 else None,
+            moss_mat_idx=9 if bi % 2 == 0 else None,
             moss_z_thresh=0.62,
         )
 
@@ -4221,7 +4480,7 @@ def _build_onsen_pool(
 
     # 5. Carved Rock & Bamboo Kakehi Hot-Spring Water Spout on tall NW rock cairn!
     # Local NW corner: (-1.45, +1.35) in Blender -> pouring inward toward (-0.75, +0.70, 0.22)
-    _bm_add_boulder(bm, (0.62, 0.54, 0.68), center=(-1.62, 1.48, 0.58), seed=185, subdivisions=2, mat_idx=0, moss_mat_idx=1)
+    _bm_add_boulder(bm, (0.62, 0.54, 0.68), center=(-1.62, 1.48, 0.58), seed=185, subdivisions=2, mat_idx=0, moss_mat_idx=9)
     spout_pts = [
         (-1.68, 1.52, 0.92),
         (-1.26, 1.14, 0.80),

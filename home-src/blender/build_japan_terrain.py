@@ -790,20 +790,35 @@ def _make_foliage_mask_mat(
     return mat
 
 
+_TERRAIN_PBR_UV_SCALE: Dict[str, float] = {
+    "Mat_JP_Moss_Ground": 0.28,
+    "Mat_JP_Granite_Stone": 0.70,
+    "Mat_JP_Granite_Dark": 0.70,
+    "Mat_JP_Vermilion_Lacquer": 0.65,
+    "Mat_JP_Cedar_Timber": 0.75,
+    "Mat_JP_Cedar_Dark_Tex": 0.75,
+    "Mat_JP_Kawara_Roof": 0.90,
+    "Mat_JP_Bamboo_Stalk": 0.70,
+}
+
+
 def _build_materials() -> Tuple[Dict[str, bpy.types.Material], bpy.types.Image]:
+    from build_japan_landmarks import get_or_create_japan_pbr_materials
+
     atlas_img = _build_japan_foliage_atlas()
+    pbr = get_or_create_japan_pbr_materials()
     mats = {
-        # Shared architectural materials (matching build_japan_landmarks.py names!)
-        "basalt_dark": _make_lightweight_pbr("Mat_JP_Basalt_Dark", "#25282e", roughness=0.82),
-        "anodized_trim": _make_lightweight_pbr("Mat_JP_Anodized_Trim", "#17191e", roughness=0.44, metallic=0.35),
-        "stone_mossy": _make_lightweight_pbr("Mat_JP_Stone_Mossy", "#5a5e5a", roughness=0.86, use_vertex_color=True),
-        "moss_ground": _make_lightweight_pbr("Mat_JP_Moss_Ground", "#2c4628", roughness=0.90, use_vertex_color=True),
-        "cedar_dark": _make_lightweight_pbr("Mat_JP_Cedar_Dark", "#2d221c", roughness=0.78),
-        "hinoki_warm": _make_lightweight_pbr("Mat_JP_Hinoki_Warm", "#b88a58", roughness=0.62),
-        "vermilion": _make_lightweight_pbr("Mat_JP_Vermilion", "#b82e1f", roughness=0.48),
+        # Shared Nano Banana seamless PBR materials (ZERO COLOR_0, ZERO Coat/Sheen/Spec!)
+        "basalt_dark": pbr["granite_dark"],
+        "anodized_trim": pbr["granite_dark"],
+        "stone_mossy": pbr["granite_stone"],
+        "moss_ground": pbr["moss_ground"],
+        "cedar_dark": pbr["cedar_dark_tex"],
+        "hinoki_warm": pbr["cedar_timber"],
+        "vermilion": pbr["vermilion_lacquer"],
         "gold_brass": _make_lightweight_pbr("Mat_JP_Gold_Brass", "#cfa24a", roughness=0.32, metallic=0.82),
-        "bamboo_green": _make_lightweight_pbr("Mat_JP_Bamboo_Green", "#4c743d", roughness=0.52, use_vertex_color=True),
-        "bark_cherry": _make_lightweight_pbr("Mat_JP_Bark_Cherry", "#3c2b27", roughness=0.84),
+        "bamboo_green": pbr["bamboo_stalk"],
+        "bark_cherry": pbr["cedar_dark_tex"],
         "koi_water": _make_lightweight_pbr("Mat_JP_Koi_Water", "#142c30", roughness=0.14, metallic=0.05),
         "lotus_green": _make_lightweight_pbr("Mat_JP_Lotus_Green", "#386836", roughness=0.58),
         "lotus_pink": _make_lightweight_pbr("Mat_JP_Lotus_Pink", "#f0a6be", roughness=0.54, use_vertex_color=True),
@@ -840,17 +855,22 @@ def _ensure_box_uv(mesh: bpy.types.Mesh, scale: float = 0.5) -> None:
     uv_layer = mesh.uv_layers.get("UVMap")
     if uv_layer is None:
         uv_layer = mesh.uv_layers.new(name="UVMap")
+    mat_scales = [
+        _TERRAIN_PBR_UV_SCALE.get(m.name if m is not None else "", scale)
+        for m in mesh.materials
+    ]
     verts = mesh.vertices
     for poly in mesh.polygons:
+        p_scale = mat_scales[poly.material_index] if (0 <= poly.material_index < len(mat_scales)) else scale
         nx, ny, nz = abs(poly.normal.x), abs(poly.normal.y), abs(poly.normal.z)
         for li in poly.loop_indices:
             co = verts[mesh.loops[li].vertex_index].co
             if nz >= nx and nz >= ny:
-                u, v = co.x * scale, co.y * scale
+                u, v = co.x * p_scale, co.y * p_scale
             elif nx >= ny:
-                u, v = co.y * scale, co.z * scale
+                u, v = co.y * p_scale, co.z * p_scale
             else:
-                u, v = co.x * scale, co.z * scale
+                u, v = co.x * p_scale, co.z * p_scale
             uv_layer.data[li].uv = (u, v)
 
 
@@ -1157,10 +1177,8 @@ def _build_estate_plinth_and_curbs(
         materials=[mats["basalt_dark"], mats["anodized_trim"], mats["stone_mossy"]],
         smooth=False,
         add_uv=True,
-        uv_scale=0.35,
+        uv_scale=0.70,
     )
-    # Paint neutral stone vertex color so Mat_JP_Stone_Mossy thresholds look crisp honed basalt-granite
-    _paint_vertex_colors(obj.data, [], fallback=(0.82, 0.84, 0.84))
     return obj
 
 
@@ -1266,6 +1284,12 @@ def _build_mossy_ground(
             # In Blender (x, -z, y): +iz means -y_bl, so CCW upward (+Z_bl) is (v00, v01, v11, v10)
             bm.faces.new((v00, v01, v11, v10)).material_index = 0
 
+    # Guarantee 100% upward (+Z_bl = +Y_three) face normals on open ground sheet (recalc_face_normals flips open holes!)
+    bm.normal_update()
+    for f in bm.faces:
+        if f.normal.z < 0.0:
+            f.normal_flip()
+
     obj = _create_mesh_object(
         name="Japan_Moss_Ground",
         bm=bm,
@@ -1273,9 +1297,9 @@ def _build_mossy_ground(
         materials=[mats["moss_ground"]],
         smooth=True,
         add_uv=True,
-        uv_scale=0.4,
+        uv_scale=0.28,
+        recalc_normals=False,
     )
-    _paint_vertex_colors(obj.data, vert_cols, fallback=(0.88, 0.96, 0.80))
     return obj
 
 
@@ -1425,10 +1449,10 @@ def _build_stepping_stone_loop(
         name="Japan_Stepping_Stones",
         bm=bm,
         parent_empty=groups["Japan_Static"],
-        materials=[mats["basalt_dark"]],
+        materials=[mats["stone_mossy"]],
         smooth=True,
         add_uv=True,
-        uv_scale=0.8,
+        uv_scale=0.70,
     )
 
 
@@ -1629,9 +1653,8 @@ def _build_perimeter_boulders(
         materials=[mats["stone_mossy"], mats["moss_ground"]],
         smooth=True,
         add_uv=True,
-        uv_scale=1.1,
+        uv_scale=0.70,
     )
-    _paint_vertex_colors(obj.data, vert_cols, fallback=(0.88, 0.90, 0.88))
     return obj, blocker_records
 
 
@@ -1763,9 +1786,8 @@ def _build_path_lanterns(
         materials=[mats["stone_mossy"]],
         smooth=False,
         add_uv=True,
-        uv_scale=1.2,
+        uv_scale=0.70,
     )
-    _paint_vertex_colors(lanterns_obj.data, vert_cols, fallback=(0.86, 0.88, 0.84))
     return lanterns_obj, emissive_objs
 
 
@@ -1842,9 +1864,8 @@ def _build_inari_terrace_and_stairs(
         materials=[mats["basalt_dark"], mats["stone_mossy"], mats["moss_ground"]],
         smooth=False,
         add_uv=True,
-        uv_scale=0.5,
+        uv_scale=0.70,
     )
-    _paint_vertex_colors(obj.data, [], fallback=(0.86, 0.89, 0.84))
     return obj
 
 
@@ -1992,9 +2013,8 @@ def _build_zen_gravel_garden(
         materials=[mats["cedar_dark"], mats["stone_mossy"], mats["moss_ground"]],
         smooth=True,
         add_uv=True,
-        uv_scale=0.6,
+        uv_scale=0.70,
     )
-    _paint_vertex_colors(zen_obj.data, vert_cols, fallback=(0.94, 0.94, 0.93))
     return zen_obj, gravel_obj
 
 
@@ -2084,9 +2104,8 @@ def _build_koi_pond_and_lotus(
         materials=[mats["basalt_dark"], mats["stone_mossy"], mats["moss_ground"]],
         smooth=True,
         add_uv=True,
-        uv_scale=0.6,
+        uv_scale=0.70,
     )
-    _paint_vertex_colors(basin_obj.data, vert_cols_b, fallback=(0.76, 0.78, 0.78))
 
     # 8b. Clean UV0-mapped water plane `Japan_Koi_Pond_Water` at Y = -0.16 under `Japan_Water`
     bm_w = bmesh.new()
@@ -2134,6 +2153,12 @@ def _build_koi_pond_and_lotus(
     if unused:
         bmesh.ops.delete(bm_w, geom=unused, context="VERTS")
 
+    # Guarantee 100% upward (+Z_bl = +Y_three) normals on open Koi Pond water sheet!
+    bm_w.normal_update()
+    for f in bm_w.faces:
+        if f.normal.z < 0.0:
+            f.normal_flip()
+
     water_obj = _create_mesh_object(
         name="Japan_Koi_Pond_Water",
         bm=bm_w,
@@ -2141,6 +2166,7 @@ def _build_koi_pond_and_lotus(
         materials=[mats["koi_water"]],
         smooth=True,
         add_uv=False,  # explicit clean UV0 [0..1] already written!
+        recalc_normals=False,
     )
 
     # 8c. 9 Floating Green Lotus Lily Pads & 3 Soft Pink Lotus Blossoms (strictly in open sunlit pond water!)
@@ -2224,6 +2250,12 @@ def _build_koi_pond_and_lotus(
                 bm_l.faces.new((v0, vl, vt, vr)).material_index = 1
                 vert_cols_l.extend([p_col, p_col, (1.0, 0.97, 0.99), p_col])
 
+    # Guarantee upward (+Z_bl) normals on all open lotus lily pad & petal faces!
+    bm_l.normal_update()
+    for f in bm_l.faces:
+        if f.material_index == 0 and f.normal.z < 0.0:
+            f.normal_flip()
+
     lotus_obj = _create_mesh_object(
         name="Japan_Koi_Lotus",
         bm=bm_l,
@@ -2232,6 +2264,7 @@ def _build_koi_pond_and_lotus(
         smooth=True,
         add_uv=True,
         uv_scale=2.0,
+        recalc_normals=False,
     )
     _paint_vertex_colors(lotus_obj.data, vert_cols_l, fallback=(1.0, 1.0, 1.0))
     return basin_obj, water_obj, lotus_obj
@@ -2681,7 +2714,7 @@ def _build_bamboo_grove(
 ) -> Tuple[bpy.types.Object, bpy.types.Object, List[Tuple[float, float, float]]]:
     """Build ~34 tall segmented Moso bamboo culms + delicate bamboo leaf-cluster cards."""
     bm_culm = bmesh.new()
-    culm_cols: List[Tuple[float, float, float]] = []
+    uv_culm = bm_culm.loops.layers.uv.new("UVMap")
 
     bm_leaf = bmesh.new()
     uv_leaf = bm_leaf.loops.layers.uv.new("UVMap")
@@ -2747,15 +2780,31 @@ def _build_bamboo_grove(
             for s in range(n_sides):
                 ang = math.tau * s / n_sides + idx * 0.3
                 ring.append(bm_culm.verts.new(pt_bl + Vector((math.cos(ang) * rad * node_bump, math.sin(ang) * rad * node_bump, 0.0))))
-                culm_cols.append(ring_col)
             rings.append(ring)
 
+        # Single-culm cylindrical UVs sampling one natural Moso bamboo stalk column from Japan_Bamboo_Albedo!
+        col_i = idx % 14
+        u_base = (col_i + 0.12) / 14.0
+        u_span = 0.76 / 14.0
+        v_scale = 0.65
         for i in range(len(rings) - 1):
             r0, r1 = rings[i], rings[i + 1]
+            v0 = node_world_pts[i].z * v_scale
+            v1 = node_world_pts[i + 1].z * v_scale
             for s in range(n_sides):
                 sn = (s + 1) % n_sides
-                bm_culm.faces.new((r0[s], r0[sn], r1[sn], r1[s])).material_index = 0
-        bm_culm.faces.new(tuple(rings[-1])).material_index = 0
+                t0 = abs((2.0 * s / n_sides) - 1.0)
+                t1 = abs((2.0 * (s + 1) / n_sides) - 1.0)
+                u0 = u_base + t0 * u_span
+                u1 = u_base + t1 * u_span
+                f_c = bm_culm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+                f_c.material_index = 0
+                for lp, uv_pt in zip(f_c.loops, ((u0, v0), (u1, v0), (u1, v1), (u0, v1))):
+                    lp[uv_culm].uv = uv_pt
+        f_cap = bm_culm.faces.new(tuple(rings[-1]))
+        f_cap.material_index = 0
+        for lp in f_cap.loops:
+            lp[uv_culm].uv = (u_base + 0.5 * u_span, node_world_pts[-1].z * v_scale)
 
         # Attach 8 lush airy bamboo leaf-cluster cards on upper half (height > 2.2m -> lush emerald Arashiyama canopy!)
         for l_i in range(8):
@@ -2791,10 +2840,8 @@ def _build_bamboo_grove(
         parent_empty=groups["Japan_Foliage"],
         materials=[mats["bamboo_green"]],
         smooth=True,
-        add_uv=True,
-        uv_scale=0.6,
+        add_uv=False,
     )
-    _paint_vertex_colors(culms_obj.data, culm_cols, fallback=(0.88, 1.0, 0.82))
 
     leaves_obj = _create_mesh_object(
         name="Japan_Bamboo_Foliage",
