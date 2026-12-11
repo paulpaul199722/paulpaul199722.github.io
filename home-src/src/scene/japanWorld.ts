@@ -20,7 +20,7 @@ export interface JapanWorldFrameParams {
   readonly lanternsLit: boolean;
   readonly onsenSteaming: boolean;
   readonly matsuriFestival: boolean;
-  readonly collectedCranes: readonly number[];
+  readonly collectedCranes?: readonly number[];
   readonly playerPos: readonly [number, number, number];
   readonly viewMode: 'isometric' | 'cutaway' | 'interior';
   readonly isMobile: boolean;
@@ -73,7 +73,6 @@ const KOI_POND_RZ = 2.4;
 const ONSEN_STEAM_ORIGIN: readonly [number, number, number] = [-12.6, 0.25, -10.8];
 const ONSEN_STEAM_DESKTOP_COUNT = 44;
 const ONSEN_STEAM_MOBILE_COUNT = 28;
-const CRANE_BURST_PARTICLE_COUNT = 24;
 
 const SHISHI_CYCLE_SECONDS = 9.0;
 const SHISHI_FILL_SECONDS = 7.45;
@@ -144,12 +143,6 @@ interface KoiOrbitConfig {
 interface CraneEntry {
   readonly index: number;
   readonly node: THREE.Object3D;
-  readonly baseY: number;
-  readonly baseRotY: number;
-  readonly baseScaleX: number;
-  readonly baseScaleY: number;
-  readonly baseScaleZ: number;
-  collectProgress: number;
 }
 
 interface FarDetailCullItem {
@@ -1030,116 +1023,7 @@ function createOnsenSteamPlume(initialMobile: boolean) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. 1-Draw-Call Crane Collect Sparkle Burst (THREE.Points)
-// ---------------------------------------------------------------------------
-
-function createCraneBurstSystem() {
-  const rng = createRng(981731);
-  const geometry = new THREE.BufferGeometry();
-  const positions = new Float32Array(CRANE_BURST_PARTICLE_COUNT * 3);
-  const aVelocity = new Float32Array(CRANE_BURST_PARTICLE_COUNT * 3);
-  const aMeta = new Float32Array(CRANE_BURST_PARTICLE_COUNT * 3); // [delay, size, seed]
-
-  for (let i = 0; i < CRANE_BURST_PARTICLE_COUNT; i++) {
-    const theta = (i / CRANE_BURST_PARTICLE_COUNT) * Math.PI * 2 + (rng() - 0.5) * 0.3;
-    const phi = (rng() - 0.2) * Math.PI * 0.55;
-    const speed = 0.65 + rng() * 0.95;
-
-    aVelocity[i * 3] = Math.cos(theta) * Math.cos(phi) * speed;
-    aVelocity[i * 3 + 1] = 0.45 + Math.sin(phi) * speed * 0.85;
-    aVelocity[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * speed;
-
-    aMeta[i * 3] = rng() * 0.08;
-    aMeta[i * 3 + 1] = 18 + rng() * 14;
-    aMeta[i * 3 + 2] = rng() * Math.PI * 2;
-  }
-
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('aVelocity', new THREE.BufferAttribute(aVelocity, 3));
-  geometry.setAttribute('aMeta', new THREE.BufferAttribute(aMeta, 3));
-  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.2, 0), 2.2);
-
-  const uniforms = {
-    uProgress: { value: 0 },
-    uPixelRatio: {
-      value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1,
-    },
-  };
-
-  const material = new THREE.ShaderMaterial({
-    name: 'Mat_JP_Crane_Burst',
-    uniforms,
-    vertexShader: /* glsl */ `
-      attribute vec3 aVelocity;
-      attribute vec3 aMeta;
-
-      uniform float uProgress;
-      uniform float uPixelRatio;
-
-      varying float vAlpha;
-      varying float vTwinkle;
-
-      void main() {
-        float t = clamp((uProgress - aMeta.x) / max(1.0 - aMeta.x, 0.01), 0.0, 1.0);
-        if (t <= 0.0 || t >= 1.0) {
-          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-          gl_PointSize = 0.0;
-          vAlpha = 0.0;
-          vTwinkle = 0.0;
-          return;
-        }
-
-        vec3 pos = aVelocity * t + vec3(0.0, -0.55 * t * t, 0.0);
-        vAlpha = smoothstep(0.0, 0.10, t) * pow(1.0 - t, 1.35);
-        vTwinkle = 0.55 + 0.45 * sin(t * 22.0 + aMeta.z);
-
-        vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-        float distScale = clamp(10.0 / max(1.4, -mvPos.z), 0.45, 2.0);
-        gl_PointSize = clamp(aMeta.y * (1.15 - 0.55 * t) * distScale * uPixelRatio, 3.0, 44.0);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      varying float vAlpha;
-      varying float vTwinkle;
-
-      void main() {
-        if (vAlpha <= 0.002) discard;
-
-        vec2 p = gl_PointCoord - vec2(0.5);
-        float r2 = dot(p, p);
-        if (r2 >= 0.25) discard;
-
-        // Crisp 4-point origami gold starlight + soft halo
-        float core = exp(-r2 * 28.0);
-        float crossStar = exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 9.0)
-                        + exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 9.0);
-        float shape = (core + crossStar * 0.45) * smoothstep(0.25, 0.04, r2);
-
-        vec3 col = mix(vec3(1.18, 0.84, 0.34), vec3(1.22, 0.96, 0.72), vTwinkle);
-        float alpha = clamp(shape * vAlpha * vTwinkle, 0.0, 1.0);
-        gl_FragColor = vec4(col, alpha);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    toneMapped: true,
-  });
-
-  const points = new THREE.Points(geometry, material);
-  points.name = 'Japan_Crane_Sparkle_Burst';
-  points.renderOrder = 14;
-  points.frustumCulled = false;
-  points.visible = false;
-
-  return { points, geometry, material, uniforms };
-}
-
-// ---------------------------------------------------------------------------
-// 5. Seasonal Foliage Color Targets (Preallocated Scratch Colors)
+// 4. Seasonal Foliage Color Targets (Preallocated Scratch Colors)
 // ---------------------------------------------------------------------------
 
 const SAKURA_SPRING = new THREE.Color('#ffb8cf');
@@ -1461,8 +1345,12 @@ export async function loadJapanSanctuary(
     const inFoliage = isDescendantOf(obj, japanFoliageGroup);
     for (const mat of getMaterials(obj.material)) {
       if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
-      // Unify Mat_JP_Detail_Atlas with Mat_JP_Detail_Emissive (1 compiled shader program instead of 2)
-      if (mat.name.includes('Detail_Atlas') && mat.map && !mat.emissiveMap) {
+      // Unify Mat_JP_Detail_Atlas & Mat_JP_Sanctuary_Art with Mat_JP_Detail_Emissive (+0 extra WebGL2 shader programs!)
+      if (
+        (mat.name.includes('Detail_Atlas') || mat.name.includes('Sanctuary_Art')) &&
+        mat.map &&
+        !mat.emissiveMap
+      ) {
         mat.emissiveMap = mat.map;
         mat.emissive.setHex(0x000000);
         mat.emissiveIntensity = 0;
@@ -1570,10 +1458,6 @@ export async function loadJapanSanctuary(
   const onsenSteam = createOnsenSteamPlume(preferMobile);
   root.add(onsenSteam.points);
 
-  // 1-draw-call Crane Burst Sparkle Points (deferred mount until first collect to avoid eager boot shader compile)
-  const craneBurst = createCraneBurstSystem();
-  let craneBurstMounted = false;
-
   // Optional tiny meshes hidden only in wide isometric diorama (100% visible in 3P/cutaway)
   const vendingGlassMesh = findNamedMesh(props.Prop_Vending_Machine, root, 'Vending_Showcase_Glass');
   const onsenGlowMesh = findNamedMesh(japanEmissiveGroup ?? undefined, root, 'Emissive_JP_Onsen_Glow');
@@ -1650,11 +1534,9 @@ export async function loadJapanSanctuary(
   const suzuBaseRotX = suzuPivot ? suzuPivot.rotation.x : 0;
   const suzuBaseRotZ = suzuPivot ? suzuPivot.rotation.z : 0;
 
-  // Resolve 8 Collectible Origami Cranes (`Collectible_Crane_0..7`)
+  // Resolve optional decorative cranes if present (pure cinema GLB omits floating game-pickup cranes)
   const craneEntries: CraneEntry[] = [];
-  const resolvedCranePositions: [number, number, number][] = DEFAULT_CRANE_POSITIONS.map(
-    (p) => [p[0], p[1], p[2]],
-  );
+  const resolvedCranePositions: [number, number, number][] = [];
   const worldScratch = new THREE.Vector3();
 
   for (let i = 0; i < 8; i++) {
@@ -1666,23 +1548,17 @@ export async function loadJapanSanctuary(
     if (!node) continue;
     node.getWorldPosition(worldScratch);
     if (Number.isFinite(worldScratch.x) && Number.isFinite(worldScratch.z)) {
-      resolvedCranePositions[i] = [worldScratch.x, worldScratch.y, worldScratch.z];
+      resolvedCranePositions.push([worldScratch.x, worldScratch.y, worldScratch.z]);
     }
-    node.rotation.order = 'YXZ';
-    craneEntries.push({
-      index: i,
-      node,
-      baseY: node.position.y,
-      baseRotY: node.rotation.y,
-      baseScaleX: node.scale.x || 1,
-      baseScaleY: node.scale.y || 1,
-      baseScaleZ: node.scale.z || 1,
-      collectProgress: 0,
-    });
+    craneEntries.push({ index: i, node });
+  }
+  // Keep graceful fallback array length if external callers index cranePositions safely
+  if (craneEntries.length === 0) {
+    // Pure Kyoto sanctuary cinema mode: no floating collectible cranes
+    void DEFAULT_CRANE_POSITIONS;
   }
 
   // Animation state (zero per-frame heap allocations)
-  const collectedMask = new Uint8Array(8);
   let initialized = false;
   let lastRawTime = 0;
   let motionTime = 0;
@@ -1690,8 +1566,6 @@ export async function loadJapanSanctuary(
   let shishiTimer = 0;
   let suzuSwingEnergy = 0;
   let suzuSwingPhase = 0;
-  let burstActive = false;
-  let burstProgress = 0;
   let effectiveLanternDrive = 1;
   let effectiveMatsuriBoost = 0;
   let effectiveOnsenSteam = 1;
@@ -1710,18 +1584,8 @@ export async function loadJapanSanctuary(
     shishiTimer = SHISHI_FILL_SECONDS;
   };
 
-  const triggerCraneBurst = (index: number): void => {
-    const safeIdx = Math.max(0, Math.min(7, Math.floor(index)));
-    const pos = resolvedCranePositions[safeIdx] ?? DEFAULT_CRANE_POSITIONS[0]!;
-    if (!craneBurstMounted) {
-      root.add(craneBurst.points);
-      craneBurstMounted = true;
-    }
-    craneBurst.points.position.set(pos[0], pos[1], pos[2]);
-    burstProgress = 0.0001;
-    burstActive = true;
-    craneBurst.uniforms.uProgress.value = burstProgress;
-    craneBurst.points.visible = true;
+  const triggerCraneBurst = (_index: number): void => {
+    // Serene pure-cinema sanctuary: floating game-pickup bursts disabled (harmless no-op)
   };
 
   const update = (params: JapanWorldFrameParams): void => {
@@ -2014,29 +1878,7 @@ export async function loadJapanSanctuary(
       }
     }
 
-    // 9. Crane collect state + sparkle burst (update collected mask with 0 allocations)
-    collectedMask.fill(0);
-    for (let i = 0; i < params.collectedCranes.length; i++) {
-      const idx = params.collectedCranes[i]!;
-      if (idx >= 0 && idx < 8) {
-        collectedMask[idx] = 1;
-      }
-    }
-
-    if (burstActive) {
-      burstProgress += stepDt / 0.85;
-      if (burstProgress >= 1.0) {
-        burstActive = false;
-        burstProgress = 0;
-        craneBurst.points.visible = false;
-      } else {
-        craneBurst.uniforms.uProgress.value = burstProgress;
-        craneBurst.uniforms.uPixelRatio.value =
-          typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
-      }
-    }
-
-    // Pause Koi & idle Crane hover/spin when strictly inside cabin
+    // 9. Pause Koi swimming when strictly inside cabin (serene passive living world)
     if (!playerStrictlyInside) {
       // 10. 5 Swimming Koi on smooth figure-8 / elliptical paths
       for (let i = 0; i < koiConfigs.length; i++) {
@@ -2072,41 +1914,11 @@ export async function loadJapanSanctuary(
       }
     }
 
-    // 11. Collectible Origami Cranes (hover/spin when uncollected, scale-pop & hide when collected)
-    for (let i = 0; i < craneEntries.length; i++) {
-      const c = craneEntries[i]!;
-      const isCollected = collectedMask[c.index] === 1;
-
-      if (isCollected) {
-        if (c.collectProgress < 1.0) {
-          c.collectProgress = Math.min(1.0, c.collectProgress + (stepDt > 0 ? stepDt / 0.34 : 1.0));
-          const p = c.collectProgress;
-          const popScale =
-            p < 0.30
-              ? 1.0 + 0.38 * Math.sin((p / 0.30) * Math.PI * 0.5)
-              : 1.38 * (1.0 - (p - 0.30) / 0.70);
-          const safeScale = Math.max(0.0001, popScale);
-          c.node.scale.set(
-            c.baseScaleX * safeScale,
-            c.baseScaleY * safeScale,
-            c.baseScaleZ * safeScale,
-          );
-          c.node.position.y = c.baseY + p * 0.35;
-          c.node.rotation.y += stepDt * 9.5;
-          c.node.visible = c.collectProgress < 1.0;
-        } else {
-          c.node.visible = false;
-        }
-      } else {
-        c.collectProgress = 0;
-        c.node.visible = !(hideTinyInWideDiorama && c.index >= 4);
-        c.node.scale.set(c.baseScaleX, c.baseScaleY, c.baseScaleZ);
-        if (!playerStrictlyInside) {
-          c.node.position.y =
-            c.baseY + Math.sin(motionTime * 2.15 + c.index * 0.92) * 0.085;
-          c.node.rotation.y = c.baseRotY + motionTime * 1.15 + c.index * 0.78;
-          c.node.rotation.z = Math.sin(motionTime * 1.7 + c.index * 1.1) * 0.08;
-        }
+    // Keep any optional legacy decorative cranes serene and stationary (no game spin/pickup pop)
+    if (craneEntries.length > 0 && params.collectedCranes && params.collectedCranes.length > 0) {
+      for (let i = 0; i < craneEntries.length; i++) {
+        const c = craneEntries[i]!;
+        c.node.visible = true;
       }
     }
   };
@@ -2118,15 +1930,12 @@ export async function loadJapanSanctuary(
 
     root.remove(glowHalos.mesh);
     root.remove(onsenSteam.points);
-    root.remove(craneBurst.points);
 
     glowHalos.dispose();
     koiPondWater.material.dispose();
     onsenWater.material.dispose();
     onsenSteam.geometry.dispose();
     onsenSteam.material.dispose();
-    craneBurst.geometry.dispose();
-    craneBurst.material.dispose();
 
     root.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;

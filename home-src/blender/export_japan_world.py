@@ -84,7 +84,7 @@ REQUIRED_ANIMATED_PIVOTS: tuple[str, ...] = (
 )
 
 REQUIRED_KOI_NAMES: tuple[str, ...] = tuple(f"Koi_Fish_{i}" for i in range(5))
-REQUIRED_CRANE_NAMES: tuple[str, ...] = tuple(f"Collectible_Crane_{i}" for i in range(8))
+OPTIONAL_CRANE_NAMES: tuple[str, ...] = tuple(f"Collectible_Crane_{i}" for i in range(8))
 REQUIRED_WATER_NAMES: tuple[str, ...] = ("Japan_Koi_Pond_Water", "Japan_Onsen_Water")
 
 DEFAULT_LANTERN_GLOW_POSITIONS: tuple[tuple[str, tuple[float, float, float], float, tuple[float, float, float]], ...] = (
@@ -110,7 +110,10 @@ _EMISSIVE_RE = re.compile(r"(?:^|[_\-\s])(?:emissive|lantern|chochin|vending[_\-
 _GLASS_RE = re.compile(r"(?:^|[_\-\s])(?:glass|glazing|window[_\-\s]?pane)(?:$|[_\-\s\d])")
 _WATER_RE = re.compile(r"(?:^|[_\-\s])water(?:$|[_\-\s\d])")
 _MIRROR_RE = re.compile(r"mirror[_\-\s]?reflective")
-_FOLIAGE_MAT_RE = re.compile(r"(?:sakura|maple|bamboo[_\-\s]?leaf|foliage|atlas|blossom|bloom|fern|lotus)", re.IGNORECASE)
+_FOLIAGE_MAT_RE = re.compile(
+    r"(?:sakura|maple|bamboo[_\-\s]?leaf|foliage|atlas|sanctuary[_\-\s]?art|blossom|bloom|fern|lotus)",
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -190,9 +193,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--camera-preset",
-        choices=("closeup", "overview", "all"),
-        default="closeup",
-        help="Verification camera preset: closeup (cy_01..04), overview (jp_01..04), or all.",
+        choices=("enrichment", "closeup", "overview", "all"),
+        default="enrichment",
+        help="Verification camera preset: enrichment (en_01..04), closeup (cy_01..04), overview (jp_01..04), or all.",
     )
 
     args = parser.parse_args(raw)
@@ -568,11 +571,13 @@ def validate_japan_scene_contract(layout: dict[str, Any], groups: dict[str, Any]
             f"drift={drift:.4f}m"
         )
 
-    for req_name in (*REQUIRED_ANIMATED_PIVOTS, *REQUIRED_KOI_NAMES, *REQUIRED_CRANE_NAMES, *REQUIRED_WATER_NAMES):
+    for req_name in (*REQUIRED_ANIMATED_PIVOTS, *REQUIRED_KOI_NAMES, *REQUIRED_WATER_NAMES):
         obj = bpy.data.objects.get(req_name)
         if obj is None:
             missing_nodes.append(req_name)
             print(f"  - MISSING: {req_name}")
+
+    present_cranes = [n for n in OPTIONAL_CRANE_NAMES if bpy.data.objects.get(n) is not None]
 
     if missing_nodes:
         raise RuntimeError(f"Japanese scene contract missing required nodes: {missing_nodes}")
@@ -582,9 +587,9 @@ def validate_japan_scene_contract(layout: dict[str, Any], groups: dict[str, Any]
     total_tris = sum(v["tris"] for v in group_stats.values())
     print(
         f"  - Verified 7/7 groups, {len(expected_props)}/{len(expected_props)} Prop_* nodes, "
-        f"2 animated pivots, 5 Koi, 8 Cranes, 2 water meshes (~{total_tris:,} total tris)."
+        f"2 animated pivots, 5 Koi, {len(present_cranes)} optional Cranes, 2 water meshes (~{total_tris:,} total tris)."
     )
-    return {"groups": group_stats, "total_tris": total_tris}
+    return {"groups": group_stats, "total_tris": total_tris, "optional_cranes": len(present_cranes)}
 
 
 # ---------------------------------------------------------------------------
@@ -846,7 +851,6 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         *expected_props.keys(),
         *REQUIRED_ANIMATED_PIVOTS,
         *REQUIRED_KOI_NAMES,
-        *REQUIRED_CRANE_NAMES,
         *REQUIRED_WATER_NAMES,
     )
     missing = [n for n in required_nodes if n not in node_names]
@@ -872,7 +876,7 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
     atlas_mat_indices: dict[int, str] = {}
     for idx, m in enumerate(mats):
         mname = str(m.get("name", ""))
-        if mname in ("Mat_JP_Detail_Atlas", "Mat_JP_Detail_Emissive"):
+        if mname in ("Mat_JP_Detail_Atlas", "Mat_JP_Detail_Emissive", "Mat_JP_Sanctuary_Art"):
             atlas_mat_indices[idx] = mname
         if "glass" in mname.lower() or m.get("alphaMode") == "BLEND":
             continue
@@ -880,6 +884,13 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         bad = exts & {"KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_sheen"}
         if bad:
             non_glass_exts.append(f"{mname}:{sorted(bad)}")
+
+    missing_atlas_mats = [
+        name for name in ("Mat_JP_Detail_Atlas", "Mat_JP_Detail_Emissive", "Mat_JP_Sanctuary_Art")
+        if name not in atlas_mat_indices.values()
+    ]
+    if missing_atlas_mats:
+        raise RuntimeError(f"Exported raw GLB missing required atlas materials: {missing_atlas_mats}")
 
     atlas_color0_leaks: list[str] = []
     atlas_prim_count = 0
@@ -922,14 +933,14 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
 
 
 def pack_all_external_images() -> list[dict[str, Any]]:
-    """Ensure all file-backed images (including Japan_Detail_Atlas.png) are cleanly packed."""
+    """Ensure all file-backed images (Japan_Detail_Atlas.png & Sanctuary_Art_Atlas.png) are cleanly packed."""
     import bpy
 
     packed_info: list[dict[str, Any]] = []
     for img in bpy.data.images:
         if img.source != "FILE":
             continue
-        if img.name.startswith("Japan_Detail_Atlas"):
+        if img.name.startswith("Japan_Detail_Atlas") or img.name.startswith("Sanctuary_Art_Atlas"):
             img.colorspace_settings.name = "sRGB"
         if img.packed_file is None:
             try:
@@ -1143,7 +1154,12 @@ def _build_verification_lighting(scene: Any, layout: dict[str, Any]) -> None:
         ("Verify_Torii_Plaque", (-4.2, 3.65, 13.8), 62.0, (1.0, 0.86, 0.68)),
         ("Verify_Inari_Plaque", (12.0, 2.75, -9.2), 75.0, (1.0, 0.84, 0.64)),
         ("Verify_Ema_Front", (9.9, 2.05, -9.7), 62.0, (1.0, 0.84, 0.64)),
-        ("Verify_Tea_Tatami", (12.4, 2.05, 4.9), 48.0, (1.0, 0.78, 0.52)),
+        ("Verify_Tea_Tatami", (12.4, 2.05, 4.9), 52.0, (1.0, 0.78, 0.52)),
+        ("Verify_Tea_Fusuma", (13.6, 1.55, 4.65), 68.0, (1.0, 0.88, 0.66)),
+        ("Verify_Tea_Noren", (10.5, 2.25, 5.55), 58.0, (0.94, 0.90, 0.86)),
+        ("Verify_Map_Signboard", (-1.05, 1.78, 14.35), 72.0, (1.0, 0.92, 0.80)),
+        ("Verify_Zen_Nobori", (12.2, 2.65, -4.60), 115.0, (1.0, 0.88, 0.72)),
+        ("Verify_Onsen_Noren", (-7.35, 2.10, -8.45), 76.0, (0.96, 0.90, 0.80)),
         ("Verify_Jizo_Sculpt", (-10.8, 1.55, 11.4), 56.0, (1.0, 0.86, 0.72)),
     ):
         ldata = bpy.data.lights.new(name=f"Light_JP_{label}", type="POINT")
@@ -1205,12 +1221,42 @@ def _create_temp_cabin_cutout_proxy(scene: Any) -> list[Any]:
 
 def _create_verification_cameras(
     scene: Any,
-    camera_preset: str = "closeup",
+    camera_preset: str = "enrichment",
 ) -> list[tuple[str, Any, dict[str, Any]]]:
-    """Create Cycles verification cameras (4 close-up audit shots and/or 4 overview shots)."""
+    """Create Cycles verification cameras (4 enrichment close-ups, closeup audit, and/or overview)."""
     import bpy
 
     cam_col = _get_or_create_collection("Rig_Japan_Verify_Cameras", scene.collection)
+    enrichment_specs = [
+        {
+            "filename": "en_01_tea_fusuma_noren.png",
+            "cam_name": "Cam_EN_01_Tea_Fusuma_Noren",
+            "pos_three": (10.75, 1.82, 7.25),
+            "target_three": (13.55, 1.44, 4.70),
+            "fov_deg": 56.0,
+        },
+        {
+            "filename": "en_02_torii_map_vending.png",
+            "cam_name": "Cam_EN_02_Torii_Map_Vending",
+            "pos_three": (-1.15, 1.55, 16.55),
+            "target_three": (-0.65, 1.32, 12.50),
+            "fov_deg": 56.0,
+        },
+        {
+            "filename": "en_03_zen_gravel_nobori.png",
+            "cam_name": "Cam_EN_03_Zen_Gravel_Nobori",
+            "pos_three": (12.15, 2.55, -0.35),
+            "target_three": (12.20, 1.25, -8.20),
+            "fov_deg": 54.0,
+        },
+        {
+            "filename": "en_04_onsen_noren.png",
+            "cam_name": "Cam_EN_04_Onsen_Noren",
+            "pos_three": (-6.03, 1.65, -7.85),
+            "target_three": (-10.10, 1.15, -10.15),
+            "fov_deg": 48.0,
+        },
+    ]
     closeup_specs = [
         {
             "filename": "cy_01_vending_torii.png",
@@ -1271,12 +1317,16 @@ def _create_verification_cameras(
             "fov_deg": 64.0,
         },
     ]
-    if camera_preset == "overview":
+    if camera_preset == "enrichment":
+        specs = enrichment_specs
+    elif camera_preset == "overview":
         specs = overview_specs
-    elif camera_preset == "all":
-        specs = closeup_specs + overview_specs
-    else:
+    elif camera_preset == "closeup":
         specs = closeup_specs
+    elif camera_preset == "all":
+        specs = enrichment_specs + closeup_specs + overview_specs
+    else:
+        specs = enrichment_specs
 
     cameras: list[tuple[str, Any, dict[str, Any]]] = []
     for spec in specs:
@@ -1400,6 +1450,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         print(f"[Layout] Note: {args.layout} not found; passing empty layout {{}} to builders.")
 
     # Lazy-import modular builders so standalone syntax/CLI checks work without Blender/siblings.
+    from build_japan_enrichment import build_japan_enrichment
     from build_japan_landmarks import build_japan_landmarks
     from build_japan_terrain import build_japan_terrain
 
@@ -1413,6 +1464,12 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     landmarks_res = build_japan_landmarks(layout, groups)
     print("[Build] Running build_japan_terrain...")
     terrain_res = build_japan_terrain(layout, groups)
+    print("[Build] Running build_japan_enrichment...")
+    enrichment_res = build_japan_enrichment(
+        layout,
+        groups,
+        {m.name: m for m in bpy.data.materials},
+    )
 
     contract_res = validate_japan_scene_contract(layout, groups)
     mat_res = sanitize_japan_materials()
@@ -1451,6 +1508,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "landmarks": landmarks_res,
         "terrain": terrain_res,
+        "enrichment": enrichment_res,
         "contract": contract_res,
         "materials": mat_res,
         "grounding": grounding_res,

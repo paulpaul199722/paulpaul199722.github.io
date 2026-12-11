@@ -107,9 +107,9 @@ const DEFAULT_DRY_TEST_INPUT = path.join(
 
 const BYTES_PER_MB = 1_000_000;
 const PIVOT_TOLERANCE_M = 1e-4;
-const DETAIL_ATLAS_PATTERN = /detail[_\-\s]?atlas|japan[_\-\s]?detail/i;
+const DETAIL_ATLAS_PATTERN = /detail[_\-\s]?atlas|japan[_\-\s]?detail|sanctuary[_\-\s]?art/i;
 const BOTANICAL_ATLAS_PATTERN = /foliage[_\-\s]?atlas|japan[_\-\s]?foliage|\bfoliage\b/i;
-const DETAIL_MATERIAL_PATTERN = /detail[_\-\s]?atlas|detail[_\-\s]?emissive|japan[_\-\s]?detail/i;
+const DETAIL_MATERIAL_PATTERN = /detail[_\-\s]?atlas|detail[_\-\s]?emissive|japan[_\-\s]?detail|sanctuary[_\-\s]?art/i;
 const PROCEDURAL_TEX_PATTERN = /^Tex_/i;
 const BOTANICAL_WEBP_ALPHA_QUALITY = 95;
 const DETAIL_ATLAS_DESKTOP_MAX_DIM = 1024;
@@ -152,13 +152,13 @@ const CANONICAL_JAPAN_PROPS = [
 
 const REQUIRED_ANIMATED_PIVOTS = ['Shishi_Arm_Pivot', 'Shrine_Suzu_Pivot'];
 const REQUIRED_KOI_NAMES = Array.from({ length: 5 }, (_, i) => `Koi_Fish_${i}`);
-const REQUIRED_CRANE_NAMES = Array.from({ length: 8 }, (_, i) => `Collectible_Crane_${i}`);
+const OPTIONAL_CRANE_NAMES = Array.from({ length: 8 }, (_, i) => `Collectible_Crane_${i}`);
 const REQUIRED_WATER_NAMES = ['Japan_Koi_Pond_Water', 'Japan_Onsen_Water'];
 const WATER_NAME_SET = new Set(REQUIRED_WATER_NAMES);
 const DYNAMIC_PROTECTED_EXACT = new Set([
   ...REQUIRED_ANIMATED_PIVOTS,
   ...REQUIRED_KOI_NAMES,
-  ...REQUIRED_CRANE_NAMES,
+  ...OPTIONAL_CRANE_NAMES,
   ...REQUIRED_WATER_NAMES,
 ]);
 
@@ -178,8 +178,8 @@ const PROFILE_DEFAULTS = {
     webpQuality: 84,
     maxSizeMb: 2.6,
     warnSizeMb: 2.4,
-    maxMaterials: 14,
-    maxVisiblePrims: 48,
+    maxMaterials: 16,
+    maxVisiblePrims: 46,
     minTriangles: null,
     maxTriangles: null,
   },
@@ -190,10 +190,10 @@ const PROFILE_DEFAULTS = {
     maxDetailAtlasBytes: DETAIL_ATLAS_MOBILE_MAX_BYTES,
     maxProceduralTexSize: 256,
     webpQuality: 78,
-    maxSizeMb: 1.3,
-    warnSizeMb: 1.15,
-    maxMaterials: 14,
-    maxVisiblePrims: 48,
+    maxSizeMb: 1.35,
+    warnSizeMb: 1.2,
+    maxMaterials: 16,
+    maxVisiblePrims: 46,
     minTriangles: 28_000,
     maxTriangles: 64_000,
     softMinTriangles: 35_000,
@@ -397,7 +397,7 @@ function loadJapanLayoutContract(layoutPath) {
     propNames,
     animatedPivots: [...REQUIRED_ANIMATED_PIVOTS],
     koiNames: [...REQUIRED_KOI_NAMES],
-    craneNames: [...REQUIRED_CRANE_NAMES],
+    craneNames: [...OPTIONAL_CRANE_NAMES],
     waterNames: [...REQUIRED_WATER_NAMES],
   };
 }
@@ -1091,7 +1091,7 @@ function consolidatePbrMaterialsWithVertexColor(doc, isDryTest = false) {
   return consolidated;
 }
 
-function enforceMaterialCountBudget(doc, maxMaterials = 14) {
+function enforceMaterialCountBudget(doc, maxMaterials = 16) {
   let dropped = 0;
   const root = doc.getRoot();
   if (root.listMaterials().length <= maxMaterials) return 0;
@@ -1293,7 +1293,7 @@ const ARCH_PROP_ANCESTOR_SET = new Set([
   'Japan_Arch_Bridge',
 ]);
 const PLANAR_ARCH_PROTECTION_RE =
-  /(?:roof|bridge|vending|shrine|pavilion|torii|ema|stair|plinth|gravel|karesansui|zen_bed|fence|takegaki|deck|engawa|lantern|pillar|beam|post|wall|tatami|cushion|table|tray|bowl|fox|kitsune|jizo|bib|can|bottle|plaque|chochin|crane|koi_fish|suzu|shishi_arm|water|col_|spout|onsen)/i;
+  /(?:roof|bridge|vending|shrine|pavilion|torii|ema|stair|plinth|gravel|karesansui|zen_bed|fence|takegaki|deck|engawa|lantern|pillar|beam|post|wall|tatami|cushion|table|tray|bowl|fox|kitsune|jizo|bib|can|bottle|plaque|chochin|crane|koi_fish|suzu|shishi_arm|water|col_|spout|onsen|enrich|fusuma|noren|scroll|tokonoma|signboard|nobori|sanctuary_art)/i;
 const ORGANIC_CURVED_RE =
   /(?:boulder|rock|iwakura|pebble|stepping_stone|pond_basin|trunk|branch|bamboo|culm|sakura|maple|pine|foliage|blossom|fern|lotus|moss|terrain_hill|stone_rim)/i;
 const ROCK_BOULDER_RE = /(?:boulder|rock|iwakura|pebble|stepping_stone|pond_basin)/i;
@@ -1750,7 +1750,7 @@ function countVisiblePrimitivesInScene(doc) {
   return vis;
 }
 
-function foldSmallPropAccents(doc, maxVisiblePrims = 48) {
+function foldSmallPropAccents(doc, maxVisiblePrims = 46) {
   const isFoldableMaterial = (mat, nodeName) => {
     if (!mat || isDetailAtlasMaterial(mat) || isFoliageProtectedMaterial(mat)) return false;
     const mName = mat.getName() || '';
@@ -2101,10 +2101,11 @@ async function optimizeTextures(doc, opts) {
     let detailQuality = null;
 
     if (isDetailAtlas) {
+      const atlasTag = /sanctuary[_\-\s]?art/i.test(label) ? 'sanctuary-art-atlas' : 'japan-detail-atlas';
       mode =
         opts.profile === 'mobile'
-          ? 'japan-detail-atlas-mobile-512-webp'
-          : 'japan-detail-atlas-desktop-1024-webp';
+          ? `${atlasTag}-mobile-512-webp`
+          : `${atlasTag}-desktop-1024-webp`;
       const detailRes = await compressDetailAtlas(texture, srcImage, size, opts);
       detailQuality = detailRes.quality;
     } else if (isFoliageAtlas) {
@@ -2717,10 +2718,12 @@ function auditOutput({
     errors.push('Missing EXT_meshopt_compression in exported GLB extensionsUsed');
   }
 
-  const hadInputDetailAtlas = inMetrics.textureInfos.some((t) => t.isDetailAtlas);
+  const inDetailAtlases = inMetrics.textureInfos.filter((t) => t.isDetailAtlas);
   const outDetailAtlases = outMetrics.textureInfos.filter((t) => t.isDetailAtlas);
-  if (hadInputDetailAtlas && outDetailAtlases.length === 0) {
-    errors.push('Japan_Detail_Atlas was present in input GLB but missing in output GLB');
+  if (inDetailAtlases.length > 0 && outDetailAtlases.length < inDetailAtlases.length) {
+    errors.push(
+      `Detail/Sanctuary Art atlas dropped during optimization: input=${inDetailAtlases.length}, output=${outDetailAtlases.length}`,
+    );
   }
 
   for (const tex of outMetrics.textureInfos) {
@@ -2729,19 +2732,19 @@ function auditOutput({
 
     if (tex.isDetailAtlas) {
       if (tex.mimeType !== 'image/webp') {
-        errors.push(`Japan_Detail_Atlas "${texLabel}" must be WebP, got ${tex.mimeType}`);
+        errors.push(`Atlas "${texLabel}" must be WebP, got ${tex.mimeType}`);
       }
       if (tex.hasAlpha !== false) {
-        errors.push(`Japan_Detail_Atlas "${texLabel}" must be opaque WebP (hasAlpha=false), got ${tex.hasAlpha}`);
+        errors.push(`Atlas "${texLabel}" must be opaque WebP (hasAlpha=false), got ${tex.hasAlpha}`);
       }
       if (maxDim > opts.maxDetailAtlasDim) {
         errors.push(
-          `Japan_Detail_Atlas "${texLabel}" dimensions ${tex.size?.join('x')} exceed ${opts.maxDetailAtlasDim}px`,
+          `Atlas "${texLabel}" dimensions ${tex.size?.join('x')} exceed ${opts.maxDetailAtlasDim}px`,
         );
       }
       if (tex.bytes >= opts.maxDetailAtlasBytes) {
         errors.push(
-          `Japan_Detail_Atlas "${texLabel}" size ${tex.bytes} B (${tex.kb} KB) must be < ${opts.maxDetailAtlasBytes} B (${Math.round(opts.maxDetailAtlasBytes / 1024)} KB)`,
+          `Atlas "${texLabel}" size ${tex.bytes} B (${tex.kb} KB) must be < ${opts.maxDetailAtlasBytes} B (${Math.round(opts.maxDetailAtlasBytes / 1024)} KB)`,
         );
       }
     } else if (tex.isFoliageAtlas) {
@@ -2852,7 +2855,8 @@ function auditOutput({
     checkPivotGroup(contract.propNames, preservedProps, 'Prop_* node', true);
     checkPivotGroup(contract.animatedPivots, preservedAnimatedPivots, 'animated pivot', true);
     checkPivotGroup(contract.koiNames, preservedKoi, 'Koi_Fish_*', true);
-    checkPivotGroup(contract.craneNames, preservedCranes, 'Collectible_Crane_*', true);
+    const presentInputCranes = contract.craneNames.filter((n) => inMetrics.nodePositions.has(n));
+    checkPivotGroup(presentInputCranes, preservedCranes, 'optional Collectible_Crane_*', true);
     checkPivotGroup(contract.waterNames, preservedWater, 'water mesh', false);
 
     for (const emName of DISTINCT_EMISSIVE_NAMES) {
@@ -2964,7 +2968,7 @@ function printReport(report) {
     'Textures          :',
     ...texLines,
     `Groups / Props    : ${report.preservedGroups.length}/${report.expectedGroupsCount} groups, ${report.preservedProps.length}/${report.expectedPropsCount} props (maxDrift=${report.maxPivotDriftM.toExponential(2)}m)`,
-    `Dynamic / Water   : pivots=${report.preservedAnimatedPivots.length}/2, koi=${report.preservedKoi.length}/5, cranes=${report.preservedCranes.length}/8, water=${report.preservedWater.length}/2`,
+    `Dynamic / Water   : pivots=${report.preservedAnimatedPivots.length}/2, koi=${report.preservedKoi.length}/5, cranes=${report.preservedCranes.length} (optional), water=${report.preservedWater.length}/2`,
     `Colliders / UV0   : floors=${report.colFloorsTris} tris, blockers=${report.colBlockersTris} tris, uv0Protected=${report.protectedUv0PrimsCount}, detailAtlasUv0=${report.detailAtlasUv0PrimsCount}`,
     '------------------------------------------------------------------------',
     'JSON Audit:',

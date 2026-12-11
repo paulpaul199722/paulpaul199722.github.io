@@ -16,6 +16,22 @@ export type CameraPerspective = 'third' | 'first';
 export type HearthStage = 0 | 1 | 2;
 export type VinylMood = 'hearth' | 'rain' | 'lofi';
 export type MirrorHaloMode = 0 | 1 | 2;
+export type CinemaChapterId =
+  | 'panorama'
+  | 'torii_vending'
+  | 'tea_zen'
+  | 'inari_shrine'
+  | 'onsen_bamboo'
+  | 'nordic_cabin';
+
+export const CINEMA_CHAPTER_ORDER: readonly CinemaChapterId[] = [
+  'panorama',
+  'torii_vending',
+  'tea_zen',
+  'inari_shrine',
+  'onsen_bamboo',
+  'nordic_cabin',
+] as const;
 
 export interface AreaLiveState {
   id: AreaId;
@@ -127,10 +143,17 @@ export interface CabinState {
   // Per-area live telemetry
   areas: Record<AreaId, AreaLiveState>;
 
-  // Player pose (for GTA minimap radar)
+  // Cinema aerial showcase state
+  autoFly: boolean;
+  activeChapter: CinemaChapterId;
+  uiHidden: boolean;
+
+  // Player pose (for legacy compatibility)
   playerPos: [number, number, number];
   playerYaw: number;
 }
+
+export type CabinStoreState = CabinState;
 
 export type CabinListener = (state: CabinState) => void;
 export type CabinStateUpdater =
@@ -147,6 +170,9 @@ export interface CabinStore {
   setQualityMode(mode: QualityMode): void;
   setCameraPerspective(perspective: CameraPerspective): void;
   setViewMode(viewMode: ViewMode, areaId?: AreaId | null): void;
+  setAutoFly(enabled: boolean): void;
+  setActiveChapter(chapter: CinemaChapterId): void;
+  setUiHidden(hidden: boolean): void;
   setHearthStage(stage: HearthStage): void;
   setVinylMood(mood: VinylMood): void;
   setInspectingProp(prop: PropNodeName | null): void;
@@ -328,6 +354,40 @@ function normalizeQualityMode(value: unknown): QualityMode | null {
   return null;
 }
 
+function normalizeCinemaChapterId(value: unknown): CinemaChapterId | null {
+  if (
+    value === 'panorama' ||
+    value === 'torii_vending' ||
+    value === 'tea_zen' ||
+    value === 'inari_shrine' ||
+    value === 'onsen_bamboo' ||
+    value === 'nordic_cabin'
+  ) {
+    return value;
+  }
+  return null;
+}
+
+function resolveInitialAutoFly(): boolean {
+  if (typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const raw = (params.get('autofly') ?? params.get('autoFly'))
+        ?.trim()
+        .toLowerCase();
+      if (raw === '0' || raw === 'false' || raw === 'off' || raw === 'no') {
+        return false;
+      }
+      if (raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes') {
+        return true;
+      }
+    } catch {
+      // Ignore malformed URL search parameters.
+    }
+  }
+  return true;
+}
+
 function resolveInitialQualityMode(): QualityMode {
   if (typeof window !== 'undefined') {
     try {
@@ -409,10 +469,10 @@ function computeSmokeTarget(
   weights: SeasonWeights,
 ): number {
   if (hearthStage === 0) return 0;
-  // Always visibly active when hearth is lit; scales with hearthStage and reaches full 1.0 in Autumn & Winter.
+  // Always visibly active when hearth is lit; settles at 0.90 in Autumn & Winter.
   const crispSeasonFactor = clamp(weights.autumn + weights.winter, 0, 1);
   const stageScale = hearthStage === 1 ? 0.56 : 1.0;
-  return clamp((0.68 + 0.32 * crispSeasonFactor) * stageScale, 0, 1);
+  return clamp((0.62 + 0.28 * crispSeasonFactor) * stageScale, 0, 1);
 }
 
 function computeOutdoorBaseline(
@@ -651,8 +711,8 @@ function createInitialState(): CabinState {
     patioDoorOpen: false,
     fireplaceOn: true,
     hearthStage: 2,
-    hearthIntensity: 1,
-    chimneySmokeIntensity: 1,
+    hearthIntensity: 1.0,
+    chimneySmokeIntensity: 0.9,
     mainLightDimmer: 0.88,
     vinylPlaying: false,
     vinylMood: 'hearth',
@@ -673,6 +733,9 @@ function createInitialState(): CabinState {
     stringLightsOn: true,
 
     areas: createInitialAreas(),
+    autoFly: resolveInitialAutoFly(),
+    activeChapter: 'panorama',
+    uiHidden: false,
     playerPos: [spawnPos[0], spawnPos[1], spawnPos[2]],
     playerYaw: computeInitialPlayerYaw(),
   };
@@ -724,6 +787,10 @@ function normalizeInitialState(overrides?: Partial<CabinState>): CabinState {
     merged.qualityMode =
       normalizeQualityMode(overrides.qualityMode) ?? base.qualityMode;
   }
+  merged.autoFly = Boolean(merged.autoFly);
+  merged.activeChapter =
+    normalizeCinemaChapterId(merged.activeChapter) ?? base.activeChapter;
+  merged.uiHidden = Boolean(merged.uiHidden);
   merged.vinylMood = normalizeVinylMood(merged.vinylMood);
   merged.wellnessMirrorMode = normalizeMirrorHaloMode(merged.wellnessMirrorMode);
   merged.espressoBrewProgress = clamp(merged.espressoBrewProgress, 0, 1);
@@ -840,6 +907,16 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     if (Object.prototype.hasOwnProperty.call(patch, 'qualityMode')) {
       merged.qualityMode =
         normalizeQualityMode(merged.qualityMode) ?? state.qualityMode;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'autoFly')) {
+      merged.autoFly = Boolean(merged.autoFly);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'activeChapter')) {
+      merged.activeChapter =
+        normalizeCinemaChapterId(merged.activeChapter) ?? state.activeChapter;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'uiHidden')) {
+      merged.uiHidden = Boolean(merged.uiHidden);
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'vinylMood')) {
       merged.vinylMood = normalizeVinylMood(merged.vinylMood);
@@ -987,6 +1064,24 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
 
   const setCinemaTourActive = (active: boolean): void => {
     setState({ cinemaTourActive: Boolean(active) });
+  };
+
+  const setAutoFly = (enabled: boolean): void => {
+    const next = Boolean(enabled);
+    if (state.autoFly === next) return;
+    setState({ autoFly: next });
+  };
+
+  const setActiveChapter = (chapter: CinemaChapterId): void => {
+    const next = normalizeCinemaChapterId(chapter) ?? 'panorama';
+    if (state.activeChapter === next) return;
+    setState({ activeChapter: next });
+  };
+
+  const setUiHidden = (hidden: boolean): void => {
+    const next = Boolean(hidden);
+    if (state.uiHidden === next) return;
+    setState({ uiHidden: next });
   };
 
   const toggleProp = (prop: PropNodeName): void => {
@@ -1666,6 +1761,9 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     setQualityMode,
     setCameraPerspective,
     setViewMode,
+    setAutoFly,
+    setActiveChapter,
+    setUiHidden,
     setHearthStage,
     setVinylMood,
     setInspectingProp,

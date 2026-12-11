@@ -29,18 +29,13 @@ export default defineConfig({
               priority: 20,
             },
             {
-              name: 'vendor-bvh',
-              test: /[\\/]node_modules[\\/]three-mesh-bvh[\\/]/,
-              priority: 20,
-            },
-            {
               name: 'cabin-shaders',
               test: /[\\/]src[\\/]shaders[\\/]/,
               priority: 15,
             },
             {
               name: 'japan-world',
-              test: /[\\/]src[\\/](?:scene[\\/]japan|state[\\/]gameStore)/,
+              test: /[\\/]src[\\/]scene[\\/]japan/,
               priority: 15,
             },
             {

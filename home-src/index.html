@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="scheme-only-dark" data-season="autumn" data-time="night" data-lang="en">
+<html lang="zh-Hant-HK" class="scheme-only-dark" data-season="autumn" data-time="night" data-lang="zh">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -9,10 +9,10 @@
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" id="meta-theme-color" content="#08090d" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Nordic Cabin — 4-Season Interactive Sanctuary</title>
+    <title>Nordic Cabin × Kyoto Sanctuary — 3D Aerial Showcase</title>
     <meta
       name="description"
-      content="Interactive 4-season Modern Nordic dark-timber cabin diorama with live Hong Kong weather, hybrid cutaway &amp; walk-in exploration, and ChillPark app portals."
+      content="北歐木屋 × 京都秘境 · 空中畫境巡覽 — Pure 4-season 3D architectural and Kyoto sanctuary aerial showcase."
     />
     <link
       rel="icon"
@@ -52,7 +52,6 @@
           "SF Pro Text", "Inter", "PingFang HK", "PingFang TC", "Noto Sans TC",
           system-ui, sans-serif;
         -webkit-font-smoothing: antialiased;
-        text-rendering: optimizeLegibility;
       }
 
       #cabin-main {
@@ -128,8 +127,8 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 16px;
-        width: min(360px, 100%);
+        gap: 14px;
+        width: min(380px, 100%);
         text-align: center;
       }
 
@@ -151,6 +150,21 @@
 
       .cabin-hearth-core {
         animation: lcpHearthPulse 2.4s ease-in-out infinite;
+      }
+
+      .lcp-preloader__title {
+        margin: 0;
+        font-size: 0.9375rem;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        color: rgba(245, 246, 248, 0.92);
+      }
+
+      .lcp-preloader__subtitle {
+        margin: -8px 0 0;
+        font-size: 0.75rem;
+        letter-spacing: 0.03em;
+        color: rgba(203, 210, 224, 0.56);
       }
 
       .lcp-preloader__caption {
@@ -237,28 +251,12 @@
   </head>
   <body>
     <main id="cabin-main" class="cabin-stage">
-      <!-- Accessible Quick Links / Skip 3D Navigation (tab-accessible at entry & shown in fallback) -->
-      <nav
-        id="skip-links-nav"
-        class="skip-links-nav hud-glass"
-        aria-label="Quick Links and Skip 3D"
-      >
-        <span class="skip-links-nav__title">Quick Links</span>
-        <ul class="skip-links-nav__list">
-          <li><a class="skip-links-nav__link" href="/">ChillPark</a></li>
-          <li><a class="skip-links-nav__link" href="/1takepass/">1TakePass</a></li>
-          <li><a class="skip-links-nav__link" href="/workout/">Workout</a></li>
-          <li><a class="skip-links-nav__link" href="/pillsreminder/">PillsReminder</a></li>
-          <li><a class="skip-links-nav__link" href="/support/">Support</a></li>
-        </ul>
-      </nav>
-
-      <!-- Instant-LCP Architectural Cabin Silhouette Preloader -->
+      <!-- Instant-LCP Obsidian-Amber Cabin Silhouette Preloader -->
       <div
         id="lcp-preloader"
         role="status"
         aria-live="polite"
-        aria-label="Loading 3D cabin diorama"
+        aria-label="正在載入北歐木屋 × 京都秘境 3D 畫境"
       >
         <div class="lcp-preloader__inner">
           <svg
@@ -293,16 +291,13 @@
               </filter>
             </defs>
 
-            <!-- Soft ambient aura behind cabin -->
             <ellipse cx="182" cy="126" rx="126" ry="52" fill="rgba(196, 108, 42, 0.14)" filter="url(#lcpWarmBlur)" />
 
-            <!-- Stylized Nordic Pine framing silhouettes -->
             <path d="M64 166 L74 128 L84 166 Z" fill="#0d1118" stroke="rgba(255,255,255,0.06)" stroke-width="0.8" />
             <path d="M67 144 L74 114 L81 144 Z" fill="#10151e" stroke="rgba(255,255,255,0.06)" stroke-width="0.8" />
             <path d="M284 166 L296 122 L308 166 Z" fill="#0d1118" stroke="rgba(255,255,255,0.06)" stroke-width="0.8" />
             <path d="M288 140 L296 106 L304 140 Z" fill="#10151e" stroke="rgba(255,255,255,0.06)" stroke-width="0.8" />
 
-            <!-- Beveled obsidian diorama plinth -->
             <path
               d="M36 168 L324 168 L314 185 L46 185 Z"
               fill="url(#lcpPlinthTop)"
@@ -311,59 +306,44 @@
             />
             <line x1="42" y1="168.5" x2="318" y2="168.5" stroke="rgba(245, 158, 11, 0.24)" stroke-width="1" />
 
-            <!-- Cantilevered timber deck & stepped dark stone stairs -->
             <rect x="86" y="156" width="198" height="8" rx="1.5" fill="#1b1817" stroke="rgba(255,255,255,0.1)" stroke-width="0.8" />
             <rect x="166" y="164" width="46" height="4" rx="1" fill="#171a23" />
             <rect x="171" y="168" width="36" height="3.5" rx="1" fill="#12151c" />
 
-            <!-- Warm window spill onto timber deck -->
             <ellipse cx="146" cy="160" rx="52" ry="7" fill="url(#lcpDeckSpill)" class="cabin-window-glow" />
 
-            <!-- Ground-level cabin volume (charred dark timber) -->
             <rect x="92" y="72" width="184" height="84" rx="2" fill="#10131b" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
-
-            <!-- Upper loft mezzanine cantilevered right -->
             <rect x="174" y="48" width="104" height="58" rx="2" fill="#121620" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
-
-            <!-- Upper roof terrace glass balustrade (left) -->
             <rect x="94" y="62" width="80" height="10" fill="rgba(45, 212, 191, 0.08)" stroke="rgba(148, 163, 184, 0.28)" stroke-width="0.8" />
 
-            <!-- Glowing window halos (behind glass) -->
             <g filter="url(#lcpWarmBlur)" class="cabin-window-glow">
               <rect x="103" y="83" width="60" height="65" rx="2" fill="rgba(245, 158, 11, 0.44)" />
               <rect x="188" y="110" width="72" height="38" rx="2" fill="rgba(245, 158, 11, 0.34)" />
               <rect x="190" y="60" width="74" height="32" rx="2" fill="rgba(245, 158, 11, 0.36)" />
             </g>
 
-            <!-- Double-height Living & Hearth floor-to-ceiling glass -->
             <g class="cabin-window-glow">
               <rect x="104" y="84" width="27" height="64" rx="1" fill="url(#lcpAmberGlass)" />
               <rect x="135" y="84" width="27" height="64" rx="1" fill="url(#lcpAmberGlass)" />
-              <!-- Hearth flame accent inside living room -->
               <rect x="111" y="128" width="13" height="18" rx="1.5" fill="#fffbeb" opacity="0.82" class="cabin-hearth-core" />
             </g>
 
-            <!-- Lower right Study / Wellness glass panes -->
             <g class="cabin-window-glow cabin-window-glow--delayed">
               <rect x="188" y="112" width="33" height="36" rx="1" fill="url(#lcpAmberSoft)" />
               <rect x="225" y="112" width="35" height="36" rx="1" fill="url(#lcpAmberSoft)" />
             </g>
 
-            <!-- Upper Loft Bedroom panoramic glass with subtle slat mullions -->
             <g class="cabin-window-glow cabin-window-glow--delayed">
               <rect x="190" y="60" width="74" height="32" rx="1" fill="url(#lcpAmberSoft)" />
               <line x1="227" y1="60" x2="227" y2="92" stroke="#121620" stroke-width="2" />
             </g>
 
-            <!-- Slender vertical charred mullions -->
             <line x1="133" y1="84" x2="133" y2="148" stroke="#0d1016" stroke-width="2.5" />
             <line x1="223" y1="112" x2="223" y2="148" stroke="#0d1016" stroke-width="2.5" />
 
-            <!-- Chimney flue & subtle smoke wisp -->
             <rect x="108" y="25" width="11" height="36" rx="1" fill="#161a24" stroke="rgba(255,255,255,0.12)" stroke-width="0.9" />
             <path d="M113 21 C111 16, 117 13, 115 8" stroke="rgba(235,238,245,0.22)" stroke-width="1.4" stroke-linecap="round" />
 
-            <!-- Overhanging Nordic sloped monopitch roof + warm soffit rim -->
             <path
               d="M78 58 L292 34 L295 43 L80 67 Z"
               fill="#171b26"
@@ -372,78 +352,38 @@
             />
             <line x1="83" y1="66.5" x2="292" y2="43.5" stroke="rgba(245, 158, 11, 0.42)" stroke-width="1.2" />
 
-            <!-- Garden bollard uplight pins -->
             <circle cx="62" cy="166" r="2.2" fill="#fcd34d" class="cabin-window-glow" />
             <circle cx="298" cy="166" r="2.2" fill="#5eead4" class="cabin-window-glow cabin-window-glow--delayed" />
             <circle cx="314" cy="166" r="1.8" fill="#fcd34d" class="cabin-window-glow" />
           </svg>
 
+          <p class="lcp-preloader__title">北歐木屋 × 京都秘境 · 空中畫境巡覽</p>
+          <p class="lcp-preloader__subtitle">Nordic Cabin × Kyoto Sanctuary — 3D Aerial Showcase</p>
           <p id="preloader-status" class="lcp-preloader__caption">
-            Preparing 4-season Nordic cabin…
+            正在準備 3D 空中畫境…
           </p>
           <div class="lcp-preloader__track" aria-hidden="true">
             <div id="preloader-progress" class="lcp-preloader__bar"></div>
           </div>
 
           <p class="lcp-fallback-copy">
-            3D WebGL view is unavailable on this device. Use Quick Links above to open ChillPark, 1TakePass, Workout, or PillsReminder.
+            此裝置暫時無法啟用 3D WebGL 畫面。請使用支援 WebGL2 的瀏覽器欣賞北歐木屋 × 京都秘境空中畫境。
           </p>
         </div>
       </div>
 
-      <!-- 3D WebGL Canvas -->
+      <!-- Pure 3D WebGL Cinema Canvas -->
       <canvas
         id="cabin-canvas"
-        aria-label="Interactive 4-Season Modern Nordic Cabin"
+        aria-label="北歐木屋 × 京都秘境 3D 空中畫境巡覽"
       ></canvas>
 
-      <!-- SVG Bezier Tether Layer connecting 3D pins to frosted telemetry cards -->
-      <svg
-        id="tethers-svg"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id="tether-gradient-cyan" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.95" />
-            <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.45" />
-          </linearGradient>
-          <linearGradient id="tether-gradient-amber" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.95" />
-            <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0.45" />
-          </linearGradient>
-        </defs>
-      </svg>
-
-      <!-- 3D-Projected Interactive Hotspot Pins -->
-      <div id="hotspots-root" aria-label="Cabin interactive hotspots"></div>
-
-      <!-- Top Floating Translucent Telemetry & Mode Pill Bar -->
-      <div id="hud-top" aria-label="Cabin status and view modes"></div>
-
-      <!-- Season Switcher, Continuous Slider, Room Focus & Controls Hint -->
-      <div id="hud-controls" aria-label="Season and cabin navigation controls"></div>
-
-      <!-- Frosted Glassmorphism Telemetry / Zone Card Mount -->
-      <div id="card-root" aria-live="polite"></div>
-
-      <!-- Bottom-Center GTA Proximity Prompt Pill -->
-      <div id="prompt-root" aria-live="polite"></div>
-
-      <!-- Corner GTA Mini-Floorplan Radar HUD -->
-      <aside id="minimap-root" aria-label="Cabin floorplan radar"></aside>
-
-      <!-- Accessible Sub-App Portal Modal Mount -->
-      <div id="portal-modal-root"></div>
+      <!-- Whisper-Quiet Pure Cinema Viewing Controls Mount -->
+      <div id="cinema-hud-root" aria-label="畫境巡覽控制列"></div>
 
       <noscript>
         <div class="noscript-banner">
-          JavaScript is required for the interactive 3D cabin. You can still visit
-          <a href="/">ChillPark</a>,
-          <a href="/1takepass/">1TakePass</a>,
-          <a href="/workout/">Workout</a>,
-          <a href="/pillsreminder/">PillsReminder</a>, or
-          <a href="/support/">Support</a>.
+          請啟用 JavaScript 以欣賞北歐木屋 × 京都秘境 3D 空中畫境巡覽。
         </div>
       </noscript>
     </main>

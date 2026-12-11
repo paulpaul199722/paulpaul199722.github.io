@@ -798,7 +798,6 @@ def _build_materials() -> Tuple[Dict[str, bpy.types.Material], bpy.types.Image]:
         "anodized_trim": _make_lightweight_pbr("Mat_JP_Anodized_Trim", "#17191e", roughness=0.44, metallic=0.35),
         "stone_mossy": _make_lightweight_pbr("Mat_JP_Stone_Mossy", "#5a5e5a", roughness=0.86, use_vertex_color=True),
         "moss_ground": _make_lightweight_pbr("Mat_JP_Moss_Ground", "#2c4628", roughness=0.90, use_vertex_color=True),
-        "zen_gravel": _make_lightweight_pbr("Mat_JP_Zen_Gravel", "#d4d1c9", roughness=0.92, use_vertex_color=True),
         "cedar_dark": _make_lightweight_pbr("Mat_JP_Cedar_Dark", "#2d221c", roughness=0.78),
         "hinoki_warm": _make_lightweight_pbr("Mat_JP_Hinoki_Warm", "#b88a58", roughness=0.62),
         "vermilion": _make_lightweight_pbr("Mat_JP_Vermilion", "#b82e1f", roughness=0.48),
@@ -818,10 +817,6 @@ def _build_materials() -> Tuple[Dict[str, bpy.types.Material], bpy.types.Image]:
         "emissive_lantern": _make_lightweight_pbr(
             "Mat_JP_Emissive_Lantern", "#ffb65c", roughness=0.35,
             emission_hex="#ffb052", emission_strength=3.2,
-        ),
-        "emissive_crane": _make_lightweight_pbr(
-            "Mat_JP_Emissive_Crane", "#fff0c8", roughness=0.34, metallic=0.12,
-            emission_hex="#ffda7c", emission_strength=2.4,
         ),
         "collider": _make_lightweight_pbr("Mat_JP_Collider", "#444444", roughness=0.90),
     }
@@ -1860,44 +1855,51 @@ def _build_inari_terrace_and_stairs(
 def _build_zen_gravel_garden(
     groups: Dict[str, bpy.types.Object],
     mats: Dict[str, bpy.types.Material],
-) -> bpy.types.Object:
-    """Build charcoal-timber-edged Karesansui garden with concentric raked Shirakawa gravel waves + 3 iwakura stones."""
-    bm = bmesh.new()
-    vert_cols: List[Tuple[float, float, float]] = []
-    # 0 = zen_gravel, 1 = cedar_dark, 2 = stone_mossy, 3 = moss_ground
+) -> Tuple[bpy.types.Object, bpy.types.Object]:
+    """Build charcoal-timber-edged Karesansui garden with 2x2 UV0-mapped Shirakawa gravel waves + 3 iwakura stones."""
+    from build_japan_enrichment import get_or_create_sanctuary_art_material, load_sanctuary_art_uv
+
+    sanctuary_art_mat = get_or_create_sanctuary_art_material()
+    art_uv = load_sanctuary_art_uv()
+    u0, v0, u1, v1 = art_uv["karesansui_gravel"]
 
     x0, x1 = ZEN_X_MIN, ZEN_X_MAX
     z0, z1 = ZEN_Z_MIN, ZEN_Z_MAX
     by = ZEN_BASE_Y
 
     # 3 poised dark mossy standing granite iwakura stones (harmonious Kyoto triad, strictly clear of
-    # Prop_Shishi_Odoshi at [12.0, -2.4] and Collectible_Crane_4 at [13.2, -3.4]!)
+    # Prop_Shishi_Odoshi at [12.0, -2.4])
     iwakura_specs = [
         (10.35, -1.15, 0.44, 0.72, 0.36, 0.35),  # Tall father stone (NW corner)
         (14.45, -1.30, 0.38, 0.48, 0.34, 1.40),  # Low reclining mother stone (NE)
         (14.35, -4.15, 0.40, 0.56, 0.34, 2.35),  # Attendant stone (SE)
     ]
 
-    # 7a. Sculpted concentric & linear raked Shirakawa gravel wave mesh (38 x 28 grid = 2,128 tris)
-    gx_n, gz_n = 39, 29
+    # 7a. Dedicated UV0-mapped Karesansui Shirakawa gravel wave mesh (`Japan_Zen_Gravel_Art`)
+    # 38 x 28 grid (= 2,128 tris) split into exact 2x2 mirror-tiled sub-patches (19x14 cells each)
+    # strictly within [uMin..uMax, vMin..vMax] of `karesansui_gravel` -> ZERO seams, ZERO atlas bleed, ZERO COLOR_0!
+    bm_gravel = bmesh.new()
+    uv_layer = bm_gravel.loops.layers.uv.new("UVMap")
+    gx_cells, gz_cells = 38, 28
+    gx_n, gz_n = gx_cells + 1, gz_cells + 1
+    half_gx, half_gz = gx_cells // 2, gz_cells // 2  # 19, 14
     margin = 0.08
     g_verts: List[List[bmesh.types.BMVert]] = []
     for iz in range(gz_n):
-        tz = iz / (gz_n - 1)
+        tz = iz / gz_cells
         pz = (z0 + margin) + tz * ((z1 - z0) - 2.0 * margin)
         row: List[bmesh.types.BMVert] = []
         for ix in range(gx_n):
-            tx = ix / (gx_n - 1)
+            tx = ix / gx_cells
             px = (x0 + margin) + tx * ((x1 - x0) - 2.0 * margin)
 
-            # Blend concentric stone ripples (close to each iwakura stone) with serene parallel flow waves!
+            # Blend concentric stone ripples (close to each iwakura stone) with serene parallel flow waves
             d_min = 999.0
             for sx, sz, srx, _, srz, _ in iwakura_specs:
                 d_s = math.hypot(px - sx, pz - sz) - 0.5 * (srx + srz)
                 if d_s < d_min:
                     d_min = d_s
             ring_w = 1.0 - _smoothstep(0.65, 1.45, d_min)
-            # Crisp raked ridge period ~0.22m (angular freq ~28.5 rad/m)
             wave_ring = math.sin(max(0.0, d_min) * 26.0)
             wave_flow = math.sin((pz + 0.14 * math.sin(px * 0.95)) * 24.0)
             wave = ring_w * wave_ring + (1.0 - ring_w) * wave_flow
@@ -1910,36 +1912,62 @@ def _build_zen_gravel_garden(
                 * _smoothstep(0.0, 0.25, min(pz - z0, z1 - pz))
             )
             ridge_h = 0.016 * wave * edge_damp * shishi_damp
-            v = bm.verts.new(t2b(px, by + ridge_h, pz))
-            row.append(v)
-
-            # Subtle raked groove shading into vertex colors (peaks bright ivory, troughs cool mineral shadow!)
-            shade = 0.87 + 0.13 * wave * edge_damp
-            vert_cols.append((shade, shade * 0.995, shade * 0.985))
+            row.append(bm_gravel.verts.new(t2b(px, by + ridge_h, pz)))
         g_verts.append(row)
 
-    for iz in range(gz_n - 1):
-        for ix in range(gx_n - 1):
+    for iz in range(gz_cells):
+        pz_patch = 0 if iz < half_gz else 1
+        lz0 = (iz - pz_patch * half_gz) / half_gz
+        lz1 = (iz + 1 - pz_patch * half_gz) / half_gz
+        sz0, sz1 = (1.0 - lz0, 1.0 - lz1) if pz_patch == 1 else (lz0, lz1)
+        va = v0 + (v1 - v0) * sz0
+        vb = v0 + (v1 - v0) * sz1
+        for ix in range(gx_cells):
+            px_patch = 0 if ix < half_gx else 1
+            lx0 = (ix - px_patch * half_gx) / half_gx
+            lx1 = (ix + 1 - px_patch * half_gx) / half_gx
+            sx0, sx1 = (1.0 - lx0, 1.0 - lx1) if px_patch == 1 else (lx0, lx1)
+            ua = u0 + (u1 - u0) * sx0
+            ub = u0 + (u1 - u0) * sx1
+
             v00 = g_verts[iz][ix]
             v10 = g_verts[iz][ix + 1]
             v11 = g_verts[iz + 1][ix + 1]
             v01 = g_verts[iz + 1][ix]
-            bm.faces.new((v00, v01, v11, v10)).material_index = 0
+            face = bm_gravel.faces.new((v00, v01, v11, v10))
+            face.material_index = 0
+            for loop, uv_co in zip(face.loops, ((ua, va), (ua, vb), (ub, vb), (ub, va))):
+                loop[uv_layer].uv = uv_co
 
-    # 7b. Charcoal-timber rectangular edging frame (low 6cm profile so walking in is seamless!)
-    v_before_frame = len(bm.verts)
+    gravel_obj = _create_mesh_object(
+        name="Japan_Zen_Gravel_Art",
+        bm=bm_gravel,
+        parent_empty=groups["Japan_Static"],
+        materials=[sanctuary_art_mat],
+        smooth=True,
+        add_uv=False,
+        recalc_normals=False,
+    )
+    # Strictly guarantee ZERO COLOR_0 on Mat_JP_Sanctuary_Art mesh
+    while len(gravel_obj.data.color_attributes) > 0:
+        gravel_obj.data.color_attributes.remove(gravel_obj.data.color_attributes[0])
+
+    # 7b. Charcoal-timber rectangular edging frame + 3 sculpted standing iwakura stones + moss collars
+    bm = bmesh.new()
+    vert_cols: List[Tuple[float, float, float]] = []
+    # 0 = cedar_dark, 1 = stone_mossy, 2 = moss_ground
+
     ew = 0.09
     ey0, ey1 = -0.015, by + 0.042
-    _add_box_t(bm, (x0, ey0, z0), (x1, ey1, z0 + ew), mat_idx=1, bevel=0.008, bevel_segs=1)
-    _add_box_t(bm, (x0, ey0, z1 - ew), (x1, ey1, z1), mat_idx=1, bevel=0.008, bevel_segs=1)
-    _add_box_t(bm, (x0, ey0, z0 + ew), (x0 + ew, ey1, z1 - ew), mat_idx=1, bevel=0.008, bevel_segs=1)
-    _add_box_t(bm, (x1 - ew, ey0, z0 + ew), (x1, ey1, z1 - ew), mat_idx=1, bevel=0.008, bevel_segs=1)
-    for _ in range(len(bm.verts) - v_before_frame):
+    _add_box_t(bm, (x0, ey0, z0), (x1, ey1, z0 + ew), mat_idx=0, bevel=0.008, bevel_segs=1)
+    _add_box_t(bm, (x0, ey0, z1 - ew), (x1, ey1, z1), mat_idx=0, bevel=0.008, bevel_segs=1)
+    _add_box_t(bm, (x0, ey0, z0 + ew), (x0 + ew, ey1, z1 - ew), mat_idx=0, bevel=0.008, bevel_segs=1)
+    _add_box_t(bm, (x1 - ew, ey0, z0 + ew), (x1, ey1, z1 - ew), mat_idx=0, bevel=0.008, bevel_segs=1)
+    for _ in range(len(bm.verts)):
         vert_cols.append((1.0, 1.0, 1.0))
 
     # 7c. 3 sculpted standing mossy granite iwakura stones + velvety moss collar islands
     for idx, (sx, sz, srx, sry, srz, syaw) in enumerate(iwakura_specs):
-        # Soft mossy island ring hugging the base of each standing stone
         v_b_moss = len(bm.verts)
         m_pts = [
             (
@@ -1948,26 +1976,26 @@ def _build_zen_gravel_garden(
             )
             for k in range(10)
         ]
-        _add_extruded_ring_prism_t(bm, m_pts, by - 0.01, by + 0.032, mat_idx=3, top_inset=0.07, bevel_h=0.022)
+        _add_extruded_ring_prism_t(bm, m_pts, by - 0.01, by + 0.032, mat_idx=2, top_inset=0.07, bevel_h=0.022)
         for _ in range(len(bm.verts) - v_b_moss):
             vert_cols.append((0.76, 0.94, 0.72))
 
         _append_sculpted_boulder_to_bm(
             bm, vert_cols, (sx, by, sz), srx, sry, srz, syaw,
-            seed=711 + idx * 31, rock_mat_idx=2, moss_mat_idx=3, add_moss=True, subdivisions=2,
+            seed=711 + idx * 31, rock_mat_idx=1, moss_mat_idx=2, add_moss=True, subdivisions=2,
         )
 
-    obj = _create_mesh_object(
+    zen_obj = _create_mesh_object(
         name="Japan_Zen_Garden",
         bm=bm,
         parent_empty=groups["Japan_Static"],
-        materials=[mats["zen_gravel"], mats["cedar_dark"], mats["stone_mossy"], mats["moss_ground"]],
+        materials=[mats["cedar_dark"], mats["stone_mossy"], mats["moss_ground"]],
         smooth=True,
         add_uv=True,
         uv_scale=0.6,
     )
-    _paint_vertex_colors(obj.data, vert_cols, fallback=(0.94, 0.94, 0.93))
-    return obj
+    _paint_vertex_colors(zen_obj.data, vert_cols, fallback=(0.94, 0.94, 0.93))
+    return zen_obj, gravel_obj
 
 
 # ---------------------------------------------------------------------------
@@ -3221,28 +3249,9 @@ def _build_collectible_cranes(
     groups: Dict[str, bpy.types.Object],
     mats: Dict[str, bpy.types.Material],
 ) -> List[bpy.types.Object]:
-    positions: List[Tuple[float, float, float]] = list(DEFAULT_CRANE_POSITIONS)
-    if isinstance(layout, dict) and isinstance(layout.get("cranes"), list) and len(layout["cranes"]) == 8:
-        parsed: List[Tuple[float, float, float]] = []
-        for item in layout["cranes"]:
-            pos = item.get("position") if isinstance(item, dict) else item
-            if isinstance(pos, (list, tuple)) and len(pos) == 3:
-                parsed.append((float(pos[0]), float(pos[1]), float(pos[2])))
-        if len(parsed) == 8:
-            positions = parsed
-
-    cranes: List[bpy.types.Object] = []
-    for idx, pos in enumerate(positions):
-        cranes.append(
-            _build_origami_crane_mesh(
-                name=f"Collectible_Crane_{idx}",
-                world_pos_t=pos,
-                yaw=idx * 0.75,
-                parent_empty=groups["Japan_Dynamic"],
-                mat=mats["emissive_crane"],
-            )
-        )
-    return cranes
+    """Pure Kyoto architectural cinema mode: omit floating game-pickup cranes (-8 draw calls)."""
+    del layout, groups, mats
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -3544,9 +3553,9 @@ def build_japan_terrain(
     terrace_obj = _build_inari_terrace_and_stairs(groups, mats)
     created_objs.append(terrace_obj)
 
-    # 3. Karesansui Zen Raked Gravel Garden & 3 Iwakura Standing Stones
-    zen_obj = _build_zen_gravel_garden(groups, mats)
-    created_objs.append(zen_obj)
+    # 3. Karesansui Zen Raked Gravel Garden (`Mat_JP_Sanctuary_Art`) & 3 Iwakura Standing Stones
+    zen_obj, zen_gravel_obj = _build_zen_gravel_garden(groups, mats)
+    created_objs.extend([zen_obj, zen_gravel_obj])
 
     # 4. Sunken Koi Pond, Water Plane, Lotus Pads/Blossoms, Arched Bridge & 5 Koi Fish
     pond_basin, pond_water, pond_lotus = _build_koi_pond_and_lotus(groups, mats)
@@ -3636,6 +3645,7 @@ def _run_standalone_verification() -> None:
         "Japan_Path_Lanterns",
         "Japan_Inari_Terrace",
         "Japan_Zen_Garden",
+        "Japan_Zen_Gravel_Art",
         "Japan_Koi_Pond_Basin",
         "Japan_Koi_Pond_Water",
         "Japan_Koi_Lotus",
@@ -3647,7 +3657,6 @@ def _run_standalone_verification() -> None:
         "Japan_Maple_Foliage",
         "Japan_Pine_Foliage",
         *(f"Koi_Fish_{i}" for i in range(5)),
-        *(f"Collectible_Crane_{i}" for i in range(8)),
         *(f"Emissive_JP_Lantern_Path_{i}" for i in range(7)),
     ]
     missing = [n for n in required_names if bpy.data.objects.get(n) is None]
@@ -3690,13 +3699,11 @@ def _run_standalone_verification() -> None:
     w_ys = [v.co.z for v in w_obj.data.vertices]
     assert abs(min(w_ys) - POND_WATER_Y) < 1e-4 and abs(max(w_ys) - POND_WATER_Y) < 1e-4, f"Water Y mismatch: {w_ys[:4]}"
 
-    # 5. Verify 8 Collectible_Crane positions & Mat_JP_Emissive_Crane
-    for idx, expected_t in enumerate(DEFAULT_CRANE_POSITIONS):
-        c_obj = bpy.data.objects[f"Collectible_Crane_{idx}"]
-        actual_t = (c_obj.location.x, c_obj.location.z, -c_obj.location.y)
-        err = math.sqrt(sum((a - b) ** 2 for a, b in zip(actual_t, expected_t)))
-        assert err < 1e-4, f"Crane {idx} pos mismatch: {actual_t} vs {expected_t}"
-        assert c_obj.data.materials[0].name == "Mat_JP_Emissive_Crane"
+    # 5. Verify floating game-pickup cranes are omitted for pure Kyoto cinema mode
+    assert len(report["crane_names"]) == 0, f"Expected 0 floating game cranes, got {report['crane_names']}"
+    g_obj = bpy.data.objects["Japan_Zen_Gravel_Art"]
+    assert g_obj.data.materials[0].name == "Mat_JP_Sanctuary_Art"
+    assert len(g_obj.data.color_attributes) == 0, "Japan_Zen_Gravel_Art must not carry COLOR_0"
 
     # 6. Verify 5 Koi Fish local origin centering & length (~0.42m along +Z Three.js / -Y Blender)
     for idx in range(5):
