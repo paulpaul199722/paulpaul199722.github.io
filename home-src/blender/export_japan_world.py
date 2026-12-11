@@ -186,7 +186,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--renders-dir",
         type=Path,
         default=DEFAULT_RENDERS_DIR,
-        help="Output directory for the 4 Cycles verification PNGs.",
+        help="Output directory for the Cycles verification PNGs.",
+    )
+    parser.add_argument(
+        "--camera-preset",
+        choices=("closeup", "overview", "all"),
+        default="closeup",
+        help="Verification camera preset: closeup (cy_01..04), overview (jp_01..04), or all.",
     )
 
     args = parser.parse_args(raw)
@@ -863,14 +869,36 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         )
 
     non_glass_exts: list[str] = []
-    for m in mats:
+    atlas_mat_indices: dict[int, str] = {}
+    for idx, m in enumerate(mats):
         mname = str(m.get("name", ""))
+        if mname in ("Mat_JP_Detail_Atlas", "Mat_JP_Detail_Emissive"):
+            atlas_mat_indices[idx] = mname
         if "glass" in mname.lower() or m.get("alphaMode") == "BLEND":
             continue
         exts = set((m.get("extensions") or {}).keys())
         bad = exts & {"KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_sheen"}
         if bad:
             non_glass_exts.append(f"{mname}:{sorted(bad)}")
+
+    atlas_color0_leaks: list[str] = []
+    atlas_prim_count = 0
+    for mesh in meshes:
+        mesh_name = str(mesh.get("name", "<unnamed>"))
+        for prim in mesh.get("primitives", []):
+            m_idx = prim.get("material")
+            if m_idx in atlas_mat_indices:
+                atlas_prim_count += 1
+                attrs = prim.get("attributes", {})
+                if "TEXCOORD_0" not in attrs:
+                    raise RuntimeError(f"Atlas primitive in mesh `{mesh_name}` missing TEXCOORD_0!")
+                if "COLOR_0" in attrs:
+                    atlas_color0_leaks.append(f"{mesh_name}({atlas_mat_indices[m_idx]})")
+
+    if atlas_color0_leaks:
+        raise RuntimeError(
+            f"Redundant COLOR_0 detected on atlas material primitives: {atlas_color0_leaks}"
+        )
 
     info = {
         "bytes": len(data),
@@ -879,15 +907,54 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         "meshes": len(meshes),
         "materials": len(mats),
         "textures": len(gltf.get("textures", [])),
+        "atlas_materials": sorted(atlas_mat_indices.values()),
+        "atlas_primitives": atlas_prim_count,
         "non_glass_pbr_exts": non_glass_exts,
     }
     print(
         f"  - Raw GLB check: {info['bytes'] / 1024:.1f} KB, {info['nodes']} nodes, "
-        f"{info['meshes']} meshes, {info['materials']} materials, {info['textures']} textures"
+        f"{info['meshes']} meshes, {info['materials']} materials, {info['textures']} textures, "
+        f"atlas_prims={atlas_prim_count} (0 COLOR_0 leaks)"
     )
     if non_glass_exts:
         print(f"  - [warn] Non-glass materials still carry physical extensions: {non_glass_exts}")
     return info
+
+
+def pack_all_external_images() -> list[dict[str, Any]]:
+    """Ensure all file-backed images (including Japan_Detail_Atlas.png) are cleanly packed."""
+    import bpy
+
+    packed_info: list[dict[str, Any]] = []
+    for img in bpy.data.images:
+        if img.source != "FILE":
+            continue
+        if img.name.startswith("Japan_Detail_Atlas"):
+            img.colorspace_settings.name = "sRGB"
+        if img.packed_file is None:
+            try:
+                img.pack()
+            except Exception as exc:
+                raise RuntimeError(f"Failed to pack image `{img.name}` ({img.filepath}): {exc}") from exc
+        packed_info.append(
+            {
+                "name": img.name,
+                "size": (int(img.size[0]), int(img.size[1])),
+                "colorspace": img.colorspace_settings.name,
+                "packed_bytes": len(img.packed_file.data) if img.packed_file is not None else 0,
+            }
+        )
+    try:
+        bpy.ops.file.pack_all()
+    except Exception:
+        pass
+    print(f"\n[Textures] Packed {len(packed_info)} image(s):")
+    for entry in packed_info:
+        print(
+            f"  - {entry['name']} ({entry['size'][0]}x{entry['size'][1]}, "
+            f"{entry['colorspace']}, {entry['packed_bytes'] / 1024:.1f} KB packed)"
+        )
+    return packed_info
 
 
 def save_blend_and_export_glb(
@@ -896,7 +963,7 @@ def save_blend_and_export_glb(
     groups: dict[str, Any],
     layout: dict[str, Any],
 ) -> dict[str, Any]:
-    """Save clean editable `.blend` and export `japan_sanctuary_raw.glb`."""
+    """Pack external textures, save clean editable `.blend`, and export `japan_sanctuary_raw.glb`."""
     import bpy
 
     blend_out.parent.mkdir(parents=True, exist_ok=True)
@@ -904,6 +971,7 @@ def save_blend_and_export_glb(
 
     ensure_all_groups_export_visible(groups)
     _ensure_modifier_single_users(groups)
+    pack_all_external_images()
 
     print(f"\n[Save] Saving editable .blend -> {blend_out}")
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_out))
@@ -1070,6 +1138,23 @@ def _build_verification_lighting(scene: Any, layout: dict[str, Any]) -> None:
             light_col.objects.link(lobj)
 
 
+    # Gentle close-up accent fill lights (temporary verification rig only; never exported)
+    for label, pos_t, energy, color in (
+        ("Verify_Torii_Plaque", (-4.2, 3.65, 13.8), 62.0, (1.0, 0.86, 0.68)),
+        ("Verify_Inari_Plaque", (12.0, 2.75, -9.2), 75.0, (1.0, 0.84, 0.64)),
+        ("Verify_Ema_Front", (9.9, 2.05, -9.7), 62.0, (1.0, 0.84, 0.64)),
+        ("Verify_Tea_Tatami", (12.4, 2.05, 4.9), 48.0, (1.0, 0.78, 0.52)),
+        ("Verify_Jizo_Sculpt", (-10.8, 1.55, 11.4), 56.0, (1.0, 0.86, 0.72)),
+    ):
+        ldata = bpy.data.lights.new(name=f"Light_JP_{label}", type="POINT")
+        ldata.energy = energy
+        ldata.color = color
+        ldata.shadow_soft_size = 0.35
+        lobj = bpy.data.objects.new(ldata.name, ldata)
+        lobj.location = three_to_blender(pos_t)
+        light_col.objects.link(lobj)
+
+
 def _create_temp_cabin_cutout_proxy(scene: Any) -> list[Any]:
     """Create dark translucent cabin cutout proxy at Three.js [-4.4..4.4, 0..6, -3.2..2.2].
 
@@ -1118,12 +1203,45 @@ def _create_temp_cabin_cutout_proxy(scene: Any) -> list[Any]:
     return created
 
 
-def _create_verification_cameras(scene: Any) -> list[tuple[str, Any, dict[str, Any]]]:
-    """Create the 4 Cycles verification cameras covering the full 36m x 34m Japanese Sanctuary."""
+def _create_verification_cameras(
+    scene: Any,
+    camera_preset: str = "closeup",
+) -> list[tuple[str, Any, dict[str, Any]]]:
+    """Create Cycles verification cameras (4 close-up audit shots and/or 4 overview shots)."""
     import bpy
 
     cam_col = _get_or_create_collection("Rig_Japan_Verify_Cameras", scene.collection)
-    specs = [
+    closeup_specs = [
+        {
+            "filename": "cy_01_vending_torii.png",
+            "cam_name": "Cam_CY_01_Vending_Torii",
+            "pos_three": (-0.55, 2.22, 18.6),
+            "target_three": (-0.50, 2.22, 11.4),
+            "fov_deg": 48.0,
+        },
+        {
+            "filename": "cy_02_shrine_kitsune_ema.png",
+            "cam_name": "Cam_CY_02_Shrine_Kitsune_Ema",
+            "pos_three": (12.55, 2.02, -8.22),
+            "target_three": (11.85, 1.78, -11.45),
+            "fov_deg": 70.0,
+        },
+        {
+            "filename": "cy_03_tea_tatami_chochin.png",
+            "cam_name": "Cam_CY_03_Tea_Tatami_Chochin",
+            "pos_three": (10.90, 1.72, 4.50),
+            "target_three": (13.45, 1.44, 5.20),
+            "fov_deg": 54.0,
+        },
+        {
+            "filename": "cy_04_jizo_sculpture.png",
+            "cam_name": "Cam_CY_04_Jizo_Sculpture",
+            "pos_three": (-11.35, 0.96, 11.72),
+            "target_three": (-11.80, 0.84, 10.20),
+            "fov_deg": 36.0,
+        },
+    ]
+    overview_specs = [
         {
             "filename": "jp_01_aerial_overview.png",
             "cam_name": "Cam_JP_01_Aerial_Overview",
@@ -1153,6 +1271,12 @@ def _create_verification_cameras(scene: Any) -> list[tuple[str, Any, dict[str, A
             "fov_deg": 64.0,
         },
     ]
+    if camera_preset == "overview":
+        specs = overview_specs
+    elif camera_preset == "all":
+        specs = closeup_specs + overview_specs
+    else:
+        specs = closeup_specs
 
     cameras: list[tuple[str, Any, dict[str, Any]]] = []
     for spec in specs:
@@ -1182,8 +1306,9 @@ def render_verification_views(
     render_width: int,
     render_height: int,
     samples: int,
+    camera_preset: str = "closeup",
 ) -> list[Path]:
-    """Render the 4 headless Cycles CPU AgX verification PNGs with cabin cutout proxy."""
+    """Render headless Cycles CPU AgX verification PNGs with cabin cutout proxy."""
     import bpy
 
     configure_cycles_cpu(scene, samples=samples, exposure=-0.05)
@@ -1196,7 +1321,7 @@ def render_verification_views(
 
     _set_world_kyoto_dusk(scene)
     _build_verification_lighting(scene, layout)
-    cameras = _create_verification_cameras(scene)
+    cameras = _create_verification_cameras(scene, camera_preset=camera_preset)
 
     # Hide invisible collision geometry from Cycles renders while keeping all visuals visible.
     for grp_name, grp_obj in groups.items():
@@ -1315,6 +1440,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             render_width=args.render_width,
             render_height=args.render_height,
             samples=args.samples,
+            camera_preset=args.camera_preset,
         )
 
     elapsed = time.perf_counter() - t_total

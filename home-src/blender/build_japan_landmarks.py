@@ -22,12 +22,19 @@ Coordinate convention:
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 from typing import Any, Callable, Sequence
 
 import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_ATLAS_IMAGE_PATH = _SCRIPT_DIR / "textures" / "Japan_Detail_Atlas.png"
+_ATLAS_UV_JSON_PATH = _SCRIPT_DIR / "textures" / "japan_atlas_uv.json"
+_ATLAS_UV_CACHE: dict[str, tuple[float, float, float, float]] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -182,8 +189,79 @@ def _make_clean_pbr(
     return mat
 
 
+def _load_japan_atlas_uv() -> dict[str, tuple[float, float, float, float]]:
+    """Load exact inset Blender UV0 coordinates [uMin, vMin, uMax, vMax] from japan_atlas_uv.json."""
+    global _ATLAS_UV_CACHE
+    if _ATLAS_UV_CACHE is not None:
+        return _ATLAS_UV_CACHE
+    data = json.loads(_ATLAS_UV_JSON_PATH.read_text(encoding="utf-8"))
+    tiles: dict[str, tuple[float, float, float, float]] = {}
+    for name, entry in data["tiles"].items():
+        uv = entry["uv"]
+        tiles[name] = (float(uv[0]), float(uv[1]), float(uv[2]), float(uv[3]))
+    _ATLAS_UV_CACHE = tiles
+    return tiles
+
+
+def _load_japan_atlas_image() -> bpy.types.Image:
+    """Load Japan_Detail_Atlas.png once in sRGB color space and pack cleanly."""
+    img = bpy.data.images.get("Japan_Detail_Atlas.png") or bpy.data.images.get("Japan_Detail_Atlas")
+    if img is None:
+        if not _ATLAS_IMAGE_PATH.exists():
+            raise FileNotFoundError(f"Missing Japanese detail atlas texture: {_ATLAS_IMAGE_PATH}")
+        img = bpy.data.images.load(str(_ATLAS_IMAGE_PATH), check_existing=True)
+    img.name = "Japan_Detail_Atlas.png"
+    img.colorspace_settings.name = "sRGB"
+    if img.packed_file is None:
+        try:
+            img.pack()
+        except Exception:
+            pass
+    return img
+
+
+def _make_atlas_pbr(
+    name: str,
+    atlas_img: bpy.types.Image,
+    *,
+    roughness: float,
+    metallic: float = 0.0,
+    emission_strength: float = 0.0,
+) -> bpy.types.Material:
+    """Create a strictly lightweight Principled BSDF atlas material (ZERO Coat/Sheen/Specular/VCol)."""
+    existing = bpy.data.materials.get(name)
+    if existing is not None:
+        return existing
+
+    mat = bpy.data.materials.new(name=name)
+    mat.use_backface_culling = True
+    nt = _ensure_mat_nodes(mat)
+    bsdf = nt.nodes.get("Principled BSDF")
+    if bsdf is None:
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        out = nt.nodes.get("Material Output") or nt.nodes.new("ShaderNodeOutputMaterial")
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = atlas_img
+    tex.extension = "EXTEND"
+    tex.interpolation = "Linear"
+    tex.location = (-360, 220)
+
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = float(roughness)
+    bsdf.inputs["Metallic"].default_value = float(metallic)
+
+    if emission_strength > 0.0:
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
+        bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
+
+    return mat
+
+
 def _build_japan_materials() -> dict[str, bpy.types.Material]:
     """Create/reuse the concise shared Japanese Sanctuary material palette."""
+    atlas_img = _load_japan_atlas_image()
     return {
         "vermilion": _make_clean_pbr("Mat_JP_Vermilion", "#b82e1f", roughness=0.48),
         "cedar_dark": _make_clean_pbr("Mat_JP_Cedar_Dark", "#2d221c", roughness=0.78),
@@ -208,7 +286,7 @@ def _build_japan_materials() -> dict[str, bpy.types.Material]:
             "#d2ebf0",
             roughness=0.08,
             metallic=0.0,
-            alpha=0.28,
+            alpha=0.14,
             multiply_vcol=True,
             backface_culling=False,
         ),
@@ -232,6 +310,19 @@ def _build_japan_materials() -> dict[str, bpy.types.Material]:
             roughness=0.30,
             emission_hex="#66d9cc",
             emission_strength=4.2,
+        ),
+        "detail_atlas": _make_atlas_pbr(
+            "Mat_JP_Detail_Atlas",
+            atlas_img,
+            roughness=0.72,
+            metallic=0.0,
+        ),
+        "detail_emissive": _make_atlas_pbr(
+            "Mat_JP_Detail_Emissive",
+            atlas_img,
+            roughness=0.28,
+            metallic=0.0,
+            emission_strength=2.4,
         ),
     }
 
@@ -282,6 +373,349 @@ def _apply_box_uv(mesh: bpy.types.Mesh, scale: float = 1.0) -> None:
                 uv_data[loop_idx].uv = (v.y * scale, v.z * scale)
             else:
                 uv_data[loop_idx].uv = (v.x * scale, v.z * scale)
+
+
+def _ensure_uv_layer(bm: bmesh.types.BMesh):
+    layer = bm.loops.layers.uv.get("UVMap")
+    if layer is None:
+        layer = bm.loops.layers.uv.new("UVMap")
+    return layer
+
+
+def _ensure_explicit_uv_tag(bm: bmesh.types.BMesh):
+    layer = bm.faces.layers.int.get("_explicit_uv")
+    if layer is None:
+        layer = bm.faces.layers.int.new("_explicit_uv")
+    return layer
+
+
+def _bm_apply_box_uv_untagged(bm: bmesh.types.BMesh, scale: float = 1.0) -> None:
+    """Apply box UV projection ONLY to BMesh faces without explicit atlas UVs."""
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = bm.faces.layers.int.get("_explicit_uv")
+    for f in bm.faces:
+        if tag_layer is not None and f[tag_layer] == 1:
+            continue
+        nx, ny, nz = abs(f.normal.x), abs(f.normal.y), abs(f.normal.z)
+        for loop in f.loops:
+            co = loop.vert.co
+            if nz >= nx and nz >= ny:
+                loop[uv_layer].uv = (co.x * scale, co.y * scale)
+            elif nx >= ny:
+                loop[uv_layer].uv = (co.y * scale, co.z * scale)
+            else:
+                loop[uv_layer].uv = (co.x * scale, co.z * scale)
+
+
+def _bm_add_uv_quad(
+    bm: bmesh.types.BMesh,
+    corners_ccw: Sequence[tuple[float, float, float]],
+    uv_rect: tuple[float, float, float, float],
+    *,
+    mat_idx: int = 0,
+    rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> bmesh.types.BMFace:
+    """Add a single explicit-UV quad with corners ordered (BL, BR, TR, TL) in CCW winding."""
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = _ensure_explicit_uv_tag(bm)
+    u0, v0, u1, v1 = uv_rect
+    xf = _xf_matrix(center, rot)
+    verts = [bm.verts.new(xf @ Vector(c)) for c in corners_ccw]
+    face = bm.faces.new(verts)
+    face.material_index = mat_idx
+    face[tag_layer] = 1
+    uvs = ((u0, v0), (u1, v0), (u1, v1), (u0, v1))
+    for loop, uv in zip(face.loops, uvs):
+        loop[uv_layer].uv = uv
+    return face
+
+
+def _bm_add_uv_box(
+    bm: bmesh.types.BMesh,
+    size: tuple[float, float, float],
+    uv_rect: tuple[float, float, float, float],
+    *,
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    mat_idx: int = 0,
+) -> list[bmesh.types.BMFace]:
+    """Add a closed box whose faces are all explicitly mapped into `uv_rect`."""
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = _ensure_explicit_uv_tag(bm)
+    u0, v0, u1, v1 = uv_rect
+    hx, hy, hz = size[0] * 0.5, size[1] * 0.5, size[2] * 0.5
+    xf = _xf_matrix(center, rot)
+    # 8 corners transformed to world/local space
+    pts = [
+        xf @ Vector((-hx, -hy, -hz)),  # 0: front-left-bottom
+        xf @ Vector((hx, -hy, -hz)),   # 1: front-right-bottom
+        xf @ Vector((hx, -hy, hz)),    # 2: front-right-top
+        xf @ Vector((-hx, -hy, hz)),   # 3: front-left-top
+        xf @ Vector((-hx, hy, -hz)),   # 4: back-left-bottom
+        xf @ Vector((hx, hy, -hz)),    # 5: back-right-bottom
+        xf @ Vector((hx, hy, hz)),     # 6: back-right-top
+        xf @ Vector((-hx, hy, hz)),    # 7: back-left-top
+    ]
+    vs = [bm.verts.new(p) for p in pts]
+    # Outward CCW quad faces: (BL, BR, TR, TL)
+    quad_defs = (
+        (0, 1, 2, 3),  # -Y front
+        (5, 4, 7, 6),  # +Y back
+        (4, 0, 3, 7),  # -X left
+        (1, 5, 6, 2),  # +X right
+        (3, 2, 6, 7),  # +Z top
+        (4, 5, 1, 0),  # -Z bottom
+    )
+    uvs = ((u0, v0), (u1, v0), (u1, v1), (u0, v1))
+    faces: list[bmesh.types.BMFace] = []
+    for q in quad_defs:
+        f = bm.faces.new([vs[i] for i in q])
+        f.material_index = mat_idx
+        f[tag_layer] = 1
+        for loop, uv in zip(f.loops, uvs):
+            loop[uv_layer].uv = uv
+        faces.append(f)
+    return faces
+
+
+def _bm_add_beveled_plaque_panel(
+    bm: bmesh.types.BMesh,
+    width: float,
+    height: float,
+    thickness: float,
+    uv_rect: tuple[float, float, float, float],
+    *,
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    bevel_xy: float = 0.012,
+    mat_idx: int = 0,
+    double_sided: bool = False,
+) -> list[bmesh.types.BMFace]:
+    """Create a crisp slightly-proud beveled black-lacquer plaque panel with upright un-mirrored UVs.
+
+    Front (-Y) maps (-X -> uMin, +X -> uMax, -Z -> vMin, +Z -> vMax).
+    When `double_sided=True`, back (+Y) maps (+X -> uMin, -X -> uMax, -Z -> vMin, +Z -> vMax)
+    so calligraphy reads cleanly upright and un-mirrored from either side!
+    """
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = _ensure_explicit_uv_tag(bm)
+    u0, v0, u1, v1 = uv_rect
+    # Pure black-lacquer outer corner inside the plaque tile for chamfer bevel faces
+    du = (u1 - u0) * 0.012
+    dv = (v1 - v0) * 0.012
+    bevel_uv = (u0 + 0.002 * (u1 - u0), v0 + 0.002 * (v1 - v0), u0 + du, v0 + dv)
+
+    hw, hh = width * 0.5, height * 0.5
+    bw, bh = hw + bevel_xy, hh + bevel_xy
+    hy = thickness * 0.5
+    xf = _xf_matrix(center, rot)
+    faces: list[bmesh.types.BMFace] = []
+    uvs_rect = ((u0, v0), (u1, v0), (u1, v1), (u0, v1))
+    uvs_bev = (
+        (bevel_uv[0], bevel_uv[1]),
+        (bevel_uv[2], bevel_uv[1]),
+        (bevel_uv[2], bevel_uv[3]),
+        (bevel_uv[0], bevel_uv[3]),
+    )
+
+    def _add_proud_side(sign_y: float) -> None:
+        # sign_y = -1 for front (-Y normal), +1 for back (+Y normal)
+        y_face = sign_y * hy
+        y_base = sign_y * (hy - bevel_xy * 0.85) if double_sided else hy
+        if sign_y < 0.0:
+            # Viewing from -Y: -X is LEFT (u0), +X is RIGHT (u1)
+            inner_pts = [(-hw, y_face, -hh), (hw, y_face, -hh), (hw, y_face, hh), (-hw, y_face, hh)]
+            outer_pts = [(-bw, y_base, -bh), (bw, y_base, -bh), (bw, y_base, bh), (-bw, y_base, bh)]
+        else:
+            # Viewing from +Y: +X is LEFT (u0), -X is RIGHT (u1)
+            inner_pts = [(hw, y_face, -hh), (-hw, y_face, -hh), (-hw, y_face, hh), (hw, y_face, hh)]
+            outer_pts = [(bw, y_base, -bh), (-bw, y_base, -bh), (-bw, y_base, bh), (bw, y_base, bh)]
+
+        vi = [bm.verts.new(xf @ Vector(p)) for p in inner_pts]
+        vo = [bm.verts.new(xf @ Vector(p)) for p in outer_pts]
+
+        f_main = bm.faces.new(vi)
+        f_main.material_index = mat_idx
+        f_main[tag_layer] = 1
+        for loop, uv in zip(f_main.loops, uvs_rect):
+            loop[uv_layer].uv = uv
+        faces.append(f_main)
+
+        # 4 beveled chamfer sides connecting outer ring to proud face (outward CCW)
+        for k in range(4):
+            kn = (k + 1) % 4
+            fb = bm.faces.new((vo[k], vo[kn], vi[kn], vi[k]))
+            fb.material_index = mat_idx
+            fb[tag_layer] = 1
+            for loop, uv in zip(fb.loops, uvs_bev):
+                loop[uv_layer].uv = uv
+            faces.append(fb)
+
+    _add_proud_side(-1.0)
+    if double_sided:
+        _add_proud_side(1.0)
+    return faces
+
+
+def _bm_add_uv_lathe_cylindrical(
+    bm: bmesh.types.BMesh,
+    profile_rz: Sequence[tuple[float, float]],
+    uv_rect: tuple[float, float, float, float],
+    *,
+    segments: int = 18,
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    mat_idx: int = 0,
+    phase_offset: float = 0.0,
+    u_repeats: int = 1,
+    v_crop: tuple[float, float] = (0.0, 1.0),
+    cap_bottom: bool = True,
+    cap_top: bool = True,
+) -> list[bmesh.types.BMFace]:
+    """Revolve (radius, z) profile around +Z with seamless un-mirrored cylindrical UV0 mapping.
+
+    Supports integer `u_repeats` (e.g. 2 so square washi artwork keeps 1:1 round aspect ratio
+    around a wide circumference) and `v_crop=(v_lo, v_hi)` within `[0..1]` of the tile height.
+    """
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = _ensure_explicit_uv_tag(bm)
+    u0, v0, u1, v1 = uv_rect
+    du = u1 - u0
+    v_lo, v_hi = v_crop
+    va_tile = v0 + v_lo * (v1 - v0)
+    vb_tile = v0 + v_hi * (v1 - v0)
+    dv = vb_tile - va_tile
+
+    z_min = min(z for _, z in profile_rz)
+    z_max = max(z for _, z in profile_rz)
+    z_span = max(1e-5, z_max - z_min)
+
+    # Ensure segments is divisible by u_repeats so seam aligns cleanly with an edge loop
+    u_rep = max(1, int(u_repeats))
+    if segments % u_rep != 0:
+        segments = ((segments + u_rep - 1) // u_rep) * u_rep
+    segs_per_rep = segments // u_rep
+
+    xf = _xf_matrix(center, rot)
+    rings: list[list[bmesh.types.BMVert]] = []
+    v_coords: list[float] = []
+    for r_base, z_val in profile_rz:
+        ring: list[bmesh.types.BMVert] = []
+        for i in range(segments):
+            ang = phase_offset + (2.0 * math.pi * i) / segments
+            pt = xf @ Vector((math.cos(ang) * r_base, math.sin(ang) * r_base, z_val))
+            ring.append(bm.verts.new(pt))
+        rings.append(ring)
+        v_coords.append(va_tile + ((z_val - z_min) / z_span) * dv)
+
+    faces: list[bmesh.types.BMFace] = []
+    for ri in range(len(rings) - 1):
+        r0 = rings[ri]
+        r1 = rings[ri + 1]
+        va = v_coords[ri]
+        vb = v_coords[ri + 1]
+        for i in range(segments):
+            j = (i + 1) % segments
+            local_i = i % segs_per_rep
+            ua = u0 + (local_i / segs_per_rep) * du
+            ub = u0 + ((local_i + 1) / segs_per_rep) * du
+            try:
+                f = bm.faces.new((r0[i], r0[j], r1[j], r1[i]))
+            except ValueError:
+                continue
+            f.material_index = mat_idx
+            f[tag_layer] = 1
+            for loop, uv in zip(f.loops, ((ua, va), (ub, va), (ub, vb), (ua, vb))):
+                loop[uv_layer].uv = uv
+            faces.append(f)
+
+    # Clean warm corner UV for hidden top/bottom caps
+    cap_uv = (u0 + 0.04 * du, v1 - 0.04 * (v1 - v0))
+    if cap_bottom and len(rings) > 0:
+        try:
+            fb = bm.faces.new(list(reversed(rings[0])))
+            fb.material_index = mat_idx
+            fb[tag_layer] = 1
+            for loop in fb.loops:
+                loop[uv_layer].uv = cap_uv
+            faces.append(fb)
+        except ValueError:
+            pass
+    if cap_top and len(rings) > 0:
+        try:
+            ft = bm.faces.new(rings[-1])
+            ft.material_index = mat_idx
+            ft[tag_layer] = 1
+            for loop in ft.loops:
+                loop[uv_layer].uv = cap_uv
+            faces.append(ft)
+        except ValueError:
+            pass
+    return faces
+
+
+def _bm_add_tatami_slab(
+    bm: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    width_x: float,
+    depth_y: float,
+    z_center: float,
+    thickness: float,
+    uv_rect: tuple[float, float, float, float],
+    *,
+    mat_idx: int = 0,
+) -> list[bmesh.types.BMFace]:
+    """Create a tatami mat slab with dark-green `heri` borders strictly aligned along the LONG axis.
+
+    In Japan_Detail_Atlas.png (Q3), `heri` borders run vertically along u=uMin and u=uMax,
+    so the V axis spans the LONG axis of each tatami mat and the U axis spans the SHORT axis.
+    """
+    uv_layer = _ensure_uv_layer(bm)
+    tag_layer = _ensure_explicit_uv_tag(bm)
+    u0, v0, u1, v1 = uv_rect
+    cx, cy = center_xy
+    hx, hy, hz = width_x * 0.5, depth_y * 0.5, thickness * 0.5
+    x_is_long = width_x > depth_y
+
+    def _xy_to_uv(lx: float, ly: float) -> tuple[float, float]:
+        nx = (lx + hx) / max(1e-5, width_x)
+        ny = (ly + hy) / max(1e-5, depth_y)
+        if x_is_long:
+            # Y is short axis -> U (heri borders at y = +-hy), X is long axis -> V
+            return (u0 + ny * (u1 - u0), v0 + nx * (v1 - v0))
+        # X is short axis -> U (heri borders at x = +-hx), Y is long axis -> V
+        return (u0 + nx * (u1 - u0), v0 + ny * (v1 - v0))
+
+    local_corners = [
+        (-hx, -hy, -hz),  # 0
+        (hx, -hy, -hz),   # 1
+        (hx, hy, -hz),    # 2
+        (-hx, hy, -hz),   # 3
+        (-hx, -hy, hz),   # 4
+        (hx, -hy, hz),    # 5
+        (hx, hy, hz),     # 6
+        (-hx, hy, hz),    # 7
+    ]
+    vs = [bm.verts.new((cx + lx, cy + ly, z_center + lz)) for lx, ly, lz in local_corners]
+    quad_defs = (
+        (4, 5, 6, 7),  # +Z top
+        (0, 1, 5, 4),  # -Y side
+        (1, 2, 6, 5),  # +X side
+        (2, 3, 7, 6),  # +Y side
+        (3, 0, 4, 7),  # -X side
+        (3, 2, 1, 0),  # -Z bottom
+    )
+    faces: list[bmesh.types.BMFace] = []
+    for q in quad_defs:
+        f = bm.faces.new([vs[i] for i in q])
+        f.material_index = mat_idx
+        f[tag_layer] = 1
+        for loop, idx_c in zip(f.loops, q):
+            lx, ly, _ = local_corners[idx_c]
+            loop[uv_layer].uv = _xy_to_uv(lx, ly)
+        faces.append(f)
+    return faces
 
 
 def _ensure_vcol_layer(bm: bmesh.types.BMesh):
@@ -702,15 +1136,25 @@ def _finalize_object(
     sharp_angle_deg: float = 48.0,
     uv_scale: float = 1.0,
     is_collider: bool = False,
+    recalc_normals: bool = True,
     custom_uv_fn: Callable[[bpy.types.Mesh], None] | None = None,
 ) -> bpy.types.Object:
-    """Finalize BMesh with crisp split creases, clean UV0, optional vertex colors, and scene linking."""
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    """Finalize BMesh with crisp split creases, clean UV0 (preserving explicit atlas UVs), and linking."""
+    if recalc_normals:
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
     # Guarantee any mesh referencing a vertex-color-multiplied material carries a clean Color layer
     uses_vcol = any(m.name in _VCOL_MAT_NAMES for m in materials)
     if uses_vcol and bm.loops.layers.color.get("Color") is None:
         _init_white_vcol(bm)
+
+    # If any faces already carry explicit atlas UVs, fill ONLY untagged faces with box UVs before export
+    has_bm_uv = bm.loops.layers.uv.get("UVMap") is not None
+    tag_layer = bm.faces.layers.int.get("_explicit_uv")
+    if has_bm_uv and custom_uv_fn is None:
+        _bm_apply_box_uv_untagged(bm, scale=uv_scale)
+    if tag_layer is not None:
+        bm.faces.layers.int.remove(tag_layer)
 
     if sharp_angle_deg > 0.0 and not is_collider:
         thresh = math.radians(sharp_angle_deg)
@@ -1359,24 +1803,36 @@ def _build_torii_gate(
     # Central bronze crest cap along top kasagi ridge
     _bm_add_box(bm, (0.46, 0.14, 0.06), center=(0.0, 0.0, 4.21), mat_idx=4, bevel=0.012)
 
-    # 7. Central gakuzuka strut & framed dark-gold calligraphy plaque (hengaku)
-    _bm_add_box(bm, (0.28, 0.17, 0.72), center=(0.0, 0.0, 3.50), mat_idx=0, bevel=0.014)
-    # Plaque tilted slightly forward (-Y in Blender = +Z Three.js) so visitors below read it
-    plaque_center = (0.0, -0.14, 3.48)
-    plaque_rot = (math.radians(-6.0), 0.0, 0.0)
-    # Outer gold-trimmed frame & recessed dark lacquer face
-    _bm_add_box(bm, (0.58, 0.075, 0.80), center=plaque_center, rot=plaque_rot, mat_idx=4, bevel=0.014)
-    _bm_add_box(bm, (0.46, 0.085, 0.68), center=(0.0, -0.145, 3.48), rot=plaque_rot, mat_idx=3, bevel=0.008)
-    # Sculpted golden calligraphy relief strokes ("稲荷" / sanctuary seal motif)
-    for stroke_pos, stroke_sz in (
-        ((0.0, -0.190, 3.64), (0.24, 0.024, 0.042)),
-        ((0.0, -0.190, 3.50), (0.045, 0.024, 0.28)),
-        ((-0.09, -0.190, 3.53), (0.040, 0.024, 0.16)),
-        ((0.09, -0.190, 3.53), (0.040, 0.024, 0.16)),
-        ((0.0, -0.190, 3.31), (0.22, 0.024, 0.042)),
-        ((0.0, -0.190, 3.39), (0.16, 0.024, 0.036)),
-    ):
-        _bm_add_box(bm, stroke_sz, center=stroke_pos, rot=plaque_rot, mat_idx=4)
+    # 7. Central gakuzuka strut & double-sided framed calligraphy plaque (hengaku)
+    _bm_add_box(bm, (0.26, 0.15, 0.72), center=(0.0, 0.0, 3.50), mat_idx=0, bevel=0.012)
+    # Centered double-sided gold-trimmed dark-lacquer frame wrapping cleanly around gakuzuka
+    # so BOTH front (-Y) and back (+Y) plaque faces are 100% unobstructed and readable!
+    plaque_center = (0.0, 0.0, 3.49)
+    _bm_add_box(bm, (0.56, 0.21, 0.78), center=plaque_center, mat_idx=4, bevel=0.014)
+    _bm_add_box(bm, (0.51, 0.222, 0.73), center=plaque_center, mat_idx=3, bevel=0.008)
+
+    # Dedicated UV0-mapped proud beveled plaque faces (Mat_JP_Detail_Atlas, ZERO vertex colors!)
+    atlas_uv = _load_japan_atlas_uv()
+    bm_plaque = bmesh.new()
+    _bm_add_beveled_plaque_panel(
+        bm_plaque,
+        0.46,
+        0.68,
+        0.244,  # front face at y=-0.122, back face at y=+0.122 (1.1cm proud on each side)
+        atlas_uv["plaque_torii_vert"],
+        center=plaque_center,
+        bevel_xy=0.012,
+        mat_idx=0,
+        double_sided=True,
+    )
+    _finalize_object(
+        bm_plaque,
+        "Torii_Plaque_Atlas",
+        [mats["detail_atlas"]],
+        root,
+        sharp_angle_deg=35.0,
+        recalc_normals=False,
+    )
 
     # 8. Flanking Twin Sculpted Kasuga Stone Lanterns at world [-6.4, 0.0, 12.8] & [-2.0, 0.0, 12.8]
     # Relative to pivot [-4.2, 0.0, 12.2]: dx = +-2.20, dz_three = +0.60 -> dy_blender = -0.60
@@ -1477,80 +1933,14 @@ def _build_vending_machine(
     # Retro Vermilion Red Crown Header & Signature Accent Band
     _bm_add_box(bm, (W + 0.015, D + 0.015, 0.17), center=(0.0, 0.0, 1.895), mat_idx=1, bevel=0.020)
     _bm_add_box(bm, (W + 0.01, 0.04, 0.065), center=(0.0, -0.352, 0.915), mat_idx=1)
-    # Dark interior showcase surround
-    _bm_add_box(bm, (0.98, 0.02, 0.85), center=(0.0, -0.09, 1.385), mat_idx=2)
+    # Dark recessed interior showcase surround & slim inner chrome trim behind showcase plane (y=-0.320)
+    _bm_add_box(bm, (0.98, 0.02, 0.85), center=(0.0, -0.305, 1.385), mat_idx=2)
+    for sx_b in (-0.48, 0.48):
+        _bm_add_box(bm, (0.022, 0.045, 0.85), center=(sx_b, -0.328, 1.385), mat_idx=4)
+    for sz_b in (0.968, 1.802):
+        _bm_add_box(bm, (0.98, 0.045, 0.020), center=(0.0, -0.328, sz_b), mat_idx=4)
 
-    # 3. Three stocked display shelves + 18 colorful sculpted drink cans & PET bottles!
-    shelf_zs = (1.03, 1.28, 1.53)
-    drink_palette = [
-        # Row 0 (bottom, Hot - red buttons): Corn soup, Hot cocoa, Hojicha, Hot lemon, Shiruko, Black coffee
-        ("#f4c430", "can_short"),
-        ("#6e3b23", "can_short"),
-        ("#c47a32", "can_tall"),
-        ("#f0d848", "can_short"),
-        ("#b82c2c", "can_short"),
-        ("#2a2626", "can_short"),
-        # Row 1 (middle, Cold - blue buttons): Boss gold, Oolong, Apple red, Mint soda, Milk tea, Matcha
-        ("#d89c3a", "can_tall"),
-        ("#8c4a22", "bottle"),
-        ("#d93232", "can_tall"),
-        ("#42b8a8", "bottle"),
-        ("#e6c99e", "bottle"),
-        ("#4a8a38", "bottle"),
-        # Row 2 (top, Cold - blue buttons): Ramune blue, Uji matcha, Calpis blue-white, Peach pink, Yuzu, Iced coffee
-        ("#2b78e4", "bottle"),
-        ("#3d7c32", "can_tall"),
-        ("#8cc2f2", "bottle"),
-        ("#f28fa2", "bottle"),
-        ("#f5cc28", "can_tall"),
-        ("#3c4654", "can_tall"),
-    ]
-    for row_idx, sz in enumerate(shelf_zs):
-        # Metallic stepped shelf bar + front button rail
-        _bm_add_box(bm, (0.96, 0.19, 0.022), center=(0.0, -0.20, sz - 0.012), mat_idx=4)
-        _bm_add_box(bm, (0.94, 0.035, 0.044), center=(0.0, -0.315, sz - 0.035), mat_idx=2)
-
-        is_hot = row_idx == 0
-        btn_color = "#e82c22" if is_hot else "#2278e8"
-        for col_idx in range(6):
-            cx = -0.39 + col_idx * 0.156
-            d_hex, kind = drink_palette[row_idx * 6 + col_idx]
-            cy_drink = -0.19
-            if kind == "can_short":
-                prof = [
-                    (0.028, sz),
-                    (0.032, sz + 0.012),
-                    (0.032, sz + 0.105),
-                    (0.027, sz + 0.118),
-                ]
-                _bm_add_lathe(bm, prof, segments=8, center=(cx, cy_drink, 0.0), mat_idx=0, cap_top=True, color=d_hex)
-                _bm_add_cylinder(bm, 0.026, 0.026, 0.006, segments=8, center=(cx, cy_drink, sz + 0.120), mat_idx=3)
-            elif kind == "can_tall":
-                prof = [
-                    (0.028, sz),
-                    (0.033, sz + 0.012),
-                    (0.033, sz + 0.145),
-                    (0.028, sz + 0.160),
-                ]
-                _bm_add_lathe(bm, prof, segments=8, center=(cx, cy_drink, 0.0), mat_idx=0, cap_top=True, color=d_hex)
-                _bm_add_cylinder(bm, 0.027, 0.027, 0.006, segments=8, center=(cx, cy_drink, sz + 0.162), mat_idx=3)
-            else:
-                # Contoured Japanese PET drink bottle with shoulder & cap
-                prof = [
-                    (0.029, sz),
-                    (0.032, sz + 0.020),
-                    (0.032, sz + 0.112),
-                    (0.024, sz + 0.144),
-                    (0.013, sz + 0.174),
-                ]
-                _bm_add_lathe(bm, prof, segments=8, center=(cx, cy_drink, 0.0), mat_idx=0, cap_top=True, color=d_hex)
-                _bm_add_cylinder(bm, 0.015, 0.015, 0.018, segments=8, center=(cx, cy_drink, sz + 0.184), mat_idx=0, color=white)
-
-            # Pill selection button + red (hot) / blue (cold) indicator bar right below each drink
-            _bm_add_box(bm, (0.096, 0.024, 0.022), center=(cx, -0.326, sz - 0.036), mat_idx=0, color=btn_color)
-            _bm_add_box(bm, (0.044, 0.018, 0.014), center=(cx, -0.336, sz - 0.036), mat_idx=0, color=white)
-
-    # 4. Interactive Control Cluster (right mid-panel: coin slot, bill acceptor, return lever, return cup)
+    # 3. Interactive Control Cluster (right mid-panel: coin slot, bill acceptor, return lever, return cup)
     _bm_add_box(bm, (0.34, 0.035, 0.34), center=(0.30, -0.365, 0.70), mat_idx=4)
     # Coin slot disc & vertical slit
     _bm_add_cylinder(bm, 0.026, 0.026, 0.024, segments=10, center=(0.39, -0.382, 0.78), rot=(math.pi * 0.5, 0.0, 0.0), mat_idx=3)
@@ -1599,25 +1989,70 @@ def _build_vending_machine(
 
     _finalize_object(bm, "Vending_Machine_Sculpt", mat_list, root, sharp_angle_deg=45.0, uv_scale=1.0)
 
-    # Clear low-roughness display glass pane (separate mesh so transparent BLEND sorts cleanly)
+    # Single-pane low-alpha display glass at y=-0.348 (alpha=0.14, roughness=0.08 -> specular glints without fogging!)
     bm_glass = bmesh.new()
     _init_white_vcol(bm_glass)
-    _bm_add_box(bm_glass, (0.98, 0.014, 0.84), center=(0.0, -0.348, 1.38), mat_idx=0, color=white)
-    _finalize_object(bm_glass, "Vending_Showcase_Glass", [mats["glass_vending"]], root, sharp_angle_deg=60.0)
+    g_hw, g_hh = 0.49, 0.42
+    g_verts = [
+        bm_glass.verts.new((-g_hw, -0.348, 1.38 - g_hh)),
+        bm_glass.verts.new((g_hw, -0.348, 1.38 - g_hh)),
+        bm_glass.verts.new((g_hw, -0.348, 1.38 + g_hh)),
+        bm_glass.verts.new((-g_hw, -0.348, 1.38 + g_hh)),
+    ]
+    g_face = bm_glass.faces.new(g_verts)
+    g_face.material_index = 0
+    _paint_faces(bm_glass, [g_face], white)
+    _finalize_object(
+        bm_glass,
+        "Vending_Showcase_Glass",
+        [mats["glass_vending"]],
+        root,
+        sharp_angle_deg=60.0,
+        recalc_normals=False,
+    )
 
-    # Emissive crisp glowing drink showcase backdrop + upper mini-marquee (under Japan_Emissive!)
+    # Crisp UV0-mapped glowing drink showcase plane (0.94m W x 0.82m H at y=-0.320, z=1.385)
+    # + upper glowing warm ivory marquee strip (single Mat_JP_Detail_Emissive draw call, ZERO vertex colors!)
+    atlas_uv = _load_japan_atlas_uv()
     bm_em = bmesh.new()
-    _bm_add_box(bm_em, (0.94, 0.018, 0.81), center=(0.0, -0.105, 1.385), mat_idx=0)
-    _bm_add_box(bm_em, (0.86, 0.022, 0.075), center=(0.0, -0.362, 1.895), mat_idx=0)
+    sh_hw, sh_hh = 0.47, 0.41
+    # Viewing -Y front from outside: -X is LEFT (uMin), +X is RIGHT (uMax), -Z is BOTTOM (vMin), +Z is TOP (vMax)
+    _bm_add_uv_quad(
+        bm_em,
+        [
+            (-sh_hw, -0.320, 1.385 - sh_hh),
+            (sh_hw, -0.320, 1.385 - sh_hh),
+            (sh_hw, -0.320, 1.385 + sh_hh),
+            (-sh_hw, -0.320, 1.385 + sh_hh),
+        ],
+        atlas_uv["vending_showcase"],
+        mat_idx=0,
+    )
+    # Upper warm glowing marquee strip mapped to clean warm-ivory upper strip of washi_chochin
+    wu0, wv0, wu1, wv1 = atlas_uv["washi_chochin"]
+    marquee_uv = (
+        wu0 + 0.08 * (wu1 - wu0),
+        wv0 + 0.91 * (wv1 - wv0),
+        wu0 + 0.92 * (wu1 - wu0),
+        wv0 + 0.97 * (wv1 - wv0),
+    )
+    _bm_add_uv_box(
+        bm_em,
+        (0.86, 0.022, 0.075),
+        marquee_uv,
+        center=(0.0, -0.362, 1.895),
+        mat_idx=0,
+    )
     # Transform emissive geometry into exact world position matching root's pivot + -28 deg rotation
     xf_world = _xf_matrix(tuple(pivot_bl), (0.0, 0.0, rot_z))
     bmesh.ops.transform(bm_em, matrix=xf_world, verts=list(bm_em.verts))
     em_vending = _finalize_object(
         bm_em,
         "Emissive_JP_Vending_Display",
-        [mats["em_vending"]],
+        [mats["detail_emissive"]],
         groups["Japan_Emissive"],
         sharp_angle_deg=60.0,
+        recalc_normals=False,
     )
 
     # Rotated collider covering vending machine + side recycle bin
@@ -1681,92 +2116,350 @@ def _build_jizo_shrine(
     # Flat chiseled dark-basalt altar top slab at z = 0.36..0.42m
     _bm_add_box(bm, (0.96, 0.78, 0.065), center=(0.0, 0.0, 0.39), mat_idx=1, bevel=0.016)
 
-    # 2. Sculpted Mossy Granite Jizo Bosatsu Statue (0.72m tall: z = 0.42 .. 1.14m)
+    # 2. Sculpted Mossy Granite Jizo Bosatsu Statue matching kitsune_jizo_sculpture_ref.png
+    # Total height: z = 0.42 .. 1.21m (fits cleanly under 1.44m hokora shelter beams!)
     jz0 = 0.42
-    # Carved lotus pedestal (rendai)
-    rendai_prof = [
-        (0.22, jz0),
-        (0.21, jz0 + 0.045),
-        (0.18, jz0 + 0.095),
-        (0.19, jz0 + 0.115),
-    ]
-    _bm_add_lathe(bm, rendai_prof, segments=14, center=(0.0, 0.05, 0.0), mat_idx=0, cap_top=True)
+    j_cy = 0.040
 
-    # Draped monastic robe silhouette (serene seated/standing rounded monk body)
-    body_prof = [
-        (0.195, jz0 + 0.115),
-        (0.205, jz0 + 0.22),
-        (0.182, jz0 + 0.35),
-        (0.158, jz0 + 0.46),
-        (0.112, jz0 + 0.51),
-        (0.072, jz0 + 0.535),
+    # 2a. Carved Multi-Petal Lotus Pedestal (renge-za, z = jz0 .. jz0 + 0.135m)
+    rendai_core = [
+        (0.145, jz0),
+        (0.164, jz0 + 0.024),
+        (0.205, jz0 + 0.068),
+        (0.202, jz0 + 0.118),
+        (0.188, jz0 + 0.132),
     ]
-    _bm_add_lathe(bm, body_prof, segments=16, center=(0.0, 0.05, 0.0), scale_xy=(1.05, 0.88), mat_idx=0, cap_top=True)
+    _bm_add_lathe(bm, rendai_core, segments=16, center=(0.0, j_cy, 0.0), mat_idx=0, cap_bottom=True, cap_top=True)
+    # Ring of 10 smooth sculpted overlapping granite lotus petals with pointed upturned tips
+    n_petals = 10
+    for pi in range(n_petals):
+        p_ang = (2.0 * math.pi * pi) / n_petals
+        ca_p, sa_p = math.cos(p_ang), math.sin(p_ang)
+        tx_p, ty_p = -sa_p, ca_p
+        petal_specs = (
+            (0.158, 0.018, 0.044, 0.016),  # (r_out, z_rel, half_arc_w, thick)
+            (0.228, 0.062, 0.066, 0.024),
+            (0.234, 0.106, 0.052, 0.020),
+            (0.212, 0.138, 0.014, 0.012),
+        )
+        p_secs: list[list[tuple[float, float, float]]] = []
+        for r_out, z_r, hw_p, th_p in petal_specs:
+            r_in = r_out - th_p
+            # 5 smooth outer arc points (soft sculpted convex belly) + 3 inner points
+            ring_p = []
+            for s_u in (-1.0, -0.5, 0.0, 0.5, 1.0):
+                bulge = 0.013 * (1.0 - s_u * s_u)
+                r_pt = r_out + bulge
+                px_p = ca_p * r_pt + tx_p * (s_u * hw_p)
+                py_p = j_cy + sa_p * r_pt + ty_p * (s_u * hw_p)
+                ring_p.append((px_p, py_p, jz0 + z_r))
+            for s_u in (0.75, 0.0, -0.75):
+                px_p = ca_p * r_in + tx_p * (s_u * hw_p)
+                py_p = j_cy + sa_p * r_in + ty_p * (s_u * hw_p)
+                ring_p.append((px_p, py_p, jz0 + z_r))
+            p_secs.append(ring_p)
+        _bm_add_loft(bm, p_secs, mat_idx=0, cap_start=True, cap_end=True)
 
-    # Gently folded praying forearms & hands (gassho) against chest
+    # 2b. Standing Bare Stone Feet peeking cleanly from beneath monk robe hem
     for side in (-1.0, 1.0):
+        _bm_add_sphere(
+            bm,
+            (0.036, 0.056, 0.022),
+            center=(side * 0.054, j_cy - 0.095, jz0 + 0.146),
+            rot=(0.0, 0.0, side * math.radians(-8.0)),
+            u_segments=10,
+            v_segments=5,
+            mat_idx=0,
+        )
+
+    # 2c. Layered Draping Monk Robe (kesa) Body with Fluted Lower Hem & Catenary Front Drapes
+    robe_stations = (
+        # (z_rel, rx, ry_front, ry_back, y_shift, flute_amp)
+        (0.142, 0.156, 0.120, 0.125, 0.000, 0.040),
+        (0.210, 0.164, 0.128, 0.132, 0.000, 0.032),
+        (0.295, 0.158, 0.126, 0.128, -0.004, 0.022),
+        (0.385, 0.150, 0.122, 0.124, -0.005, 0.012),
+        (0.465, 0.142, 0.116, 0.118, -0.005, 0.006),
+        (0.518, 0.122, 0.098, 0.100, -0.004, 0.000),
+        (0.556, 0.070, 0.070, 0.070, -0.006, 0.000),
+    )
+    robe_secs: list[list[tuple[float, float, float]]] = []
+    n_robe_seg = 16
+    for z_r, rx_r, ry_f, ry_b, dy_r, fl_a in robe_stations:
+        sec_r = []
+        for si in range(n_robe_seg):
+            ang = (2.0 * math.pi * si) / n_robe_seg
+            ca, sa = math.cos(ang), math.sin(ang)
+            flute = 1.0 + fl_a * math.cos(6.0 * ang)
+            ry_use = ry_f if sa < 0.0 else ry_b
+            sec_r.append((ca * rx_r * flute, j_cy + dy_r + sa * ry_use * flute, jz0 + z_r))
+        robe_secs.append(sec_r)
+    _bm_add_loft(bm, robe_secs, mat_idx=0, cap_start=True, cap_end=True)
+
+    # 3 Curved U-shaped Concentric Front Robe Drapery Folds across chest/belly (smooth 8-seg tubes)
+    for z_hi, z_lo, span_x, y_off in (
+        (0.395, 0.352, 0.102, -0.124),
+        (0.342, 0.296, 0.110, -0.128),
+        (0.285, 0.238, 0.114, -0.130),
+    ):
+        fold_pts = []
+        for k in range(9):
+            u = -1.0 + 2.0 * k / 8.0
+            fx = u * span_x
+            fz_f = jz0 + z_lo + (z_hi - z_lo) * (u * u)
+            fy_f = j_cy + y_off + 0.036 * (u * u)
+            fold_pts.append((fx, fy_f, fz_f))
+        _bm_add_tube(bm, fold_pts, 0.015, segments=8, mat_idx=0)
+
+    # 2d. Silky-Smooth Sloping Monk Shoulders & Layered Draping Robe Sleeves (12 radial segs < 48 deg!)
+    for side in (-1.0, 1.0):
+        # Smooth sloping shoulder flowing seamlessly down into hanging draped bell-sleeve
+        sleeve_specs = (
+            # (x_c, y_c, z_r, rx, ry)
+            (side * 0.088, j_cy + 0.002, 0.532, 0.034, 0.056),  # smoothly tucked into sloping neck/shoulder
+            (side * 0.128, j_cy - 0.006, 0.495, 0.048, 0.072),  # gently rounded monk shoulder
+            (side * 0.152, j_cy - 0.020, 0.425, 0.052, 0.086),  # upper arm drape
+            (side * 0.156, j_cy - 0.024, 0.330, 0.050, 0.094),  # wide draped mid-sleeve
+            (side * 0.148, j_cy - 0.016, 0.235, 0.044, 0.086),  # lower sleeve cascade
+            (side * 0.138, j_cy - 0.008, 0.185, 0.032, 0.064),  # soft tapered sleeve cuff hem
+        )
+        sl_secs: list[list[tuple[float, float, float]]] = []
+        for sx_c, sy_c, sz_r, srx, sry in sleeve_specs:
+            ring_s = []
+            for ki in range(12):
+                a = (2.0 * math.pi * ki) / 12.0
+                ring_s.append((sx_c + math.cos(a) * srx, sy_c + math.sin(a) * sry, jz0 + sz_r))
+            sl_secs.append(ring_s)
+        _bm_add_loft(bm, sl_secs, mat_idx=0, cap_start=True, cap_end=True)
+
+        # Smooth draped front sleeve lapel fold tucked naturally along robe & inner sleeve
         _bm_add_tube(
             bm,
             [
-                (side * 0.14, 0.04, jz0 + 0.42),
-                (side * 0.13, -0.05, jz0 + 0.32),
-                (side * 0.032, -0.12, jz0 + 0.36),
+                (side * 0.088, j_cy - 0.098, jz0 + 0.415),
+                (side * 0.106, j_cy - 0.100, jz0 + 0.348),
+                (side * 0.122, j_cy - 0.092, jz0 + 0.268),
+                (side * 0.130, j_cy - 0.078, jz0 + 0.195),
             ],
-            [0.052, 0.048, 0.038],
-            segments=8,
+            [0.018, 0.021, 0.020, 0.015],
+            segments=10,
             mat_idx=0,
         )
-    # Joined praying hands silhouette
-    _bm_add_sphere(bm, (0.042, 0.034, 0.068), center=(0.0, -0.135, jz0 + 0.385), u_segments=10, v_segments=6, mat_idx=0)
 
-    # Serene rounded monk head (z = jz0 + 0.54 .. 0.72 -> top at 1.14m!)
-    head_c = (0.0, 0.035, jz0 + 0.625)
-    _bm_add_sphere(bm, (0.105, 0.108, 0.112), center=head_c, u_segments=16, v_segments=10, mat_idx=0)
-    # Subtle serene nose bridge & elongated Buddha earlobes
-    _bm_add_box(bm, (0.020, 0.028, 0.038), center=(0.0, -0.070, jz0 + 0.625), mat_idx=0, bevel=0.006)
+        # Smooth sleeve-wrapped forearm angling gently forward into clasped gassho hands
+        _bm_add_tube(
+            bm,
+            [
+                (side * 0.142, j_cy - 0.025, jz0 + 0.422),
+                (side * 0.122, j_cy - 0.072, jz0 + 0.398),
+                (side * 0.082, j_cy - 0.118, jz0 + 0.402),
+                (side * 0.034, j_cy - 0.148, jz0 + 0.425),
+            ],
+            [0.044, 0.040, 0.034, 0.026],
+            segments=10,
+            mat_idx=0,
+        )
+
+    # 2e. Smooth Sculpted Clasped Gassho Prayer Hands (twin pressed palms + tapered fingers in front of bib!)
     for side in (-1.0, 1.0):
-        _bm_add_sphere(bm, (0.022, 0.026, 0.048), center=(side * 0.102, 0.035, jz0 + 0.605), u_segments=8, v_segments=5, mat_idx=0)
+        hand_specs = (
+            # (x_off, y_c, z_r, rx, ry)
+            (side * 0.017, j_cy - 0.160, 0.416, 0.019, 0.030),
+            (side * 0.018, j_cy - 0.168, 0.448, 0.020, 0.034),
+            (side * 0.016, j_cy - 0.168, 0.480, 0.017, 0.030),
+            (side * 0.012, j_cy - 0.162, 0.506, 0.012, 0.022),
+            (side * 0.005, j_cy - 0.156, 0.524, 0.006, 0.012),
+        )
+        h_secs: list[list[tuple[float, float, float]]] = []
+        for hx_c, hy_c, hz_r, hrx, hry in hand_specs:
+            ring_h = []
+            for ki in range(10):
+                a = (2.0 * math.pi * ki) / 10.0
+                px_h = hx_c + math.cos(a) * hrx
+                if side > 0.0:
+                    px_h = max(0.001, px_h)
+                else:
+                    px_h = min(-0.001, px_h)
+                ring_h.append((px_h, hy_c + math.sin(a) * hry, jz0 + hz_r))
+            h_secs.append(ring_h)
+        _bm_add_loft(bm, h_secs, mat_idx=0, cap_start=True, cap_end=True)
+
+    # 2f. Serene Rounded Stone Head with Soft Cheeks, Peaceful Closed Eyelids, Brows, Nose, Smile & Urna
+    head_c = (0.0, j_cy - 0.006, jz0 + 0.652)
+    prev_f_head = set(bm.faces)
+    _bm_add_sphere(bm, (0.100, 0.104, 0.112), center=head_c, u_segments=18, v_segments=12, mat_idx=0)
+    head_verts = list({v for f in bm.faces if f not in prev_f_head for v in f.verts})
+    for v in head_verts:
+        lx = v.co.x - head_c[0]
+        ly = v.co.y - head_c[1]
+        lz = v.co.z - head_c[2]
+        # Soft plump Jizo cheeks on lower-front face + gently tapered serene chin
+        if ly < 0.0 and -0.065 < lz < 0.005:
+            cheek = math.exp(-((abs(lx) - 0.052) / 0.042) ** 2) * math.exp(-((lz + 0.025) / 0.036) ** 2)
+            v.co.y -= 0.009 * cheek
+            v.co.x += (0.006 if lx >= 0.0 else -0.006) * cheek
+        if lz < -0.065:
+            v.co.x *= 0.90
+    # Soft sculpted nose bridge, gentle serene smile & forehead urna dot
+    _bm_add_sphere(bm, (0.011, 0.016, 0.020), center=(0.0, head_c[1] - 0.102, jz0 + 0.644), u_segments=8, v_segments=5, mat_idx=0)
+    _bm_add_sphere(bm, (0.022, 0.012, 0.008), center=(0.0, head_c[1] - 0.098, jz0 + 0.612), u_segments=8, v_segments=4, mat_idx=0)
+    _bm_add_sphere(bm, (0.007, 0.007, 0.007), center=(0.0, head_c[1] - 0.100, jz0 + 0.684), u_segments=8, v_segments=4, mat_idx=0)
+    for side in (-1.0, 1.0):
+        # Gentle arched upper brow ridge
+        _bm_add_tube(
+            bm,
+            [
+                (side * 0.012, head_c[1] - 0.098, jz0 + 0.666),
+                (side * 0.036, head_c[1] - 0.096, jz0 + 0.674),
+                (side * 0.060, head_c[1] - 0.084, jz0 + 0.666),
+            ],
+            0.0045,
+            segments=6,
+            mat_idx=0,
+        )
+        # Peaceful downward-curved closed eyelid crescent directly beneath brow
+        _bm_add_tube(
+            bm,
+            [
+                (side * 0.016, head_c[1] - 0.100, jz0 + 0.654),
+                (side * 0.036, head_c[1] - 0.099, jz0 + 0.648),
+                (side * 0.056, head_c[1] - 0.088, jz0 + 0.653),
+            ],
+            0.0038,
+            segments=6,
+            mat_idx=0,
+        )
+        # Elongated carved Buddha ears with outer rim & soft rounded earlobe
+        _bm_add_sphere(
+            bm,
+            (0.020, 0.026, 0.046),
+            center=(side * 0.099, head_c[1] + 0.006, jz0 + 0.642),
+            rot=(0.0, side * math.radians(-8.0), 0.0),
+            u_segments=10,
+            v_segments=6,
+            mat_idx=0,
+        )
+        _bm_add_sphere(
+            bm,
+            (0.015, 0.017, 0.019),
+            center=(side * 0.096, head_c[1] + 0.004, jz0 + 0.598),
+            u_segments=8,
+            v_segments=5,
+            mat_idx=0,
+        )
 
     # Carved circular stone halo (kohai) rising gently behind Jizo's shoulders & head
     _bm_add_cylinder(
         bm,
         0.24,
         0.24,
-        0.042,
-        segments=18,
-        center=(0.0, 0.195, jz0 + 0.52),
+        0.040,
+        segments=24,
+        center=(0.0, 0.215, jz0 + 0.54),
         rot=(math.pi * 0.5, 0.0, 0.0),
         mat_idx=0,
     )
 
-    # 3. Bright Red Cloth Bib (Yodarekake) & Red Cloth Cap (Zukin)
-    # Curved draped apron hanging cleanly outside Jizo's chest & folded hands (zero stone clipping!)
+    # 3. Sculpted Knitted Vermilion Red Beanie (Amiboshi) with Rolled Ribbed Cuff & Softly Folded Bib!
+    # 3a. Knitted Red Beanie perched high & gently back on Jizo's crown (revealing forehead urna & brows!)
+    cap_tilt = math.radians(16.0)
+    cap_xf = _xf_matrix((0.0, head_c[1] + 0.012, jz0 + 0.728), (cap_tilt, 0.0, 0.0))
+    n_knit = 24
+    # Domed knitted crown with subtle radial knit-rib modulation
+    crown_prof = (
+        (0.102, -0.002),
+        (0.101, 0.024),
+        (0.088, 0.052),
+        (0.060, 0.074),
+        (0.020, 0.086),
+    )
+    crown_secs: list[list[tuple[float, float, float]]] = []
+    for r_c, z_c in crown_prof:
+        ring_c = []
+        for ki in range(n_knit):
+            a = (2.0 * math.pi * ki) / n_knit
+            rib = 1.0 + 0.016 * (1.0 if ki % 2 == 0 else -1.0)
+            p_c = cap_xf @ Vector((math.cos(a) * r_c * rib, math.sin(a) * r_c * 1.04 * rib, z_c))
+            ring_c.append((p_c.x, p_c.y, p_c.z))
+        crown_secs.append(ring_c)
+    _bm_add_loft(bm, crown_secs, mat_idx=2, cap_start=False, cap_end=True)
+
+    # Thick rolled ribbed knitted cuff brim sitting high above forehead urna & brows
+    cuff_prof = (
+        (0.098, -0.018),
+        (0.112, -0.012),
+        (0.116, 0.004),
+        (0.112, 0.020),
+        (0.100, 0.026),
+    )
+    cuff_secs: list[list[tuple[float, float, float]]] = []
+    for r_cf, z_cf in cuff_prof:
+        ring_cf = []
+        for ki in range(n_knit):
+            a = (2.0 * math.pi * ki) / n_knit
+            rib = 1.0 + 0.032 * (1.0 if ki % 2 == 0 else -1.0)
+            p_cf = cap_xf @ Vector((math.cos(a) * r_cf * rib, math.sin(a) * r_cf * 1.04 * rib, z_cf))
+            ring_cf.append((p_cf.x, p_cf.y, p_cf.z))
+        cuff_secs.append(ring_cf)
+    _bm_add_loft(bm, cuff_secs, mat_idx=2, cap_start=True, cap_end=True)
+
+    # 3b. Softly Folded Vermilion Cloth Bib (Yodarekake) with Rounded Curved Hem & Rear Bow Knot!
+    _bm_add_lathe(
+        bm,
+        [(0.086, jz0 + 0.542), (0.092, jz0 + 0.556), (0.080, jz0 + 0.570)],
+        segments=16,
+        center=(0.0, j_cy - 0.006, 0.0),
+        mat_idx=2,
+        cap_bottom=True,
+        cap_top=True,
+    )
+    # Soft rounded scalloped-hem front cloth apron sitting cleanly BEHIND gassho hands & OUTSIDE chest!
     bib_secs: list[list[tuple[float, float, float]]] = []
     for ri in range(5):
         t = ri / 4.0
-        ang_span = math.radians(50.0 + 18.0 * (1.0 - t))
-        rad = 0.136 + 0.126 * t
-        z_bib = jz0 + 0.525 - 0.220 * t
+        # Soft U-rounded taper toward bottom hem (eliminates blocky square corners!)
+        ang_span = math.radians(48.0 - 12.0 * (t ** 1.6))
+        rad = 0.096 + 0.056 * t
         ring_front = []
         ring_back = []
-        for si in range(7):
-            u = -1.0 + 2.0 * si / 6.0
+        for si in range(9):
+            u = -1.0 + 2.0 * si / 8.0
             a = -math.pi * 0.5 + u * ang_span
-            wave = 0.008 * math.sin(u * math.pi * 2.0) * t
+            # Curved rounded bottom hem: slightly longer in center, softly curved up at edges
+            hem_curve = 0.026 * (u * u) * t
+            z_bib = jz0 + 0.555 - 0.145 * t + hem_curve
+            wave = 0.006 * math.cos(u * math.pi * 2.0) * t
             r_out = rad + wave
-            r_in = r_out - 0.012
-            ring_front.append((math.cos(a) * r_out, 0.00 + math.sin(a) * r_out, z_bib))
-            ring_back.append((math.cos(a) * r_in, 0.00 + math.sin(a) * r_in, z_bib))
+            r_in = r_out - 0.011
+            ring_front.append((math.cos(a) * r_out, j_cy - 0.008 + math.sin(a) * r_out, z_bib))
+            ring_back.append((math.cos(a) * r_in, j_cy - 0.008 + math.sin(a) * r_in, z_bib))
         bib_secs.append(ring_front + list(reversed(ring_back)))
     _bm_add_loft(bm, bib_secs, mat_idx=2, cap_start=True, cap_end=True)
-    # Matching tiny red knitted cap (zukin) perched gently atop Jizo's head
-    cap_prof = [
-        (0.114, jz0 + 0.655),
-        (0.112, jz0 + 0.705),
-        (0.085, jz0 + 0.742),
-        (0.025, jz0 + 0.758),
-    ]
-    _bm_add_lathe(bm, cap_prof, segments=14, center=(0.0, 0.038, 0.0), mat_idx=2, cap_top=True)
+
+    # Charming rear-side tied bow knot & twin ribbon tails peeking out at Jizo's right-rear shoulder!
+    knot_c = (0.094, j_cy + 0.034, jz0 + 0.556)
+    _bm_add_sphere(bm, (0.018, 0.018, 0.018), center=knot_c, u_segments=8, v_segments=5, mat_idx=2)
+    _bm_add_tube(
+        bm,
+        [knot_c, (0.126, j_cy + 0.042, jz0 + 0.568), (0.134, j_cy + 0.052, jz0 + 0.548), knot_c],
+        [0.008, 0.013, 0.012, 0.008],
+        segments=7,
+        mat_idx=2,
+    )
+    _bm_add_tube(
+        bm,
+        [knot_c, (0.116, j_cy + 0.062, jz0 + 0.520), (0.126, j_cy + 0.070, jz0 + 0.478)],
+        [0.011, 0.012, 0.009],
+        segments=7,
+        mat_idx=2,
+    )
+    _bm_add_tube(
+        bm,
+        [knot_c, (0.092, j_cy + 0.076, jz0 + 0.515), (0.096, j_cy + 0.086, jz0 + 0.468)],
+        [0.010, 0.011, 0.008],
+        segments=7,
+        mat_idx=2,
+    )
 
     # 4. Mini Cedar Gabled Hokora Roof Shelter framing Jizo
     for sx in (-0.52, 0.52):
@@ -1905,10 +2598,12 @@ def _build_tea_pavilion(
             py_p = side * (1.40 + 0.075 + pi * 0.150)
             _bm_add_box(bm, (2.82, 0.142, 0.022), center=(0.0, py_p, deck_top - 0.011), mat_idx=1)
 
-    # 2. Central 2.80m x 2.80m Woven Tatami Mat Inlay (4 auspicious mats + dark cloth heri borders)
+    # 2. Central 2.80m x 2.80m Woven Tatami Mat Inlay (5 pinwheel mats using Mat_JP_Detail_Atlas Q3!)
     # Outer dark heri frame
     _bm_add_box(bm, (2.82, 2.82, 0.016), center=(0.0, 0.0, deck_top - 0.006), mat_idx=0)
-    # 4 tatami mats arranged in pinwheel (1.84 x 0.90 around a 0.92 x 0.92 center mat)
+    # 5 tatami mats arranged in pinwheel (1.80 x 0.88 around a 0.88 x 0.88 center mat)
+    # Dedicated UV0-mapped child mesh (Mat_JP_Detail_Atlas, ZERO vertex colors!) with dark-green heri along LONG axis
+    atlas_uv = _load_japan_atlas_uv()
     tatami_rects = [
         (-0.46, 0.92, 1.80, 0.88),
         (0.92, 0.46, 0.88, 1.80),
@@ -1916,8 +2611,26 @@ def _build_tea_pavilion(
         (-0.92, -0.46, 0.88, 1.80),
         (0.0, 0.0, 0.88, 0.88),
     ]
+    bm_tatami = bmesh.new()
     for tx, ty, tw, td in tatami_rects:
-        _bm_add_box(bm, (tw, td, 0.012), center=(tx, ty, deck_top + 0.001), mat_idx=2)
+        _bm_add_tatami_slab(
+            bm_tatami,
+            (tx, ty),
+            tw,
+            td,
+            deck_top + 0.001,
+            0.012,
+            atlas_uv["tatami"],
+            mat_idx=0,
+        )
+    _finalize_object(
+        bm_tatami,
+        "Tea_Tatami_Atlas",
+        [mats["detail_atlas"]],
+        root,
+        sharp_angle_deg=48.0,
+        recalc_normals=False,
+    )
 
     # 3. Two Low Hand-Cleft Basalt Stepping Stones on the West side bridging from Taiko-bashi Bridge exit!
     # Bridge exits around world X = 11.8, Z = 4.8 -> local x = -1.60, y = +0.40 (in Blender, -z = +0.40!)
@@ -2086,33 +2799,47 @@ def _build_tea_pavilion(
 
     # 6. Hanging Glowing Washi Chochin Paper Lantern at EXACT world [13.4, 2.35, 5.2] (local [0, 0, 2.35]!)
     cz_ch = 2.35
-    # Brass suspension rod from tie-beam (z=2.66) + dark cedar end collars & bamboo hoop ribs
-    _bm_add_cylinder(bm, 0.010, 0.010, 0.14, segments=6, center=(0.0, 0.0, 2.59), mat_idx=5)
-    _bm_add_cylinder(bm, 0.095, 0.085, 0.042, segments=14, center=(0.0, 0.0, cz_ch + 0.185), mat_idx=0)
-    _bm_add_cylinder(bm, 0.085, 0.095, 0.042, segments=14, center=(0.0, 0.0, cz_ch - 0.185), mat_idx=0)
-    # 3 slim dark bamboo rib bands hugging the paper lantern equator
-    for dz_rib, r_rib in ((-0.09, 0.152), (0.0, 0.172), (0.09, 0.152)):
-        pts_ring = [(math.cos(a) * r_rib, math.sin(a) * r_rib, cz_ch + dz_rib) for a in [2.0 * math.pi * i / 16 for i in range(17)]]
-        _bm_add_tube(bm, pts_ring, 0.006, segments=4, mat_idx=0, cap_start=False, cap_end=False)
+    # Brass suspension rod from tie-beam (z=2.66) + dark cedar end collars & shoulder trim rings
+    _bm_add_cylinder(bm, 0.010, 0.010, 0.10, segments=6, center=(0.0, 0.0, 2.61), mat_idx=5)
+    _bm_add_cylinder(bm, 0.088, 0.078, 0.038, segments=16, center=(0.0, 0.0, cz_ch + 0.228), mat_idx=0)
+    _bm_add_cylinder(bm, 0.078, 0.088, 0.038, segments=16, center=(0.0, 0.0, cz_ch - 0.228), mat_idx=0)
+    # Slim dark shoulder accent rings leaving the central painted Enso & sumi-e pine band 100% unobstructed
+    for dz_rib, r_rib in ((-0.172, 0.118), (0.172, 0.118)):
+        pts_ring = [(math.cos(a) * r_rib, math.sin(a) * r_rib, cz_ch + dz_rib) for a in [2.0 * math.pi * i / 18 for i in range(19)]]
+        _bm_add_tube(bm, pts_ring, 0.005, segments=4, mat_idx=0, cap_start=False, cap_end=False)
 
-    # Glowing ribbed oval Washi paper lantern core (Emissive_JP_Chochin under Japan_Emissive!)
+    # Glowing tall-oval Washi paper lantern core (Emissive_JP_Chochin under Japan_Emissive!)
+    # H = 0.43m, r_max = 0.148m -> half-circumference 0.465m : height 0.43m -> 1:1 round Enso & Pine with u_repeats=2!
     bm_em = bmesh.new()
     chochin_prof = [
-        (0.082, cz_ch - 0.170),
-        (0.138, cz_ch - 0.115),
-        (0.165, cz_ch - 0.045),
-        (0.170, cz_ch),
-        (0.165, cz_ch + 0.045),
-        (0.138, cz_ch + 0.115),
-        (0.082, cz_ch + 0.170),
+        (0.078, cz_ch - 0.215),
+        (0.118, cz_ch - 0.160),
+        (0.142, cz_ch - 0.075),
+        (0.148, cz_ch),
+        (0.142, cz_ch + 0.075),
+        (0.118, cz_ch + 0.160),
+        (0.078, cz_ch + 0.215),
     ]
-    _bm_add_lathe(bm_em, chochin_prof, segments=16, center=tuple(pivot_bl), mat_idx=0, cap_bottom=True, cap_top=True)
+    _bm_add_uv_lathe_cylindrical(
+        bm_em,
+        chochin_prof,
+        atlas_uv["washi_chochin"],
+        segments=24,
+        center=tuple(pivot_bl),
+        mat_idx=0,
+        phase_offset=math.radians(130.0),
+        u_repeats=2,
+        v_crop=(0.06, 0.94),
+        cap_bottom=True,
+        cap_top=True,
+    )
     em_chochin = _finalize_object(
         bm_em,
         "Emissive_JP_Chochin",
-        [mats["em_lantern"]],
+        [mats["detail_emissive"]],
         groups["Japan_Emissive"],
         sharp_angle_deg=65.0,
+        recalc_normals=False,
     )
 
     # 7. Low Dark-Lacquered Chabudai Table (0.95m x 0.75m x 0.34m H) + 2 Zabuton Cushions + Tea Ceremony Set!
@@ -2453,84 +3180,331 @@ def _add_kitsune_statue(
     cloth_idx: int = 2,
     gold_idx: int = 3,
 ) -> None:
-    """Sculpt a stylized seated Kyoto Inari Kitsune fox statue with red bib & sweeping tail."""
+    """Sculpt a noble seated Kyoto Inari Kitsune fox statue matching kitsune_jizo_sculpture_ref.png."""
     bx, by, bz = base_bl
     ca, sa = math.cos(rot_z), math.sin(rot_z)
 
     def _w(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
         return (bx + lx * ca - ly * sa, by + lx * sa + ly * ca, bz + lz)
 
-    # 1. Carved two-tier mossy granite pedestal (h = 0.52m)
-    _bm_add_box(bm, (0.56, 0.60, 0.16), center=_w(0.0, 0.0, 0.08), rot=(0.0, 0.0, rot_z), mat_idx=basalt_idx, bevel=0.012)
-    _bm_add_box(bm, (0.44, 0.48, 0.28), center=_w(0.0, 0.0, 0.30), rot=(0.0, 0.0, rot_z), mat_idx=stone_idx)
-    _bm_add_box(bm, (0.52, 0.56, 0.08), center=_w(0.0, 0.0, 0.48), rot=(0.0, 0.0, rot_z), mat_idx=stone_idx)
+    # 1. Crisp 2-Step Chamfered Granite Plinth (h = 0.44m, elongated front-to-back!)
+    _bm_add_box(bm, (0.62, 0.72, 0.22), center=_w(0.0, 0.02, 0.11), rot=(0.0, 0.0, rot_z), mat_idx=basalt_idx, bevel=0.018)
+    _bm_add_box(bm, (0.50, 0.60, 0.22), center=_w(0.0, 0.02, 0.33), rot=(0.0, 0.0, rot_z), mat_idx=stone_idx, bevel=0.016)
 
-    fz = 0.52
-    # 2. Seated haunches & upright proud fox torso
-    _bm_add_sphere(bm, (0.145, 0.175, 0.145), center=_w(0.0, 0.06, fz + 0.13), rot=(0.0, 0.0, rot_z), u_segments=10, v_segments=6, mat_idx=stone_idx)
-    torso_pts = [_w(0.0, 0.05, fz + 0.14), _w(0.0, 0.01, fz + 0.32), _w(0.0, -0.02, fz + 0.50)]
-    _bm_add_tube(bm, torso_pts, [0.135, 0.118, 0.088], segments=8, mat_idx=stone_idx)
-    # Straight slender front forelegs & paws resting on front pedestal edge
+    fz = 0.44
+
+    # 2. Continuous Sculpted Seated Body, Proud Chest & Graceful Arched Neck (9-station anatomical loft)
+    torso_specs = (
+        # (cy, cz_rel, rx, ry_front, ry_back)
+        (0.09, 0.02, 0.112, 0.095, 0.104),
+        (0.08, 0.12, 0.132, 0.114, 0.124),
+        (0.04, 0.23, 0.114, 0.116, 0.108),
+        (-0.01, 0.34, 0.118, 0.126, 0.098),
+        (-0.04, 0.44, 0.116, 0.122, 0.092),
+        (-0.05, 0.51, 0.088, 0.092, 0.082),
+        (-0.045, 0.57, 0.070, 0.074, 0.072),
+        (-0.042, 0.63, 0.064, 0.068, 0.066),
+        (-0.048, 0.68, 0.062, 0.066, 0.064),
+    )
+    torso_secs: list[list[tuple[float, float, float]]] = []
+    n_tseg = 12
+    for cy_t, cz_t, rx_t, ry_f, ry_b in torso_specs:
+        ring_t = []
+        for si in range(n_tseg):
+            a = (2.0 * math.pi * si) / n_tseg
+            ca_a, sa_a = math.cos(a), math.sin(a)
+            ry_u = ry_f if sa_a < 0.0 else ry_b
+            ring_t.append(_w(ca_a * rx_t, cy_t + sa_a * ry_u, fz + cz_t))
+        torso_secs.append(ring_t)
+    _bm_add_loft(bm, torso_secs, mat_idx=stone_idx, cap_start=True, cap_end=True)
+
+    # 2b. Smooth Sculpted Sloping Seated Haunches, Tucked Hind Legs & Hind Paws
+    for side in (-1.0, 1.0):
+        haunch_specs = (
+            (side * 0.094, 0.10, 0.24, 0.054, 0.092),
+            (side * 0.116, 0.07, 0.16, 0.062, 0.104),
+            (side * 0.106, 0.06, 0.08, 0.054, 0.088),
+            (side * 0.092, 0.08, 0.03, 0.040, 0.058),
+        )
+        h_secs: list[list[tuple[float, float, float]]] = []
+        for hx_c, hy_c, hz_r, hrx, hry in haunch_specs:
+            ring_h = []
+            for ki in range(10):
+                a = (2.0 * math.pi * ki) / 10.0
+                ring_h.append(_w(hx_c + math.cos(a) * hrx, hy_c + math.sin(a) * hry, fz + hz_r))
+            h_secs.append(ring_h)
+        _bm_add_loft(bm, h_secs, mat_idx=stone_idx, cap_start=True, cap_end=True)
+        # Resting forward-pointing hind paw tucked cleanly alongside lower flank
+        _bm_add_sphere(
+            bm,
+            (0.038, 0.062, 0.024),
+            center=_w(side * 0.092, 0.00, fz + 0.022),
+            rot=(0.0, 0.0, rot_z + side * math.radians(-10.0)),
+            u_segments=10,
+            v_segments=5,
+            mat_idx=stone_idx,
+        )
+
+    # 2c. Straight Slender Tapered Front Forelegs & Sculpted Forward Paws (smooth 10-seg tubes!)
     for side in (-1.0, 1.0):
         _bm_add_tube(
             bm,
-            [_w(side * 0.068, -0.04, fz + 0.34), _w(side * 0.064, -0.10, fz + 0.04)],
-            [0.042, 0.032],
-            segments=6,
+            [
+                _w(side * 0.088, -0.04, fz + 0.42),
+                _w(side * 0.082, -0.06, fz + 0.29),
+                _w(side * 0.072, -0.09, fz + 0.17),
+                _w(side * 0.066, -0.11, fz + 0.06),
+                _w(side * 0.066, -0.12, fz + 0.028),
+            ],
+            [0.052, 0.041, 0.033, 0.028, 0.030],
+            segments=10,
             mat_idx=stone_idx,
         )
-        _bm_add_sphere(bm, (0.038, 0.052, 0.028), center=_w(side * 0.064, -0.13, fz + 0.026), rot=(0.0, 0.0, rot_z), u_segments=6, v_segments=4, mat_idx=stone_idx)
+        # Forward-planted paw & subtle sculpted toe cluster
+        _bm_add_sphere(
+            bm,
+            (0.036, 0.054, 0.024),
+            center=_w(side * 0.066, -0.155, fz + 0.024),
+            rot=(0.0, 0.0, rot_z),
+            u_segments=10,
+            v_segments=5,
+            mat_idx=stone_idx,
+        )
+        for toe_dx in (-0.015, 0.0, 0.015):
+            _bm_add_sphere(
+                bm,
+                (0.011, 0.018, 0.012),
+                center=_w(side * 0.066 + toe_dx, -0.198, fz + 0.013),
+                rot=(0.0, 0.0, rot_z),
+                u_segments=6,
+                v_segments=4,
+                mat_idx=stone_idx,
+            )
 
-    # 3. Alert Fox Head, Tapered Snout & Tall Pointed Ears
-    _bm_add_sphere(bm, (0.095, 0.105, 0.092), center=_w(0.0, -0.03, fz + 0.61), rot=(0.0, 0.0, rot_z), u_segments=10, v_segments=6, mat_idx=stone_idx)
-    # Tapered fox snout pointing forward (-Y local)
-    snout_pts = [_w(0.0, -0.07, fz + 0.60), _w(0.0, -0.21, fz + 0.575)]
-    _bm_add_tube(bm, snout_pts, [0.062, 0.022], segments=6, mat_idx=stone_idx)
-    # Tall pointed fox ears
+    # 3. Refined Smooth Noble Fox Head with Sculpted Tapered Cheek-Ruffs, Brow Ridge & Tapered Snout
+    h_origin = Vector((0.0, -0.052, fz + 0.728))
+    h_tilt = math.radians(-5.0)
+    ct_h, st_h = math.cos(h_tilt), math.sin(h_tilt)
+
+    def _hw(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        py_h = ly * ct_h - lz * st_h
+        pz_h = ly * st_h + lz * ct_h
+        return _w(h_origin.x + lx, h_origin.y + py_h, h_origin.z + pz_h)
+
+    head_stations = (
+        # (ly, dz, rx, rz, cheek_flare, brow_boost)
+        (0.082, 0.010, 0.024, 0.024, 0.0, 0.0),
+        (0.044, 0.012, 0.072, 0.072, 0.0, 0.0),
+        (-0.008, 0.006, 0.086, 0.078, 0.022, 0.004),   # graceful diamond cheek-ruffs!
+        (-0.048, 0.000, 0.076, 0.072, 0.010, 0.011),   # sculpted brow ridge over eye hollows!
+        (-0.082, -0.010, 0.058, 0.054, 0.0, 0.004),    # smooth upper muzzle bridge transition
+        (-0.120, -0.020, 0.044, 0.040, 0.0, 0.0),      # aristocratic snout bridge
+        (-0.162, -0.027, 0.033, 0.030, 0.0, 0.0),      # slender tapered snout
+        (-0.200, -0.030, 0.022, 0.020, 0.0, 0.0),      # fine muzzle tip
+        (-0.218, -0.026, 0.010, 0.010, 0.0, 0.0),      # sculpted nose button
+    )
+    head_secs: list[list[tuple[float, float, float]]] = []
+    n_hseg = 12
+    for ly_s, dz_s, rx_s, rz_s, c_flare, b_boost in head_stations:
+        ring_hd = []
+        for si in range(n_hseg):
+            a = (2.0 * math.pi * si) / n_hseg
+            ca_a, sa_a = math.cos(a), math.sin(a)
+            px = ca_a * rx_s
+            pz = sa_a * rz_s
+            if c_flare > 0.0 and -0.55 < sa_a < 0.25:
+                px += (1.0 if ca_a >= 0.0 else -1.0) * c_flare * (abs(ca_a) ** 1.3)
+            if b_boost > 0.0 and sa_a > 0.25 and abs(ca_a) > 0.25:
+                pz += b_boost * (1.0 - abs(sa_a - 0.58))
+            elif b_boost > 0.0 and -0.10 < sa_a <= 0.25 and abs(ca_a) > 0.45:
+                px *= 0.92
+            ring_hd.append(_hw(px, ly_s, dz_s + pz))
+        head_secs.append(ring_hd)
+    _bm_add_loft(bm, head_secs, mat_idx=stone_idx, cap_start=True, cap_end=True)
+
+    # Carved almond eye beads + refined diagonal Kitsune brow arcs + parted lower jaw
     for side in (-1.0, 1.0):
-        _bm_add_cylinder(
+        _bm_add_sphere(
             bm,
-            0.034,
-            0.004,
-            0.145,
-            segments=6,
-            center=_w(side * 0.058, -0.01, fz + 0.72),
-            rot=(math.radians(8.0), side * math.radians(14.0), rot_z),
+            (0.013, 0.017, 0.008),
+            center=_hw(side * 0.046, -0.068, 0.010),
+            rot=(0.0, side * math.radians(-18.0), rot_z),
+            u_segments=8,
+            v_segments=5,
             mat_idx=stone_idx,
         )
-    # Sacred brass scroll/key (left fox) or wish jewel hoju (right fox) held in mouth!
+        _bm_add_tube(
+            bm,
+            [
+                _hw(side * 0.022, -0.088, 0.016),
+                _hw(side * 0.048, -0.072, 0.026),
+                _hw(side * 0.068, -0.048, 0.028),
+            ],
+            0.005,
+            segments=6,
+            mat_idx=stone_idx,
+        )
+    _bm_add_tube(
+        bm,
+        [_hw(0.0, -0.06, -0.048), _hw(0.0, -0.14, -0.056), _hw(0.0, -0.195, -0.054)],
+        [0.036, 0.024, 0.015],
+        segments=8,
+        mat_idx=stone_idx,
+    )
+
+    # 3b. Crisp Leaf-Curved Tall Triangular Fox Ears with Recessed Concave Inner Concha Hollows!
+    for side in (-1.0, 1.0):
+        ear_specs = (
+            # (z_off, width_x, depth_back, depth_concha, x_shift, y_shift)
+            (0.000, 0.033, 0.032, -0.007, 0.0, 0.0),
+            (0.048, 0.036, 0.030, -0.003, side * 0.006, -0.005),
+            (0.104, 0.024, 0.021, 0.003, side * 0.011, -0.009),
+            (0.158, 0.005, 0.005, 0.001, side * 0.014, -0.011),
+        )
+        ear_secs: list[list[tuple[float, float, float]]] = []
+        eb_x, eb_y, eb_z = side * 0.048, -0.004, 0.056
+        eyaw = side * math.radians(-14.0)
+        ce_y, se_y = math.cos(eyaw), math.sin(eyaw)
+        for ez_o, ew, db, dc, ex_s, ey_s in ear_specs:
+            local_ring = [
+                (-ew, -0.006),
+                (-ew * 0.78, db * 0.72),
+                (-ew * 0.36, db * 1.06),
+                (0.0, db * 1.16),
+                (ew * 0.36, db * 1.06),
+                (ew * 0.78, db * 0.72),
+                (ew, -0.006),
+                (ew * 0.44, dc),
+                (0.0, dc + 0.009),
+                (-ew * 0.44, dc),
+            ]
+            ring_e = []
+            for rx_e, ry_e in local_ring:
+                qx = rx_e * ce_y - ry_e * se_y
+                qy = rx_e * se_y + ry_e * ce_y
+                ring_e.append(_hw(eb_x + ex_s + qx, eb_y + ey_s + qy, eb_z + ez_o))
+            ear_secs.append(ring_e)
+        _bm_add_loft(bm, ear_secs, mat_idx=stone_idx, cap_start=True, cap_end=True)
+
+    # 3c. Crisp Sacred Scroll (Left Fox) or Sculpted Flame-Tipped Wish Jewel Hoju (Right Fox)
     if holding_scroll:
+        scroll_c = _hw(0.0, -0.188, -0.044)
         _bm_add_cylinder(
             bm,
-            0.018,
-            0.018,
-            0.18,
-            segments=6,
-            center=_w(0.0, -0.185, fz + 0.568),
+            0.019,
+            0.019,
+            0.205,
+            segments=10,
+            center=scroll_c,
             rot=(0.0, math.pi * 0.5, rot_z),
             mat_idx=gold_idx,
         )
+        for end_s in (-0.104, 0.104):
+            _bm_add_cylinder(
+                bm,
+                0.024,
+                0.024,
+                0.018,
+                segments=10,
+                center=_hw(end_s, -0.188, -0.044),
+                rot=(0.0, math.pi * 0.5, rot_z),
+                mat_idx=gold_idx,
+            )
     else:
-        _bm_add_sphere(bm, (0.044, 0.044, 0.050), center=_w(0.0, -0.205, fz + 0.568), u_segments=8, v_segments=5, mat_idx=gold_idx)
+        hoju_c = _hw(0.0, -0.205, -0.042)
+        hoju_prof = [
+            (0.018, -0.036),
+            (0.042, -0.014),
+            (0.044, 0.008),
+            (0.028, 0.032),
+            (0.006, 0.056),
+        ]
+        _bm_add_lathe(bm, hoju_prof, segments=12, center=hoju_c, rot=(0.0, 0.0, rot_z), mat_idx=gold_idx, cap_bottom=True, cap_top=True)
 
-    # 4. Dramatic Sweeping Curled-Up Flame-Shaped Kitsune Tail rising behind back!
-    tail_pts = [
-        _w(0.0, 0.16, fz + 0.10),
-        _w(0.0, 0.24, fz + 0.26),
-        _w(0.0, 0.25, fz + 0.46),
-        _w(0.0, 0.18, fz + 0.64),
-        _w(0.0, 0.14, fz + 0.76),
-    ]
-    _bm_add_tube(bm, tail_pts, [0.048, 0.088, 0.102, 0.072, 0.014], segments=7, mat_idx=stone_idx)
+    # 4. Fuller Smooth Sculpted Upright S-Curve Flame-Tip Tail Hugging the Back!
+    tail_specs = (
+        # (cy, cz_rel, rx, ry)
+        (0.16, 0.09, 0.044, 0.048),
+        (0.24, 0.17, 0.068, 0.076),
+        (0.27, 0.28, 0.088, 0.098),
+        (0.26, 0.40, 0.098, 0.108),
+        (0.23, 0.51, 0.084, 0.092),
+        (0.19, 0.61, 0.054, 0.060),
+        (0.17, 0.69, 0.024, 0.028),
+        (0.18, 0.75, 0.007, 0.008),
+    )
+    tail_secs: list[list[tuple[float, float, float]]] = []
+    n_tl = 10
+    for ty_t, tz_t, trx, try_t in tail_specs:
+        ring_tl = []
+        for si in range(n_tl):
+            a = (2.0 * math.pi * si) / n_tl
+            ring_tl.append(_w(math.cos(a) * trx, ty_t + math.sin(a) * try_t, fz + tz_t))
+        tail_secs.append(ring_tl)
+    _bm_add_loft(bm, tail_secs, mat_idx=stone_idx, cap_start=True, cap_end=True)
 
-    # 5. Bright Vermilion Cloth Bib (Yodarekake) draped around fox's chest!
-    _bm_add_cylinder(bm, 0.098, 0.092, 0.045, segments=10, center=_w(0.0, -0.02, fz + 0.51), rot=(0.0, 0.0, rot_z), mat_idx=cloth_idx)
-    bib_secs = [
-        [_w(-0.078, -0.082, fz + 0.50), _w(0.078, -0.082, fz + 0.50), _w(0.078, -0.068, fz + 0.50), _w(-0.078, -0.068, fz + 0.50)],
-        [_w(-0.095, -0.118, fz + 0.39), _w(0.095, -0.118, fz + 0.39), _w(0.095, -0.104, fz + 0.39), _w(-0.095, -0.104, fz + 0.39)],
-        [_w(-0.045, -0.128, fz + 0.28), _w(0.045, -0.128, fz + 0.28), _w(0.045, -0.115, fz + 0.28), _w(-0.045, -0.115, fz + 0.28)],
-    ]
+    # 5. Draped Pleated Vermilion Cloth Bib (Yodarekake) with Rear Knot & Twin Ribbon Tails!
+    _bm_add_lathe(
+        bm,
+        [(0.084, fz + 0.540), (0.090, fz + 0.556), (0.078, fz + 0.572)],
+        segments=14,
+        center=_w(0.0, -0.045, 0.0),
+        rot=(0.0, 0.0, rot_z),
+        mat_idx=cloth_idx,
+        cap_bottom=True,
+        cap_top=True,
+    )
+    bib_secs: list[list[tuple[float, float, float]]] = []
+    for ri in range(5):
+        t = ri / 4.0
+        half_w = 0.082 + 0.032 * t
+        y_base = -0.134 - 0.056 * math.sin(t * math.pi * 0.68)
+        ring_f = []
+        ring_b = []
+        for si in range(11):
+            u = -1.0 + 2.0 * si / 10.0
+            lx = u * half_w
+            curve_y = 0.038 * (u * u)
+            pleat = 0.009 * math.cos(u * math.pi * 2.5) * (0.3 + 0.7 * t)
+            hem_arc = 0.018 * (u * u) * t
+            z_bib = fz + 0.548 - 0.258 * t + hem_arc
+            yf = y_base + curve_y - pleat
+            yb = yf + 0.012
+            ring_f.append(_w(lx, yf, z_bib))
+            ring_b.append(_w(lx, yb, z_bib))
+        bib_secs.append(ring_f + list(reversed(ring_b)))
     _bm_add_loft(bm, bib_secs, mat_idx=cloth_idx, cap_start=True, cap_end=True)
+
+    # Rear-side tied bow knot & twin fluttering ribbon tails behind fox neck!
+    knot_side = -1.0 if holding_scroll else 1.0
+    knot_p = _w(knot_side * 0.070, 0.020, fz + 0.556)
+    _bm_add_sphere(bm, (0.018, 0.018, 0.018), center=knot_p, u_segments=8, v_segments=5, mat_idx=cloth_idx)
+    _bm_add_tube(
+        bm,
+        [
+            knot_p,
+            _w(knot_side * 0.104, 0.044, fz + 0.568),
+            _w(knot_side * 0.108, 0.058, fz + 0.544),
+            knot_p,
+        ],
+        [0.008, 0.013, 0.011, 0.008],
+        segments=7,
+        mat_idx=cloth_idx,
+    )
+    _bm_add_tube(
+        bm,
+        [knot_p, _w(knot_side * 0.094, 0.068, fz + 0.505), _w(knot_side * 0.104, 0.090, fz + 0.435)],
+        [0.011, 0.012, 0.009],
+        segments=7,
+        mat_idx=cloth_idx,
+    )
+    _bm_add_tube(
+        bm,
+        [knot_p, _w(knot_side * 0.072, 0.078, fz + 0.495), _w(knot_side * 0.076, 0.102, fz + 0.415)],
+        [0.010, 0.011, 0.008],
+        segments=7,
+        mat_idx=cloth_idx,
+    )
 
 
 def _build_inari_shrine(
@@ -2603,8 +3577,9 @@ def _build_inari_shrine(
     _bm_add_box(bm, (3.62, 0.07, 0.07), center=(0.0, 1.36, rail_z), mat_idx=0, bevel=0.010)
 
     # 2. Sanctuary Hall (Haiden): Vermilion Pillars, Hinoki Walls & Latticed Shrine Doors (Shitomido)
+    atlas_uv = _load_japan_atlas_uv()
     hall_z0 = 0.54
-    eave_z = 2.24
+    eave_z = 2.40
     pillar_h = eave_z - hall_z0
     # 8 vermilion round structural pillars + decorative tokyo eave brackets
     for px_p in (-1.38, -0.58, 0.58, 1.38):
@@ -2619,17 +3594,44 @@ def _build_inari_shrine(
         _bm_add_cylinder(bm, 0.086, 0.080, pillar_h, segments=10, center=(px_p, -1.56, hall_z0 + pillar_h * 0.5), mat_idx=0)
         _bm_add_box(bm, (0.24, 0.24, 0.09), center=(px_p, -1.56, eave_z - 0.04), mat_idx=0)
     # Horizontal vermilion tie lintels (nageshi)
-    for lz in (1.96, 2.18):
+    for lz in (2.10, 2.34):
         _bm_add_box(bm, (3.12, 0.11, 0.10), center=(0.0, -0.98, lz), mat_idx=0)
         _bm_add_box(bm, (3.12, 0.11, 0.10), center=(0.0, 0.92, lz), mat_idx=0)
-    _bm_add_box(bm, (2.96, 0.12, 0.12), center=(0.0, -1.56, 2.22), mat_idx=0)
-    # Overhead carved frog-leg strut (kaerumata) + gilded shrine crest plaque
-    _bm_add_box(bm, (0.48, 0.10, 0.24), center=(0.0, -1.56, 2.38), mat_idx=6)
-    _bm_add_box(bm, (0.42, 0.07, 0.52), center=(0.0, -1.04, 1.98), mat_idx=1)
-    _bm_add_box(bm, (0.34, 0.08, 0.44), center=(0.0, -1.05, 1.98), mat_idx=6)
+    _bm_add_box(bm, (2.96, 0.12, 0.12), center=(0.0, -1.56, 2.36), mat_idx=0)
+    # Overhead carved frog-leg strut (kaerumata) + proud horizontal Inari plaque frame (plaque_inari_horiz!)
+    _bm_add_box(bm, (0.46, 0.10, 0.20), center=(0.0, -1.56, 2.50), mat_idx=6)
+    inari_plaque_center = (0.0, -1.62, 2.16)
+    inari_plaque_rot = (math.radians(-6.0), 0.0, 0.0)
+    _bm_add_box(bm, (0.94, 0.080, 0.52), center=inari_plaque_center, rot=inari_plaque_rot, mat_idx=6, bevel=0.012)
+    _bm_add_box(bm, (0.89, 0.092, 0.48), center=inari_plaque_center, rot=inari_plaque_rot, mat_idx=1, bevel=0.008)
+    # Brass hanger bracket beneath porch lintel for Shrine_Suzu_Pivot
+    _bm_add_box(bm, (0.14, 0.08, 0.06), center=(0.0, -1.62, 1.91), mat_idx=6)
+
+    # Dedicated UV0-mapped horizontal calligraphy plaque (Mat_JP_Detail_Atlas, ZERO vertex colors!)
+    bm_inari_plaque = bmesh.new()
+    _bm_add_beveled_plaque_panel(
+        bm_inari_plaque,
+        0.84,
+        0.44,
+        0.112,  # front face proud at y_local=-0.056 (clearly proud of frame front at -0.046!)
+        atlas_uv["plaque_inari_horiz"],
+        center=inari_plaque_center,
+        rot=inari_plaque_rot,
+        bevel_xy=0.010,
+        mat_idx=0,
+        double_sided=False,
+    )
+    _finalize_object(
+        bm_inari_plaque,
+        "Inari_Plaque_Atlas",
+        [mats["detail_atlas"]],
+        root,
+        sharp_angle_deg=35.0,
+        recalc_normals=False,
+    )
 
     # Inner Hinoki Sanctuary Walls & Recessed Double Latticed Shrine Doors
-    _bm_add_box(bm, (2.74, 1.84, 1.66), center=(0.0, -0.02, hall_z0 + 0.83), mat_idx=2)
+    _bm_add_box(bm, (2.74, 1.84, 1.82), center=(0.0, -0.02, hall_z0 + 0.91), mat_idx=2)
     # Dark recessed double door bay on front (-Y)
     _bm_add_box(bm, (1.06, 0.08, 1.38), center=(0.0, -0.94, hall_z0 + 0.70), mat_idx=1)
     # Crisp vermilion & cedar latticed door panels (koshi-do) + brass hinge fittings
@@ -2651,8 +3653,8 @@ def _build_inari_shrine(
         bm,
         width_x=4.58,
         depth_y=3.92,
-        eave_z=2.22,
-        ridge_z=3.62,
+        eave_z=2.38,
+        ridge_z=3.78,
         center_xy=(0.0, -0.22),
         sori_lift=0.18,
         tile_idx=3,
@@ -2668,9 +3670,9 @@ def _build_inari_shrine(
         gx = side * 1.76
         # Triangular cedar gable infill wall
         g_verts = [
-            bm.verts.new((gx, -0.92, 2.86)),
-            bm.verts.new((gx, 0.48, 2.86)),
-            bm.verts.new((gx, -0.22, 3.60)),
+            bm.verts.new((gx, -0.92, 3.02)),
+            bm.verts.new((gx, 0.48, 3.02)),
+            bm.verts.new((gx, -0.22, 3.76)),
         ]
         try:
             f_g = bm.faces.new(g_verts if side > 0 else list(reversed(g_verts)))
@@ -2678,7 +3680,7 @@ def _build_inari_shrine(
         except ValueError:
             pass
         # Golden gegyo gable pendant ornament
-        _bm_add_box(bm, (0.06, 0.16, 0.24), center=(side * 2.26, -0.22, 3.38), mat_idx=6, bevel=0.012)
+        _bm_add_box(bm, (0.06, 0.16, 0.24), center=(side * 2.26, -0.22, 3.54), mat_idx=6, bevel=0.012)
 
     # Iconic Golden Crossed Chigi Roof-Fork Finials at both gable ends!
     for side in (-1.0, 1.0):
@@ -2687,7 +3689,7 @@ def _build_inari_shrine(
             _bm_add_box(
                 bm,
                 (0.085, 0.11, 0.92),
-                center=(cx_ch, -0.22 + fork_dir * 0.24, 3.66),
+                center=(cx_ch, -0.22 + fork_dir * 0.24, 3.82),
                 rot=(fork_dir * math.radians(-30.0), 0.0, 0.0),
                 mat_idx=6,
                 bevel=0.010,
@@ -2700,7 +3702,7 @@ def _build_inari_shrine(
             0.088,
             0.56,
             segments=12,
-            center=(kx_kat, -0.22, 3.74),
+            center=(kx_kat, -0.22, 3.90),
             rot=(math.pi * 0.5, 0.0, 0.0),
             mat_idx=6,
         )
@@ -2723,11 +3725,14 @@ def _build_inari_shrine(
     # 5. Twin Hanging Shrine Lanterns (Tsuri-doro) at EXACT world [10.8, 2.10, -11.6] & [13.6, 2.10, -11.6]
     # Relative to pivot [12.2, 0.60, -12.4]: dx = +-1.40, dz_bl = 1.50, dy_bl = -0.80
     em_objs: list[bpy.types.Object] = []
-    for suffix, w_pos in (("L", (10.8, 2.10, -11.6)), ("R", (13.6, 2.10, -11.6))):
+    for suffix, w_pos, lantern_phase in (
+        ("L", (10.8, 2.10, -11.6), math.radians(225.0)),  # Enso facing -Y front!
+        ("R", (13.6, 2.10, -11.6), math.radians(135.0)),  # Sumi-e Pine facing -Y front!
+    ):
         rel = three_to_blender(w_pos) - pivot_bl
         lx, ly, lz = rel.x, rel.y, rel.z
-        # Hanging brass rod/chain up to front eave (z = 2.34)
-        _bm_add_cylinder(bm, 0.012, 0.012, max(0.25, 2.34 - (lz + 0.24)), segments=6, center=(lx, ly, (2.34 + lz + 0.24) * 0.5), mat_idx=6)
+        # Hanging brass rod/chain up to front eave (z = 2.50)
+        _bm_add_cylinder(bm, 0.012, 0.012, max(0.25, 2.50 - (lz + 0.24)), segments=6, center=(lx, ly, (2.50 + lz + 0.24) * 0.5), mat_idx=6)
         # Flared hexagonal bronze-trimmed pagoda lantern cap & bottom saucer
         _bm_add_lathe(
             bm,
@@ -2749,17 +3754,39 @@ def _build_inari_shrine(
         )
         for k in range(6):
             a = 2.0 * math.pi * k / 6.0
-            _bm_add_cylinder(bm, 0.012, 0.012, 0.26, segments=5, center=(lx + math.cos(a) * 0.145, ly + math.sin(a) * 0.145, lz), mat_idx=6)
+            _bm_add_cylinder(bm, 0.011, 0.011, 0.26, segments=5, center=(lx + math.cos(a) * 0.145, ly + math.sin(a) * 0.145, lz), mat_idx=6)
 
+        # Glowing cylindrical-oval Washi Chochin core mapped to washi_chochin (Q4) via Mat_JP_Detail_Emissive!
         bm_em = bmesh.new()
-        _bm_add_cylinder(bm_em, 0.105, 0.100, 0.21, segments=8, center=tuple(three_to_blender(w_pos)), mat_idx=0)
+        w_bl = three_to_blender(w_pos)
+        shrine_lantern_prof = [
+            (0.084, -0.124),
+            (0.112, -0.072),
+            (0.120, 0.0),
+            (0.112, 0.072),
+            (0.084, 0.124),
+        ]
+        _bm_add_uv_lathe_cylindrical(
+            bm_em,
+            shrine_lantern_prof,
+            atlas_uv["washi_chochin"],
+            segments=20,
+            center=(w_bl.x, w_bl.y, w_bl.z),
+            mat_idx=0,
+            phase_offset=lantern_phase,
+            u_repeats=2,
+            v_crop=(0.14, 0.86),
+            cap_bottom=True,
+            cap_top=True,
+        )
         em_objs.append(
             _finalize_object(
                 bm_em,
                 f"Emissive_JP_Lantern_Inari_{suffix}",
-                [mats["em_lantern"]],
+                [mats["detail_emissive"]],
                 groups["Japan_Emissive"],
-                sharp_angle_deg=55.0,
+                sharp_angle_deg=60.0,
+                recalc_normals=False,
             )
         )
 
@@ -2809,7 +3836,7 @@ def _build_inari_shrine(
     # Decorative vertical seam band & bottom clapper eyelet
     _bm_add_cylinder(bm_suzu, 0.036, 0.036, 0.045, segments=10, center=(0.0, 0.0, -0.368), mat_idx=0)
 
-    # Thick helical 3-strand braided white-and-red Suzu-o bell rope (z = -0.37 .. -1.16m)!
+    # Thick helical 3-strand braided white-and-red Suzu-o bell rope (z = -0.37 .. -0.96m)!
     n_rope = 11
     for strand_i in range(3):
         m_idx = 1 if strand_i == 0 else 2
@@ -2819,22 +3846,22 @@ def _build_inari_shrine(
         rads_r = []
         for k in range(n_rope):
             t = k / (n_rope - 1)
-            zz = -0.37 - 0.78 * t
-            twist = phase + t * math.pi * 6.0
-            swell = 0.028 + 0.014 * math.sin(t * math.pi)
+            zz = -0.37 - 0.56 * t
+            twist = phase + t * math.pi * 5.0
+            swell = 0.026 + 0.012 * math.sin(t * math.pi)
             pts_r.append((math.cos(twist) * swell, math.sin(twist) * swell, zz))
-            rads_r.append(0.024 + 0.008 * math.sin(t * math.pi))
+            rads_r.append(0.023 + 0.007 * math.sin(t * math.pi))
         _bm_add_tube(bm_suzu, pts_r, rads_r, segments=5, mat_idx=m_idx, color=col)
-    # Gold collar ring & flared red/white tassel knot at bottom of rope (z = -1.16 .. -1.26m)
-    _bm_add_cylinder(bm_suzu, 0.056, 0.056, 0.045, segments=12, center=(0.0, 0.0, -1.15), mat_idx=0)
-    _bm_add_cylinder(bm_suzu, 0.072, 0.048, 0.12, segments=12, center=(0.0, 0.0, -1.23), mat_idx=1)
+    # Gold collar ring & flared red/white tassel knot at bottom of rope (clears Saisen box top at z=0.78!)
+    _bm_add_cylinder(bm_suzu, 0.054, 0.054, 0.042, segments=12, center=(0.0, 0.0, -0.94), mat_idx=0)
+    _bm_add_cylinder(bm_suzu, 0.068, 0.046, 0.10, segments=12, center=(0.0, 0.0, -1.01), mat_idx=1)
 
     _finalize_object(
         bm_suzu,
         "Shrine_Suzu_Pivot",
         suzu_mats,
         root,
-        location=(0.0, -1.62, 2.22),
+        location=(0.0, -1.62, 1.90),
         sharp_angle_deg=52.0,
         uv_scale=1.5,
     )
@@ -2949,12 +3976,23 @@ def _build_ema_board(
         sag_s = -0.055 * (1.0 - u_s * u_s)
         _add_shide_streamer(bm, (sx_sh, -0.105, 1.42 + sag_s), scale=0.82, rot_z=0.0, mat_idx=7, color="#ffffff")
 
-    # 4. Eighteen Colorful Pentagonal Wooden Ema Plaques hanging in 3 neat rows (6 per row)!
-    ema_colors = [
-        "#e6be82", "#f5a6b8", "#e85042", "#f2d26b", "#f4eee0", "#6ca6c8",
-        "#f4eee0", "#e6be82", "#78b482", "#f5a6b8", "#e85042", "#f2d26b",
-        "#6ca6c8", "#f2d26b", "#e6be82", "#f4eee0", "#f5a6b8", "#e85042",
-    ]
+    # 4. Eighteen Painted Pentagonal Wooden Ema Plaques hanging in 3 neat rows (6 per row)!
+    # Dedicated UV0-mapped child mesh (Mat_JP_Detail_Atlas, ZERO vertex colors, ZERO extra draw calls!)
+    atlas_uv = _load_japan_atlas_uv()
+    ema_tiles = ("ema_fox", "ema_neko", "ema_fuji", "ema_daruma")
+    back_uv = atlas_uv["ema_wood_back"]
+    bu0, bv0, bu1, bv1 = back_uv
+    bm_ema = bmesh.new()
+    uv_ema = _ensure_uv_layer(bm_ema)
+    tag_ema = _ensure_explicit_uv_tag(bm_ema)
+
+    hw, hh, roof_h, hd = 0.085, 0.056, 0.024, 0.008
+    shoulder_z = hh * 0.68
+    z_min_p = -hh
+    z_max_p = hh + roof_h
+    z_span_p = z_max_p - z_min_p
+    pent_2d = [(-hw, -hh), (hw, -hh), (hw, shoulder_z), (0.0, z_max_p), (-hw, shoulder_z)]
+
     for row_i, rz in enumerate(rail_zs):
         for col_i in range(6):
             idx = row_i * 6 + col_i
@@ -2962,13 +4000,10 @@ def _build_ema_board(
             ey = -0.062
             ez = rz - 0.125
             swing = math.radians(((idx * 17) % 15) - 7)  # natural subtle +-7 deg hang angle
-            e_col = ema_colors[idx % len(ema_colors)]
 
-            # Red hanging cord loop up to rail
+            # Red hanging cord loop up to rail (in Ema_Board_Sculpt)
             _bm_add_cylinder(bm, 0.005, 0.005, 0.075, segments=5, center=(ex, ey + 0.008, rz - 0.038), mat_idx=5)
 
-            # Authentic house-shaped pentagonal Ema wooden plaque (0.165m W x 0.125m H x 0.016m D)
-            hw, hh, roof_h, hd = 0.082, 0.052, 0.032, 0.008
             cs, sn = math.cos(swing), math.sin(swing)
 
             def _ep(lx: float, lz: float, ly: float) -> tuple[float, float, float]:
@@ -2976,12 +4011,53 @@ def _build_ema_board(
                 rz_l = lx * sn + lz * cs
                 return (ex + rx, ey + ly, ez + rz_l)
 
-            pent_2d = [(-hw, -hh), (hw, -hh), (hw, hh * 0.45), (0.0, hh + roof_h), (-hw, hh * 0.45)]
-            front_ring = [_ep(px_e, pz_e, -hd) for px_e, pz_e in pent_2d]
-            back_ring = [_ep(px_e, pz_e, hd) for px_e, pz_e in pent_2d]
-            _bm_add_loft(bm, [front_ring, back_ring], mat_idx=7, cap_start=True, cap_end=True, color=e_col)
+            front_verts = [bm_ema.verts.new(_ep(px_e, pz_e, -hd)) for px_e, pz_e in pent_2d]
+            back_verts = [bm_ema.verts.new(_ep(px_e, pz_e, hd)) for px_e, pz_e in pent_2d]
+
+            # Front pentagonal face (-Y facing): exact planar UV projection into tile [uMin..uMax, vMin..vMax]
+            tu0, tv0, tu1, tv1 = atlas_uv[ema_tiles[idx % 4]]
+            f_front = bm_ema.faces.new(front_verts)
+            f_front.material_index = 0
+            f_front[tag_ema] = 1
+            for loop, (px_e, pz_e) in zip(f_front.loops, pent_2d):
+                u_n = (px_e + hw) / (2.0 * hw)
+                v_n = (pz_e - z_min_p) / z_span_p
+                loop[uv_ema].uv = (tu0 + u_n * (tu1 - tu0), tv0 + v_n * (tv1 - tv0))
+
+            # Back pentagonal face (+Y facing): ema_wood_back
+            f_back = bm_ema.faces.new(list(reversed(back_verts)))
+            f_back.material_index = 0
+            f_back[tag_ema] = 1
+            for loop, (px_e, pz_e) in zip(f_back.loops, reversed(pent_2d)):
+                u_n = 1.0 - (px_e + hw) / (2.0 * hw)
+                v_n = (pz_e - z_min_p) / z_span_p
+                loop[uv_ema].uv = (bu0 + u_n * (bu1 - bu0), bv0 + v_n * (bv1 - bv0))
+
+            # 5 perimeter side faces (outward CCW): ema_wood_back wood grain
+            n_p = len(pent_2d)
+            for si in range(n_p):
+                sj = (si + 1) % n_p
+                f_side = bm_ema.faces.new((front_verts[si], back_verts[si], back_verts[sj], front_verts[sj]))
+                f_side.material_index = 0
+                f_side[tag_ema] = 1
+                side_uvs = (
+                    (bu0 + 0.08 * (bu1 - bu0), bv0 + 0.10 * (bv1 - bv0)),
+                    (bu0 + 0.22 * (bu1 - bu0), bv0 + 0.10 * (bv1 - bv0)),
+                    (bu0 + 0.22 * (bu1 - bu0), bv0 + 0.90 * (bv1 - bv0)),
+                    (bu0 + 0.08 * (bu1 - bu0), bv0 + 0.90 * (bv1 - bv0)),
+                )
+                for loop, uv in zip(f_side.loops, side_uvs):
+                    loop[uv_ema].uv = uv
 
     _finalize_object(bm, "Ema_Board_Sculpt", mat_list, root, sharp_angle_deg=48.0, uv_scale=1.2)
+    _finalize_object(
+        bm_ema,
+        "Ema_Plaques_Atlas",
+        [mats["detail_atlas"]],
+        root,
+        sharp_angle_deg=48.0,
+        recalc_normals=False,
+    )
 
     # Rotated collider box
     px, py, pz = pivot_three

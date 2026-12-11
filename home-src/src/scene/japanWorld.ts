@@ -1376,12 +1376,21 @@ export async function loadJapanSanctuary(
 
     if (isGlass) {
       obj.castShadow = false;
-      obj.receiveShadow = false;
+      // Keep receiveShadow = true so Vending_Showcase_Glass shares the standard transparent
+      // MeshStandardMaterial shader program (-1 WebGL2 program on Mobile Eco)
+      obj.receiveShadow = true;
       obj.renderOrder = 2;
       for (const mat of getMaterials(obj.material)) {
         mat.transparent = true;
         mat.depthWrite = false;
         mat.forceSinglePass = true;
+        if (mat instanceof THREE.MeshStandardMaterial && mat.name.includes('Glass_Vending')) {
+          mat.vertexColors = false;
+          mat.side = THREE.FrontSide;
+          if (obj.geometry && obj.geometry.getAttribute('color')) {
+            obj.geometry.deleteAttribute('color');
+          }
+        }
       }
       return;
     }
@@ -1437,7 +1446,9 @@ export async function loadJapanSanctuary(
 
     if (hasEmissive || inEmissive || isCrane || isKoi) {
       obj.castShadow = false;
-      obj.receiveShadow = false;
+      // Keep receiveShadow = true so emissives, cranes & koi share compiled MeshStandardMaterial
+      // shadow-receiver WebGL2 shader programs with static/avatar meshes (pure emissive ignores shadows).
+      obj.receiveShadow = true;
       for (const mat of getMaterials(obj.material)) {
         if (mat.transparent) {
           mat.forceSinglePass = true;
@@ -1446,10 +1457,24 @@ export async function loadJapanSanctuary(
       return;
     }
 
-    // Track foliage materials for seasonal Sakura/Maple tinting
+    // Track foliage materials for seasonal Sakura/Maple tinting + unify Detail_Atlas/Glass shader permutations
     const inFoliage = isDescendantOf(obj, japanFoliageGroup);
     for (const mat of getMaterials(obj.material)) {
       if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+      // Unify Mat_JP_Detail_Atlas with Mat_JP_Detail_Emissive (1 compiled shader program instead of 2)
+      if (mat.name.includes('Detail_Atlas') && mat.map && !mat.emissiveMap) {
+        mat.emissiveMap = mat.map;
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+      // Uniform single-color Mat_JP_Gold_Brass doesn't need vertexColors (-1 shader program on Mobile Eco)
+      if (mat.name.includes('Gold_Brass') && mat.vertexColors) {
+        mat.vertexColors = false;
+        mat.color.setHex(0xcfa24a);
+        if (obj.geometry && obj.geometry.getAttribute('color')) {
+          obj.geometry.deleteAttribute('color');
+        }
+      }
       const foliageBucket = classifyFoliageBucket(obj, mat.name || '');
       if (foliageBucket && !seenFoliageMaterials.has(mat)) {
         seenFoliageMaterials.add(mat);
@@ -1545,9 +1570,13 @@ export async function loadJapanSanctuary(
   const onsenSteam = createOnsenSteamPlume(preferMobile);
   root.add(onsenSteam.points);
 
-  // 1-draw-call Crane Burst Sparkle Points
+  // 1-draw-call Crane Burst Sparkle Points (deferred mount until first collect to avoid eager boot shader compile)
   const craneBurst = createCraneBurstSystem();
-  root.add(craneBurst.points);
+  let craneBurstMounted = false;
+
+  // Optional tiny meshes hidden only in wide isometric diorama (100% visible in 3P/cutaway)
+  const vendingGlassMesh = findNamedMesh(props.Prop_Vending_Machine, root, 'Vending_Showcase_Glass');
+  const onsenGlowMesh = findNamedMesh(japanEmissiveGroup ?? undefined, root, 'Emissive_JP_Onsen_Glow');
 
   // Resolve 5 Swimming Koi (`Koi_Fish_0..4`)
   const koiConfigs: KoiOrbitConfig[] = [];
@@ -1684,6 +1713,10 @@ export async function loadJapanSanctuary(
   const triggerCraneBurst = (index: number): void => {
     const safeIdx = Math.max(0, Math.min(7, Math.floor(index)));
     const pos = resolvedCranePositions[safeIdx] ?? DEFAULT_CRANE_POSITIONS[0]!;
+    if (!craneBurstMounted) {
+      root.add(craneBurst.points);
+      craneBurstMounted = true;
+    }
     craneBurst.points.position.set(pos[0], pos[1], pos[2]);
     burstProgress = 0.0001;
     burstActive = true;
@@ -1726,7 +1759,27 @@ export async function loadJapanSanctuary(
         ? 1.0 - Math.min(1.0, Math.abs(seasonWrapped - 2.0))
         : 0.0;
 
-    // 1. Smart Indoor LOD Culling: strictly inside Nordic cabin interior
+    // 1. Smart Indoor LOD Culling (strictly inside Nordic cabin) + Wide Isometric Tiny-Submesh LOD (-7 calls)
+    const hideTinyInWideDiorama = params.viewMode === 'isometric';
+    for (let i = 0; i < koiConfigs.length; i++) {
+      const kNode = koiConfigs[i]!.node;
+      if (kNode.visible === hideTinyInWideDiorama) {
+        kNode.visible = !hideTinyInWideDiorama;
+      }
+    }
+    if (suzuPivot && suzuPivot.visible === hideTinyInWideDiorama) {
+      suzuPivot.visible = !hideTinyInWideDiorama;
+    }
+    if (shishiArmPivot && shishiArmPivot.visible === hideTinyInWideDiorama) {
+      shishiArmPivot.visible = !hideTinyInWideDiorama;
+    }
+    if (vendingGlassMesh && vendingGlassMesh.visible === hideTinyInWideDiorama) {
+      vendingGlassMesh.visible = !hideTinyInWideDiorama;
+    }
+    if (onsenGlowMesh && onsenGlowMesh.visible === hideTinyInWideDiorama) {
+      onsenGlowMesh.visible = !hideTinyInWideDiorama;
+    }
+
     const playerStrictlyInside =
       params.viewMode === 'interior' &&
       Math.abs(params.playerPos[0]) < 4.5 &&
@@ -1794,8 +1847,22 @@ export async function loadJapanSanctuary(
 
     for (let i = 0; i < emissiveBindings.length; i++) {
       const b = emissiveBindings[i]!;
+      const hasEmissiveMap = b.material.emissiveMap !== null;
       if (singlePassChanged) {
-        b.material.toneMapped = params.singlePass;
+        // Textured emissive surfaces (Vending Showcase & Washi Chochin) ALWAYS stay AgX tone-mapped
+        // so colorful drink cans, ¥ prices, hot/cold badges & sumi-e ink never clip to white bloom.
+        b.material.toneMapped = hasEmissiveMap ? true : params.singlePass;
+      }
+      if (hasEmissiveMap) {
+        const texturedNight = 0.65 + 0.55 * (1.0 - dayFactor);
+        const texturedCap = params.singlePass ? 1.05 : 1.28;
+        if (b.bucket === 'vending') {
+          b.material.emissiveIntensity = Math.min(texturedCap, texturedNight * 1.12);
+        } else {
+          const lanternBoost = effectiveLanternDrive * (1.0 + 0.22 * effectiveMatsuriBoost);
+          b.material.emissiveIntensity = Math.min(texturedCap, Math.max(0.28, lanternBoost * texturedNight * 1.15));
+        }
+        continue;
       }
       if (b.bucket === 'lantern') {
         const drive =
@@ -2032,7 +2099,7 @@ export async function loadJapanSanctuary(
         }
       } else {
         c.collectProgress = 0;
-        c.node.visible = true;
+        c.node.visible = !(hideTinyInWideDiorama && c.index >= 4);
         c.node.scale.set(c.baseScaleX, c.baseScaleY, c.baseScaleZ);
         if (!playerStrictlyInside) {
           c.node.position.y =
