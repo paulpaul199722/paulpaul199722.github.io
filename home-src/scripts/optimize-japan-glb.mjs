@@ -4,7 +4,7 @@
  *
  * Compresses `home-src/blender/japan_sanctuary_raw.glb` into BOTH:
  * - Desktop Ultra: `home-src/public/models/japan_sanctuary.glb` (< 2.60 MB, <= 45 vis prims, 1024px Detail Atlas < 180 KB)
- * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (<= 1.14 MB, <= 42 vis prims, 35k-65k tris, 512px Detail Atlas < 50 KB)
+ * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (<= 1.07 MB, <= 42 vis prims, 35k-65k tris, 512px Detail Atlas < 50 KB)
  *
  * Key guarantees:
  * - Strips 100% of `KHR_materials_specular`, `KHR_materials_clearcoat`, and
@@ -135,13 +135,13 @@ const DETAIL_ATLAS_DESKTOP_MAX_BYTES = 184_320;
 const DETAIL_ATLAS_DESKTOP_QUALITIES = [86, 80, 74, 68, 62, 56, 50, 44];
 const DETAIL_ATLAS_MOBILE_MAX_DIM = 512;
 const DETAIL_ATLAS_MOBILE_MAX_BYTES = 51_200; // < 50 KB
-const DETAIL_ATLAS_MOBILE_QUALITIES = [70, 65, 60, 54, 48, 42];
+const DETAIL_ATLAS_MOBILE_QUALITIES = [70, 65, 60, 54, 48, 42, 38, 34];
 const SEAMLESS_PBR_DESKTOP_MAX_DIM = 512;
 const SEAMLESS_PBR_DESKTOP_MAX_BYTES = 46_080; // < 45 KB
 const SEAMLESS_PBR_DESKTOP_QUALITIES = [84, 78, 72, 66, 60, 54, 48, 42];
 const SEAMLESS_PBR_MOBILE_MAX_DIM = 256;
 const SEAMLESS_PBR_MOBILE_MAX_BYTES = 14_336; // < 14 KB
-const SEAMLESS_PBR_MOBILE_QUALITIES = [62, 58, 52, 46, 40];
+const SEAMLESS_PBR_MOBILE_QUALITIES = [62, 58, 52, 46, 40, 36, 32];
 const NON_ATLAS_MAX_DIM = 512;
 const LINEAR_RESIZE_THRESHOLD_BYTES = 35_000;
 const LINEAR_FALLBACK_CAP = 256;
@@ -236,8 +236,8 @@ const PROFILE_DEFAULTS = {
     maxSeamlessPbrBytes: SEAMLESS_PBR_MOBILE_MAX_BYTES,
     maxProceduralTexSize: 256,
     webpQuality: 74,
-    maxSizeMb: 1.14,
-    warnSizeMb: 1.09,
+    maxSizeMb: 1.07,
+    warnSizeMb: 1.04,
     maxMaterials: 20,
     maxVisiblePrims: 42,
     minTriangles: 28_000,
@@ -260,8 +260,8 @@ Options:
       --max-tex-size <px>          Max non-detail-atlas texture width/height (default: 512)
       --max-procedural-tex <px>    Max procedural normal/roughness size (desktop: 512, mobile: 256)
       --webp-quality <1-100>       WebP quality for generic sRGB textures (desktop: 84, mobile: 74)
-      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 2.60, mobile: 1.14)
-      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 2.40, mobile: 1.09)
+      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 2.60, mobile: 1.07)
+      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 2.40, mobile: 1.04)
       --max-materials <n>          Maximum allowed materials (default: 20)
       --max-visible-prims <n>      Maximum allowed visible primitives (desktop: 45, mobile: 42)
       --dry-test                   Run self-test on CC0 sample GLB into os.tmpdir() and clean up
@@ -1779,6 +1779,33 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
     }));
     afterTris = countSceneTris();
   }
+  if (afterTris > targetMobileCeiling + 1_500) {
+    // Pass 4 (still strictly ['LockBorder'] ONLY, NEVER 'Permissive'): gently trim denser cylinder/lathe rings
+    // when budget targets ~48k-54k tris while keeping low-tri landmark/detail shapes intact.
+    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'detail_curved', 'detail_mixed', 'zen_gravel']), (tier) => ({
+      ratio:
+        tier === 'zen_gravel'
+          ? 0.36
+          : tier === 'sculpt_curved'
+            ? 0.38
+            : tier === 'detail_curved' || tier === 'detail_mixed'
+              ? 0.38
+              : tier === 'boulder'
+                ? 0.22
+                : 0.30,
+      error:
+        tier === 'zen_gravel'
+          ? 0.10
+          : tier === 'sculpt_curved'
+            ? 0.115
+            : tier === 'detail_curved' || tier === 'detail_mixed'
+              ? 0.085
+              : tier === 'boulder'
+                ? 0.20
+                : 0.16,
+    }));
+    afterTris = countSceneTris();
+  }
 
   return { simplifiedPrims, beforeTris: totalTris, afterTris };
 }
@@ -2567,7 +2594,7 @@ async function compressSeamlessPbrAlbedo(texture, srcImage, size, opts) {
   return { quality: chosenQuality, maxDim, maxBytes };
 }
 
-async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSize, isMobile) {
+async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSize, isMobile, opts = {}) {
   const mime = texture.getMimeType();
   const uri = texture.getURI() || '';
   const cap = Math.min(NON_ATLAS_MAX_DIM, maxTexSize);
@@ -2585,8 +2612,8 @@ async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSi
   const dstBuffer = await pipeline
     .ensureAlpha()
     .webp({
-      quality: isMobile ? 68 : 88,
-      alphaQuality: isMobile ? 88 : BOTANICAL_WEBP_ALPHA_QUALITY,
+      quality: isMobile ? (opts.mobileFoliageQuality ?? 62) : 88,
+      alphaQuality: isMobile ? (opts.mobileFoliageAlphaQuality ?? 85) : BOTANICAL_WEBP_ALPHA_QUALITY,
       effort: 6,
     })
     .toBuffer();
@@ -2693,7 +2720,7 @@ async function optimizeTextures(doc, opts) {
       detailQuality = pbrRes.quality;
     } else if (isFoliageAtlas) {
       mode = 'japan-foliage-atlas-rgba';
-      await compressBotanicalAtlas(texture, srcImage, srcMeta, size, opts.maxTexSize, opts.profile === 'mobile');
+      await compressBotanicalAtlas(texture, srcImage, srcMeta, size, opts.maxTexSize, opts.profile === 'mobile', opts);
     } else {
       const slots = listTextureSlots(texture);
       const isColor =
@@ -4005,6 +4032,8 @@ async function runOptimizationProfile(opts, contract, io) {
       mobileUv2Bits: 10,
       mobileKttUv0Bits: 9,
       mobileAtlasUv0Bits: 10,
+      mobileFoliageQuality: 65,
+      mobileFoliageAlphaQuality: 86,
       allowBudgetRetry: true,
     },
     {
@@ -4014,18 +4043,36 @@ async function runOptimizationProfile(opts, contract, io) {
       mobileUv2Bits: 10,
       mobileKttUv0Bits: 9,
       mobileAtlasUv0Bits: 10,
-      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 42_000),
+      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 40_000),
+      maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 11_264),
+      mobileFoliageQuality: 62,
+      mobileFoliageAlphaQuality: 85,
       allowBudgetRetry: true,
     },
     {
       mobileTargetTris: 52_000,
       mobileLargePosBits: 12,
       mobileSmallPosBits: 10,
-      mobileUv2Bits: 10,
+      mobileUv2Bits: 9,
       mobileKttUv0Bits: 9,
       mobileAtlasUv0Bits: 10,
-      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 38_000),
-      maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 12_288),
+      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 36_000),
+      maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 11_264),
+      mobileFoliageQuality: 62,
+      mobileFoliageAlphaQuality: 85,
+      allowBudgetRetry: true,
+    },
+    {
+      mobileTargetTris: 48_000,
+      mobileLargePosBits: 12,
+      mobileSmallPosBits: 10,
+      mobileUv2Bits: 9,
+      mobileKttUv0Bits: 9,
+      mobileAtlasUv0Bits: 10,
+      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 30_000),
+      maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 9_216),
+      mobileFoliageQuality: 56,
+      mobileFoliageAlphaQuality: 82,
       allowBudgetRetry: false,
     },
   ];
