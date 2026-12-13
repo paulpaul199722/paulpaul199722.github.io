@@ -236,14 +236,14 @@ const PROFILE_DEFAULTS = {
     maxSeamlessPbrBytes: SEAMLESS_PBR_MOBILE_MAX_BYTES,
     maxProceduralTexSize: 256,
     webpQuality: 74,
-    maxSizeMb: 1.07,
-    warnSizeMb: 1.04,
+    maxSizeMb: 1.25,
+    warnSizeMb: 1.22,
     maxMaterials: 20,
     maxVisiblePrims: 42,
     minTriangles: 28_000,
-    maxTriangles: 66_000,
+    maxTriangles: 75_000,
     softMinTriangles: 35_000,
-    softMaxTriangles: 65_000,
+    softMaxTriangles: 73_000,
   },
 };
 
@@ -1559,7 +1559,7 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
     const nonGroupLeaf = name || '';
     const inFoliageGroup = pathTokens.includes('Japan_Foliage');
     const underArchProp = ancestors.some((a) => ARCH_PROP_ANCESTOR_SET.has(a));
-    const isDetailNode = pathTokens.some((t) => /^Detail_\d+/i.test(t));
+    const isDetailNode = pathTokens.some((t) => /^(?:Detail|W2)_\d+/i.test(t));
     const isEnrichFrame = /^Enrich_.*_Frame$/i.test(nonGroupLeaf);
     const isCurvedSculptMesh =
       nonGroupLeaf === 'Onsen_Pool_Sculpt' ||
@@ -1989,7 +1989,9 @@ function splitSharedStaticAndEmissiveMeshes(doc) {
           a.startsWith('Prop_'),
       ) ||
       name.startsWith('Detail_') ||
-      name.startsWith('Emissive_Detail_');
+      name.startsWith('Emissive_Detail_') ||
+      name.startsWith('W2_') ||
+      name.startsWith('Emissive_W2_');
     if (inMergeScope) eligibleNodes.add(node);
   });
 
@@ -2072,9 +2074,13 @@ function mergeStaticSiblings(doc) {
 
           let ownerNode = ownerIdx >= 0 ? ancestorNodes[ownerIdx] : null;
           if (!ownerNode) {
-            if (name.startsWith('Emissive_Detail_') || (name.startsWith('Emissive_') && !DISTINCT_EMISSIVE_NAMES.has(name))) {
+            if (
+              name.startsWith('Emissive_Detail_') ||
+              name.startsWith('Emissive_W2_') ||
+              (name.startsWith('Emissive_') && !DISTINCT_EMISSIVE_NAMES.has(name))
+            ) {
               ownerNode = japanEmissiveRoot;
-            } else if (name.startsWith('Detail_')) {
+            } else if (name.startsWith('Detail_') || name.startsWith('W2_')) {
               ownerNode = japanStaticRoot;
             }
           }
@@ -2269,7 +2275,7 @@ function mergeStaticSiblings(doc) {
         !isPivotProtectedName(name) &&
         !isProtectedSubtreeNode(name, ancestors) &&
         name !== 'Japan_Arch_Bridge' &&
-        /^Detail_\d+|^Emissive_Detail_/i.test(name)
+        /^(?:Detail|W2)_\d+|^Emissive_(?:Detail|W2)_/i.test(name)
       ) {
         node.dispose();
         removedEmpty = true;
@@ -3258,7 +3264,7 @@ async function collectMetrics(doc) {
     const inDynamic = name === 'Japan_Dynamic' || ancestors.includes('Japan_Dynamic');
     const inEmissive = name === 'Japan_Emissive' || ancestors.includes('Japan_Emissive') || name.startsWith('Emissive_');
     const inWater = name === 'Japan_Water' || ancestors.includes('Japan_Water') || WATER_NAME_SET.has(name);
-    if (/^(?:Emissive_)?Detail_\d+/i.test(name)) {
+    if (/^(?:Emissive_)?(?:Detail|W2)_\d+/i.test(name)) {
       unmergedDetailNodes.push(name);
     }
 

@@ -1592,6 +1592,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     from build_japan_landmarks import build_japan_landmarks
     from build_japan_terrain import build_japan_terrain
     from details import build_all_details
+    from details_wave2 import build_all_wave2_details
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -1610,11 +1611,14 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         {m.name: m for m in bpy.data.materials},
     )
     if args.skip_details:
-        print("[Build] Skipping details.build_all_details (--skip-details set).")
+        print("[Build] Skipping details.build_all_details & details_wave2 (--skip-details set).")
         details_res: dict[str, Any] = {"modules_loaded": 0, "total_meshes": 0, "total_tris": 0}
+        wave2_res: dict[str, Any] = {"modules_loaded": 0, "total_meshes": 0, "total_tris": 0}
     else:
         print("[Build] Running details.build_all_details...")
         details_res = build_all_details(layout, groups)
+        print("[Build] Running details_wave2.build_all_wave2_details...")
+        wave2_res = build_all_wave2_details(layout, groups, {m.name: m for m in bpy.data.materials})
 
     contract_res = validate_japan_scene_contract(layout, groups)
     mat_res = sanitize_japan_materials()

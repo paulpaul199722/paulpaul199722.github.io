@@ -409,7 +409,7 @@ def classify_japan_uv2_tier(obj: Any) -> tuple[str, float]:
             return ("background", UV2_BACKGROUND_WEIGHT)
         if name in UV2_HERO_NAMES or any(name.startswith(pfx) for pfx in UV2_HERO_PREFIXES):
             return ("hero", UV2_HERO_WEIGHT)
-        if name.startswith("Detail_"):
+        if name.startswith("Detail_") or name.startswith("W2_"):
             return ("standard", UV2_DETAIL_WEIGHT)
         cur = cur.parent
     return ("standard", UV2_STANDARD_WEIGHT)
@@ -784,7 +784,12 @@ def _extract_emissive_detail_clusters(groups: dict[str, Any] | None) -> tuple[li
             for obj in _iter_descendants(em_root):
                 if obj.type == "MESH" and obj.data is not None and len(obj.data.polygons) > 0:
                     lname = obj.name.lower()
-                    if lname.startswith("emissive_detail_") or "detail_" in lname:
+                    if (
+                        lname.startswith("emissive_detail_")
+                        or "detail_" in lname
+                        or lname.startswith("emissive_w2_")
+                        or "w2_" in lname
+                    ):
                         ptr = obj.as_pointer()
                         if ptr not in seen_ptrs:
                             seen_ptrs.add(ptr)
@@ -792,7 +797,7 @@ def _extract_emissive_detail_clusters(groups: dict[str, Any] | None) -> tuple[li
 
     for obj in bpy.data.objects:
         if obj.type == "MESH" and obj.data is not None and len(obj.data.polygons) > 0:
-            if obj.name.lower().startswith("emissive_detail_"):
+            if obj.name.lower().startswith(("emissive_detail_", "emissive_w2_")):
                 ptr = obj.as_pointer()
                 if ptr not in seen_ptrs:
                     seen_ptrs.add(ptr)
