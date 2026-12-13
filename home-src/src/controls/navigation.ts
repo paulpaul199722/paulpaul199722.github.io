@@ -1,6 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { CabinStore, CinemaChapterId } from '../state/cabinStore';
+import {
+  CINEMA_CHAPTER_PRESETS,
+  CINEMA_FLIGHT_LOOP_DURATION_SEC,
+  CINEMA_FLIGHT_REDUCED_DURATION_SEC,
+  CINEMA_FLIGHT_WAYPOINTS,
+  CINEMA_HERO_PORTRAIT_DIST_BOOST,
+  CINEMA_NEAREST_U_SAMPLES,
+  CINEMA_SPLINE_MIN_Y,
+  getChapterSplineAnchorU,
+} from './cinemaChapters';
 
 export type { CinemaChapterId } from '../state/cabinStore';
 
@@ -26,24 +36,6 @@ export interface CinemaNavigationController {
   dispose(): void;
 }
 
-type Vec3Tuple = readonly [number, number, number];
-
-interface FlightWaypoint {
-  readonly pos: Vec3Tuple;
-  readonly target: Vec3Tuple;
-  readonly speedScale: number;
-  readonly fov: number;
-  readonly chapter: CinemaChapterId;
-}
-
-interface ChapterPreset {
-  readonly pos: Vec3Tuple;
-  readonly target: Vec3Tuple;
-  readonly fov: number;
-  readonly resumeAutoFly: boolean;
-  readonly portraitDistanceBoost: number;
-}
-
 interface MutableGlideState {
   active: boolean;
   elapsed: number;
@@ -63,15 +55,12 @@ interface MutableGlideState {
 // Flight Loop & Camera Constants
 // ---------------------------------------------------------------------------
 
-const FLIGHT_LOOP_DURATION_SEC = 72;
-const FLIGHT_LOOP_REDUCED_DURATION_SEC = 120;
 const AUTO_FLY_BLEND_IN_SEC = 1.4;
 const AUTO_FLY_REDUCED_BLEND_IN_SEC = 0.25;
 const CHAPTER_GLIDE_DURATION_SEC = 1.25;
 const CHAPTER_GLIDE_REDUCED_DURATION_SEC = 0.32;
 const PANORAMA_HANDOFF_BLEND_SEC = 0.65;
 
-const SPLINE_MIN_Y = 1.15;
 const FREE_FLIGHT_MIN_Y = 0.9;
 const FREE_FLIGHT_MAX_Y = 36.0;
 const FREE_FLIGHT_MAX_XZ = 44.0;
@@ -99,7 +88,6 @@ const MOBILE_ORBIT_PAN_SPEED = 0.72;
 const PORTRAIT_ASPECT_THRESHOLD = 0.8;
 const PORTRAIT_ASPECT_FULL = 0.5;
 const PORTRAIT_FOV_BOOST_DEG = 8.5;
-const HERO_PORTRAIT_DIST_BOOST = 0.12;
 
 // Subtle natural aerial drone feel
 const BREATH_PRIMARY_AMP_M = 0.1;
@@ -117,172 +105,6 @@ const FLOAT_DAMP_LAMBDA = 8.5;
 const FLOAT_VEL_EPS_SQ = 1e-4;
 const ORBIT_MOVE_EPS_SQ = 1e-6;
 const ORBIT_SETTLE_TAIL_SEC = 0.22;
-
-const NEAREST_U_SAMPLES = 84;
-
-// Hand-crafted 14-waypoint closed aerial & low-altitude flight path touring every
-// architectural & Nano Banana art highlight across the 36m x 34m Kyoto Sanctuary
-// and 16m x 15m Modern Nordic Cabin (centripetal Catmull-Rom, zero clipping, Y >= 1.15m).
-const FLIGHT_WAYPOINTS: readonly FlightWaypoint[] = [
-  // 0. Establishing wide dusk sanctuary overview
-  {
-    pos: [20.5, 14.5, 22.0],
-    target: [0.0, 1.8, 0.0],
-    speedScale: 1.0,
-    fov: 40,
-    chapter: 'panorama',
-  },
-  // 1. Graceful southern approach descending toward plaza lanterns
-  {
-    pos: [1.4, 6.0, 19.6],
-    target: [-1.6, 1.75, 12.2],
-    speedScale: 0.94,
-    fov: 41.5,
-    chapter: 'torii_vending',
-  },
-  // 2. Low framing of Myojin Torii ("稻荷・緣") & Kyoto Illustrated Map Signboard
-  {
-    pos: [-2.1, 2.35, 16.4],
-    target: [-2.1, 1.7, 12.4],
-    speedScale: 0.78,
-    fov: 43.5,
-    chapter: 'torii_vending',
-  },
-  // 3. Intimate slow glide past Nocturnal Japanese Vending Machine
-  {
-    pos: [2.1, 1.9, 13.6],
-    target: [3.4, 1.35, 10.6],
-    speedScale: 0.76,
-    fov: 43.5,
-    chapter: 'torii_vending',
-  },
-  // 4. Low graceful sweep over Koi Pond & arched Taiko-bashi Bridge
-  {
-    pos: [8.0, 2.65, 10.1],
-    target: [10.6, 0.72, 5.1],
-    speedScale: 0.84,
-    fov: 43.5,
-    chapter: 'tea_zen',
-  },
-  // 5. Slow framing reveal of Tea Pavilion (茶 Noren, Gold-Leaf Rimpa Fusuma, Tatami & Chochin)
-  {
-    pos: [9.6, 2.35, 7.6],
-    target: [13.4, 1.5, 5.2],
-    speedScale: 0.76,
-    fov: 44,
-    chapter: 'tea_zen',
-  },
-  // 6. Tranquil low float across Raked Karesansui Zen Gravel Waves & bamboo Shishi-odoshi
-  {
-    pos: [10.0, 3.2, 1.0],
-    target: [12.2, 0.42, -2.8],
-    speedScale: 0.78,
-    fov: 43.5,
-    chapter: 'tea_zen',
-  },
-  // 7. Sweeping climb framing flanking Vermilion Nobori, Senbon Torii, Inari Shrine, Kitsune & 18 Ema
-  {
-    pos: [10.8, 3.05, -5.4],
-    target: [11.4, 1.75, -11.6],
-    speedScale: 0.76,
-    fov: 44,
-    chapter: 'inari_shrine',
-  },
-  // 8. High serene sweep clearing northern pine & sakura canopy
-  {
-    pos: [1.2, 8.8, -10.5],
-    target: [-1.8, 2.1, -5.8],
-    speedScale: 1.05,
-    fov: 41,
-    chapter: 'inari_shrine',
-  },
-  // 9. Arashiyama Bamboo Grove opening into steaming Yuzu Onsen & ゆ Noren
-  {
-    pos: [-10.8, 3.5, -7.6],
-    target: [-12.6, 1.1, -10.8],
-    speedScale: 0.78,
-    fov: 44,
-    chapter: 'onsen_bamboo',
-  },
-  // 10. High emerald canopy glide above Moso bamboo grove clearing culms
-  {
-    pos: [-11.6, 8.8, 0.2],
-    target: [-11.4, 1.6, -1.2],
-    speedScale: 1.02,
-    fov: 42,
-    chapter: 'onsen_bamboo',
-  },
-  // 11. Gentle low pass over mossy granite Jizo Bosatsu under weeping sakura
-  {
-    pos: [-9.4, 2.1, 12.4],
-    target: [-11.8, 1.15, 10.2],
-    speedScale: 0.78,
-    fov: 43.5,
-    chapter: 'torii_vending',
-  },
-  // 12. Modern Nordic Cabin close SW sweep — warm living hearth, loft glass & chimney smoke
-  {
-    pos: [-8.6, 4.5, 9.4],
-    target: [-0.8, 2.2, 0.5],
-    speedScale: 0.86,
-    fov: 42,
-    chapter: 'nordic_cabin',
-  },
-  // 13. Modern Nordic Cabin front-east sweep — terrace, espresso bar & Edison string lights
-  {
-    pos: [9.5, 5.2, 8.8],
-    target: [0.2, 2.3, 0.0],
-    speedScale: 0.9,
-    fov: 41.5,
-    chapter: 'nordic_cabin',
-  },
-];
-
-// 6 curated chapter aerial viewpoints (smooth 1.25s curved Bezier flight)
-const CHAPTER_PRESETS: Readonly<Record<CinemaChapterId, ChapterPreset>> = {
-  panorama: {
-    pos: [21.0, 15.2, 22.4],
-    target: [0.0, 1.8, 0.0],
-    fov: 40,
-    resumeAutoFly: true,
-    portraitDistanceBoost: HERO_PORTRAIT_DIST_BOOST,
-  },
-  torii_vending: {
-    pos: [0.2, 2.3, 16.2],
-    target: [0.6, 1.55, 11.2],
-    fov: 44,
-    resumeAutoFly: false,
-    portraitDistanceBoost: 0.06,
-  },
-  tea_zen: {
-    pos: [7.8, 3.0, 7.2],
-    target: [13.2, 1.4, 3.6],
-    fov: 44,
-    resumeAutoFly: false,
-    portraitDistanceBoost: 0.06,
-  },
-  inari_shrine: {
-    pos: [10.8, 2.95, -5.6],
-    target: [11.2, 1.7, -11.8],
-    fov: 44,
-    resumeAutoFly: false,
-    portraitDistanceBoost: 0.06,
-  },
-  onsen_bamboo: {
-    pos: [-8.6, 3.2, -6.8],
-    target: [-12.6, 1.1, -10.8],
-    fov: 44,
-    resumeAutoFly: false,
-    portraitDistanceBoost: 0.06,
-  },
-  nordic_cabin: {
-    pos: [11.2, 6.2, 11.4],
-    target: [0.0, 2.1, 0.0],
-    fov: 42,
-    resumeAutoFly: false,
-    portraitDistanceBoost: 0.08,
-  },
-};
 
 // ---------------------------------------------------------------------------
 // Pure Math Utilities (Zero Allocation)
@@ -400,15 +222,15 @@ export function createCinemaFlightNavigation(
   let disposed = false;
   let syncingStore = false;
 
-  // Closed centripetal Catmull-Rom splines (zero overshoot, zero clipping)
-  const waypointCount = FLIGHT_WAYPOINTS.length;
+  // Closed centripetal Catmull-Rom splines (16 waypoints / 84s loop, zero overshoot, zero clipping)
+  const waypointCount = CINEMA_FLIGHT_WAYPOINTS.length;
   const posCurve = new THREE.CatmullRomCurve3(
-    FLIGHT_WAYPOINTS.map((w) => new THREE.Vector3(w.pos[0], w.pos[1], w.pos[2])),
+    CINEMA_FLIGHT_WAYPOINTS.map((w) => new THREE.Vector3(w.pos[0], w.pos[1], w.pos[2])),
     true,
     'centripetal',
   );
   const targetCurve = new THREE.CatmullRomCurve3(
-    FLIGHT_WAYPOINTS.map(
+    CINEMA_FLIGHT_WAYPOINTS.map(
       (w) => new THREE.Vector3(w.target[0], w.target[1], w.target[2]),
     ),
     true,
@@ -438,7 +260,7 @@ export function createCinemaFlightNavigation(
   // Cross-blend snapshot when smoothly entering auto-fly from Free Flight
   const blendStartPos = new THREE.Vector3();
   const blendStartTarget = new THREE.Vector3();
-  let blendStartFov = CHAPTER_PRESETS.panorama.fov;
+  let blendStartFov = CINEMA_CHAPTER_PRESETS.panorama.fov;
   let blendInActive = false;
   let blendInElapsed = 0;
   let blendInDuration = AUTO_FLY_BLEND_IN_SEC;
@@ -453,8 +275,8 @@ export function createCinemaFlightNavigation(
     endPos: new THREE.Vector3(),
     startTarget: new THREE.Vector3(),
     endTarget: new THREE.Vector3(),
-    startFov: CHAPTER_PRESETS.panorama.fov,
-    endFov: CHAPTER_PRESETS.panorama.fov,
+    startFov: CINEMA_CHAPTER_PRESETS.panorama.fov,
+    endFov: CINEMA_CHAPTER_PRESETS.panorama.fov,
     resumeAutoFlyOnComplete: false,
     targetChapter: 'panorama',
   };
@@ -464,7 +286,7 @@ export function createCinemaFlightNavigation(
   let autoFly = Boolean(initState.autoFly);
   let activeChapter: CinemaChapterId = initState.activeChapter;
   let flightU = 0;
-  let baseFov = CHAPTER_PRESETS.panorama.fov;
+  let baseFov = CINEMA_CHAPTER_PRESETS.panorama.fov;
   let currentBankRoll = 0;
   let prevHeadingRad = 0;
   let hasPrevHeading = false;
@@ -499,13 +321,13 @@ export function createCinemaFlightNavigation(
     const i0 = Math.floor(scaled) % waypointCount;
     const i1 = (i0 + 1) % waypointCount;
     const frac = smoothstep01(scaled - Math.floor(scaled));
-    const w0 = FLIGHT_WAYPOINTS[i0]!;
-    const w1 = FLIGHT_WAYPOINTS[i1]!;
+    const w0 = CINEMA_FLIGHT_WAYPOINTS[i0]!;
+    const w1 = CINEMA_FLIGHT_WAYPOINTS[i1]!;
     const nearestIdx = Math.round(scaled) % waypointCount;
     return {
       speedScale: w0.speedScale + (w1.speedScale - w0.speedScale) * frac,
       fov: w0.fov + (w1.fov - w0.fov) * frac,
-      chapter: FLIGHT_WAYPOINTS[nearestIdx]!.chapter,
+      chapter: CINEMA_FLIGHT_WAYPOINTS[nearestIdx]!.chapter,
     };
   };
 
@@ -524,20 +346,20 @@ export function createCinemaFlightNavigation(
       scratchOffset.subVectors(outPos, outTarget);
       const dist = scratchOffset.length();
       const wideFactor = smoothstepRange(10.0, 26.0, dist);
-      const scale = 1 + HERO_PORTRAIT_DIST_BOOST * portrait * wideFactor;
+      const scale = 1 + CINEMA_HERO_PORTRAIT_DIST_BOOST * portrait * wideFactor;
       outPos.copy(outTarget).addScaledVector(scratchOffset, scale);
     }
 
-    if (outPos.y < SPLINE_MIN_Y) {
-      outPos.y = SPLINE_MIN_Y;
+    if (outPos.y < CINEMA_SPLINE_MIN_Y) {
+      outPos.y = CINEMA_SPLINE_MIN_Y;
     }
   };
 
   const findNearestSplineU = (worldPos: THREE.Vector3): number => {
     let bestU = 0;
     let bestDistSq = Infinity;
-    for (let i = 0; i < NEAREST_U_SAMPLES; i++) {
-      const u = i / NEAREST_U_SAMPLES;
+    for (let i = 0; i < CINEMA_NEAREST_U_SAMPLES; i++) {
+      const u = i / CINEMA_NEAREST_U_SAMPLES;
       posCurve.getPoint(u, scratchNearestPt);
       const dSq = scratchNearestPt.distanceToSquared(worldPos);
       if (dSq < bestDistSq) {
@@ -679,7 +501,7 @@ export function createCinemaFlightNavigation(
   camera.position.copy(scratchSplinePos);
   controls.target.copy(scratchSplineTarget);
   camera.up.copy(worldUp);
-  applyCameraFov(FLIGHT_WAYPOINTS[0]!.fov);
+  applyCameraFov(CINEMA_FLIGHT_WAYPOINTS[0]!.fov);
   camera.lookAt(controls.target);
   flushOrbitMomentum();
 
@@ -719,7 +541,7 @@ export function createCinemaFlightNavigation(
 
   const flyToChapter = (chapter: CinemaChapterId): void => {
     if (disposed) return;
-    const preset = CHAPTER_PRESETS[chapter] ?? CHAPTER_PRESETS.panorama;
+    const preset = CINEMA_CHAPTER_PRESETS[chapter] ?? CINEMA_CHAPTER_PRESETS.panorama;
     const reduced = store.getState().reducedMotion;
 
     flushOrbitMomentum();
@@ -967,7 +789,7 @@ export function createCinemaFlightNavigation(
         if (glide.resumeAutoFlyOnComplete) {
           autoFly = true;
           startBlendIntoSpline(
-            0,
+            getChapterSplineAnchorU(glide.targetChapter),
             reduced ? AUTO_FLY_REDUCED_BLEND_IN_SEC : PANORAMA_HANDOFF_BLEND_SEC,
           );
           syncStoreFields(true, 'panorama');
@@ -980,11 +802,11 @@ export function createCinemaFlightNavigation(
       return;
     }
 
-    // 2. Continuous Natural Aerial & Low-Altitude Cinema Flight (Closed 14-Waypoint Spline)
+    // 2. Continuous Natural Aerial & Low-Altitude Cinema Flight (Closed 16-Waypoint 84s Spline)
     if (autoFly) {
       const loopDuration = reduced
-        ? FLIGHT_LOOP_REDUCED_DURATION_SEC
-        : FLIGHT_LOOP_DURATION_SEC;
+        ? CINEMA_FLIGHT_REDUCED_DURATION_SEC
+        : CINEMA_FLIGHT_LOOP_DURATION_SEC;
 
       const metaBefore = evaluateSplineMeta(flightU);
       const speedMod = reduced
@@ -1015,7 +837,7 @@ export function createCinemaFlightNavigation(
             Math.sin(safeElapsed * 0.23 + 1.1) * BREATH_SECONDARY_AMP_M) *
           blendWeight;
 
-      scratchSplinePos.y = Math.max(SPLINE_MIN_Y, scratchSplinePos.y + breathY);
+      scratchSplinePos.y = Math.max(CINEMA_SPLINE_MIN_Y, scratchSplinePos.y + breathY);
 
       if (blendWeight < 1) {
         camera.position.lerpVectors(blendStartPos, scratchSplinePos, blendWeight);

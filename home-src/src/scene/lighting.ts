@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CABIN_ARCHITECTURE } from './cabinContract.ts';
 import type { EmissiveCategory, LoadedCabin } from './cabinLoader.ts';
+import { enhanceKyotoSkyFragmentShader } from './kyotoSkyDetail.ts';
 
 export type LightingPerfTier = 'high' | 'balanced' | 'low';
 
@@ -2143,7 +2144,7 @@ export function createLightingRig(
   const backdropMat = new THREE.ShaderMaterial({
     name: 'Mat_Backdrop_Void',
     vertexShader: SKY_DOME_VERTEX_SHADER,
-    fragmentShader: SKY_DOME_FRAGMENT_SHADER,
+    fragmentShader: enhanceKyotoSkyFragmentShader(SKY_DOME_FRAGMENT_SHADER),
     uniforms: backdropUniforms,
     side: THREE.BackSide,
     depthWrite: false,

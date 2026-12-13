@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import {
+  JAPAN_MICRO_DETAIL_FRAGMENT_SNIPPET,
+  JAPAN_MICRO_DETAIL_GLSL_HELPERS,
+} from './japanMicroDetail';
+import { createJapanMicroVfx } from './japanMicroVfx';
 
 export type JapanPropName =
   | 'Prop_Torii_Gate'
@@ -341,7 +346,14 @@ function classifyEmissiveBucket(
     combined.includes('Lantern') ||
     combined.includes('Chochin') ||
     combined.includes('Emissive_JP') ||
-    matName.startsWith('Mat_JP_Emissive')
+    combined.includes('Emissive_Japan') ||
+    combined.includes('Emissive_Detail') ||
+    combined.includes('Festoon') ||
+    combined.includes('Grove_Lamp') ||
+    combined.includes('Yukimi') ||
+    combined.includes('Chozuya') ||
+    matName.startsWith('Mat_JP_Emissive') ||
+    matName === 'Mat_JP_Detail_Emissive'
   ) {
     return 'lantern';
   }
@@ -746,6 +758,7 @@ uniform vec4 uSurfaceFlags;
 
 varying vec3 vJpWorldPos;
 varying vec3 vJpWorldNormal;
+${JAPAN_MICRO_DETAIL_GLSL_HELPERS}
 `,
     );
 
@@ -880,6 +893,7 @@ if ( uSurfaceFlags.w > 0.05 ) {
   float jpSnowRimLift = 1.0 + jpSnowMask * 0.45;
   reflectedLight.indirectSpecular += uRimColor * jpRimFactor * jpSnowRimLift;
 }
+${JAPAN_MICRO_DETAIL_FRAGMENT_SNIPPET}
 `,
     );
 
@@ -2183,6 +2197,7 @@ export async function loadJapanSanctuary(
         (inEmissive ||
           isCrane ||
           matName.startsWith('Mat_JP_Emissive') ||
+          matName === 'Mat_JP_Detail_Emissive' ||
           mat.emissiveIntensity > 0.25)
       ) {
         hasEmissive = true;
@@ -2444,6 +2459,11 @@ export async function loadJapanSanctuary(
   const onsenSteam = createOnsenSteamPlume(preferMobile);
   root.add(onsenSteam.points);
 
+  // Unified 1-Draw-Call Organic Micro-Life VFX (Fireflies, Shrine/Jizo Incense Wisps, Koi/Onsen Ripple Sparkles).
+  // Mounted Desktop/Ultra-only (`mountOnMobile: false`) so Mobile Eco stays strictly +0 programs (<=48) & +0 calls (<=120).
+  const microVfx = createJapanMicroVfx(preferMobile, { mountOnMobile: false });
+  microVfx.attachTo(root);
+
   // Optional tiny meshes hidden only in wide isometric diorama (100% visible when < 18m close)
   const vendingGlassMesh = findNamedMesh(props.Prop_Vending_Machine, root, 'Vending_Showcase_Glass');
   const onsenGlowMesh = findNamedMesh(japanEmissiveGroup ?? undefined, root, 'Emissive_JP_Onsen_Glow');
@@ -2561,6 +2581,8 @@ export async function loadJapanSanctuary(
   let lastSeasonTint = -999;
   let lastSinglePass: boolean | null = null;
   let lastIsMobile: boolean | null = null;
+  let lastMicroVfxDisabled: boolean | null = null;
+  let lastMicroVfxWideCulled: boolean | null = null;
   let wasIndoorCulled = false;
 
   const triggerSuzuBell = (): void => {
@@ -2824,6 +2846,20 @@ export async function loadJapanSanctuary(
       typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
     onsenSteam.points.visible = effectiveOnsenSteam > 0.004;
 
+    // 5B. Unified Organic Micro-Life VFX (Desktop Ultra only -> +1 draw call; detached on Mobile/Eco -> +0 progs/+0 calls)
+    const disableMicroVfx = params.singlePass;
+    if (
+      lastMicroVfxDisabled !== disableMicroVfx ||
+      lastMicroVfxWideCulled !== hideTinyInWideDiorama
+    ) {
+      lastMicroVfxDisabled = disableMicroVfx;
+      lastMicroVfxWideCulled = hideTinyInWideDiorama;
+      microVfx.setMobileMode(disableMicroVfx, hideTinyInWideDiorama);
+    }
+    if (microVfx.points.parent !== null && microVfx.points.visible && !playerStrictlyInside) {
+      microVfx.update(params.time, dayFactor, seasonWrapped, params.reducedMotion);
+    }
+
     // 6. Seasonal Sakura / Maple foliage tinting (dirty-checked)
     if (Math.abs(seasonWrapped - lastSeasonTint) > 0.002) {
       lastSeasonTint = seasonWrapped;
@@ -2971,6 +3007,7 @@ export async function loadJapanSanctuary(
     root.remove(glowHalos.mesh);
     root.remove(onsenSteam.points);
 
+    microVfx.dispose();
     glowHalos.dispose();
     koiPondWater.material.dispose();
     onsenWater.material.dispose();
