@@ -2636,6 +2636,7 @@ export async function loadJapanSanctuary(
 
     // 1. Smart Indoor LOD Culling (strictly inside Nordic cabin) + Wide Isometric Tiny-Submesh LOD (-7 calls)
     const hideTinyInWideDiorama = params.viewMode === 'isometric';
+    const hideMobileWideExtras = params.singlePass && hideTinyInWideDiorama;
     for (let i = 0; i < koiConfigs.length; i++) {
       const kNode = koiConfigs[i]!.node;
       if (kNode.visible === hideTinyInWideDiorama) {
@@ -2662,6 +2663,9 @@ export async function loadJapanSanctuary(
     }
     if (jizoSculptMesh && jizoSculptMesh.visible === hideTinyInWideDiorama) {
       jizoSculptMesh.visible = !hideTinyInWideDiorama;
+    }
+    if (onsenWaterMesh && onsenWaterMesh.visible === hideMobileWideExtras) {
+      onsenWaterMesh.visible = !hideMobileWideExtras;
     }
 
     const playerStrictlyInside =
@@ -2844,7 +2848,7 @@ export async function loadJapanSanctuary(
     onsenSteam.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
     onsenSteam.uniforms.uPixelRatio.value =
       typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
-    onsenSteam.points.visible = effectiveOnsenSteam > 0.004;
+    onsenSteam.points.visible = !hideMobileWideExtras && effectiveOnsenSteam > 0.004;
 
     // 5B. Unified Organic Micro-Life VFX (Desktop Ultra only -> +1 draw call; detached on Mobile/Eco -> +0 progs/+0 calls)
     const disableMicroVfx = params.singlePass;
