@@ -319,7 +319,7 @@ def _strip_forbidden_color0(obj: Any) -> bool:
 
 
 def _validate_and_fix_normals(obj: Any) -> int:
-    """Validate & repair outward normals per connected component without flipping open curved shells."""
+    """Validate & repair outward normals per connected component without flipping split-edge solid faces."""
     import bmesh
 
     mesh = obj.data
@@ -354,6 +354,15 @@ def _validate_and_fix_normals(obj: Any) -> int:
                         queue.append(nf)
         components.append(comp)
 
+    # Check if the ENTIRE object is flat horizontal ground foliage (leaves / lily pads), so we never
+    # mistake a split-edge solid's bottom face for an upside-down ground leaf!
+    lname = obj.name.lower()
+    is_flat_foliage_obj = any(tok in lname for tok in ("leaf", "leaves", "lily", "pad", "momiji"))
+    if is_flat_foliage_obj:
+        all_zs = [(mw @ v.co).z for v in bm.verts]
+        if all_zs and (max(all_zs) - min(all_zs)) > 0.18:
+            is_flat_foliage_obj = False
+
     fixes = 0
 
     def _comp_signed_volume_local(faces: list[Any]) -> float:
@@ -368,9 +377,14 @@ def _validate_and_fix_normals(obj: Any) -> int:
         return vol
 
     for comp in components:
+        if len(comp) == 1 and not is_flat_foliage_obj:
+            continue
+
         comp_edges = {e for face in comp for e in face.edges}
-        is_closed = bool(comp_edges) and all(len(e.link_faces) == 2 for e in comp_edges)
-        has_inconsistent = any(len(e.link_faces) == 2 and not e.is_contiguous for e in comp_edges)
+        is_closed = len(comp) >= 4 and bool(comp_edges) and all(len(e.link_faces) == 2 for e in comp_edges)
+        has_inconsistent = len(comp) >= 2 and any(
+            len(e.link_faces) == 2 and not e.is_contiguous for e in comp_edges
+        )
 
         if is_closed:
             vol = _comp_signed_volume_local(comp)
@@ -381,38 +395,26 @@ def _validate_and_fix_normals(obj: Any) -> int:
                     bmesh.ops.reverse_faces(bm, faces=comp)
                     bm.normal_update()
                 fixes += 1
-        else:
-            if has_inconsistent:
-                bmesh.ops.recalc_face_normals(bm, faces=comp)
+        elif has_inconsistent:
+            bmesh.ops.recalc_face_normals(bm, faces=comp)
+            bm.normal_update()
+            fixes += 1
+        elif is_flat_foliage_obj:
+            total_area = 0.0
+            weighted_nz = 0.0
+            weighted_abs_nz = 0.0
+            for face in comp:
+                area = face.calc_area()
+                if area <= 1e-10:
+                    continue
+                wn = (normal_mat @ face.normal).normalized()
+                total_area += area
+                weighted_nz += area * wn.z
+                weighted_abs_nz += area * abs(wn.z)
+            if total_area > 1e-9 and (weighted_abs_nz / total_area) > 0.72 and (weighted_nz / total_area) < -0.50:
+                bmesh.ops.reverse_faces(bm, faces=comp)
                 bm.normal_update()
                 fixes += 1
-
-            # Ensure flat horizontal open ground details (fallen leaves, lily pads, mats) face +Z upward.
-            w_pts = [mw @ v.co for face in comp for v in face.verts]
-            if w_pts:
-                xs = [p.x for p in w_pts]
-                ys = [p.y for p in w_pts]
-                zs = [p.z for p in w_pts]
-                span_x = max(xs) - min(xs)
-                span_y = max(ys) - min(ys)
-                span_z = max(zs) - min(zs)
-                horiz = max(span_x, span_y)
-                if horiz > 1e-4 and span_z <= 0.08 and span_z < 0.25 * horiz:
-                    total_area = 0.0
-                    weighted_nz = 0.0
-                    weighted_abs_nz = 0.0
-                    for face in comp:
-                        area = face.calc_area()
-                        if area <= 1e-10:
-                            continue
-                        wn = (normal_mat @ face.normal).normalized()
-                        total_area += area
-                        weighted_nz += area * wn.z
-                        weighted_abs_nz += area * abs(wn.z)
-                    if total_area > 1e-9 and (weighted_abs_nz / total_area) > 0.72 and (weighted_nz / total_area) < -0.50:
-                        bmesh.ops.reverse_faces(bm, faces=comp)
-                        bm.normal_update()
-                        fixes += 1
 
     if fixes > 0:
         bm.to_mesh(mesh)

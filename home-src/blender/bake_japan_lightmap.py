@@ -38,10 +38,11 @@ DEFAULT_LIGHTMAP_MOBILE_WEBP = HOME_SRC_DIR / "public" / "textures" / "japan_lig
 UV_PRIMARY_NAME = "UVMap"
 UV_LIGHTMAP_NAME = "UVMap_Light"
 
-# Exact UV2 packing & hero-weighting constants synced with #381
-UV2_PACK_MARGIN = 0.0018  # ~3.7px half-margin (~7.4px gap) at 2048px -> 0 overlaps, crisp mips
+# Exact UV2 packing & hero-weighting constants synced with #381 (tuned for +22 detail packs)
+UV2_PACK_MARGIN = 0.0015  # ~3.1px half-margin (~6.1px gap) at 2048px -> 0 overlaps, crisp 2K/1K mips
 UV2_HERO_WEIGHT = 1.60
 UV2_STANDARD_WEIGHT = 1.00
+UV2_DETAIL_WEIGHT = 0.80  # Crisp AO/GI on 22 micro-detail packs without starving Hero Landmarks or Moss Ground
 UV2_BACKGROUND_WEIGHT = 0.45
 UV2_PLINTH_WEIGHT = 0.25  # Estate plinth has large underground/buried faces; keep crisp sides without starving Moss/Heroes!
 
@@ -408,6 +409,8 @@ def classify_japan_uv2_tier(obj: Any) -> tuple[str, float]:
             return ("background", UV2_BACKGROUND_WEIGHT)
         if name in UV2_HERO_NAMES or any(name.startswith(pfx) for pfx in UV2_HERO_PREFIXES):
             return ("hero", UV2_HERO_WEIGHT)
+        if name.startswith("Detail_"):
+            return ("standard", UV2_DETAIL_WEIGHT)
         cur = cur.parent
     return ("standard", UV2_STANDARD_WEIGHT)
 
