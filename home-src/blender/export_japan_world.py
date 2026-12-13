@@ -175,6 +175,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Skip applying subtle linear vertex-color ambient grounding.",
     )
     parser.add_argument(
+        "--skip-details",
+        action="store_true",
+        help="Skip dynamic discovery & build of modular detail_01..detail_22 packs.",
+    )
+    parser.add_argument(
         "--skip-bake",
         action="store_true",
         help="Skip Cycles 2K UV2 lightmap baking (still packs unified UVMap_Light).",
@@ -541,13 +546,13 @@ def is_emissive_object(obj: Any) -> bool:
 
 def is_glass_object(obj: Any) -> bool:
     """Return True if object is transparent glass."""
+    if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
+        mats = [m for m in obj.data.materials if m is not None]
+        if mats:
+            return all(material_is_glass(m) for m in mats)
     lname = obj.name.lower()
     if "glass" in lname and "frame" not in lname and "mullion" not in lname:
         return True
-    if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
-        mats = [m for m in obj.data.materials if m is not None]
-        if mats and all(material_is_glass(m) for m in mats):
-            return True
     return False
 
 
@@ -555,12 +560,12 @@ def is_water_object(obj: Any) -> bool:
     """Return True if object is a dynamic water mesh."""
     if obj.name in REQUIRED_WATER_NAMES or get_top_group_name(obj) == "Japan_Water":
         return True
-    if _WATER_RE.search(obj.name.lower()):
-        return True
     if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
         mats = [m for m in obj.data.materials if m is not None]
-        if mats and all(material_is_water(m) for m in mats):
-            return True
+        if mats:
+            return all(material_is_water(m) for m in mats)
+    if _WATER_RE.search(obj.name.lower()):
+        return True
     return False
 
 
@@ -1586,6 +1591,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     from build_japan_enrichment import build_japan_enrichment
     from build_japan_landmarks import build_japan_landmarks
     from build_japan_terrain import build_japan_terrain
+    from details import build_all_details
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -1603,6 +1609,12 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         groups,
         {m.name: m for m in bpy.data.materials},
     )
+    if args.skip_details:
+        print("[Build] Skipping details.build_all_details (--skip-details set).")
+        details_res: dict[str, Any] = {"modules_loaded": 0, "total_meshes": 0, "total_tris": 0}
+    else:
+        print("[Build] Running details.build_all_details...")
+        details_res = build_all_details(layout, groups)
 
     contract_res = validate_japan_scene_contract(layout, groups)
     mat_res = sanitize_japan_materials()
@@ -1653,6 +1665,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         "landmarks": landmarks_res,
         "terrain": terrain_res,
         "enrichment": enrichment_res,
+        "details": details_res,
         "contract": contract_res,
         "materials": mat_res,
         "grounding": grounding_res,

@@ -94,6 +94,15 @@ UV2_BACKGROUND_NAMES: frozenset[str] = frozenset(
     }
 )
 
+UV2_BACKGROUND_PREFIXES: tuple[str, ...] = (
+    "Detail_06_",
+)
+
+# Warm 2350K honey-amber linear RGB for auto-discovered Emissive_Detail_* Cycles GI bounce lights.
+WARM_DETAIL_2350K_RGB: tuple[float, float, float] = (1.0, 0.78, 0.48)
+MAX_DETAIL_GI_LIGHTS = 48
+MAX_DETAIL_GI_TOTAL_WATTS = 750.0
+
 _EMISSIVE_RE = re.compile(r"(?:^|[_\-\s])(?:emissive|lantern|chochin|vending[_\-\s]?display|crane)(?:$|[_\-\s\d])")
 _GLASS_RE = re.compile(r"(?:^|[_\-\s])(?:glass|glazing|window[_\-\s]?pane)(?:$|[_\-\s\d])")
 _WATER_RE = re.compile(r"(?:^|[_\-\s])water(?:$|[_\-\s\d])")
@@ -225,35 +234,50 @@ def _is_emissive_obj(obj: Any, canonical_names: set[str]) -> bool:
 
 
 def _is_glass_obj(obj: Any) -> bool:
+    if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
+        mats = [m for m in obj.data.materials if m is not None]
+        if mats:
+            return all(_material_is_glass(m) for m in mats)
     lname = obj.name.lower()
     if "glass" in lname and "frame" not in lname and "mullion" not in lname:
         return True
-    if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
-        mats = [m for m in obj.data.materials if m is not None]
-        if mats and all(_material_is_glass(m) for m in mats):
-            return True
     return False
 
 
 def _is_water_obj(obj: Any, canonical_names: set[str]) -> bool:
     if _get_top_group_name(obj, canonical_names) == "Japan_Water":
         return True
-    if _WATER_RE.search(obj.name.lower()):
+    if obj.name in ("Japan_Koi_Pond_Water", "Japan_Onsen_Water"):
         return True
     if obj.type == "MESH" and obj.data is not None and len(obj.data.materials) > 0:
         mats = [m for m in obj.data.materials if m is not None]
-        if mats and all(_material_is_water(m) for m in mats):
-            return True
+        if mats:
+            return all(_material_is_water(m) for m in mats)
+    if _WATER_RE.search(obj.name.lower()):
+        return True
     return False
 
 
-def _is_alpha_foliage_obj(obj: Any) -> bool:
+def _material_has_linked_alpha(mat: Any) -> bool:
+    if mat is None or mat.node_tree is None:
+        return False
+    for node in mat.node_tree.nodes:
+        if node.type == "BSDF_PRINCIPLED":
+            alpha = node.inputs.get("Alpha")
+            if alpha is not None and alpha.is_linked:
+                return True
+    return False
+
+
+def _is_alpha_foliage_obj(obj: Any, *, strict_alpha_link_only: bool = False) -> bool:
     if obj.type != "MESH" or obj.data is None:
         return False
     mats = [m for m in obj.data.materials if m is not None]
-    if mats and all(_material_is_alpha_foliage_card(m) for m in mats):
-        return True
-    return False
+    if not mats:
+        return False
+    if strict_alpha_link_only:
+        return all(_material_has_linked_alpha(m) for m in mats)
+    return all(_material_is_alpha_foliage_card(m) for m in mats)
 
 
 def _set_hierarchy_render_vis(root_obj: Any, hide_render: bool) -> None:
@@ -354,7 +378,7 @@ def collect_japan_bake_targets(groups: dict[str, Any]) -> list[Any]:
             if _is_water_obj(obj, canonical_names):
                 excluded["water"] += 1
                 continue
-            if _is_alpha_foliage_obj(obj):
+            if _is_alpha_foliage_obj(obj, strict_alpha_link_only=(grp_name == "Japan_Static")):
                 excluded["foliage_cards"] += 1
                 continue
             sx, sy, sz = (abs(v) for v in obj.matrix_world.to_scale())
@@ -380,7 +404,7 @@ def classify_japan_uv2_tier(obj: Any) -> tuple[str, float]:
         name = cur.name
         if name == "Japan_Estate_Plinth":
             return ("background", UV2_PLINTH_WEIGHT)
-        if name in UV2_BACKGROUND_NAMES:
+        if name in UV2_BACKGROUND_NAMES or any(name.startswith(pfx) for pfx in UV2_BACKGROUND_PREFIXES):
             return ("background", UV2_BACKGROUND_WEIGHT)
         if name in UV2_HERO_NAMES or any(name.startswith(pfx) for pfx in UV2_HERO_PREFIXES):
             return ("hero", UV2_HERO_WEIGHT)
@@ -729,7 +753,245 @@ def _create_temp_cabin_shell_proxy(scene: Any, col: Any) -> tuple[list[Any], Any
     return objs, mat
 
 
-def _build_temp_sanctuary_warm_lights(col: Any, layout: dict[str, Any] | None) -> list[Any]:
+def _blender_to_three(pos: Iterable[float]) -> tuple[float, float, float]:
+    """Convert Blender (x, y, z) -> canonical Three.js (x, z, -y)."""
+    x, y, z = (float(v) for v in pos)
+    return (x, z, -y)
+
+
+def _extract_emissive_detail_clusters(groups: dict[str, Any] | None) -> tuple[list[dict[str, Any]], int]:
+    """Extract world-space emitter clusters from every `Emissive_Detail_*` mesh under `Japan_Emissive`.
+
+    Handles both multi-object setups (e.g., 5 separate `Emissive_Detail_04_Yukimi_*` meshes)
+    and merged multi-island meshes (e.g., 1 `Emissive_Detail_22_Festoon_Bulbs` containing 14 bulbs)
+    by splitting meshes into connected components and merging tight sub-shells (< 0.25m apart).
+    """
+    from collections import deque
+
+    import bpy
+
+    bpy.context.view_layer.update()
+
+    emissive_objs: list[Any] = []
+    seen_ptrs: set[int] = set()
+
+    if isinstance(groups, dict):
+        em_root = groups.get("Japan_Emissive")
+        if em_root is not None:
+            for obj in _iter_descendants(em_root):
+                if obj.type == "MESH" and obj.data is not None and len(obj.data.polygons) > 0:
+                    lname = obj.name.lower()
+                    if lname.startswith("emissive_detail_") or "detail_" in lname:
+                        ptr = obj.as_pointer()
+                        if ptr not in seen_ptrs:
+                            seen_ptrs.add(ptr)
+                            emissive_objs.append(obj)
+
+    for obj in bpy.data.objects:
+        if obj.type == "MESH" and obj.data is not None and len(obj.data.polygons) > 0:
+            if obj.name.lower().startswith("emissive_detail_"):
+                ptr = obj.as_pointer()
+                if ptr not in seen_ptrs:
+                    seen_ptrs.add(ptr)
+                    emissive_objs.append(obj)
+
+    clusters: list[dict[str, Any]] = []
+    for obj in emissive_objs:
+        mesh = obj.data
+        mw = obj.matrix_world
+        n_verts = len(mesh.vertices)
+        if n_verts == 0:
+            continue
+
+        # Build vertex adjacency across polygons so disconnected bulbs inside one mesh split cleanly.
+        adj: list[list[int]] = [[] for _ in range(n_verts)]
+        for poly in mesh.polygons:
+            vlist = list(poly.vertices)
+            k = len(vlist)
+            for i in range(k):
+                a = vlist[i]
+                b = vlist[(i + 1) % k]
+                adj[a].append(b)
+                adj[b].append(a)
+
+        visited = [False] * n_verts
+        raw_comps: list[tuple[tuple[float, float, float], float, int]] = []
+        for start_v in range(n_verts):
+            if visited[start_v] or not adj[start_v]:
+                continue
+            comp_verts: list[int] = []
+            q: deque[int] = deque([start_v])
+            visited[start_v] = True
+            while q:
+                v_idx = q.popleft()
+                comp_verts.append(v_idx)
+                for nb in adj[v_idx]:
+                    if not visited[nb]:
+                        visited[nb] = True
+                        q.append(nb)
+
+            pts_three = [_blender_to_three(mw @ mesh.vertices[vi].co) for vi in comp_verts]
+            xs = [p[0] for p in pts_three]
+            ys = [p[1] for p in pts_three]
+            zs = [p[2] for p in pts_three]
+            cx = 0.5 * (min(xs) + max(xs))
+            cy = 0.5 * (min(ys) + max(ys))
+            cz = 0.5 * (min(zs) + max(zs))
+            diag = math.sqrt((max(xs) - min(xs)) ** 2 + (max(ys) - min(ys)) ** 2 + (max(zs) - min(zs)) ** 2)
+            raw_comps.append(((cx, cy, cz), 0.5 * diag, len(comp_verts)))
+
+        # Merge closely adjacent sub-shells within the same object (< 0.25m) into one single fixture emitter.
+        merged: list[dict[str, Any]] = []
+        for pos_t, rad_m, weight in raw_comps:
+            found = None
+            for existing in merged:
+                if math.dist(pos_t, existing["pos_three"]) < 0.25:
+                    found = existing
+                    break
+            if found is None:
+                merged.append(
+                    {
+                        "obj_name": obj.name,
+                        "pos_three": pos_t,
+                        "radius_m": rad_m,
+                        "weight": weight,
+                    }
+                )
+            else:
+                w0 = found["weight"]
+                w_tot = w0 + weight
+                p0 = found["pos_three"]
+                found["pos_three"] = (
+                    (p0[0] * w0 + pos_t[0] * weight) / w_tot,
+                    (p0[1] * w0 + pos_t[1] * weight) / w_tot,
+                    (p0[2] * w0 + pos_t[2] * weight) / w_tot,
+                )
+                found["radius_m"] = max(found["radius_m"], rad_m)
+                found["weight"] = w_tot
+
+        clusters.extend(merged)
+
+    return clusters, len(emissive_objs)
+
+
+def _classify_detail_emissive_fixture(obj_name: str, pos_three: tuple[float, float, float]) -> tuple[str, float, float]:
+    """Return `(fixture_kind, base_watts, soft_radius_m)` calibrated for 2350K Cycles GI with zero blowout."""
+    lname = obj_name.lower()
+    y = pos_three[1]
+
+    if "festoon" in lname or "garland" in lname or "detail_22" in lname or "bulb" in lname:
+        return ("festoon", 19.0, 0.14)
+    if "yukimi" in lname or "detail_04" in lname:
+        return ("yukimi", 34.0, 0.12)
+    if "chozuya" in lname or "detail_15" in lname:
+        return ("chozuya", 52.0, 0.16)
+    if "grove" in lname or "ashimoto" in lname or "detail_19" in lname:
+        return ("grove_lamp", 22.0, 0.10)
+
+    if y < 0.75:
+        return ("detail_low", 26.0, 0.11)
+    if y < 1.85:
+        return ("detail_mid", 42.0, 0.15)
+    return ("detail_high", 28.0, 0.16)
+
+
+def _build_emissive_detail_warm_lights(
+    col: Any,
+    groups: dict[str, Any] | None,
+    existing_lights: list[Any],
+) -> list[Any]:
+    """Spawn physically calibrated warm 2350K Cycles GI bounce lights for all `Emissive_Detail_*` meshes."""
+    clusters, mesh_count = _extract_emissive_detail_clusters(groups)
+    if not clusters:
+        print("  - [JP-Bake] Auto-discovered 0 Emissive_Detail_* meshes for extra warm 2350K GI bounce.")
+        return []
+
+    if len(clusters) > MAX_DETAIL_GI_LIGHTS:
+        step = len(clusters) / float(MAX_DETAIL_GI_LIGHTS)
+        clusters = [clusters[int(i * step)] for i in range(MAX_DETAIL_GI_LIGHTS)]
+
+    existing_positions = [_blender_to_three(lo.location) for lo in existing_lights]
+    specs: list[dict[str, Any]] = []
+
+    for idx, cl in enumerate(clusters):
+        pos_t = cl["pos_three"]
+        kind, base_watts, base_rad = _classify_detail_emissive_fixture(cl["obj_name"], pos_t)
+
+        # Keep light slightly above ground so low grove/yukimi lamps never clip beneath moss surface.
+        y_clamped = max(pos_t[1], 0.10)
+        safe_pos = (pos_t[0], y_clamped, pos_t[2])
+        safe_rad = min(base_rad, max(0.06, 0.55 * y_clamped))
+
+        # Smooth crowd attenuation among neighboring detail bulbs (e.g., multi-bulb festoon catenaries).
+        neighbors_near = sum(
+            1
+            for j, other in enumerate(clusters)
+            if j != idx and math.dist(safe_pos, other["pos_three"]) <= 2.20
+        )
+        watts = base_watts / math.sqrt(1.0 + 0.42 * neighbors_near)
+
+        # Proximity anti-blowout guard against existing base sanctuary warm bake lights.
+        if existing_positions:
+            d_min = min(math.dist(safe_pos, ep) for ep in existing_positions)
+            if d_min < 0.35:
+                continue
+            if d_min < 0.95:
+                watts *= 0.30 + 0.70 * ((d_min - 0.35) / 0.60)
+
+        specs.append(
+            {
+                "obj_name": cl["obj_name"],
+                "kind": kind,
+                "pos_three": safe_pos,
+                "watts": watts,
+                "radius": safe_rad,
+            }
+        )
+
+    # Hard total wattage ceiling across all detail lights so Channel B never blows out globally.
+    total_w = sum(s["watts"] for s in specs)
+    if total_w > MAX_DETAIL_GI_TOTAL_WATTS and total_w > 1e-6:
+        scale = MAX_DETAIL_GI_TOTAL_WATTS / total_w
+        for s in specs:
+            s["watts"] *= scale
+        total_w = MAX_DETAIL_GI_TOTAL_WATTS
+
+    spawned: list[Any] = []
+    kind_counts: dict[str, int] = {}
+    for idx, s in enumerate(specs):
+        kind = s["kind"]
+        kind_counts[kind] = kind_counts.get(kind, 0) + 1
+        light_name = f"_Tmp_Bake_L_Detail_{kind}_{idx:02d}"
+        spawned.append(
+            _create_point_light(
+                light_name,
+                col,
+                s["pos_three"],
+                s["watts"],
+                WARM_DETAIL_2350K_RGB,
+                s["radius"],
+            )
+        )
+
+    breakdown = ", ".join(f"{k}={v}" for k, v in sorted(kind_counts.items()))
+    print(
+        f"  - [JP-Bake] Auto-discovered {len(spawned)} warm 2350K GI bounce light(s) from "
+        f"{mesh_count} Emissive_Detail_* mesh(es) (total {total_w:.1f}W; {breakdown}):"
+    )
+    for s in specs:
+        p = s["pos_three"]
+        print(
+            f"      * {s['kind']:10s} ({s['obj_name']}): "
+            f"Three ({p[0]:+.2f}, {p[1]:+.2f}, {p[2]:+.2f}) -> {s['watts']:5.1f}W (r={s['radius']:.2f}m)"
+        )
+    return spawned
+
+
+def _build_temp_sanctuary_warm_lights(
+    col: Any,
+    layout: dict[str, Any] | None,
+    groups: dict[str, Any] | None = None,
+) -> tuple[list[Any], int]:
     """Place real physical Cycles Point/Area lights at EVERY warm sanctuary fixture for Channel B."""
     lights: list[Any] = []
     # Warm neutral-amber so Cycles linear luminance retains strong energy for Channel B encoding
@@ -841,8 +1103,11 @@ def _build_temp_sanctuary_warm_lights(col: Any, layout: dict[str, Any] | None) -
             )
         )
 
+    detail_lights = _build_emissive_detail_warm_lights(col, groups, lights)
+    lights.extend(detail_lights)
+
     del layout
-    return lights
+    return lights, len(detail_lights)
 
 
 # ---------------------------------------------------------------------------
@@ -1232,7 +1497,7 @@ async function encodeTier(outPath, targetRes, qualities, maxBytes) {
 }
 
 const desktop = await encodeTier(desktopOut, dtRes, [86, 82, 78, 74, 68, 62], dtMaxBytes);
-const mobile = await encodeTier(mobileOut, mbRes, [75, 72, 68, 64, 60, 56], mbMaxBytes);
+const mobile = await encodeTier(mobileOut, mbRes, [75, 72, 68, 64, 60, 56, 52, 48], mbMaxBytes);
 console.log(JSON.stringify({ desktop, mobile }));
 """
 
@@ -1383,7 +1648,7 @@ def bake_japan_lightmap(
 
     try:
         proxy_objs, proxy_mat = _create_temp_cabin_shell_proxy(scene, tmp_col)
-        bake_lights = _build_temp_sanctuary_warm_lights(tmp_col, layout)
+        bake_lights, detail_gi_light_count = _build_temp_sanctuary_warm_lights(tmp_col, layout, groups)
         glass_bypass = _enable_glass_shadow_bypass()
 
         # Select & activate UVMap_Light on all bake targets.
@@ -1608,6 +1873,8 @@ def bake_japan_lightmap(
             "uv2": uv2_stats,
             "resolution": [bake_res, bake_res],
             "samples": bake_samples,
+            "warm_lights_total": len(bake_lights),
+            "detail_gi_lights": detail_gi_light_count,
             "covered_pct": round(100.0 * float(covered_mask.mean()), 2),
             "R_ao": _ch_stats(r_ao),
             "G_sky": _ch_stats(g_sky),
