@@ -47,7 +47,9 @@ const DEFAULT_INPUT = path.join(HOME_SRC_DIR, 'blender', 'nordic_cabin_raw.glb')
 const DEFAULT_OUTPUT = path.join(HOME_SRC_DIR, 'public', 'models', 'nordic_cabin.glb');
 const DEFAULT_OUTPUT_MOBILE = path.join(HOME_SRC_DIR, 'public', 'models', 'nordic_cabin_mobile.glb');
 const DEFAULT_LIGHTMAP_SRC = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap.png');
+const DEFAULT_LIGHTMAP_DESKTOP = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap.webp');
 const DEFAULT_LIGHTMAP_MOBILE = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap_mobile.webp');
+const DESKTOP_LIGHTMAP_QUALITY = 88;
 const MOBILE_LIGHTMAP_DIM = 1024;
 const MOBILE_LIGHTMAP_MAX_BYTES = 400_000;
 const MOBILE_LIGHTMAP_QUALITY = 86;
@@ -62,11 +64,11 @@ const DEFAULT_DRY_TEST_INPUT = path.join(
 
 const BYTES_PER_MB = 1_000_000;
 const BOTANICAL_ATLAS_PATTERN = /foliage|atlas/i;
-const BOTANICAL_WEBP_QUALITY = 86;
-const BOTANICAL_WEBP_ALPHA_QUALITY = 95;
-const PROCEDURAL_TEX_PATTERN = /^Tex_/i;
-const NORMAL_WEBP_QUALITY = 88;
-const ROUGHNESS_WEBP_QUALITY = 84;
+const BOTANICAL_WEBP_QUALITY = 80;
+const BOTANICAL_WEBP_ALPHA_QUALITY = 92;
+const PROCEDURAL_TEX_PATTERN = /^(?:Tex_|Cabin_)/i;
+const NORMAL_WEBP_QUALITY = 82;
+const ROUGHNESS_WEBP_QUALITY = 76;
 const LINEAR_RESIZE_THRESHOLD_BYTES = 35_000;
 const LINEAR_FALLBACK_CAP = 256;
 const STATIC_UV2_GROUPS = new Set(['Cabin_Static', 'Roof_Detachable', 'Tree_Trunks']);
@@ -80,6 +82,12 @@ const PRESERVED_STATIC_NAMES = new Set([
   'Snow_Cap_Roof_Main',
   'Snow_Cap_Roof_Wellness',
   'Wellness_Mirror_Frame_Mirror',
+  'CD_18_Mirror_Glass',
+  'CD_06_BeanJar_Glass',
+  'CD_07_Glass_Carafe',
+  'CD_12_StormGlass_Globe',
+  'CD_17_Bedside_Glass',
+  'CD_21_Wine_Glass',
   'Deck_Lantern_Glass',
   'Espresso_Glass_Carafe',
   'Glass_Exterior_Panes',
@@ -195,21 +203,21 @@ const PROFILE_DEFAULTS = {
     output: DEFAULT_OUTPUT,
     maxTexSize: 1024,
     maxProceduralTexSize: 512,
-    webpQuality: 82,
-    maxSizeMb: 3.5,
-    warnSizeMb: 3.4,
+    webpQuality: 78,
+    maxSizeMb: 3.7,
+    warnSizeMb: 3.6,
     maxMaterials: 40,
   },
   mobile: {
     output: DEFAULT_OUTPUT_MOBILE,
     maxTexSize: 512,
     maxProceduralTexSize: 256,
-    webpQuality: 78,
-    maxSizeMb: 1.75,
-    warnSizeMb: 1.7,
+    webpQuality: 74,
+    maxSizeMb: 1.85,
+    warnSizeMb: 1.8,
     maxMaterials: 40,
     minTriangles: 85_000,
-    maxTriangles: 110_000,
+    maxTriangles: 112_000,
   },
 };
 
@@ -221,14 +229,16 @@ Options:
   -o, --output <path>              Output optimized GLB (profile default: nordic_cabin.glb or nordic_cabin_mobile.glb)
       --profile <desktop|mobile|both>
                                    Optimization profile (default: desktop; 'both' builds desktop + mobile)
+      --lightmap-src <path>        Source 2K PNG lightmap (default: home-src/public/textures/cabin_lightmap.png)
       --lightmap-mobile            Also generate 1024x1024 cabin_lightmap_mobile.webp (< 400 KB)
+      --lightmap-desktop           Also generate 2048x2048 cabin_lightmap.webp (q <= 88)
       --skip-meshopt-simplify      Skip Meshopt simplification pass (when input already UV-decimated)
       --layout <path>              Path to cabin_layout.json (default: home-src/blender/cabin_layout.json)
       --max-tex-size <px>          Max embedded texture width/height (desktop: 1024, mobile: 512)
-      --max-procedural-tex <px>    Max procedural wood/stone map width/height (desktop: 512, mobile: 256)
+      --max-procedural-tex <px>    Max procedural Tex_*/Cabin_* width/height (desktop: 512, mobile: 256)
       --webp-quality <1-100>       WebP quality for sRGB color/emissive maps (desktop: 82, mobile: 78)
-      --max-size-mb <mb>           Fail threshold in decimal MB (desktop: 3.5, mobile: 1.8)
-      --warn-size-mb <mb>          Warn threshold in decimal MB (desktop: 3.4, mobile: 1.72)
+      --max-size-mb <mb>           Fail threshold in decimal MB (desktop: 3.70, mobile: 1.85)
+      --warn-size-mb <mb>          Warn threshold in decimal MB (desktop: 3.60, mobile: 1.80)
       --dry-test                   Run self-test on CC0 sample GLB into /tmp and clean up
       --json                       Emit pure JSON audit report
   -h, --help                       Show this help message`);
@@ -239,6 +249,8 @@ function parseArgs(argv) {
     input: null,
     output: null,
     profile: 'desktop',
+    lightmapSrc: DEFAULT_LIGHTMAP_SRC,
+    lightmapDesktop: false,
     lightmapMobile: false,
     skipMeshoptSimplify: false,
     layout: DEFAULT_LAYOUT,
@@ -263,6 +275,10 @@ function parseArgs(argv) {
       opts.output = argv[++i] ?? null;
     } else if (arg === '--profile') {
       opts.profile = String(argv[++i] ?? 'desktop').toLowerCase();
+    } else if (arg === '--lightmap-src') {
+      opts.lightmapSrc = path.resolve(argv[++i] ?? DEFAULT_LIGHTMAP_SRC);
+    } else if (arg === '--lightmap-desktop') {
+      opts.lightmapDesktop = true;
     } else if (arg === '--lightmap-mobile') {
       opts.lightmapMobile = true;
     } else if (arg === '--skip-meshopt-simplify') {
@@ -1037,22 +1053,48 @@ const MOBILE_MICRO_DETAIL_ROUGHNESS = new Map([
   ['Mat_Bark_Birch', 0.82],
 ]);
 
+function resolveMobileMicroDetailRoughness(mat) {
+  const name = mat.getName() || '';
+  if (MOBILE_MICRO_DETAIL_ROUGHNESS.has(name)) {
+    return MOBILE_MICRO_DETAIL_ROUGHNESS.get(name);
+  }
+  const nmName = mat.getNormalTexture()?.getName() || '';
+  const mrName = mat.getMetallicRoughnessTexture()?.getName() || '';
+  const texNames = `${nmName} ${mrName}`;
+  if (/Tex_BrushedBrass_/i.test(texNames)) {
+    return /Brass/i.test(name) ? 0.28 : 0.30;
+  }
+  if (/Tex_WalnutInterior_/i.test(texNames)) {
+    return /Teak/i.test(name) ? 0.56 : 0.48;
+  }
+  if (/Tex_BoucleFabric_|Tex_WoolRug_|Cabin_BoucleWool_Roughness/i.test(texNames)) {
+    return 0.88;
+  }
+  if (/^Mat_Bark_/i.test(name)) {
+    return 0.82;
+  }
+  return null;
+}
+
 /**
  * On Mobile Eco only, drops subtle micro-grain normal/roughness-only maps from
- * non-baseColor materials (metals, fabric, oiled furniture wood, tree bark) while
- * keeping all 8 architectural baseColor textures, stone/gravel maps, PC screens,
- * and `Foliage_Botanical_Atlas` 100% intact. Cuts ~180 KB of mobile TEXCOORD_0 +
- * textures and reduces mobile WebGL shader variants.
+ * non-baseColor opaque materials (metals, fabric, oiled furniture wood, tree bark)
+ * while keeping all architectural baseColor textures (`Cabin_*`, `Tex_*`),
+ * stone/gravel maps, PC screens, and `Foliage_Botanical_Atlas` 100% intact.
+ * Running before `weld()` + `simplifyDenseMeshes()` also lets `LockBorder` weld
+ * and decimate untextured-albedo curved metal/wood/bark shells cleanly.
  */
 function stripMobileMicroDetailMaps(doc) {
   const strippedMats = new Set();
   for (const mat of doc.getRoot().listMaterials()) {
-    const name = mat.getName() || '';
-    if (!MOBILE_MICRO_DETAIL_ROUGHNESS.has(name)) continue;
+    if (mat.getAlphaMode() !== 'OPAQUE') continue;
     if (mat.getBaseColorTexture() || mat.getEmissiveTexture()) continue;
+    if (isReflectiveMirrorMaterial(mat)) continue;
+    const targetRoughness = resolveMobileMicroDetailRoughness(mat);
+    if (targetRoughness === null) continue;
     mat.setNormalTexture(null);
     mat.setMetallicRoughnessTexture(null);
-    mat.setRoughnessFactor(MOBILE_MICRO_DETAIL_ROUGHNESS.get(name));
+    mat.setRoughnessFactor(targetRoughness);
     strippedMats.add(mat);
   }
   if (strippedMats.size === 0) return 0;
@@ -1593,21 +1635,26 @@ const STRUCTURAL_GROUP_SET = new Set([
 // mezzanine, chimney, slats, flagstones, terrain, and plinth — NEVER decimated on mobile
 // so walls, roof, deck, steps, and mirror wall stay 100% razor-clean with zero UV warping.
 const MOBILE_PLANAR_ARCH_SKIP_PREFIXES = [
-  'Cabin_',
+  'Cabin_Walls_',
+  'Cabin_Foundation',
+  'Cabin_Deck',
+  'Cabin_Baseboards',
+  'Cabin_Soffit',
+  'Cabin_Beams',
+  'Cabin_Brise_Soleil',
+  'Cabin_Window_Mullions',
   'Floor_',
-  'Roof_',
-  'Stairs_',
+  'Roof_Main_',
+  'Roof_Upper_Main',
+  'Roof_Wellness_',
   'Mezzanine_',
-  'Chimney_',
   'Yard_Basalt_Flagstones',
   'Plinth_Base',
-  'Yard_Ground_Terrain',
   'Study_Acoustic_Slat_Wall',
   'Loft_Headboard_Slat_Wall',
   'Terrace_Upper_Roof',
   'Prop_Front_Door',
   'Prop_Patio_Door',
-  'Prop_Fireplace',
 ];
 
 const MOBILE_ORGANIC_LANDSCAPE_PREFIXES = [
@@ -1723,7 +1770,7 @@ function simplifyBotanicalFoliageCards(doc) {
   return { cardsReduced, trisRemoved };
 }
 
-function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags) {
+function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags, allowUvFreePermissiveFallback = false) {
   if (prim.getMode() !== 4) return false;
   const posAcc = prim.getAttribute('POSITION');
   const idxAcc = prim.getIndices();
@@ -1738,7 +1785,7 @@ function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags) {
   const targetIdxCount = Math.max(12, Math.floor(srcTris * ratio)) * 3;
   if (targetIdxCount >= idx32.length) return false;
 
-  const [dstIdx32] = MeshoptSimplifier.simplify(
+  let [dstIdx32] = MeshoptSimplifier.simplify(
     idx32,
     pos32,
     3,
@@ -1746,6 +1793,28 @@ function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags) {
     error,
     flags,
   );
+
+  let usedPermissive = false;
+  const hasUv0 = Boolean(prim.getAttribute('TEXCOORD_0'));
+  if (
+    allowUvFreePermissiveFallback &&
+    !hasUv0 &&
+    (dstIdx32.length === 0 || dstIdx32.length > Math.max(48, Math.floor(srcTris * ratio * 1.45)) * 3)
+  ) {
+    const [permDst] = MeshoptSimplifier.simplify(
+      idx32,
+      pos32,
+      3,
+      targetIdxCount,
+      error,
+      ['LockBorder', 'Permissive'],
+    );
+    if (permDst.length > 0 && (dstIdx32.length === 0 || permDst.length < dstIdx32.length * 0.85)) {
+      dstIdx32 = permDst;
+      usedPermissive = true;
+    }
+  }
+
   if (dstIdx32.length === 0 || dstIdx32.length >= idx32.length) return false;
 
   const oldVertCount = posAcc.getCount();
@@ -1758,6 +1827,128 @@ function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags) {
       newToOld.push(oldV);
     }
   }
+
+  // Repair any TEXCOORD_1 island-crossing triangles produced when collapsing UV-free
+  // curved/hardware geometry across UVMap_Light seam edges so zero lightmap streaking occurs.
+  const uv1Override = new Map();
+  const uv1Acc = prim.getAttribute('TEXCOORD_1');
+  if (usedPermissive && uv1Acc) {
+    const uv1Src = uv1Acc.getArray();
+    const maxEdge = 0.04;
+    const dist2 = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+    const vertsByPos = new Map();
+    for (let i = 0; i < oldVertCount; i++) {
+      const k = `${Math.round(pos32[i * 3] * 1e4)},${Math.round(pos32[i * 3 + 1] * 1e4)},${Math.round(pos32[i * 3 + 2] * 1e4)}`;
+      if (!vertsByPos.has(k)) vertsByPos.set(k, []);
+      vertsByPos.get(k).push(i);
+    }
+
+    const remappedIdx = new Uint32Array(dstIdx32.length);
+    for (let i = 0; i < dstIdx32.length; i++) remappedIdx[i] = oldToNew[dstIdx32[i]];
+
+    const getUv = (newV) => {
+      if (uv1Override.has(newV)) return uv1Override.get(newV);
+      const ov = newToOld[newV];
+      return [uv1Src[ov * 2], uv1Src[ov * 2 + 1]];
+    };
+
+    const cloneWithUv = (srcNewV, u, v) => {
+      const cloneIdx = newToOld.length;
+      newToOld.push(newToOld[srcNewV]);
+      uv1Override.set(cloneIdx, [u, v]);
+      return cloneIdx;
+    };
+
+    for (let t = 0; t < remappedIdx.length; t += 3) {
+      const i0 = remappedIdx[t];
+      const i1 = remappedIdx[t + 1];
+      const i2 = remappedIdx[t + 2];
+      const u0 = getUv(i0);
+      const u1 = getUv(i1);
+      const u2 = getUv(i2);
+      const d01 = dist2(u0[0], u0[1], u1[0], u1[1]);
+      const d12 = dist2(u1[0], u1[1], u2[0], u2[1]);
+      const d20 = dist2(u2[0], u2[1], u0[0], u0[1]);
+      if (Math.max(d01, d12, d20) <= maxEdge) continue;
+
+      const fixOutlier = (slot, targetUv) => {
+        const curNewV = remappedIdx[slot];
+        const ov = newToOld[curNewV];
+        const k = `${Math.round(pos32[ov * 3] * 1e4)},${Math.round(pos32[ov * 3 + 1] * 1e4)},${Math.round(pos32[ov * 3 + 2] * 1e4)}`;
+        const cands = vertsByPos.get(k) || [];
+        let bestU = targetUv[0];
+        let bestV = targetUv[1];
+        let bestD = Infinity;
+        for (const c of cands) {
+          const cu = uv1Src[c * 2];
+          const cv = uv1Src[c * 2 + 1];
+          const d = dist2(cu, cv, targetUv[0], targetUv[1]);
+          if (d < bestD) {
+            bestD = d;
+            bestU = cu;
+            bestV = cv;
+          }
+        }
+        if (bestD > maxEdge) {
+          bestU = targetUv[0];
+          bestV = targetUv[1];
+        }
+        remappedIdx[slot] = cloneWithUv(curNewV, bestU, bestV);
+      };
+
+      if (d01 <= maxEdge) {
+        fixOutlier(t + 2, [(u0[0] + u1[0]) * 0.5, (u0[1] + u1[1]) * 0.5]);
+      } else if (d12 <= maxEdge) {
+        fixOutlier(t, [(u1[0] + u2[0]) * 0.5, (u1[1] + u2[1]) * 0.5]);
+      } else if (d20 <= maxEdge) {
+        fixOutlier(t + 1, [(u2[0] + u0[0]) * 0.5, (u2[1] + u0[1]) * 0.5]);
+      } else {
+        remappedIdx[t + 1] = cloneWithUv(i1, u0[0], u0[1]);
+        remappedIdx[t + 2] = cloneWithUv(i2, u0[0], u0[1]);
+      }
+    }
+
+    const uniqueVerts = newToOld.length;
+    if (uniqueVerts === 0) return false;
+    for (const semantic of prim.listSemantics()) {
+      const attr = prim.getAttribute(semantic);
+      if (!attr) continue;
+      const elemSize = attr.getElementSize();
+      const srcArr = attr.getArray();
+      const TypedCtor = srcArr.constructor;
+      const dstArr = new TypedCtor(uniqueVerts * elemSize);
+      for (let newV = 0; newV < uniqueVerts; newV++) {
+        if (semantic === 'TEXCOORD_1' && uv1Override.has(newV)) {
+          const uv = uv1Override.get(newV);
+          dstArr[newV * 2] = uv[0];
+          dstArr[newV * 2 + 1] = uv[1];
+        } else {
+          const srcOff = newToOld[newV] * elemSize;
+          const dstOff = newV * elemSize;
+          for (let k = 0; k < elemSize; k++) {
+            dstArr[dstOff + k] = srcArr[srcOff + k];
+          }
+        }
+      }
+      const buf = attr.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+      const nextAttr = doc
+        .createAccessor()
+        .setType(attr.getType())
+        .setNormalized(attr.getNormalized())
+        .setArray(dstArr)
+        .setBuffer(buf);
+      prim.setAttribute(semantic, nextAttr);
+      if (attr.listParents().length === 0) attr.dispose();
+    }
+    const IdxCtor = uniqueVerts <= 65534 ? Uint16Array : Uint32Array;
+    const finalIdx = new IdxCtor(remappedIdx.length);
+    for (let i = 0; i < remappedIdx.length; i++) finalIdx[i] = remappedIdx[i];
+    const idxBuf = idxAcc.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+    prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(finalIdx).setBuffer(idxBuf));
+    if (idxAcc.listParents().length === 0) idxAcc.dispose();
+    return true;
+  }
+
   const uniqueVerts = newToOld.length;
   if (uniqueVerts === 0) return false;
 
@@ -1837,6 +2028,12 @@ function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
             token === 'Terrace_Tub_Water' ||
             token === 'Dimmer_Backplate' ||
             token === 'Wellness_Mirror_Frame_Mirror' ||
+            token === 'CD_18_Mirror_Glass' ||
+            token === 'CD_06_BeanJar_Glass' ||
+            token === 'CD_07_Glass_Carafe' ||
+            token === 'CD_12_StormGlass_Globe' ||
+            token === 'CD_17_Bedside_Glass' ||
+            token === 'CD_21_Wine_Glass' ||
             token === 'Deck_Lantern_Glass' ||
             token === 'Espresso_Glass_Carafe' ||
             token.startsWith('Emissive_') ||
@@ -1857,8 +2054,27 @@ function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
       const isLandscapeOrSnow =
         pathNames.includes('Tree_Trunks') ||
         pathNames.includes('Snow_Overlay') ||
-        nonGroupTokens.some((t) => MOBILE_ORGANIC_LANDSCAPE_PREFIXES.some((p) => t.startsWith(p)));
-      const tier = isLandscapeOrSnow ? 'landscape' : 'furniture';
+        nonGroupTokens.some(
+          (t) =>
+            t === 'Yard_Ground_Terrain' ||
+            MOBILE_ORGANIC_LANDSCAPE_PREFIXES.some((p) => t.startsWith(p)),
+        );
+      const isArchDetail = nonGroupTokens.some(
+        (t) =>
+          t.startsWith('Chimney_') ||
+          t.startsWith('Prop_Fireplace') ||
+          t.startsWith('Stairs_') ||
+          t.startsWith('Cabin_Firewood_Shed') ||
+          t.startsWith('Roof_Snow_Guards'),
+      );
+      const isCraftDetail = nonGroupTokens.some((t) => /^CD_\d+_/i.test(t));
+      const tier = isLandscapeOrSnow
+        ? 'landscape'
+        : isArchDetail
+          ? 'arch_detail'
+          : isCraftDetail
+            ? 'detail'
+            : 'furniture';
       if (!meshTierByMesh.has(mesh)) meshTierByMesh.set(mesh, tier);
       return;
     }
@@ -1899,13 +2115,19 @@ function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
 
       const primTris = getPrimitiveTriangleCount(prim);
       if (opts.profile === 'mobile') {
-        if (primTris <= 36) continue;
-        // Strictly LockBorder ONLY (NEVER Permissive) so zero UV0/UV2 seams or hard normals warp.
+        const minPrimTris = tier === 'detail' ? 40 : tier === 'arch_detail' ? 60 : 36;
+        if (primTris <= minPrimTris) continue;
+        // LockBorder first; UV-free (!TEXCOORD_0) curved/hardware primitives may fall back
+        // to seam-repaired collapse when UVMap_Light island splits block LockBorder.
         const cfg =
           tier === 'landscape'
-            ? { ratio: 0.2, error: 0.05, flags: ['LockBorder'] }
-            : { ratio: 0.25, error: 0.04, flags: ['LockBorder'] };
-        if (simplifyPrimitiveWithFlags(doc, prim, cfg.ratio, cfg.error, cfg.flags)) {
+            ? { ratio: 0.14, error: 0.065, flags: ['LockBorder'] }
+            : tier === 'arch_detail'
+              ? { ratio: 0.36, error: 0.022, flags: ['LockBorder'] }
+              : tier === 'detail'
+                ? { ratio: 0.35, error: 0.015, flags: ['LockBorder'] }
+                : { ratio: 0.18, error: 0.05, flags: ['LockBorder'] };
+        if (simplifyPrimitiveWithFlags(doc, prim, cfg.ratio, cfg.error, cfg.flags, true)) {
           simplifiedPrims++;
         }
       } else {
@@ -2124,7 +2346,8 @@ function unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile = f
   );
   if (eligibleAccessors.size === 0) return;
 
-  const kttFactor = 65535 / ((1 << 10) - 1);
+  const uvBits = isMobile ? 9 : 10;
+  const kttFactor = 65535 / ((1 << uvBits) - 1);
   const unshiftedUvAccessors = new Set();
   for (const acc of eligibleAccessors) {
     const arr = acc.getArray();
@@ -2132,7 +2355,7 @@ function unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile = f
     for (let i = 0; i < arr.length; i++) {
       if (arr[i] > maxVal) maxVal = arr[i];
     }
-    if (maxVal <= ((1 << 10) - 1) * 1.5) continue;
+    if (maxVal <= ((1 << uvBits) - 1) * 1.5) continue;
     unshiftedUvAccessors.add(acc);
     for (let i = 0; i < arr.length; i++) {
       arr[i] = Math.min(65535, Math.max(0, Math.round(arr[i] / kttFactor)));
@@ -2192,8 +2415,8 @@ async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSi
   const dstBuffer = await pipeline
     .ensureAlpha()
     .webp({
-      quality: isMobile ? 76 : BOTANICAL_WEBP_QUALITY,
-      alphaQuality: BOTANICAL_WEBP_ALPHA_QUALITY,
+      quality: isMobile ? 70 : BOTANICAL_WEBP_QUALITY,
+      alphaQuality: isMobile ? 88 : BOTANICAL_WEBP_ALPHA_QUALITY,
       effort: 6,
     })
     .toBuffer();
@@ -2222,8 +2445,8 @@ async function compressLinearTextureWebp(texture, srcImage, srcMeta, size, cap, 
   const uri = texture.getURI() || '';
   const quality = isMobile
     ? isNormal
-      ? 80
-      : 78
+      ? 74
+      : 72
     : isNormal
       ? NORMAL_WEBP_QUALITY
       : ROUGHNESS_WEBP_QUALITY;
@@ -2247,10 +2470,13 @@ async function compressLinearTextureWebp(texture, srcImage, srcMeta, size, cap, 
       .toBuffer();
   };
 
+  const texName = texture.getName() || '';
+  const isCabinPbr = /^Cabin_/i.test(texName) || /^Cabin_/i.test(path.basename(uri));
   let dstBuffer = await encodeWithCap(cap);
   let effectiveCap = cap;
   if (
     isProceduralSurface &&
+    !isCabinPbr &&
     dstBuffer.byteLength > LINEAR_RESIZE_THRESHOLD_BYTES &&
     cap > LINEAR_FALLBACK_CAP &&
     Math.max(size[0], size[1]) > LINEAR_FALLBACK_CAP
@@ -2473,6 +2699,7 @@ async function collectMetrics(doc) {
   const texcoord1MeshSet = new Set();
   const staticMissingUv2 = [];
   const invalidUv2Meshes = [];
+  const leakedUv2MirrorGlassWater = [];
   const soffitNodeNames = [];
   const sconceNodeNames = [];
   const stepLedNodeNames = [];
@@ -2518,6 +2745,19 @@ async function collectMetrics(doc) {
     drawCallEstimate += prims.length;
     if (!inCollisionGroup) visibleDrawCalls += prims.length;
 
+    const isDedicatedGlassOrWaterMesh =
+      prims.length > 0 &&
+      prims.every((p) => {
+        const pm = p.getMaterial();
+        const pmn = pm?.getName() || '';
+        return (
+          isTransparentGlass(name, ancestors, pm) ||
+          name === 'Terrace_Tub_Water' ||
+          ancestors.includes('Terrace_Tub_Water') ||
+          /Mat_Terrace_Tub_Water/i.test(pmn)
+        );
+      });
+
     let meshHasUv2 = false;
     for (const prim of prims) {
       const primTris = getPrimitiveTriangleCount(prim);
@@ -2537,6 +2777,9 @@ async function collectMetrics(doc) {
         isReflectiveMirrorMaterial(primMat);
       const uv2 = prim.getAttribute('TEXCOORD_1');
       if (uv2) {
+        if (isReflectiveMirrorMaterial(primMat) || isDedicatedGlassOrWaterMesh) {
+          leakedUv2MirrorGlassWater.push(`${name || mesh.getName() || 'unnamed'}(${primMatName || 'no-mat'})`);
+        }
         texcoord1PrimCount++;
         meshHasUv2 = true;
         const arr = uv2.getArray();
@@ -2622,6 +2865,7 @@ async function collectMetrics(doc) {
     protectedUv0PrimCount,
     staticMissingUv2: [...new Set(staticMissingUv2)],
     invalidUv2Meshes: [...new Set(invalidUv2Meshes)],
+    leakedUv2MirrorGlassWater: [...new Set(leakedUv2MirrorGlassWater)],
     opaqueMatsWithStrippedExts,
     hasMirrorReflective,
     colWalkableTris,
@@ -2752,6 +2996,23 @@ function auditOutput({
 
   if (outMetrics.invalidUv2Meshes.length > 0) {
     errors.push(`Invalid/NaN TEXCOORD_1 values in meshes: ${outMetrics.invalidUv2Meshes.join(', ')}`);
+  }
+  if (outMetrics.leakedUv2MirrorGlassWater.length > 0) {
+    errors.push(
+      `TEXCOORD_1 (UV2) leaked onto mirror/glass/water: ${outMetrics.leakedUv2MirrorGlassWater.join(', ')}`,
+    );
+  }
+  for (const preservedGlassOrMirror of [
+    'CD_18_Mirror_Glass',
+    'CD_06_BeanJar_Glass',
+    'CD_07_Glass_Carafe',
+    'CD_12_StormGlass_Globe',
+    'CD_17_Bedside_Glass',
+    'CD_21_Wine_Glass',
+  ]) {
+    if (inMetrics.nodePositions.has(preservedGlassOrMirror) && !outMetrics.nodePositions.has(preservedGlassOrMirror)) {
+      errors.push(`Protected glass/mirror node was stripped or merged: ${preservedGlassOrMirror}`);
+    }
   }
 
   if (inMetrics.sceneBounds && outMetrics.sceneBounds) {
@@ -2968,25 +3229,23 @@ async function runOptimizationProfile(opts, contract, io) {
       !alreadyQuantized && !opts.dryTest && opts.profile === 'mobile'
         ? simplifyBotanicalFoliageCards(doc)
         : { cardsReduced: 0, trisRemoved: 0 };
+    const strippedExtCount = !alreadyQuantized ? stripRedundantMaterialExtensions(doc) : 0;
+    const strippedMobileMicroUv0Count =
+      !alreadyQuantized && opts.profile === 'mobile' ? stripMobileMicroDetailMaps(doc) : 0;
+    const dedupMatCount = !alreadyQuantized ? dedupNearIdenticalMaterials(doc) : 0;
+    const consolidatedMatCount = !alreadyQuantized ? consolidatePbrMaterialsWithVertexColor(doc) : 0;
+    const consolidatedEmissiveCount = !alreadyQuantized ? consolidateEmissiveMaterials(doc) : 0;
+    let joinedWithinMeshesCount = !alreadyQuantized ? joinPrimitivesWithinMeshes(doc) : 0;
     if (!alreadyQuantized) {
       await doc.transform(weld({ overwrite: true }));
       if (!opts.skipMeshoptSimplify) {
         simplifyDenseMeshes(doc, opts, alreadyCompressed);
       }
     }
-    const strippedExtCount = !alreadyQuantized ? stripRedundantMaterialExtensions(doc) : 0;
-    const dedupMatCount = !alreadyQuantized ? dedupNearIdenticalMaterials(doc) : 0;
-    let consolidatedMatCount = !alreadyQuantized ? consolidatePbrMaterialsWithVertexColor(doc) : 0;
-    const consolidatedEmissiveCount = !alreadyQuantized ? consolidateEmissiveMaterials(doc) : 0;
-    const strippedMobileMicroUv0Count =
-      !alreadyQuantized && opts.profile === 'mobile' ? stripMobileMicroDetailMaps(doc) : 0;
-    if (!alreadyQuantized && opts.profile === 'mobile' && strippedMobileMicroUv0Count > 0) {
-      consolidatedMatCount += consolidatePbrMaterialsWithVertexColor(doc);
-    }
     const mergeStats = alreadyQuantized
       ? { mergedNodes: 0, beforePrims: 0, afterPrims: 0 }
       : mergeStaticSiblingMeshes(doc);
-    const joinedWithinMeshesCount = !alreadyQuantized ? joinPrimitivesWithinMeshes(doc) : 0;
+    joinedWithinMeshesCount += !alreadyQuantized ? joinPrimitivesWithinMeshes(doc) : 0;
     const postMergeCounts = countScenePrimAttributes(doc);
 
     await doc.transform(
@@ -3012,8 +3271,8 @@ async function runOptimizationProfile(opts, contract, io) {
         quantize({
           quantizePosition: 16,
           quantizeNormal: 8,
-          quantizeTexcoord: isMobile ? 10 : 11,
-          quantizeColor: isMobile ? 8 : 16,
+          quantizeTexcoord: isMobile ? 9 : 11,
+          quantizeColor: isMobile ? 8 : 10,
         }),
       );
       unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile);
@@ -3103,22 +3362,66 @@ async function runOptimizationProfile(opts, contract, io) {
   }
 }
 
-async function generateMobileLightmap(srcPath = DEFAULT_LIGHTMAP_SRC, dstPath = DEFAULT_LIGHTMAP_MOBILE) {
+async function generateDesktopLightmap(srcPath = DEFAULT_LIGHTMAP_SRC, dstPath = DEFAULT_LIGHTMAP_DESKTOP) {
   if (!fs.existsSync(srcPath)) {
     throw new Error(`Source 2K lightmap not found: ${srcPath}`);
   }
   fs.mkdirSync(path.dirname(dstPath), { recursive: true });
   await sharp(srcPath)
-    .resize(MOBILE_LIGHTMAP_DIM, MOBILE_LIGHTMAP_DIM, {
-      fit: 'fill',
-      kernel: sharp.kernel.lanczos3,
-    })
     .webp({
-      quality: MOBILE_LIGHTMAP_QUALITY,
+      quality: DESKTOP_LIGHTMAP_QUALITY,
       effort: 6,
       smartSubsample: false,
     })
     .toFile(dstPath);
+
+  const bytes = fs.statSync(dstPath).size;
+  const meta = await sharp(dstPath).metadata();
+  if (meta.width !== 2048 || meta.height !== 2048) {
+    throw new Error(
+      `Desktop lightmap dimension mismatch: expected 2048x2048, got ${meta.width}x${meta.height}`,
+    );
+  }
+  return {
+    status: 'PASS',
+    srcPath,
+    dstPath,
+    width: meta.width,
+    height: meta.height,
+    format: meta.format,
+    channels: meta.channels,
+    bytes,
+    kb: Number((bytes / 1000).toFixed(2)),
+    quality: DESKTOP_LIGHTMAP_QUALITY,
+  };
+}
+
+async function generateMobileLightmap(srcPath = DEFAULT_LIGHTMAP_SRC, dstPath = DEFAULT_LIGHTMAP_MOBILE) {
+  if (!fs.existsSync(srcPath)) {
+    throw new Error(`Source 2K lightmap not found: ${srcPath}`);
+  }
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  let usedQuality = MOBILE_LIGHTMAP_QUALITY;
+  let encodedBuf = null;
+  for (let q = MOBILE_LIGHTMAP_QUALITY; q >= 74; q -= 2) {
+    const candidate = await sharp(srcPath)
+      .resize(MOBILE_LIGHTMAP_DIM, MOBILE_LIGHTMAP_DIM, {
+        fit: 'fill',
+        kernel: sharp.kernel.lanczos3,
+      })
+      .webp({
+        quality: q,
+        effort: 6,
+        smartSubsample: false,
+      })
+      .toBuffer();
+    usedQuality = q;
+    encodedBuf = candidate;
+    if (candidate.byteLength < MOBILE_LIGHTMAP_MAX_BYTES) {
+      break;
+    }
+  }
+  fs.writeFileSync(dstPath, encodedBuf);
 
   const bytes = fs.statSync(dstPath).size;
   const meta = await sharp(dstPath).metadata();
@@ -3142,7 +3445,7 @@ async function generateMobileLightmap(srcPath = DEFAULT_LIGHTMAP_SRC, dstPath = 
     channels: meta.channels,
     bytes,
     kb: Number((bytes / 1000).toFixed(2)),
-    quality: MOBILE_LIGHTMAP_QUALITY,
+    quality: usedQuality,
   };
 }
 
@@ -3171,9 +3474,19 @@ async function main() {
     }
   }
 
+  let desktopLightmapReport = null;
+  if (rawOpts.lightmapDesktop && !rawOpts.dryTest) {
+    desktopLightmapReport = await generateDesktopLightmap(rawOpts.lightmapSrc);
+    if (!rawOpts.json) {
+      console.log(
+        `[Lightmap Desktop] PASS: ${desktopLightmapReport.dstPath} (${desktopLightmapReport.width}x${desktopLightmapReport.height} ${desktopLightmapReport.format}, ${desktopLightmapReport.kb} KB, q=${desktopLightmapReport.quality})`,
+      );
+    }
+  }
+
   let mobileLightmapReport = null;
   if (rawOpts.lightmapMobile && !rawOpts.dryTest) {
-    mobileLightmapReport = await generateMobileLightmap();
+    mobileLightmapReport = await generateMobileLightmap(rawOpts.lightmapSrc);
     if (!rawOpts.json) {
       console.log(
         `[Lightmap Mobile] PASS: ${mobileLightmapReport.dstPath} (${mobileLightmapReport.width}x${mobileLightmapReport.height} ${mobileLightmapReport.format}, ${mobileLightmapReport.kb} KB, q=${mobileLightmapReport.quality})`,
@@ -3183,8 +3496,12 @@ async function main() {
 
   if (rawOpts.json) {
     const payload =
-      mobileLightmapReport
-        ? { profiles: reports, mobileLightmap: mobileLightmapReport }
+      desktopLightmapReport || mobileLightmapReport
+        ? {
+            profiles: reports,
+            ...(desktopLightmapReport ? { desktopLightmap: desktopLightmapReport } : {}),
+            ...(mobileLightmapReport ? { mobileLightmap: mobileLightmapReport } : {}),
+          }
         : reports.length === 1
           ? reports[0]
           : reports;

@@ -37,6 +37,7 @@ if str(SCRIPT_DIR) not in sys.path:
 HOME_SRC_DIR = SCRIPT_DIR.parent
 DEFAULT_LAYOUT_PATH = SCRIPT_DIR / "cabin_layout.json"
 DEFAULT_ASSETS_DIR = SCRIPT_DIR / "assets_cc0"
+DEFAULT_CABIN_PBR_DIR = SCRIPT_DIR / "textures" / "cabin_pbr"
 DEFAULT_LIGHTMAP_PATH = HOME_SRC_DIR / "public" / "textures" / "cabin_lightmap.png"
 DEFAULT_BLEND_PATH = SCRIPT_DIR / "nordic_cabin.blend"
 DEFAULT_GLB_PATH = SCRIPT_DIR / "nordic_cabin_raw.glb"
@@ -156,6 +157,10 @@ UV2_MICRO_NAMES: frozenset[str] = frozenset(
         "Weather_Station_Mast",
     }
 )
+
+# All 30 cabin micro-detail packs (`CD_01..30`) receive 0.35x UV2 texel density so
+# hero interior/exterior surfaces preserve crisp 2K lightmap resolution without island fragmentation.
+UV2_MICRO_PREFIXES: tuple[str, ...] = ("CD_",)
 
 
 # ---------------------------------------------------------------------------
@@ -496,7 +501,9 @@ def is_emissive_object(obj: Any) -> bool:
 
 
 def is_glass_object(obj: Any) -> bool:
-    """Return True if an object is window/door/balustrade glass."""
+    """Return True if an object is window/door/balustrade glass (excluding reflective mirrors)."""
+    if is_mirror_object(obj):
+        return False
     if get_top_group_name(obj) == "Window_Glass":
         return True
     lname = obj.name.lower()
@@ -822,7 +829,7 @@ def classify_uv2_texel_tier(obj: Any) -> tuple[str, float]:
     cur = obj
     while cur is not None:
         name = cur.name
-        if name in UV2_MICRO_NAMES:
+        if name in UV2_MICRO_NAMES or any(name.startswith(pfx) for pfx in UV2_MICRO_PREFIXES):
             return ("micro", UV2_MICRO_TEXEL_WEIGHT)
         if name in UV2_HERO_NAMES or any(name.startswith(pfx) for pfx in UV2_HERO_PREFIXES):
             return ("hero", UV2_HERO_TEXEL_WEIGHT)
@@ -1254,19 +1261,19 @@ def build_lighting_rig(scene: Any, layout: dict[str, Any]) -> LightingRig:
         ext_col,
         from_three=(-12.0, 12.5, -5.5),
         target_three=(0.0, 1.5, 0.0),
-        energy=1.25,
-        color_rgb=(0.28, 0.46, 0.84),
+        energy=1.75,
+        color_rgb=(0.32, 0.52, 0.90),
         angle_deg=13.0,
     )
 
-    # Subtle cool twilight sky grazing fill separating front charred planks & plinth chamfers
+    # Subtle cool twilight sky grazing fill separating front charred planks, eaves & east conifers
     dusk_fill_sun = _create_sun_light(
         "Light_Dusk_FillSun",
         ext_col,
         from_three=(14.0, 16.0, 10.0),
         target_three=(0.0, 1.5, 0.0),
-        energy=0.32,
-        color_rgb=(0.24, 0.40, 0.76),
+        energy=0.46,
+        color_rgb=(0.28, 0.46, 0.84),
         angle_deg=26.0,
     )
 
@@ -1749,9 +1756,9 @@ def set_world_luxury_obsidian_dusk(scene: Any) -> None:
     c1.position = 0.36
     c1.color = (*hex_to_linear_rgb("#26130a"), 1.0)
     c2 = cam_ramp.color_ramp.elements.new(0.68)
-    c2.color = (*hex_to_linear_rgb("#0b0a0c"), 1.0)
+    c2.color = (*hex_to_linear_rgb("#0d0e14"), 1.0)
     c3 = cam_ramp.color_ramp.elements.new(0.95)
-    c3.color = (*hex_to_linear_rgb("#040507"), 1.0)
+    c3.color = (*hex_to_linear_rgb("#070b12"), 1.0)
 
     bg_cam = nt.nodes.new("ShaderNodeBackground")
     bg_cam.location = (430, 120)
@@ -1759,7 +1766,7 @@ def set_world_luxury_obsidian_dusk(scene: Any) -> None:
     nt.links.new(cam_ramp.outputs["Color"], bg_cam.inputs["Color"])
     nt.links.new(vec_len.outputs["Value"], cam_ramp.inputs["Fac"])
 
-    # --- Non-Camera Ray Branch: Cool Nordic Twilight Sky Dome (#7aa2dc, strength 0.28) ---
+    # --- Non-Camera Ray Branch: Cool Nordic Twilight Sky Dome (#7aa6e6, strength 0.48) ---
     env_sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     env_sep.location = (-500, -180)
     nt.links.new(tex_coord.outputs["Generated"], env_sep.inputs["Vector"])
@@ -1775,16 +1782,16 @@ def set_world_luxury_obsidian_dusk(scene: Any) -> None:
     env_ramp.location = (-60, -180)
     r0 = env_ramp.color_ramp.elements[0]
     r0.position = 0.0
-    r0.color = (*hex_to_linear_rgb("#111722"), 1.0)
+    r0.color = (*hex_to_linear_rgb("#162030"), 1.0)
     r1 = env_ramp.color_ramp.elements[1]
     r1.position = 0.30
-    r1.color = (*hex_to_linear_rgb("#5472a4"), 1.0)
+    r1.color = (*hex_to_linear_rgb("#5a7eb8"), 1.0)
     r2 = env_ramp.color_ramp.elements.new(0.75)
-    r2.color = (*hex_to_linear_rgb("#7aa2dc"), 1.0)
+    r2.color = (*hex_to_linear_rgb("#7aa6e6"), 1.0)
 
     bg_env = nt.nodes.new("ShaderNodeBackground")
     bg_env.location = (320, -160)
-    bg_env.inputs["Strength"].default_value = 0.28
+    bg_env.inputs["Strength"].default_value = 0.48
     nt.links.new(env_map.outputs["Result"], env_ramp.inputs["Fac"])
     nt.links.new(env_ramp.outputs["Color"], bg_env.inputs["Color"])
 
@@ -2608,7 +2615,7 @@ def configure_final_luxury_dusk_state(
     """Configure final obsidian-dusk Cycles lighting, AgX settings, and hero visibility."""
     import bpy
 
-    configure_cycles_cpu(scene, samples=samples, exposure=-0.15)
+    configure_cycles_cpu(scene, samples=samples, exposure=0.0)
     scene.render.resolution_x = int(render_width)
     scene.render.resolution_y = int(render_height)
     scene.render.resolution_percentage = 100
@@ -2926,6 +2933,195 @@ def render_beauty_views(
 
 
 # ---------------------------------------------------------------------------
+# Cabin Seamless 512x512 PBR Texture Wiring (`Cabin_*` -> Principled BSDF)
+# ---------------------------------------------------------------------------
+
+
+def _load_packed_pbr_image(pbr_dir: Path, filename: str, colorspace: str) -> Any:
+    """Load a seamless 512x512 Cabin PBR PNG, preserve its `Cabin_*` stem name, and pack it."""
+    import bpy
+
+    img_path = pbr_dir / filename
+    if not img_path.is_file():
+        raise FileNotFoundError(f"Missing required Cabin PBR texture: {img_path}")
+    img = bpy.data.images.load(str(img_path), check_existing=True)
+    img.name = img_path.stem
+    img.colorspace_settings.name = colorspace
+    try:
+        img.pack()
+    except Exception:
+        pass
+    return img
+
+
+def _disconnect_and_prune_input(nt: Any, sock: Any) -> None:
+    """Remove links into a BSDF socket and prune any now-unlinked upstream texture/normal nodes."""
+    if sock is None or not sock.is_linked:
+        return
+    upstream_nodes: list[Any] = []
+    for link in list(sock.links):
+        upstream_nodes.append(link.from_node)
+        nt.links.remove(link)
+
+    # Walk back one hop (e.g. NormalMap -> TexImage) and delete unused nodes cleanly.
+    queue = list(upstream_nodes)
+    visited: set[int] = set()
+    while queue:
+        node = queue.pop(0)
+        ptr = node.as_pointer()
+        if ptr in visited:
+            continue
+        visited.add(ptr)
+        still_used = any(out.is_linked for out in node.outputs)
+        if still_used:
+            continue
+        for inp in node.inputs:
+            for link in list(inp.links):
+                queue.append(link.from_node)
+                nt.links.remove(link)
+        try:
+            nt.nodes.remove(node)
+        except Exception:
+            pass
+
+
+def _apply_cabin_pbr_textures(pbr_dir: Path = DEFAULT_CABIN_PBR_DIR) -> dict[str, Any]:
+    """Wire the 4 seamless 512x512 Cabin PBR sets directly (ImageTexture -> Principled BSDF).
+
+    - Uses zero intermediate Math/ColorRamp/Mapping nodes for 100% clean glTF export.
+    - Packs all `Cabin_*` images into `.blend` and preserves exact `Cabin_*` datablock names
+      so `optimize-glb.mjs` compresses them to 512px/256px WebP automatically.
+    - Enforces `Coat Weight=0, Sheen Weight=0, Specular IOR Level=0.5` on upgraded opaque
+      materials and prunes superseded mismatched `Tex_*` normal/albedo maps.
+    """
+    import bpy
+
+    if not pbr_dir.is_dir():
+        raise FileNotFoundError(f"Cabin PBR texture directory not found: {pbr_dir}")
+
+    print(f"\n[CabinPBR] Wiring seamless 512x512 PBR textures from {pbr_dir.name}/...")
+
+    # Load and pack all 10 seamless 512x512 maps once.
+    loaded: dict[str, Any] = {
+        "ssb_albedo": _load_packed_pbr_image(pbr_dir, "Cabin_ShouSugiBan_Albedo.png", "sRGB"),
+        "ssb_rough": _load_packed_pbr_image(pbr_dir, "Cabin_ShouSugiBan_Roughness.png", "Non-Color"),
+        "walnut_albedo": _load_packed_pbr_image(pbr_dir, "Cabin_WalnutCedar_Albedo.png", "sRGB"),
+        "walnut_rough": _load_packed_pbr_image(pbr_dir, "Cabin_WalnutCedar_Roughness.png", "Non-Color"),
+        "boucle_albedo": _load_packed_pbr_image(pbr_dir, "Cabin_BoucleWool_Albedo.png", "sRGB"),
+        "boucle_rough": _load_packed_pbr_image(pbr_dir, "Cabin_BoucleWool_Roughness.png", "Non-Color"),
+        "basalt_albedo": _load_packed_pbr_image(pbr_dir, "Cabin_BasaltStone_Albedo.png", "sRGB"),
+        "basalt_rough": _load_packed_pbr_image(pbr_dir, "Cabin_BasaltStone_Roughness.png", "Non-Color"),
+        "trav_albedo": _load_packed_pbr_image(pbr_dir, "Cabin_Travertine_Albedo.png", "sRGB"),
+        "trav_rough": _load_packed_pbr_image(pbr_dir, "Cabin_Travertine_Roughness.png", "Non-Color"),
+    }
+
+    # (material_name, albedo_key | None, rough_key, drop_normal, normal_strength_override)
+    assignments: tuple[tuple[str, str | None, str, bool, float | None], ...] = (
+        ("Mat_ShouSugiBan", "ssb_albedo", "ssb_rough", True, None),
+        ("Mat_Oak_Floor", "walnut_albedo", "walnut_rough", True, None),
+        ("Mat_Int_Wool_Rug_Cream", "boucle_albedo", "boucle_rough", True, None),
+        ("Mat_Int_Boucle_Charcoal", None, "boucle_rough", False, 0.42),
+        ("Mat_Basalt_Stone", "basalt_albedo", "basalt_rough", False, 0.45),
+        ("Mat_Int_Honed_Travertine", "trav_albedo", "trav_rough", True, None),
+    )
+
+    wired: list[dict[str, Any]] = []
+    missing_mats: list[str] = []
+
+    for mat_name, albedo_key, rough_key, drop_normal, norm_strength in assignments:
+        mat = bpy.data.materials.get(mat_name)
+        if mat is None:
+            missing_mats.append(mat_name)
+            print(f"  - [warn] Material `{mat_name}` not found in scene; skipping PBR wire.")
+            continue
+
+        nt = ensure_material_nodes(mat)
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+            out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
+            if out is None:
+                out = nt.nodes.new("ShaderNodeOutputMaterial")
+            nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+        albedo_img = loaded[albedo_key] if albedo_key is not None else None
+        rough_img = loaded[rough_key]
+
+        if albedo_img is not None:
+            _disconnect_and_prune_input(nt, bsdf.inputs.get("Base Color"))
+            tex_c = nt.nodes.new("ShaderNodeTexImage")
+            tex_c.name = f"Tex_{albedo_img.name}"
+            tex_c.image = albedo_img
+            tex_c.interpolation = "Linear"
+            tex_c.extension = "REPEAT"
+            tex_c.location = (-520, 260)
+            nt.links.new(tex_c.outputs["Color"], bsdf.inputs["Base Color"])
+
+        _disconnect_and_prune_input(nt, bsdf.inputs.get("Roughness"))
+        tex_r = nt.nodes.new("ShaderNodeTexImage")
+        tex_r.name = f"Tex_{rough_img.name}"
+        tex_r.image = rough_img
+        tex_r.interpolation = "Linear"
+        tex_r.extension = "REPEAT"
+        tex_r.location = (-520, -20)
+        nt.links.new(tex_r.outputs["Color"], bsdf.inputs["Roughness"])
+
+        if drop_normal:
+            _disconnect_and_prune_input(nt, bsdf.inputs.get("Normal"))
+        elif norm_strength is not None:
+            norm_sock = bsdf.inputs.get("Normal")
+            if norm_sock is not None and norm_sock.is_linked:
+                from_node = norm_sock.links[0].from_node
+                if from_node.type == "NORMAL_MAP" and "Strength" in from_node.inputs:
+                    from_node.inputs["Strength"].default_value = float(norm_strength)
+
+        # Enforce zero Clearcoat / Sheen / custom Specular IOR on opaque PBR materials.
+        for sock_name, target_val in (
+            ("Coat Weight", 0.0),
+            ("Sheen Weight", 0.0),
+            ("Specular IOR Level", 0.5),
+        ):
+            sock = bsdf.inputs.get(sock_name)
+            if sock is not None:
+                if sock.is_linked:
+                    for link in list(sock.links):
+                        nt.links.remove(link)
+                sock.default_value = target_val
+
+        wired.append(
+            {
+                "material": mat_name,
+                "albedo": albedo_img.name if albedo_img is not None else "<preserved-base-color>",
+                "roughness": rough_img.name,
+                "normal_dropped": drop_normal,
+            }
+        )
+        print(
+            f"  - {mat_name:26s} <- albedo={wired[-1]['albedo']:28s} "
+            f"rough={rough_img.name:28s} drop_normal={drop_normal}"
+        )
+
+    # Clean up unreferenced old procedural `Tex_*` images that were fully replaced.
+    pruned_imgs: list[str] = []
+    for img in list(bpy.data.images):
+        if img.name.startswith("Tex_") and img.users == 0:
+            pruned_imgs.append(img.name)
+            try:
+                bpy.data.images.remove(img)
+            except Exception:
+                pass
+    if pruned_imgs:
+        print(f"  - Pruned {len(pruned_imgs)} superseded procedural image(s): {sorted(pruned_imgs)}")
+
+    return {
+        "images_loaded": sorted(img.name for img in loaded.values()),
+        "wired": wired,
+        "missing_materials": missing_mats,
+        "pruned_images": sorted(pruned_imgs),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Main Pipeline Entrypoint
 # ---------------------------------------------------------------------------
 
@@ -2956,7 +3152,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     # Clean empty factory scene + Cycles CPU forced immediately.
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    configure_cycles_cpu(scene, samples=args.samples, exposure=-0.15)
+    configure_cycles_cpu(scene, samples=args.samples, exposure=0.0)
 
     # Create the 8 canonical root Empty groups at (0, 0, 0).
     groups = create_canonical_groups(scene)
@@ -2968,6 +3164,13 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     interior_res = build_interior(layout, groups, str(args.assets_dir))
     print("[Build] Running build_landscape...")
     landscape_res = build_landscape(layout, groups, str(args.assets_dir))
+
+    # Execute all 30 cabin micro-detail modules (`cd_01..30`) + wire seamless 512x512 Cabin PBR maps.
+    from cabin_details import build_all_cabin_details
+
+    print("[Build] Running build_all_cabin_details (30 micro-detail packs)...")
+    details_res = build_all_cabin_details(layout, groups)
+    pbr_res = _apply_cabin_pbr_textures(DEFAULT_CABIN_PBR_DIR)
 
     # Validate all 8 groups and all 19 required v2 Prop_* nodes exist.
     validate_scene_contract(layout, groups)
@@ -3031,6 +3234,8 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         "shell": shell_res,
         "interior": interior_res,
         "landscape": landscape_res,
+        "cabin_details": details_res,
+        "cabin_pbr": pbr_res,
         "uv2": uv2_stats,
         "bake": bake_stats,
         "glb": glb_stats,
