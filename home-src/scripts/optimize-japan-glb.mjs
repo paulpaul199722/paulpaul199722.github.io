@@ -4,7 +4,7 @@
  *
  * Compresses `home-src/blender/japan_sanctuary_raw.glb` into BOTH:
  * - Desktop Ultra: `home-src/public/models/japan_sanctuary.glb` (< 2.60 MB, <= 45 vis prims, 1024px Detail Atlas < 180 KB)
- * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (<= 1.15 MB, <= 42 vis prims, 35k-65k tris, 512px Detail Atlas < 50 KB)
+ * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (<= 1.14 MB, <= 42 vis prims, 35k-65k tris, 512px Detail Atlas < 50 KB)
  *
  * Key guarantees:
  * - Strips 100% of `KHR_materials_specular`, `KHR_materials_clearcoat`, and
@@ -236,8 +236,8 @@ const PROFILE_DEFAULTS = {
     maxSeamlessPbrBytes: SEAMLESS_PBR_MOBILE_MAX_BYTES,
     maxProceduralTexSize: 256,
     webpQuality: 74,
-    maxSizeMb: 1.15,
-    warnSizeMb: 1.1,
+    maxSizeMb: 1.14,
+    warnSizeMb: 1.09,
     maxMaterials: 20,
     maxVisiblePrims: 42,
     minTriangles: 28_000,
@@ -260,8 +260,8 @@ Options:
       --max-tex-size <px>          Max non-detail-atlas texture width/height (default: 512)
       --max-procedural-tex <px>    Max procedural normal/roughness size (desktop: 512, mobile: 256)
       --webp-quality <1-100>       WebP quality for generic sRGB textures (desktop: 84, mobile: 74)
-      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 2.60, mobile: 1.15)
-      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 2.40, mobile: 1.10)
+      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 2.60, mobile: 1.14)
+      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 2.40, mobile: 1.09)
       --max-materials <n>          Maximum allowed materials (default: 20)
       --max-visible-prims <n>      Maximum allowed visible primitives (desktop: 45, mobile: 42)
       --dry-test                   Run self-test on CC0 sample GLB into os.tmpdir() and clean up
@@ -907,11 +907,29 @@ function isEmissiveMaterial(mat) {
   return Boolean(em && (em[0] > 1e-4 || em[1] > 1e-4 || em[2] > 1e-4));
 }
 
+const STANDARD_GLTF_VERTEX_ATTRS = new Set([
+  'POSITION',
+  'NORMAL',
+  'TANGENT',
+  'TEXCOORD_0',
+  'TEXCOORD_1',
+  'COLOR_0',
+  'JOINTS_0',
+  'WEIGHTS_0',
+]);
+
 function stripUnusedTangentAndEmissiveAttributes(doc) {
   let stripped = 0;
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
       const mat = prim.getMaterial();
+      for (const sem of prim.listSemantics()) {
+        if (STANDARD_GLTF_VERTEX_ATTRS.has(sem)) continue;
+        const customAttr = prim.getAttribute(sem);
+        prim.setAttribute(sem, null);
+        if (customAttr && customAttr.listParents().length === 0) customAttr.dispose();
+        stripped++;
+      }
       const tangent = prim.getAttribute('TANGENT');
       if (tangent && (!mat || !mat.getNormalTexture())) {
         prim.setAttribute('TANGENT', null);
@@ -1525,7 +1543,9 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
         t.startsWith('Koi_Fish_') ||
         t.startsWith('Collectible_Crane_'),
     );
-    const hasDetailAtlas = prims.some((p) => isDetailAtlasMaterial(p.getMaterial()));
+    const isZenGravel = name === 'Japan_Zen_Gravel_Art';
+    const hasDetailAtlas =
+      !isZenGravel && prims.some((p) => isDetailAtlasMaterial(p.getMaterial()));
     if (
       inProtectedGroup ||
       hasDetailAtlas ||
@@ -1540,6 +1560,7 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
     const inFoliageGroup = pathTokens.includes('Japan_Foliage');
     const underArchProp = ancestors.some((a) => ARCH_PROP_ANCESTOR_SET.has(a));
     const isDetailNode = pathTokens.some((t) => /^Detail_\d+/i.test(t));
+    const isEnrichFrame = /^Enrich_.*_Frame$/i.test(nonGroupLeaf);
     const isCurvedSculptMesh =
       nonGroupLeaf === 'Onsen_Pool_Sculpt' ||
       nonGroupLeaf === 'Japan_Zen_Garden' ||
@@ -1549,7 +1570,17 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
       nonGroupLeaf === 'Tea_Pavilion_Sculpt' ||
       nonGroupLeaf === 'Shishi_Odoshi_Stand' ||
       nonGroupLeaf === 'Japan_Path_Lanterns' ||
-      nonGroupLeaf === 'Japan_Arch_Bridge';
+      nonGroupLeaf === 'Japan_Arch_Bridge' ||
+      nonGroupLeaf === 'Ema_Board_Sculpt' ||
+      isEnrichFrame;
+
+    if (isZenGravel) {
+      if (!eligibleMeshes.has(mesh)) {
+        eligibleMeshes.set(mesh, 'zen_gravel');
+        eligibleTris += meshTris;
+      }
+      return;
+    }
 
     if (isDetailNode && !underArchProp) {
       const isOrganicDetail = DETAIL_ORGANIC_CURVED_RE.test(nonGroupLeaf);
@@ -1606,16 +1637,23 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
     return tris;
   };
 
-  // Adaptive ratio targeting ~42k-59.5k tris (strictly <= 66k) while protecting
-  // all Japan_Detail_Atlas, delicate planar Detail_* geometry, and landmark shells.
-  const targetMobileCeiling = opts.mobileTargetTris ?? 59_500;
+  // Adaptive ratio targeting ~42k-58k tris (strictly <= 66k) while protecting
+  // all Japan_Detail_Atlas, fabric banners, delicate planar Detail_* geometry, and low-tri hero shells.
+  const targetMobileCeiling = opts.mobileTargetTris ?? 58_000;
   const protectedTris = Math.max(0, totalTris - eligibleTris);
-  const desiredTotal = Math.max(42_000, Math.min(targetMobileCeiling, protectedTris + Math.round(eligibleTris * 0.50)));
+  const desiredTotal = Math.max(42_000, Math.min(targetMobileCeiling, protectedTris + Math.round(eligibleTris * 0.46)));
   const desiredEligible = Math.max(Math.round(eligibleTris * 0.22), desiredTotal - protectedTris);
   const globalScale =
     eligibleTris > 0
       ? Math.max(0.22, Math.min(0.85, desiredEligible / eligibleTris))
       : 0.72;
+
+  const isNaturalOrPbrSculptMat = (matName) =>
+    matName === 'Mat_JP_Granite_Stone' ||
+    matName === 'Mat_JP_Granite_Dark' ||
+    matName === 'Mat_JP_Moss_Ground' ||
+    matName === 'Mat_JP_Bamboo_Stalk' ||
+    matName === 'Mat_JP_Gold_Brass';
 
   let simplifiedPrims = 0;
   const runOrganicPass = (allowedTiers, getParams) => {
@@ -1625,30 +1663,32 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
         if (prim.getMode() !== 4) continue;
         const mat = prim.getMaterial();
         const matName = mat?.getName() || '';
+        const isArtMat = matName === 'Mat_JP_Sanctuary_Art';
         if (
-          isDetailAtlasMaterial(mat) ||
+          (isDetailAtlasMaterial(mat) && !(isArtMat && tier === 'zen_gravel')) ||
+          (isArtMat && tier !== 'zen_gravel') ||
           /emissive|glass|water|collider/i.test(matName) ||
           mat?.getAlphaMode() === 'BLEND'
         ) {
           continue;
         }
-        // On mixed landmark/detail sculpt meshes, ONLY simplify curved stone/boulder/moss/bamboo/brass
-        // lathe & organic primitives (strictly protecting Kawara roofs, Cedar decks, Lacquer beams,
-        // Detail_Atlas, Sanctuary_Art, Vending, and Ema!).
+        const primTris = getPrimitiveTriangleCount(prim);
+        // Protect compact landmark hero shells (<900 tris, e.g. Torii 476 / Tea 810 / Onsen 598)
+        // on sculpted landmarks while letting curved stone/cloth/kawara/cedar and large detail prims
+        // shed redundant tessellation via ['LockBorder'] ONLY.
+        if (tier === 'sculpt_curved' && !isNaturalOrPbrSculptMat(matName) && primTris < 180) {
+          continue;
+        }
         if (
-          (tier === 'sculpt_curved' || tier === 'detail_mixed') &&
-          matName !== 'Mat_JP_Granite_Stone' &&
-          matName !== 'Mat_JP_Granite_Dark' &&
-          matName !== 'Mat_JP_Moss_Ground' &&
-          matName !== 'Mat_JP_Bamboo_Stalk' &&
-          matName !== 'Mat_JP_Gold_Brass'
+          tier === 'sculpt_curved' &&
+          (matName === 'Mat_JP_Vermilion_Lacquer' || matName === 'Mat_JP_Cedar_Timber') &&
+          primTris < 900
         ) {
           continue;
         }
-        const primTris = getPrimitiveTriangleCount(prim);
-        const minTris = tier === 'detail_mixed' ? 60 : tier === 'detail_curved' ? 40 : 48;
+        const minTris = tier === 'detail_mixed' ? 48 : tier === 'detail_curved' ? 40 : 48;
         if (primTris <= minTris) continue;
-        const { ratio, error } = getParams(tier);
+        const { ratio, error } = getParams(tier, matName, primTris);
         if (simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error)) {
           simplifiedPrims++;
         }
@@ -1657,75 +1697,85 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
   };
 
   // Strictly ['LockBorder'] ONLY — NEVER 'Permissive'!
-  runOrganicPass(new Set(['boulder', 'trunk', 'foliage', 'detail_curved']), (tier) => ({
+  runOrganicPass(new Set(['boulder', 'trunk', 'foliage', 'detail_curved', 'detail_mixed', 'sculpt_curved']), (tier, matName) => ({
     ratio:
       tier === 'boulder'
-        ? Math.max(0.20, Math.min(0.54, globalScale * 0.78))
+        ? Math.max(0.20, Math.min(0.50, globalScale * 0.74))
         : tier === 'trunk'
-          ? Math.max(0.24, Math.min(0.60, globalScale * 0.86))
-          : tier === 'detail_curved'
-            ? Math.max(0.45, Math.min(0.72, globalScale * 0.92))
-            : Math.max(0.32, Math.min(0.72, globalScale * 0.96)),
+          ? Math.max(0.24, Math.min(0.56, globalScale * 0.82))
+          : tier === 'sculpt_curved'
+            ? isNaturalOrPbrSculptMat(matName)
+              ? Math.max(0.46, Math.min(0.66, globalScale * 0.90))
+              : Math.max(0.54, Math.min(0.76, globalScale * 0.96))
+            : tier === 'detail_curved'
+              ? Math.max(0.42, Math.min(0.68, globalScale * 0.90))
+              : Math.max(0.52, Math.min(0.76, globalScale * 0.96)),
     error:
       tier === 'boulder'
         ? 0.068
         : tier === 'trunk'
           ? 0.052
-          : tier === 'detail_curved'
-            ? 0.026
-            : 0.040,
+          : tier === 'sculpt_curved'
+            ? isNaturalOrPbrSculptMat(matName)
+              ? 0.042
+              : 0.032
+            : tier === 'detail_curved'
+              ? 0.032
+              : 0.024,
   }));
 
   let afterTris = countSceneTris();
-  // Safe LockBorder-only Pass 2: gently reduce curved granite/basalt/moss/bamboo/brass lathe rings
-  // inside landmarks & curved details if still above targetMobileCeiling.
+  // Safe LockBorder-only Pass 2: gently reduce remaining curved geometry if still above targetMobileCeiling.
   if (afterTris > targetMobileCeiling) {
-    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'detail_curved', 'detail_mixed']), (tier) => ({
+    const pass2Pressure = Math.max(0.42, Math.min(0.78, (targetMobileCeiling - 12_000) / Math.max(1, afterTris - 12_000)));
+    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'detail_curved', 'detail_mixed', 'zen_gravel']), (tier) => ({
       ratio:
-        tier === 'sculpt_curved'
-          ? 0.54
-          : tier === 'detail_curved'
-            ? 0.56
-            : tier === 'detail_mixed'
-              ? 0.62
+        tier === 'zen_gravel'
+          ? 0.52
+          : tier === 'sculpt_curved'
+            ? Math.max(0.42, pass2Pressure * 0.72)
+            : tier === 'detail_curved' || tier === 'detail_mixed'
+              ? Math.max(0.46, pass2Pressure * 0.76)
               : tier === 'boulder'
-                ? 0.34
-                : 0.42,
+                ? Math.max(0.28, pass2Pressure * 0.52)
+                : Math.max(0.36, pass2Pressure * 0.62),
       error:
-        tier === 'sculpt_curved'
-          ? 0.048
-          : tier === 'detail_curved'
-            ? 0.036
-            : tier === 'detail_mixed'
-              ? 0.028
-              : tier === 'boulder'
-                ? 0.11
-                : 0.082,
+        tier === 'zen_gravel'
+          ? 0.045
+          : tier === 'sculpt_curved'
+            ? 0.058
+            : tier === 'detail_curved'
+              ? 0.045
+              : tier === 'detail_mixed'
+                ? 0.038
+                : tier === 'boulder'
+                  ? 0.105
+                  : 0.078,
     }));
     afterTris = countSceneTris();
   }
-  if (afterTris > targetMobileCeiling + 2_000) {
-    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'foliage', 'detail_curved']), (tier) => ({
+  if (afterTris > targetMobileCeiling) {
+    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'foliage', 'detail_curved', 'detail_mixed', 'zen_gravel']), (tier) => ({
       ratio:
-        tier === 'sculpt_curved'
-          ? 0.46
-          : tier === 'detail_curved'
-            ? 0.48
-            : tier === 'boulder'
-              ? 0.28
-              : tier === 'trunk'
-                ? 0.36
-                : 0.52,
+        tier === 'zen_gravel'
+          ? 0.42
+          : tier === 'sculpt_curved'
+            ? 0.40
+            : tier === 'detail_curved' || tier === 'detail_mixed'
+              ? 0.42
+              : tier === 'boulder'
+                ? 0.24
+                : 0.34,
       error:
-        tier === 'sculpt_curved'
-          ? 0.082
-          : tier === 'detail_curved'
-            ? 0.052
-            : tier === 'boulder'
-              ? 0.18
-              : tier === 'trunk'
-                ? 0.14
-                : 0.08,
+        tier === 'zen_gravel'
+          ? 0.075
+          : tier === 'sculpt_curved'
+            ? 0.088
+            : tier === 'detail_curved' || tier === 'detail_mixed'
+              ? 0.064
+              : tier === 'boulder'
+                ? 0.16
+                : 0.12,
     }));
     afterTris = countSceneTris();
   }
@@ -2535,8 +2585,8 @@ async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSi
   const dstBuffer = await pipeline
     .ensureAlpha()
     .webp({
-      quality: isMobile ? 76 : 88,
-      alphaQuality: isMobile ? 92 : BOTANICAL_WEBP_ALPHA_QUALITY,
+      quality: isMobile ? 68 : 88,
+      alphaQuality: isMobile ? 88 : BOTANICAL_WEBP_ALPHA_QUALITY,
       effort: 6,
     })
     .toBuffer();
@@ -2951,10 +3001,12 @@ function unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile, bi
     node.setScale([s[0] * scale, s[1] * scale, s[2] * scale]);
   }
 
-  // Mobile UV2 lightmap (1024px) snaps cleanly to 10 bits (1024 exact texels) to save Meshopt bytes.
+  // Mobile UV2 lightmap (1024px) snaps cleanly to exact power-of-two grid (low bits zeroed)
+  // so Meshopt delta compression saves buffer bytes with exact 1px texel accuracy.
   const uv2Bits = bitConfig.uv2Bits ?? (isMobile ? 10 : 12);
   if (uv2Bits < 12) {
-    const uv2Factor = 65535 / ((1 << uv2Bits) - 1);
+    const uv2Step = 1 << (16 - uv2Bits);
+    const uv2Max = Math.min(65535, ((1 << uv2Bits) - 1) * uv2Step);
     const uv2Snapped = new Set();
     for (const mesh of root.listMeshes()) {
       for (const prim of mesh.listPrimitives()) {
@@ -2963,7 +3015,47 @@ function unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile, bi
         uv2Snapped.add(uv2);
         const arr = uv2.getArray();
         for (let i = 0; i < arr.length; i++) {
-          arr[i] = Math.min(65535, Math.max(0, Math.round(Math.round(arr[i] / uv2Factor) * uv2Factor)));
+          arr[i] = Math.min(uv2Max, Math.max(0, Math.round(arr[i] / uv2Step) * uv2Step));
+        }
+      }
+    }
+  }
+
+  // Mobile non-KTT UV0 on foliage/water/art (512px) snaps to 10-bit (0.5px exact texels),
+  // while Detail_Atlas / Detail_Emissive keeps full 11-bit clarity for fine plaques/lanterns.
+  const atlasUv0Bits = bitConfig.atlasUv0Bits ?? (isMobile ? 10 : 12);
+  if (isMobile && atlasUv0Bits < 11) {
+    const uv0Step = 1 << (16 - atlasUv0Bits);
+    const uv0Max = Math.min(65535, ((1 << atlasUv0Bits) - 1) * uv0Step);
+    const protectedAtlasUv0 = new Set();
+    for (const mesh of root.listMeshes()) {
+      for (const prim of mesh.listPrimitives()) {
+        const uv0 = prim.getAttribute('TEXCOORD_0');
+        const matName = prim.getMaterial()?.getName() || '';
+        if (uv0 && /detail[_\-\s]?atlas|detail[_\-\s]?emissive/i.test(matName)) {
+          protectedAtlasUv0.add(uv0);
+        }
+      }
+    }
+    const snappedNonKtt = new Set();
+    for (const mesh of root.listMeshes()) {
+      for (const prim of mesh.listPrimitives()) {
+        const mat = prim.getMaterial();
+        const uv0 = prim.getAttribute('TEXCOORD_0');
+        if (
+          !uv0 ||
+          snappedNonKtt.has(uv0) ||
+          kttMaterials.has(mat) ||
+          protectedAtlasUv0.has(uv0) ||
+          uv0.getComponentType() !== 5123 ||
+          !uv0.getNormalized()
+        ) {
+          continue;
+        }
+        snappedNonKtt.add(uv0);
+        const arr = uv0.getArray();
+        for (let i = 0; i < arr.length; i++) {
+          arr[i] = Math.min(uv0Max, Math.max(0, Math.round(arr[i] / uv0Step) * uv0Step));
         }
       }
     }
@@ -2994,7 +3086,7 @@ function unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile, bi
   );
   if (eligibleAccessors.size === 0) return;
 
-  const targetBits = isMobile ? 11 : 12;
+  const targetBits = bitConfig.kttUv0Bits ?? (isMobile ? 9 : 12);
   const kttFactor = 65535 / ((1 << targetBits) - 1);
   const unshiftedUvAccessors = new Set();
   for (const acc of eligibleAccessors) {
@@ -3771,6 +3863,8 @@ async function runOptimizationPass(opts, contract, io) {
         largePosBits: opts.mobileLargePosBits,
         smallPosBits: opts.mobileSmallPosBits,
         uv2Bits: opts.mobileUv2Bits,
+        kttUv0Bits: opts.mobileKttUv0Bits,
+        atlasUv0Bits: opts.mobileAtlasUv0Bits,
       });
     } else {
       await doc.transform(reorder({ encoder: MeshoptEncoder, target: 'size' }));
@@ -3905,25 +3999,32 @@ async function runOptimizationProfile(opts, contract, io) {
 
   const mobileTiers = [
     {
-      mobileTargetTris: 59_500,
+      mobileTargetTris: 58_000,
       mobileLargePosBits: 13,
       mobileSmallPosBits: 11,
       mobileUv2Bits: 10,
+      mobileKttUv0Bits: 9,
+      mobileAtlasUv0Bits: 10,
       allowBudgetRetry: true,
     },
     {
-      mobileTargetTris: 56_500,
+      mobileTargetTris: 55_000,
       mobileLargePosBits: 12,
       mobileSmallPosBits: 11,
       mobileUv2Bits: 10,
+      mobileKttUv0Bits: 9,
+      mobileAtlasUv0Bits: 10,
+      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 42_000),
       allowBudgetRetry: true,
     },
     {
-      mobileTargetTris: 53_500,
+      mobileTargetTris: 52_000,
       mobileLargePosBits: 12,
       mobileSmallPosBits: 10,
       mobileUv2Bits: 10,
-      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 42_000),
+      mobileKttUv0Bits: 9,
+      mobileAtlasUv0Bits: 10,
+      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 38_000),
       maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 12_288),
       allowBudgetRetry: false,
     },
