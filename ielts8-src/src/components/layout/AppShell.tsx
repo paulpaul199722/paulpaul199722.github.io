@@ -88,11 +88,10 @@ function AppShellHeader({
       animate={{ y: 0, opacity: 1 }}
       exit={
         reducedMotion
-          ? { opacity: 0, pointerEvents: 'none', transition: TRANSITION_REDUCED }
+          ? { opacity: 0, transition: TRANSITION_REDUCED }
           : {
               y: -12,
               opacity: 0,
-              pointerEvents: 'none',
               transition: NAV_DRAWER_TRANSITION,
             }
       }
@@ -105,6 +104,53 @@ function AppShellHeader({
     >
       {children}
     </m.header>
+  );
+}
+
+interface AppShellMobileNavProps {
+  reducedMotion: boolean | null;
+  navDrawerTransition: Transition;
+  children: ReactNode;
+}
+
+function AppShellMobileNav({
+  reducedMotion,
+  navDrawerTransition,
+  children,
+}: AppShellMobileNavProps) {
+  const isPresent = useIsPresent();
+
+  return (
+    <m.nav
+      aria-label="行動版底部導覽"
+      initial={
+        IS_TEST_ENV
+          ? false
+          : reducedMotion
+            ? { opacity: 0 }
+            : { y: '100%', opacity: 0 }
+      }
+      animate={{ y: 0, opacity: 1 }}
+      exit={
+        reducedMotion
+          ? { opacity: 0, transition: TRANSITION_REDUCED }
+          : {
+              y: '100%',
+              opacity: 0,
+              transition: NAV_DRAWER_TRANSITION,
+            }
+      }
+      transition={navDrawerTransition}
+      aria-hidden={!isPresent || undefined}
+      className={[
+        isPresent ? '' : 'pointer-events-none',
+        'md:hidden fixed inset-x-0 bottom-0 z-30 bg-paper-surface/95 backdrop-blur-md border-t border-hairline-default pb-[env(safe-area-inset-bottom,0px)]',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {children}
+    </m.nav>
   );
 }
 
@@ -272,11 +318,11 @@ export function AppShell({
       animate={{ opacity: 1, scale: 1 }}
       exit={
         reducedMotion
-          ? { opacity: 0, pointerEvents: 'none' }
-          : { opacity: 0, scale: 0.9, pointerEvents: 'none' }
+          ? { opacity: 0 }
+          : { opacity: 0, scale: 0.9 }
       }
       transition={syncIndicatorTransition}
-      className="col-start-1 row-start-1 inline-flex items-center justify-center"
+      className="pointer-events-none col-start-1 row-start-1 inline-flex items-center justify-center"
       aria-hidden="true"
     >
       {SyncIcon ? (
@@ -430,29 +476,10 @@ export function AppShell({
   ) : null;
 
   const mobileBottomNavElement = !hideNavigation ? (
-    <m.nav
+    <AppShellMobileNav
       key="app-shell-mobile-nav"
-      aria-label="行動版底部導覽"
-      initial={
-        IS_TEST_ENV
-          ? false
-          : reducedMotion
-            ? { opacity: 0 }
-            : { y: '100%', opacity: 0 }
-      }
-      animate={{ y: 0, opacity: 1 }}
-      exit={
-        reducedMotion
-          ? { opacity: 0, pointerEvents: 'none', transition: TRANSITION_REDUCED }
-          : {
-              y: '100%',
-              opacity: 0,
-              pointerEvents: 'none',
-              transition: NAV_DRAWER_TRANSITION,
-            }
-      }
-      transition={navDrawerTransition}
-      className="md:hidden fixed inset-x-0 bottom-0 z-30 bg-paper-surface/95 backdrop-blur-md border-t border-hairline-default pb-[env(safe-area-inset-bottom,0px)]"
+      reducedMotion={reducedMotion}
+      navDrawerTransition={navDrawerTransition}
     >
       <div className="mx-auto grid h-16 max-w-lg grid-cols-4 gap-1 px-2 py-1.5">
         {NAV_ITEMS.map(({ id, label, Icon }) => {
@@ -508,7 +535,7 @@ export function AppShell({
           );
         })}
       </div>
-    </m.nav>
+    </AppShellMobileNav>
   ) : null;
 
   return (

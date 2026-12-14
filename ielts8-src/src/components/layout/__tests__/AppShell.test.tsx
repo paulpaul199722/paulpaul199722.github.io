@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { App, buildAppViewVariants, computeTabDirection } from '../../../App';
+import { App, AppViewStage, buildAppViewVariants, computeTabDirection } from '../../../App';
+import { AnimatePresence, LazyMotion, domMax } from '../../../lib/motion';
 import { AppStoreProvider } from '../../../context/AppStore';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { ToastViewport } from '../../ui/Toast';
@@ -254,7 +255,7 @@ describe('AppShell', () => {
     expect(syncBtn.querySelectorAll('[data-sync-indicator]').length).toBe(1);
   });
 
-  it('computes directional view swap vectors, exit pointer-events guards, and reduced-motion fallbacks', () => {
+  it('computes directional view swap vectors, avoids sticky inline pointerEvents on revival, and preserves reduced-motion fallbacks', () => {
     expect(computeTabDirection('today', 'dashboard')).toBe(1);
     expect(computeTabDirection('today', 'vocab')).toBe(1);
     expect(computeTabDirection('vocab', 'sunday')).toBe(-1);
@@ -268,13 +269,66 @@ describe('AppShell', () => {
     expect(initialFn(1)).toEqual({ opacity: 0, x: 16, scale: 1 });
     expect(initialFn(-1)).toEqual({ opacity: 0, x: -16, scale: 1 });
     expect(initialFn(0)).toEqual({ opacity: 0, x: 0, scale: 0.985 });
-    expect(exitFn(1)).toMatchObject({ opacity: 0, x: -12, scale: 1, pointerEvents: 'none' });
-    expect(exitFn(-1)).toMatchObject({ opacity: 0, x: 12, scale: 1, pointerEvents: 'none' });
-    expect(exitFn(0)).toMatchObject({ opacity: 0, x: 0, scale: 0.985, pointerEvents: 'none' });
+    expect(exitFn(1)).toMatchObject({ opacity: 0, x: -12, scale: 1 });
+    expect(exitFn(-1)).toMatchObject({ opacity: 0, x: 12, scale: 1 });
+    expect(exitFn(0)).toMatchObject({ opacity: 0, x: 0, scale: 0.985 });
+    // Never write inline pointerEvents in exit variants (revived views must stay clickable via useIsPresent class)
+    expect(exitFn(1)).not.toHaveProperty('pointerEvents');
+    expect(exitFn(-1)).not.toHaveProperty('pointerEvents');
+    expect(exitFn(0)).not.toHaveProperty('pointerEvents');
 
     const reducedVariants = buildAppViewVariants(true);
     expect(reducedVariants.initial).toEqual({ opacity: 0, x: 0 });
-    expect(reducedVariants.exit).toMatchObject({ opacity: 0, x: 0, pointerEvents: 'none' });
+    expect(reducedVariants.exit).toMatchObject({ opacity: 0, x: 0 });
+    expect(reducedVariants.exit).not.toHaveProperty('pointerEvents');
+
+    // Verify AppViewStage toggles pointer-events-none purely via useIsPresent() and clears it cleanly on rapid revival
+    const { rerender, container } = render(
+      <LazyMotion features={domMax}>
+        <AnimatePresence mode="popLayout" initial={false} custom={1}>
+          <AppViewStage key="today" viewKey="today" direction={1} variants={normalVariants}>
+            <button type="button">今日按鈕</button>
+          </AppViewStage>
+        </AnimatePresence>
+      </LazyMotion>
+    );
+
+    const todayStage = container.querySelector('[data-view-key="today"]') as HTMLElement;
+    expect(todayStage.className).not.toContain('pointer-events-none');
+    expect(todayStage.style.pointerEvents).toBe('');
+
+    // Interrupt: swap to dashboard, then immediately revive today before exit completes
+    rerender(
+      <LazyMotion features={domMax}>
+        <AnimatePresence mode="popLayout" initial={false} custom={1}>
+          <AppViewStage key="dashboard" viewKey="dashboard" direction={1} variants={normalVariants}>
+            <button type="button">儀表板按鈕</button>
+          </AppViewStage>
+        </AnimatePresence>
+      </LazyMotion>
+    );
+
+    const exitingToday = container.querySelector('[data-view-key="today"]') as HTMLElement | null;
+    if (exitingToday) {
+      expect(exitingToday.className).toContain('pointer-events-none');
+      expect(exitingToday.dataset.viewExiting).toBe('true');
+      expect(exitingToday.style.pointerEvents).toBe('');
+    }
+
+    rerender(
+      <LazyMotion features={domMax}>
+        <AnimatePresence mode="popLayout" initial={false} custom={-1}>
+          <AppViewStage key="today" viewKey="today" direction={-1} variants={normalVariants}>
+            <button type="button">今日按鈕</button>
+          </AppViewStage>
+        </AnimatePresence>
+      </LazyMotion>
+    );
+
+    const revivedToday = container.querySelector('[data-view-key="today"]') as HTMLElement;
+    expect(revivedToday.className).not.toContain('pointer-events-none');
+    expect(revivedToday.dataset.viewExiting).toBeUndefined();
+    expect(revivedToday.style.pointerEvents).toBe('');
   });
 
   it('switches App views rapidly across tabs and StudySession with directional metadata and zero stale duplicate DOM', async () => {
