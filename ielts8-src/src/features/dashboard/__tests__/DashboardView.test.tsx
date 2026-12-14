@@ -10,11 +10,13 @@ import {
 } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
-import { VOCAB_LIST } from '../../../data/vocab';
+import { VOCAB_LIST, type HarvestedVocabEntry } from '../../../data/vocab';
 import * as soundFx from '../../../lib/soundFx';
+import type { KpiMetrics } from '../../../lib/srs';
 import { createDefaultAppState, saveLocalState } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { DashboardView } from '../DashboardView';
+import { RetentionCard } from '../RetentionCard';
 
 vi.mock('../../../lib/soundFx', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../lib/soundFx')>();
@@ -1585,5 +1587,166 @@ describe('DashboardView', () => {
     const confirmAlert = screen.getByRole('alert');
     expect(confirmAlert.className).toContain('flex-col');
     expect(confirmAlert.className).toContain('sm:flex-row');
+  });
+
+  it('protects the 300-core denominator on DashboardView & RetentionCard while displaying harvested and pending counts', async () => {
+    const nowIso = new Date().toISOString();
+    const mockHarvested: HarvestedVocabEntry = {
+      id: 'h888',
+      word: 'sterile',
+      acceptedForms: ['sterile'],
+      ipa: '/ˈster.aɪl/',
+      pos: 'adj',
+      band: '8.0',
+      topic: 'health',
+      isUniversal: false,
+      zhMeaning: '無菌的；貧瘠的',
+      upgradeFrom: 'empty → sterile',
+      collocations: ['sterile debate'],
+      paraphrases: ['unproductive'],
+      wordFamily: { noun: 'sterility' },
+      exampleSentence: 'The debate remained sterile.',
+      clozeSentence: 'The debate remained ______.',
+      clozeAnswer: 'sterile',
+      distractors: ['robust', 'viable', 'tangible'],
+      ieltsTip: '形容毫無成果的討論。',
+      source: 'harvested',
+    };
+
+    VOCAB_LIST.push(mockHarvested);
+    try {
+      const state = createDefaultAppState('default');
+      // 1 mastered core word + 1 mastered harvested word -> coreMatureCount=1, matureCount=2, coreVocabCount=300, totalVocabCount=301
+      state.progress[VOCAB_LIST[0].id] = {
+        box: 5,
+        nextReviewAt: '2099-01-01T00:00:00.000Z',
+        lastReviewedAt: nowIso,
+        attempts: 6,
+        correctCount: 6,
+        wrongCount: 0,
+        streak: 6,
+        learnedDate: '2026-12-01',
+        updatedAt: nowIso,
+      };
+      state.progress[mockHarvested.id] = {
+        box: 5,
+        nextReviewAt: '2099-01-01T00:00:00.000Z',
+        lastReviewedAt: nowIso,
+        attempts: 6,
+        correctCount: 6,
+        wrongCount: 0,
+        streak: 6,
+        learnedDate: '2026-12-10',
+        updatedAt: nowIso,
+      };
+      state.harvestedWords = {
+        myopic: {
+          lemma: 'myopic',
+          surfaceWord: 'myopic',
+          sourceSentence: 'Myopic policy hurts future generations.',
+          status: 'pending',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        ubiquitous: {
+          lemma: 'ubiquitous',
+          surfaceWord: 'ubiquitous',
+          sourceSentence: 'Sensors are ubiquitous in smart cities.',
+          status: 'pending',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        obsolete: {
+          lemma: 'obsolete',
+          surfaceWord: 'obsolete',
+          sourceSentence: 'Legacy hardware is obsolete.',
+          status: 'dismissed',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      };
+      saveLocalState(state);
+
+      const { unmount } = render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+      await flushStoreSync();
+
+      // Top KPI card strictly uses coreMatureCount (1) / coreVocabCount (300)
+      const kpiRegion = screen.getByRole('region', { name: '核心學習指標總覽' });
+      const box5Card = within(kpiRegion).getByText('Box 5 熟字').closest('div')!;
+      expect(within(box5Card).getByText('1')).toBeTruthy();
+      expect(within(box5Card).getByText('/ 300')).toBeTruthy();
+      expect(within(box5Card).queryByText('/ 301')).toBeNull();
+
+      // RetentionCard protects 詞庫 300 & Q1 目標 250 using core metrics while surfacing harvested + pending summary
+      const retentionSection = screen.getByText('留存掌握').closest('section')!;
+      expect(within(retentionSection).getByText('詞庫 300')).toBeTruthy();
+      expect(within(retentionSection).queryByText('詞庫 301')).toBeNull();
+      const corpusProgress = within(retentionSection).getByRole('progressbar', {
+        name: '詞庫 300',
+      });
+      expect(corpusProgress.getAttribute('aria-valuenow')).toBe('1');
+      expect(corpusProgress.getAttribute('aria-valuemax')).toBe('300');
+
+      const harvestSummary = retentionSection.querySelector(
+        '[data-harvest-progress-summary="true"]',
+      ) as HTMLElement | null;
+      expect(harvestSummary).not.toBeNull();
+      expect(harvestSummary?.textContent).toContain('+1 自收詞（熟字 1）');
+      expect(harvestSummary?.textContent).toContain('待生成 2 詞');
+
+      // Also verify direct RetentionCard calculation when harvested mature words would shift Q1 %
+      unmount();
+      const syntheticKpi: KpiMetrics = {
+        currentStreak: 3,
+        longestStreak: 5,
+        checkedInDays2027: 10,
+        checkedInDays2026Beta: 5,
+        checkedInDaysTotal: 15,
+        year2027Goal: 300,
+        matureCount: 45,
+        learningCount: 20,
+        requeuedCount: 2,
+        unseenCount: 238,
+        totalVocabCount: 305,
+        coreVocabCount: 300,
+        coreMatureCount: 40,
+        harvestedVocabCount: 5,
+        harvestedMatureCount: 5,
+        rolling7dCorrect: 18,
+        rolling7dAttempts: 20,
+        rolling7dAccuracy: 0.9,
+        rolling7dAccuracyPercent: 90,
+        accuracyHealth: 'optimal',
+        weeklyUsedWordsCount: 4,
+        weeklyUsedWordsGoal: 5,
+        yearlyUsedWordsCount: 20,
+        usedWords2027Count: 20,
+        yearlyUsedWordsGoal: 250,
+      };
+      const { container: cardContainer } = render(
+        <RetentionCard
+          kpi={syntheticKpi}
+          boxCounts={{ 0: 2, 1: 5, 2: 5, 3: 5, 4: 5, 5: 45 }}
+          unseenCount={238}
+          totalVocabCount={305}
+          pendingHarvestedCount={3}
+        />,
+      );
+      // 40 / 250 = 16% (NOT 45 / 250 = 18%)
+      const q1Ring = within(cardContainer).getByRole('progressbar', {
+        name: 'Q1 目標 250 進度',
+      });
+      expect(q1Ring.getAttribute('data-progress')).toBe('16');
+      expect(within(cardContainer).getByText('尚餘 210 詞進入 Box 5')).toBeTruthy();
+      expect(
+        cardContainer.querySelector('[data-harvest-progress-summary="true"]')?.textContent,
+      ).toBe('+5 自收詞（熟字 5） · 待生成 3 詞');
+    } finally {
+      VOCAB_LIST.pop();
+    }
   });
 });

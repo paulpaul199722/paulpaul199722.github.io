@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, RotateCcw, Search, Star, Volume2, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  RotateCcw,
+  Search,
+  Star,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
-import { TOPIC_LIST, TOPIC_META, VOCAB_LIST } from '../../data/vocab';
+import {
+  TOPIC_LIST,
+  TOPIC_META,
+  VOCAB_LIST,
+  isHarvestedVocabEntry,
+} from '../../data/vocab';
 import { useSpeech, type SpeechAudioKey } from '../../hooks/useSpeech';
 import {
   AnimatePresence,
@@ -25,7 +39,18 @@ import {
   formatLocalDate,
   isMatureWord,
 } from '../../lib/srs';
-import type { TopicId, VocabEntry, WordProgress } from '../../types/ielts';
+import {
+  getLoadedClickLexicon,
+  preloadClickLexicon,
+  resolveWordLookup,
+  type ClickLexiconData,
+} from '../../lib/wordLookup';
+import type {
+  HarvestedWord,
+  TopicId,
+  VocabEntry,
+  WordProgress,
+} from '../../types/ielts';
 import {
   Badge,
   Button,
@@ -34,9 +59,17 @@ import {
   POS_LABELS,
   type BadgeTone,
 } from '../../components/ui';
+import { InteractiveText } from '../../components/vocab';
 
 type TopicScopeFilter = 'all' | 'thematic' | TopicId;
-type MasteryFilter = 'all' | 'unseen' | 'learning' | 'mature' | 'starred';
+type MasteryFilter =
+  | 'all'
+  | 'unseen'
+  | 'learning'
+  | 'mature'
+  | 'starred'
+  | 'harvested'
+  | 'pending';
 
 const BATCH_SIZE = 30;
 const MS_PER_DAY = 86_400_000;
@@ -60,6 +93,8 @@ const MASTERY_OPTIONS: ReadonlyArray<{ id: MasteryFilter; label: string }> = [
   { id: 'learning', label: '學習中' },
   { id: 'mature', label: '熟字' },
   { id: 'starred', label: '收藏' },
+  { id: 'harvested', label: '自收生詞' },
+  { id: 'pending', label: '待生成' },
 ];
 
 const WORD_FAMILY_LABELS: ReadonlyArray<{
@@ -217,7 +252,8 @@ function StarBounceIcon({ starred, pulseSeq, reducedMotion }: StarBounceIconProp
 }
 
 export function VocabBankView() {
-  const { state, toggleStarred, recordWordReview } = useAppStore();
+  const { state, toggleStarred, recordWordReview, dismissHarvestedWord } =
+    useAppStore();
   const reducedMotion = useReducedMotion();
   const { speak, stop, isSpeaking, activeAudioKey } = useSpeech({
     accent: state.settings.accent,
@@ -229,6 +265,9 @@ export function VocabBankView() {
   const [masteryFilter, setMasteryFilter] = useState<MasteryFilter>('all');
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const [selectedWord, setSelectedWord] = useState<VocabEntry | null>(null);
+  const [clickLexicon, setClickLexicon] = useState<ClickLexiconData | null>(() =>
+    getLoadedClickLexicon(),
+  );
   const lastWordRef = useRef<VocabEntry | null>(null);
   if (selectedWord) {
     lastWordRef.current = selectedWord;
@@ -304,8 +343,11 @@ export function VocabBankView() {
   };
 
   const handleTopicFilterChange = (next: TopicScopeFilter) => {
-    if (next !== topicFilter) {
+    if (next !== topicFilter || masteryFilter === 'pending') {
       playTap();
+    }
+    if (masteryFilter === 'pending') {
+      setMasteryFilter('all');
     }
     setTopicFilter(next);
     setVisibleCount(BATCH_SIZE);
@@ -317,6 +359,11 @@ export function VocabBankView() {
     }
     setMasteryFilter(next);
     setVisibleCount(BATCH_SIZE);
+  };
+
+  const handleDismissPendingWord = (lemma: string) => {
+    playTap();
+    dismissHarvestedWord(lemma);
   };
 
   const handleMarkBox5 = (
@@ -347,8 +394,75 @@ export function VocabBankView() {
   );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isPendingView = masteryFilter === 'pending';
+
+  const pendingHarvestedItems = useMemo(() => {
+    const map = state.harvestedWords ?? {};
+    return Object.values(map)
+      .filter((item): item is HarvestedWord =>
+        Boolean(item && item.status === 'pending'),
+      )
+      .sort((a, b) => {
+        const aTs = Date.parse(a.updatedAt);
+        const bTs = Date.parse(b.updatedAt);
+        if (Number.isFinite(aTs) && Number.isFinite(bTs) && bTs !== aTs) {
+          return bTs - aTs;
+        }
+        const cmp = (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
+        if (cmp !== 0) return cmp;
+        return a.lemma.localeCompare(b.lemma);
+      });
+  }, [state.harvestedWords]);
+
+  useEffect(() => {
+    if (!isPendingView || pendingHarvestedItems.length === 0) return;
+    const loaded = getLoadedClickLexicon();
+    if (loaded) {
+      setClickLexicon(loaded);
+      return;
+    }
+    let cancelled = false;
+    void preloadClickLexicon()
+      .then((data) => {
+        if (!cancelled) {
+          setClickLexicon(data);
+        }
+      })
+      .catch(() => {
+        // Offline lexicon unavailable -> degrade gracefully without meaning summary
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPendingView, pendingHarvestedItems.length]);
+
+  const filteredPendingItems = useMemo(() => {
+    if (!normalizedQuery) return pendingHarvestedItems;
+    const looseQuery = normalizeSearchToken(normalizedQuery);
+    const matchField = (field: string | undefined): boolean => {
+      if (!field) return false;
+      const lower = field.toLowerCase();
+      if (lower.includes(normalizedQuery)) return true;
+      return (
+        looseQuery.length > 0 &&
+        normalizeSearchToken(lower).includes(looseQuery)
+      );
+    };
+    return pendingHarvestedItems.filter(
+      (item) =>
+        matchField(item.lemma) ||
+        matchField(item.surfaceWord) ||
+        matchField(item.sourceSentence),
+    );
+  }, [normalizedQuery, pendingHarvestedItems]);
+
+  const formatPendingHitCount = useCallback(
+    (count: number): string => `${count} / ${pendingHarvestedItems.length}`,
+    [pendingHarvestedItems.length],
+  );
 
   const filteredEntries = useMemo(() => {
+    if (masteryFilter === 'pending') return [];
     return VOCAB_LIST.filter((entry) => {
       if (topicFilter === 'thematic') {
         if (entry.isUniversal) return false;
@@ -370,6 +484,9 @@ export function VocabBankView() {
         return false;
       }
       if (masteryFilter === 'starred' && !starredSet.has(entry.id)) {
+        return false;
+      }
+      if (masteryFilter === 'harvested' && !isHarvestedVocabEntry(entry)) {
         return false;
       }
 
@@ -577,7 +694,9 @@ export function VocabBankView() {
                 setSearchQuery(e.target.value);
                 setVisibleCount(BATCH_SIZE);
               }}
-              placeholder="搜尋單字或釋義…"
+              placeholder={
+                isPendingView ? '搜尋待生成單字、原文或原句…' : '搜尋單字或釋義…'
+              }
               className={[
                 'w-full min-h-12 rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-default',
                 'shadow-[var(--shadow-card)] dark:shadow-none pl-10 py-2.5 text-base text-ink-primary',
@@ -596,8 +715,13 @@ export function VocabBankView() {
             className="inline-flex min-h-12 shrink-0 items-center rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3 font-ipa text-xs text-ink-tertiary tabular-nums-data whitespace-nowrap"
           >
             <AnimatedNumber
-              value={filteredEntries.length}
-              format={formatVocabHitCount}
+              key={
+                isPendingView
+                  ? `pending-${pendingHarvestedItems.length}`
+                  : `catalog-${VOCAB_LIST.length}`
+              }
+              value={isPendingView ? filteredPendingItems.length : filteredEntries.length}
+              format={isPendingView ? formatPendingHitCount : formatVocabHitCount}
             />
           </span>
         </div>
@@ -645,6 +769,10 @@ export function VocabBankView() {
           >
             {MASTERY_OPTIONS.map((opt) => {
               const active = masteryFilter === opt.id;
+              const pillLabel =
+                opt.id === 'pending' && pendingHarvestedItems.length > 0
+                  ? `${opt.label} ${pendingHarvestedItems.length}`
+                  : opt.label;
               return (
                 <button
                   key={opt.id}
@@ -662,7 +790,7 @@ export function VocabBankView() {
                       transition={masteryPillTransition}
                     />
                   )}
-                  <span className="relative z-10">{opt.label}</span>
+                  <span className="relative z-10 tabular-nums-data">{pillLabel}</span>
                 </button>
               );
             })}
@@ -676,8 +804,170 @@ export function VocabBankView() {
         </div>
       </section>
 
-      {/* Bilingual Dictionary Cards Grid or Calm Empty State */}
-      {filteredEntries.length === 0 ? (
+      {/* Pending Harvest Queue View or Bilingual Dictionary Cards Grid */}
+      {isPendingView ? (
+        pendingHarvestedItems.length === 0 ? (
+          <MotionPop key="vocab-pending-empty" y={6} initialScale={0.96}>
+            <Card
+              as="section"
+              elevation="flat"
+              padding="lg"
+              aria-label="待生成生字佇列"
+              className="py-10 text-center space-y-3"
+            >
+              <div
+                aria-hidden="true"
+                className="mx-auto flex size-11 items-center justify-center rounded-full bg-pine-tint text-pine-ink"
+              >
+                <Clock className="size-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5 max-w-md mx-auto">
+                <h2 className="type-section">尚無待生成生字</h2>
+                <p className="text-sm leading-relaxed text-ink-secondary">
+                  喺全站任何例句、題目或考官評語點擊英文單字，再按「＋加入溫書」即可加入排隊，系統會於明日 04:00 自動生成完整學習卡＋真人語音。
+                </p>
+              </div>
+              <div className="pt-1">
+                <Button variant="secondary" size="md" onClick={resetFilters}>
+                  返回全部詞庫
+                </Button>
+              </div>
+            </Card>
+          </MotionPop>
+        ) : filteredPendingItems.length === 0 ? (
+          <MotionPop key="vocab-pending-no-match" y={6} initialScale={0.96}>
+            <Card
+              as="section"
+              elevation="flat"
+              padding="lg"
+              aria-label="待生成生字佇列"
+              className="py-10 text-center space-y-3"
+            >
+              <div
+                aria-hidden="true"
+                className="mx-auto flex size-11 items-center justify-center rounded-full bg-paper-recessed text-ink-tertiary"
+              >
+                <Search className="size-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="type-section">無符合待生成生字</h2>
+                <p className="text-sm text-ink-secondary">
+                  試試調整搜尋關鍵字，或清除搜尋檢視全部排隊生字。
+                </p>
+              </div>
+              <div className="pt-1">
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => {
+                    playTap();
+                    setSearchQuery('');
+                  }}
+                >
+                  清除搜尋
+                </Button>
+              </div>
+            </Card>
+          </MotionPop>
+        ) : (
+          <section aria-label="待生成生字佇列" className="space-y-4">
+            <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:gap-3.5">
+              {filteredPendingItems.map((item) => {
+                const trimmedSurface = item.surfaceWord.trim();
+                const showSurfaceSubLabel =
+                  trimmedSurface.length > 0 && trimmedSurface !== item.lemma;
+                const lookupSummary = clickLexicon
+                  ? resolveWordLookup(item.lemma, VOCAB_LIST, clickLexicon)
+                  : null;
+                const meaningSummary = lookupSummary?.zhMeaning?.trim() || '';
+                const summaryIpa = lookupSummary?.ipa?.trim() || '';
+                const summaryPos = lookupSummary?.pos?.trim() || '';
+
+                return (
+                  <li
+                    key={item.lemma}
+                    data-pending-harvest-card={item.lemma}
+                    className="flex flex-col justify-between gap-3 rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none p-4 sm:p-5"
+                  >
+                    <div className="space-y-2.5 min-w-0">
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                        <span
+                          lang="en"
+                          translate="no"
+                          className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
+                        >
+                          {item.lemma}
+                        </span>
+                        {showSurfaceSubLabel && (
+                          <Badge tone="neutral" size="sm" lang="en">
+                            原文 {trimmedSurface}
+                          </Badge>
+                        )}
+                        {summaryIpa && (
+                          <span className="font-ipa text-xs text-ink-tertiary break-all">
+                            {summaryIpa}
+                          </span>
+                        )}
+                      </div>
+
+                      <div>
+                        <Badge tone="pine" size="sm">
+                          <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>明日 04:00 自動生成卡＋真人語音</span>
+                        </Badge>
+                      </div>
+
+                      {meaningSummary && (
+                        <p className="text-sm sm:text-base text-ink-primary leading-relaxed break-words">
+                          {summaryPos && (
+                            <span
+                              lang="en"
+                              className="mr-1.5 font-ipa text-xs text-ink-tertiary"
+                            >
+                              {summaryPos}
+                            </span>
+                          )}
+                          <span>{meaningSummary}</span>
+                        </p>
+                      )}
+
+                      {item.sourceSentence.trim() && (
+                        <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-2.5 space-y-1">
+                          <p className="text-xs font-medium text-ink-tertiary">
+                            原遇見句
+                          </p>
+                          <p
+                            lang="en"
+                            className="text-sm leading-relaxed text-ink-primary break-words"
+                          >
+                            <InteractiveText
+                              text={item.sourceSentence}
+                              sourceSentence={item.sourceSentence}
+                              sourceWordId={item.sourceWordId}
+                            />
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-end border-t border-hairline-subtle pt-3">
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        leftIcon={<Trash2 className="size-4" />}
+                        onClick={() => handleDismissPendingWord(item.lemma)}
+                        className="min-h-11"
+                      >
+                        取消收錄
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )
+      ) : filteredEntries.length === 0 ? (
         <MotionPop key="vocab-empty-state" y={6} initialScale={0.96}>
           <Card
             as="section"
@@ -830,9 +1120,16 @@ export function VocabBankView() {
                   {/* Card Reading Body: POS · Band · Topic, Cantonese/HK Meaning & Upgrade Cue */}
                   <div className="flex flex-1 flex-col justify-between gap-2.5 px-4 pb-4 pt-2 sm:px-5 sm:pb-4.5">
                     <div className="space-y-1.5">
-                      <p className="text-xs font-medium text-ink-tertiary tabular-nums-data">
-                        {POS_LABELS[entry.pos]} · Band {entry.band} · {topicMeta.label}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <p className="text-xs font-medium text-ink-tertiary tabular-nums-data">
+                          {POS_LABELS[entry.pos]} · Band {entry.band} · {topicMeta.label}
+                        </p>
+                        {isHarvestedVocabEntry(entry) && (
+                          <Badge tone="pine" size="sm">
+                            自收詞
+                          </Badge>
+                        )}
+                      </div>
                       <p className="text-base text-ink-primary leading-relaxed line-clamp-2">
                         {entry.zhMeaning}
                       </p>
@@ -954,6 +1251,11 @@ export function VocabBankView() {
                   <Badge tone="neutral" size="sm">
                     {POS_LABELS[displayWord.pos]}
                   </Badge>
+                  {isHarvestedVocabEntry(displayWord) && (
+                    <Badge tone="pine" size="sm">
+                      自收詞
+                    </Badge>
+                  )}
                 </div>
               </div>
 
@@ -1088,7 +1390,10 @@ export function VocabBankView() {
                   lang="en"
                   className="mt-1.5 rounded-[var(--radius-inner)] bg-pine-tint border border-pine-tint-border px-3.5 py-2.5 text-base font-medium text-pine-ink"
                 >
-                  {displayWord.upgradeFrom}
+                  <InteractiveText
+                    text={displayWord.upgradeFrom}
+                    sourceWordId={displayWord.id}
+                  />
                 </p>
               </div>
 
@@ -1118,7 +1423,10 @@ export function VocabBankView() {
                           lang="en"
                           className="mt-0.5 text-sm font-medium text-ink-primary break-words"
                         >
-                          {value}
+                          <InteractiveText
+                            text={value}
+                            sourceWordId={displayWord.id}
+                          />
                         </dd>
                       </div>
                     ))}
@@ -1135,7 +1443,10 @@ export function VocabBankView() {
                       lang="en"
                       className="rounded-full bg-paper-recessed border border-hairline-subtle px-3 py-1 text-sm font-medium text-ink-primary"
                     >
-                      {col}
+                      <InteractiveText
+                        text={col}
+                        sourceWordId={displayWord.id}
+                      />
                     </li>
                   ))}
                 </ul>
@@ -1149,7 +1460,10 @@ export function VocabBankView() {
                       <span aria-hidden="true" className="text-ink-tertiary">
                         —
                       </span>
-                      <span>{para}</span>
+                      <InteractiveText
+                        text={para}
+                        sourceWordId={displayWord.id}
+                      />
                     </li>
                   ))}
                 </ul>
@@ -1235,14 +1549,37 @@ export function VocabBankView() {
                   lang="en"
                   className="mt-2 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-3 text-base sm:text-[1.0625rem] leading-[1.75] text-ink-primary max-w-[65ch]"
                 >
-                  {displayWord.exampleSentence}
+                  <InteractiveText
+                    text={displayWord.exampleSentence}
+                    sourceWordId={displayWord.id}
+                  />
                 </p>
               </div>
+
+              {isHarvestedVocabEntry(displayWord) &&
+                displayWord.harvestedFromSentence?.trim() && (
+                  <div className="py-3.5">
+                    <h4 className="type-label text-ink-tertiary">收錄原句</h4>
+                    <p
+                      lang="en"
+                      className="mt-2 rounded-[var(--radius-inner)] bg-pine-tint/45 border border-pine-tint-border px-4 py-3 text-sm sm:text-base leading-relaxed text-ink-primary max-w-[65ch]"
+                    >
+                      <InteractiveText
+                        text={displayWord.harvestedFromSentence}
+                        sourceSentence={displayWord.harvestedFromSentence}
+                        sourceWordId={displayWord.id}
+                      />
+                    </p>
+                  </div>
+                )}
 
               <div className="pt-3.5">
                 <h4 className="type-label text-ink-tertiary">用法</h4>
                 <p className="mt-1.5 type-body text-ink-secondary max-w-[65ch]">
-                  {displayWord.ieltsTip}
+                  <InteractiveText
+                    text={displayWord.ieltsTip}
+                    sourceWordId={displayWord.id}
+                  />
                 </p>
               </div>
             </div>

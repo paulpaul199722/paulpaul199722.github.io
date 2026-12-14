@@ -9,14 +9,17 @@ import {
 } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
-import { VOCAB_BY_ID, VOCAB_LIST } from '../../../data/vocab';
+import { WordLookupProvider } from '../../../components/vocab';
+import { VOCAB_BY_ID, VOCAB_LIST, type HarvestedVocabEntry } from '../../../data/vocab';
 import * as useSpeechModule from '../../../hooks/useSpeech';
 import * as soundFx from '../../../lib/soundFx';
 import {
   createDefaultAppState,
+  loadLocalState,
   stateStorageKey,
 } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
+import { preloadClickLexicon } from '../../../lib/wordLookup';
 import { VocabBankView } from '../VocabBankView';
 
 function createMemoryStorage(): Storage {
@@ -1000,6 +1003,211 @@ describe('VocabBankView & 300-word bank regressions', () => {
       }
 
       fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
+    }
+  });
+
+  it('displays pending harvested words sorted newest-first, supports search & 取消收錄 dismissal, and shows calm empty guidance', async () => {
+    await preloadClickLexicon();
+    const tapSpy = vi.spyOn(soundFx, 'playTap').mockImplementation(() => {});
+
+    const seeded = createDefaultAppState('default');
+    seeded.harvestedWords = {
+      ubiquitous: {
+        lemma: 'ubiquitous',
+        surfaceWord: 'ubiquitous',
+        sourceSentence: 'Smartphones have become ubiquitous in modern classrooms.',
+        status: 'pending',
+        createdAt: '2026-12-14T07:00:00.000Z',
+        updatedAt: '2026-12-14T09:00:00.000Z',
+      },
+      sterile: {
+        lemma: 'sterile',
+        surfaceWord: 'sterilised',
+        sourceSentence: 'Hospital instruments must remain sterile during operations.',
+        sourceWordId: 'v001',
+        status: 'pending',
+        createdAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T10:00:00.000Z',
+      },
+      obsolete: {
+        lemma: 'obsolete',
+        surfaceWord: 'obsolete',
+        sourceSentence: 'Outdated factory tools are obsolete.',
+        status: 'dismissed',
+        createdAt: '2026-12-14T06:00:00.000Z',
+        updatedAt: '2026-12-14T11:00:00.000Z',
+      },
+    };
+    window.localStorage.setItem(stateStorageKey('default'), JSON.stringify(seeded));
+
+    render(
+      <AppStoreProvider>
+        <WordLookupProvider>
+          <VocabBankView />
+        </WordLookupProvider>
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const masteryGroup = screen.getByRole('group', { name: '按掌握程度篩選' });
+    const pendingTab = within(masteryGroup).getByRole('button', { name: '待生成 2' });
+    fireEvent.click(pendingTab);
+
+    expect(screen.getByText('2 / 2')).toBeTruthy();
+
+    const queueSection = screen.getByRole('region', { name: '待生成生字佇列' });
+    const cards = Array.from(
+      queueSection.querySelectorAll('[data-pending-harvest-card]'),
+    ) as HTMLElement[];
+    expect(cards.map((c) => c.getAttribute('data-pending-harvest-card'))).toEqual([
+      'sterile',
+      'ubiquitous',
+    ]);
+    expect(screen.queryByText('obsolete')).toBeNull();
+
+    // sterile card shows Newsreader lemma, surface sub-tag, 04:00 badge, interactive sentence, and >=44px 取消收錄 button
+    const sterileCard = cards[0];
+    const sterileHeadword = sterileCard.querySelector('.type-ledger-word') as HTMLElement | null;
+    expect(sterileHeadword).not.toBeNull();
+    expect(sterileHeadword?.textContent).toBe('sterile');
+    expect(within(sterileCard).getByText('原文 sterilised')).toBeTruthy();
+    expect(within(sterileCard).getByText('/ˈster.aɪl/')).toBeTruthy();
+    expect(within(sterileCard).getByText(/無菌嘅/)).toBeTruthy();
+    expect(
+      within(sterileCard).getByText('明日 04:00 自動生成卡＋真人語音'),
+    ).toBeTruthy();
+    expect(sterileCard.querySelector('[data-lookup-word="Hospital"]')).not.toBeNull();
+    expect(sterileCard.querySelector('[data-lookup-word="operations"]')).not.toBeNull();
+
+    // ubiquitous has surfaceWord === lemma, so no redundant 原文 sub-tag
+    expect(within(cards[1]).queryByText(/^原文 /)).toBeNull();
+
+    // Search filters pending queue across surfaceWord & sourceSentence
+    const searchInput = screen.getByLabelText('搜尋單字或釋義');
+    fireEvent.change(searchInput, { target: { value: 'sterilised' } });
+    expect(screen.getByText('1 / 2')).toBeTruthy();
+    expect(queueSection.querySelectorAll('[data-pending-harvest-card]')).toHaveLength(1);
+
+    fireEvent.change(searchInput, { target: { value: 'classrooms' } });
+    expect(screen.getByText('1 / 2')).toBeTruthy();
+    expect(
+      queueSection.querySelector('[data-pending-harvest-card="ubiquitous"]'),
+    ).not.toBeNull();
+
+    fireEvent.change(searchInput, { target: { value: '' } });
+    expect(screen.getByText('2 / 2')).toBeTruthy();
+
+    // Dismiss sterile via >=44px 取消收錄 button
+    const dismissSterileBtn = within(
+      queueSection.querySelector('[data-pending-harvest-card="sterile"]') as HTMLElement,
+    ).getByRole('button', { name: '取消收錄' });
+    expect(dismissSterileBtn.className).toContain('min-h-11');
+
+    const tapBefore = tapSpy.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(dismissSterileBtn);
+      await Promise.resolve();
+    });
+    expect(tapSpy.mock.calls.length).toBeGreaterThan(tapBefore);
+    expect(queueSection.querySelector('[data-pending-harvest-card="sterile"]')).toBeNull();
+    expect(within(masteryGroup).getByRole('button', { name: '待生成 1' })).toBeTruthy();
+    expect(screen.getByText('1 / 1')).toBeTruthy();
+    expect(loadLocalState('default').harvestedWords?.sterile?.status).toBe('dismissed');
+
+    // Dismiss remaining item -> shows calm empty state guidance
+    await act(async () => {
+      fireEvent.click(within(queueSection).getByRole('button', { name: '取消收錄' }));
+      await Promise.resolve();
+    });
+    expect(within(masteryGroup).getByRole('button', { name: '待生成' })).toBeTruthy();
+    expect(screen.getByText('尚無待生成生字')).toBeTruthy();
+    expect(screen.getByText(/＋加入溫書/)).toBeTruthy();
+  });
+
+  it('filters 自收生詞 with pine badge + harvestedFromSentence and enables InteractiveText lookup inside the detail modal', async () => {
+    await preloadClickLexicon();
+
+    const mockHarvestedEntry: HarvestedVocabEntry = {
+      id: 'h999',
+      word: 'sterile',
+      acceptedForms: ['sterile', 'sterility'],
+      ipa: '/ˈster.aɪl/',
+      pos: 'adj',
+      band: '8.0',
+      topic: 'health',
+      isUniversal: false,
+      zhMeaning: '無菌的；貧瘠的；毫無成果的',
+      upgradeFrom: 'empty / unproductive → sterile',
+      collocations: ['sterile debate', 'sterile environment'],
+      paraphrases: ['barren and unproductive', 'completely germ-free'],
+      wordFamily: { noun: 'sterility', verb: 'sterilise' },
+      exampleSentence:
+        'Lengthy committee hearings often produce sterile debates rather than practical reform.',
+      clozeSentence:
+        'Lengthy committee hearings often produce ______ debates rather than practical reform.',
+      clozeAnswer: 'sterile',
+      distractors: ['robust', 'viable', 'tangible'],
+      ieltsTip: 'Task 2 可用 sterile debate 形容毫無建設性的爭論。',
+      source: 'harvested',
+      harvestedFromSentence:
+        'Critics warned that the sterile rhetoric delayed urgent legislation.',
+    };
+
+    VOCAB_LIST.push(mockHarvestedEntry);
+    try {
+      render(
+        <AppStoreProvider>
+          <WordLookupProvider>
+            <VocabBankView />
+          </WordLookupProvider>
+        </AppStoreProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const masteryGroup = screen.getByRole('group', { name: '按掌握程度篩選' });
+      fireEvent.click(within(masteryGroup).getByRole('button', { name: '自收生詞' }));
+
+      expect(screen.getByText(`1 / ${VOCAB_LIST.length}`)).toBeTruthy();
+      expect(screen.getByText('自收詞')).toBeTruthy();
+
+      // Open detail modal and verify 自收詞 badge, 收錄原句, and InteractiveText tokens
+      fireEvent.click(screen.getByText('sterile').closest('button')!);
+      const detailDialog = screen.getByRole('dialog');
+      expect(within(detailDialog).getByText('自收詞')).toBeTruthy();
+      expect(within(detailDialog).getByText('收錄原句')).toBeTruthy();
+
+      // Hero headword h3 remains static (no data-lookup-word inside h3)
+      const heroHeading = within(detailDialog).getByRole('heading', {
+        level: 3,
+        name: 'sterile',
+      });
+      expect(heroHeading.querySelector('[data-lookup-word]')).toBeNull();
+
+      // All structured English prose fields carry InteractiveText word buttons
+      expect(detailDialog.querySelector('[data-lookup-word="unproductive"]')).not.toBeNull();
+      expect(detailDialog.querySelector('[data-lookup-word="sterility"]')).not.toBeNull();
+      expect(detailDialog.querySelector('[data-lookup-word="environment"]')).not.toBeNull();
+      expect(detailDialog.querySelector('[data-lookup-word="barren"]')).not.toBeNull();
+      expect(detailDialog.querySelector('[data-lookup-word="hearings"]')).not.toBeNull();
+      expect(detailDialog.querySelector('[data-lookup-word="legislation"]')).not.toBeNull();
+      expect(detailDialog.querySelector('[data-lookup-word="debate"]')).not.toBeNull();
+
+      // Clicking a word inside the detail example opens WordLookupPopover
+      const hearingsBtn = detailDialog.querySelector(
+        '[data-lookup-word="hearings"]',
+      ) as HTMLButtonElement;
+      fireEvent.click(hearingsBtn);
+
+      const dialogs = screen.getAllByRole('dialog');
+      expect(dialogs.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      VOCAB_LIST.pop();
     }
   });
 });

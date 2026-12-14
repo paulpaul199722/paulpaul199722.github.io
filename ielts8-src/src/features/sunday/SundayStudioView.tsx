@@ -67,6 +67,7 @@ import {
   POS_LABELS,
   Tabs,
 } from '../../components/ui';
+import { InteractiveText } from '../../components/vocab';
 import {
   ExaminerReviewPanel,
   type AiErrorState,
@@ -1393,8 +1394,14 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           </div>
         </div>
 
-        <p className="mt-2.5 type-body font-medium text-ink-primary max-w-[68ch]">
-          {activePrompt.question}
+        <p
+          lang="en"
+          className="mt-2.5 type-body font-medium text-ink-primary max-w-[68ch]"
+        >
+          <InteractiveText
+            text={activePrompt.question}
+            sourceSentence={activePrompt.question}
+          />
         </p>
 
         <div className="mt-1.5">
@@ -1417,7 +1424,10 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           <MotionCollapse open={showAngleHint}>
             <div className="pt-1">
               <p className="rounded-[var(--radius-inner)] bg-paper-recessed/70 px-3.5 py-2.5 text-sm leading-relaxed text-ink-secondary max-w-[68ch]">
-                {activePrompt.angleHint}
+                <InteractiveText
+                  text={activePrompt.angleHint}
+                  sourceSentence={activePrompt.angleHint}
+                />
               </p>
             </div>
           </MotionCollapse>
@@ -1577,38 +1587,65 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                       {displayedExpandedWord.zhMeaning}
                     </p>
 
+                    <p
+                      lang="en"
+                      className="mt-2.5 border-l-2 border-pine-tint-border pl-3 text-sm leading-relaxed text-ink-secondary max-w-[65ch]"
+                    >
+                      <InteractiveText
+                        text={displayedExpandedWord.exampleSentence}
+                        sourceWordId={displayedExpandedWord.id}
+                      />
+                    </p>
+
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {displayedExpandedWord.collocations.map((col, idx) => {
                         const colId = `col:${displayedExpandedWord.id}:${idx}`;
                         const colActive = isSpeaking && speakingTargetId === colId;
                         return (
-                          <button
+                          <div
                             key={col}
-                            type="button"
-                            disabled={!speechSupported}
-                            aria-label={`朗讀搭配 ${col}`}
-                            onClick={() => handleSpeakText(colId, col)}
                             className={[
-                              'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm text-left whitespace-normal break-words cursor-pointer ui-pressable',
+                              'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1 rounded-full border pl-1 pr-3 py-0.5 text-sm text-left',
                               colActive
                                 ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                                : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
+                                : 'bg-paper-surface text-ink-secondary border-hairline-default',
                             ].join(' ')}
                           >
-                            {colActive ? (
-                              <AudioWaveform
-                                active
-                                bars={3}
-                                className="h-3.5 shrink-0"
+                            <button
+                              type="button"
+                              disabled={!speechSupported}
+                              aria-label={`朗讀搭配 ${col}`}
+                              onClick={() => handleSpeakText(colId, col)}
+                              className={[
+                                'inline-flex size-9 pointer-fine:size-7 shrink-0 items-center justify-center rounded-full cursor-pointer ui-pressable disabled:opacity-40 disabled:cursor-not-allowed',
+                                colActive
+                                  ? 'text-pine-ink'
+                                  : 'text-ink-tertiary ui-hover-control',
+                              ].join(' ')}
+                            >
+                              {colActive ? (
+                                <AudioWaveform
+                                  active
+                                  bars={3}
+                                  className="h-3.5 shrink-0"
+                                />
+                              ) : (
+                                <Volume2
+                                  className="size-3.5 shrink-0 opacity-75"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                            <span
+                              lang="en"
+                              className="min-w-0 whitespace-normal break-words leading-snug"
+                            >
+                              <InteractiveText
+                                text={col}
+                                sourceWordId={displayedExpandedWord.id}
                               />
-                            ) : (
-                              <Volume2
-                                className="size-3.5 shrink-0 opacity-75"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span>{col}</span>
-                          </button>
+                            </span>
+                          </div>
                         );
                       })}
                     </div>

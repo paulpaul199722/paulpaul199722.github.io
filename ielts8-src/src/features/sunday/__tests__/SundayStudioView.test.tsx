@@ -10,6 +10,8 @@ import {
 } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
+import { MarkdownView } from '../../../components/ui';
+import { WordLookupProvider } from '../../../components/vocab';
 import {
   createDefaultAppState,
   loadLocalState,
@@ -17,6 +19,7 @@ import {
 } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import * as soundFx from '../../../lib/soundFx';
+import { preloadClickLexicon } from '../../../lib/wordLookup';
 import { SundayStudioView } from '../SundayStudioView';
 
 function createMemoryStorage(): Storage {
@@ -1545,5 +1548,124 @@ describe('SundayStudioView', () => {
       const actionsRow = markBtn.parentElement?.parentElement;
       expect(actionsRow?.contains(zhMeaning)).toBe(false);
     });
+  });
+
+  it('enables InteractiveText lookup in prompt question, angleHint, expanded target-word drawer, and ExaminerReviewPanel Markdown while protecting code/inputs/buttons', async () => {
+    await preloadClickLexicon();
+
+    const markdownFeedback = [
+      '### 1. 評分估算',
+      '論證結構嚴謹，建議將 make worse 升級為 **exacerbate** 並運用 *stringent* 政策詞彙。',
+      '- 高分替換：short-sighted policy → **myopic** governance',
+      '> Citizens expect transparent accountability from elected leaders.',
+      '- 保留行內程式碼 `rawCodeToken` 不轉成查詞按鈕',
+      '',
+      '```text',
+      'fencedCodeWord should stay plain',
+      '```',
+      '',
+      '```ielts8-score',
+      '{"tr":7.5,"cc":7.5,"lr":8.0,"gra":7.5,"overall":7.5,"topFix":"Refine closing synthesis."}',
+      '```',
+    ].join('\n');
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async () => undefined),
+        readText: vi.fn(async () => markdownFeedback),
+      },
+    });
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const { container } = render(
+      <AppStoreProvider>
+        <WordLookupProvider>
+          <SundayStudioView onOpenSyncModal={vi.fn()} />
+        </WordLookupProvider>
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByLabelText('主題'), { target: { value: 'argument' } });
+
+    // 1. Prompt question exposes interactive words with data-lookup-word
+    const writingSection = screen.getByLabelText('短文').closest('section')!;
+    const prioritiseWord = writingSection.querySelector(
+      '[data-lookup-word="prioritise"]',
+    ) as HTMLButtonElement | null;
+    expect(prioritiseWord).not.toBeNull();
+
+    // 2. Angle hint exposes interactive English terms inside Cantonese guidance
+    fireEvent.click(screen.getByRole('button', { name: '思路' }));
+    expect(
+      writingSection.querySelector('[data-lookup-word="ramifications"]'),
+    ).not.toBeNull();
+    expect(
+      writingSection.querySelector('[data-lookup-word="accountability"]'),
+    ).not.toBeNull();
+
+    // 3. Expanded target word drawer wires InteractiveText on exampleSentence & collocations with ZERO nested buttons
+    const mitigateTargetChip = Array.from(
+      writingSection.querySelectorAll('button[data-word-used]'),
+    ).find((btn) => btn.textContent?.includes('mitigate')) as HTMLButtonElement;
+    expect(mitigateTargetChip).toBeTruthy();
+    fireEvent.click(mitigateTargetChip);
+    const chipDetail = screen.getByLabelText('mitigate 詞彙詳情');
+    expect(chipDetail.querySelectorAll('[data-lookup-word]').length).toBeGreaterThan(3);
+    expect(container.querySelectorAll('button button')).toHaveLength(0);
+
+    // Textarea and select must never contain InteractiveText tokens
+    expect(screen.getByLabelText('短文').querySelector('[data-lookup-word]')).toBeNull();
+    expect(screen.getByLabelText('主題').querySelector('[data-lookup-word]')).toBeNull();
+
+    // 4. ExaminerReviewPanel MarkdownView renders interactive words in prose/bold/italic/list/quote, not in inline/fenced code
+    fireEvent.change(screen.getByLabelText('短文'), {
+      target: { value: 'Targeted policies can mitigate fiscal volatility effectively.' },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: '貼上 Gemini 評語並自動記分' }),
+      );
+    });
+
+    const examinerAside = screen.getByRole('complementary', { name: 'AI 考官批改室' });
+    const exacerbateBtn = examinerAside.querySelector(
+      '[data-lookup-word="exacerbate"]',
+    ) as HTMLButtonElement | null;
+    const stringentBtn = examinerAside.querySelector(
+      '[data-lookup-word="stringent"]',
+    ) as HTMLButtonElement | null;
+    const myopicBtn = examinerAside.querySelector(
+      '[data-lookup-word="myopic"]',
+    ) as HTMLButtonElement | null;
+    const accountabilityQuoteBtn = examinerAside.querySelector(
+      '[data-lookup-word="accountability"]',
+    ) as HTMLButtonElement | null;
+    expect(exacerbateBtn).not.toBeNull();
+    expect(stringentBtn).not.toBeNull();
+    expect(myopicBtn).not.toBeNull();
+    expect(accountabilityQuoteBtn).not.toBeNull();
+
+    // Inline <code> and fenced <pre><code> remain plain non-interactive text
+    expect(examinerAside.querySelector('[data-lookup-word="rawCodeToken"]')).toBeNull();
+    expect(examinerAside.querySelector('[data-lookup-word="fencedCodeWord"]')).toBeNull();
+
+    // Clicking an English word in ExaminerReviewPanel opens WordLookupPopover
+    fireEvent.click(myopicBtn!);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    // Verify MarkdownView defaults to interactiveWords=false (no recursive popovers inside WordLookupPopover)
+    const { container: staticMdContainer } = render(
+      <AppStoreProvider>
+        <WordLookupProvider>
+          <MarkdownView content="Plain **ubiquitous** prose without interactiveWords." />
+        </WordLookupProvider>
+      </AppStoreProvider>,
+    );
+    expect(staticMdContainer.querySelector('[data-lookup-word]')).toBeNull();
   });
 });

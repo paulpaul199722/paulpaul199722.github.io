@@ -21,6 +21,7 @@ export interface RetentionCardProps {
   boxCounts: Record<BoxLevel, number>;
   unseenCount: number;
   totalVocabCount: number;
+  pendingHarvestedCount?: number;
   onStartStudy?: (mode: SessionMode) => void;
   className?: string;
 }
@@ -30,17 +31,31 @@ export function RetentionCard({
   boxCounts,
   unseenCount,
   totalVocabCount,
+  pendingHarvestedCount = 0,
   onStartStudy,
   className = '',
 }: RetentionCardProps) {
   const reducedMotion = useReducedMotion();
-  const startedCount = totalVocabCount - unseenCount;
+  const safeTotalVocab = Math.max(1, totalVocabCount);
+  const coreVocabCount =
+    kpi.coreVocabCount > 0 ? kpi.coreVocabCount : totalVocabCount;
+  const startedCount = Math.max(0, totalVocabCount - unseenCount);
   const q1Ratio =
     Q1_MATURE_TARGET > 0
-      ? Math.min(1, Math.max(0, kpi.matureCount / Q1_MATURE_TARGET))
+      ? Math.min(1, Math.max(0, kpi.coreMatureCount / Q1_MATURE_TARGET))
       : 0;
   const q1Percent = Math.round(q1Ratio * 100);
-  const q1Remaining = Math.max(0, Q1_MATURE_TARGET - kpi.matureCount);
+  const q1Remaining = Math.max(0, Q1_MATURE_TARGET - kpi.coreMatureCount);
+  const harvestSummaryParts: string[] = [];
+  if (kpi.harvestedVocabCount > 0) {
+    harvestSummaryParts.push(
+      `+${kpi.harvestedVocabCount} 自收詞（熟字 ${kpi.harvestedMatureCount}）`,
+    );
+  }
+  if (pendingHarvestedCount > 0) {
+    harvestSummaryParts.push(`待生成 ${pendingHarvestedCount} 詞`);
+  }
+  const showHarvestSummary = harvestSummaryParts.length > 0;
   const maxBoxCount = Math.max(
     10,
     boxCounts[5],
@@ -77,7 +92,7 @@ export function RetentionCard({
           progress={q1Ratio}
           size={68}
           strokeWidth={5}
-          tone={kpi.matureCount >= 200 ? 'ok' : 'pine'}
+          tone={kpi.coreMatureCount >= 200 ? 'ok' : 'pine'}
           ariaLabel="Q1 目標 250 進度"
         >
           <span className="flex flex-col items-center leading-none">
@@ -97,7 +112,7 @@ export function RetentionCard({
             <div className="flex items-baseline justify-between gap-2 text-xs font-medium">
               <span className="truncate text-ink-secondary">Q1 目標 250</span>
               <span className="font-ipa shrink-0 text-ink-primary tabular-nums-data">
-                <AnimatedNumber value={kpi.matureCount} /> / {Q1_MATURE_TARGET}
+                <AnimatedNumber value={kpi.coreMatureCount} /> / {Q1_MATURE_TARGET}
               </span>
             </div>
             <p className="mt-0.5 type-caption truncate tabular-nums-data">
@@ -108,13 +123,21 @@ export function RetentionCard({
           </div>
           <div className="border-t border-hairline-subtle pt-2.5">
             <ProgressBar
-              value={kpi.matureCount}
-              max={totalVocabCount}
-              label="詞庫 300"
+              value={kpi.coreMatureCount}
+              max={coreVocabCount}
+              label={`詞庫 ${coreVocabCount}`}
               showPercent
               size="sm"
-              tone={kpi.matureCount >= totalVocabCount ? 'ok' : 'pine'}
+              tone={kpi.coreMatureCount >= coreVocabCount ? 'ok' : 'pine'}
             />
+            {showHarvestSummary && (
+              <p
+                data-harvest-progress-summary="true"
+                className="mt-1.5 type-caption text-pine-ink tabular-nums-data break-words"
+              >
+                {harvestSummaryParts.join(' · ')}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -142,7 +165,7 @@ export function RetentionCard({
                 <div
                   key={tier.box}
                   className={`h-full ${tier.barCls}`}
-                  style={{ width: `${(count / totalVocabCount) * 100}%` }}
+                  style={{ width: `${(count / safeTotalVocab) * 100}%` }}
                 />
               );
             })}
