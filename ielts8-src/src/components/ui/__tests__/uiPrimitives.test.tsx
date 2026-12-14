@@ -1,14 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
+  Badge,
   Button,
+  Card,
   MarkdownView,
   Modal,
   POS_LABELS,
   ProgressBar,
   Tabs,
   ThemeToggle,
+  Toast,
   ToastViewport,
+  applyThemePreference,
 } from '../index';
 
 afterEach(() => {
@@ -16,9 +20,45 @@ afterEach(() => {
   document.documentElement.removeAttribute('data-theme');
   document.documentElement.removeAttribute('data-theme-preference');
   document.documentElement.classList.remove('dark');
+  document.head.querySelectorAll('meta[name="theme-color"]').forEach((el) => el.remove());
 });
 
-describe('UI primitives Wave 2 contracts', () => {
+describe('UI primitives Warm Editorial Study Folio contracts', () => {
+  it('Button supports all variants (including pine), concentric radius, 44px floor, and capability-gated hover', () => {
+    render(
+      <>
+        <Button variant="primary">開始今日 10 分鐘</Button>
+        <Button variant="pine">已標記詞彙</Button>
+        <Button variant="secondary">今日好忙</Button>
+        <Button variant="ghost">跳過</Button>
+        <Button variant="danger">重設進度</Button>
+      </>
+    );
+
+    const primary = screen.getByRole('button', { name: '開始今日 10 分鐘' });
+    expect(primary.className).toContain('rounded-[var(--radius-control)]');
+    expect(primary.className).toContain('min-h-11');
+    expect(primary.className).toContain('bg-[var(--btn-primary-bg)]');
+    expect(primary.className).toContain('text-[var(--btn-primary-fg)]');
+    expect(primary.className).toContain('ui-pressable');
+    expect(primary.className).toContain('ui-btn-primary');
+    expect(primary.className).not.toMatch(/\bhover:/);
+
+    const pine = screen.getByRole('button', { name: '已標記詞彙' });
+    expect(pine.className).toContain('bg-pine-tint');
+    expect(pine.className).toContain('text-pine-ink');
+    expect(pine.className).toContain('ui-btn-pine');
+    expect(pine.className).not.toMatch(/\bhover:/);
+
+    const secondary = screen.getByRole('button', { name: '今日好忙' });
+    expect(secondary.className).toContain('shadow-[var(--shadow-card)]');
+    expect(secondary.className).toContain('dark:shadow-none');
+    expect(secondary.className).not.toMatch(/\bhover:/);
+
+    expect(screen.getByRole('button', { name: '跳過' }).className).toContain('ui-btn-ghost');
+    expect(screen.getByRole('button', { name: '重設進度' }).className).toContain('ui-btn-danger');
+  });
+
   it('Button multiline skips truncate wrapper and respects explicit positioning', () => {
     render(
       <>
@@ -40,6 +80,56 @@ describe('UI primitives Wave 2 contracts', () => {
     const clearBtn = screen.getByRole('button', { name: '清除' });
     expect(clearBtn.className).toContain('absolute');
     expect(clearBtn.className).not.toMatch(/\brelative\b/);
+  });
+
+  it('Card applies warm rounded geometry, light shadow, dark zero-shadow, and gated interactive hover', () => {
+    const { container } = render(
+      <>
+        <Card elevation="raised" interactive data-testid="card-raised">
+          標準卡片
+        </Card>
+        <Card elevation="recessed" padding="sm" data-testid="card-recessed">
+          凹槽容器
+        </Card>
+      </>
+    );
+
+    const raised = screen.getByTestId('card-raised');
+    expect(raised.className).toContain('rounded-[var(--radius-card)]');
+    expect(raised.className).toContain('bg-paper-surface');
+    expect(raised.className).toContain('shadow-[var(--shadow-card)]');
+    expect(raised.className).toContain('dark:shadow-none');
+    expect(raised.className).toContain('ui-card-interactive');
+    expect(raised.className).not.toMatch(/\bhover:/);
+
+    const recessed = screen.getByTestId('card-recessed');
+    expect(recessed.className).toContain('rounded-[var(--radius-inner)]');
+    expect(recessed.className).toContain('bg-paper-recessed');
+    expect(container.querySelectorAll('section').length).toBe(2);
+  });
+
+  it('Badge renders soft capsule pills across semantic tones', () => {
+    render(
+      <>
+        <Badge tone="neutral">Band 7.5</Badge>
+        <Badge tone="pine">Box 3</Badge>
+        <Badge tone="ok" size="md">
+          識晒
+        </Badge>
+      </>
+    );
+
+    const neutral = screen.getByText('Band 7.5');
+    expect(neutral.className).toContain('rounded-full');
+    expect(neutral.className).toContain('bg-paper-recessed');
+
+    const pine = screen.getByText('Box 3');
+    expect(pine.className).toContain('bg-pine-tint');
+    expect(pine.className).toContain('text-pine-ink');
+
+    const ok = screen.getByText('識晒');
+    expect(ok.className).toContain('bg-status-ok-bg');
+    expect(ok.className).toContain('text-status-ok-text');
   });
 
   it('MarkdownView safely renders structured IELTS feedback without raw HTML execution', () => {
@@ -90,9 +180,10 @@ describe('UI primitives Wave 2 contracts', () => {
     });
   });
 
-  it('Modal focus trap skips hidden links in closed details and tabindex=-1 buttons, wrapping cleanly on summary', () => {
+  it('Modal renders responsive bottom sheet / dialog, closes on Escape/backdrop, and traps focus cleanly', () => {
+    const onClose = vi.fn();
     render(
-      <Modal open onClose={() => {}} title="設定">
+      <Modal open onClose={onClose} title="設定">
         <button type="button" tabIndex={-1}>
           隱藏分頁按鈕
         </button>
@@ -109,14 +200,21 @@ describe('UI primitives Wave 2 contracts', () => {
     const summaryEl = screen.getByText('Open');
     const hiddenLink = screen.getByText('Hidden');
 
+    // Responsive Bottom Sheet (mobile) -> Centered Dialog (desktop) geometry & zero dark shadow
+    expect(dialog.className).toContain('rounded-t-[var(--radius-sheet)]');
+    expect(dialog.className).toContain('sm:rounded-[var(--radius-card)]');
+    expect(dialog.className).toContain('shadow-[var(--shadow-modal)]');
+    expect(dialog.className).toContain('dark:shadow-none');
+    expect(dialog.querySelector('.scroll-contain')).not.toBeNull();
+
+    // Mobile sheet grabber pill is present
+    expect(dialog.querySelector('.h-1.w-9')).not.toBeNull();
+
     // Simulate layout engine visibility (even if hiddenLink had offsetParent, closed details guard must exclude it)
     Object.defineProperty(closeBtn, 'offsetParent', { configurable: true, value: dialog });
     Object.defineProperty(skippedBtn, 'offsetParent', { configurable: true, value: dialog });
     Object.defineProperty(summaryEl, 'offsetParent', { configurable: true, value: dialog });
     Object.defineProperty(hiddenLink, 'offsetParent', { configurable: true, value: dialog });
-
-    // Mobile sheet grabber pill is present
-    expect(dialog.querySelector('.h-1.w-9')).not.toBeNull();
 
     // Summary must be treated as last focusable, wrapping Tab straight back to closeBtn (never hiddenLink or skippedBtn)
     summaryEl.focus();
@@ -125,24 +223,36 @@ describe('UI primitives Wave 2 contracts', () => {
 
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(summaryEl);
+
+    // Escape closes modal
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('ToastViewport caps visible stack to 2, layers above modals (z-[60]), and top-docks compactBottom on mobile with desktop right dock', () => {
+  it('ToastViewport caps visible stack to 2, layers above modals (z-[60]), and docks cleanly with soft radius', () => {
     const { container } = render(
-      <ToastViewport
-        compactBottom
-        toasts={[
-          { id: 't1', message: '第一則' },
-          { id: 't2', message: '第二則' },
-          { id: 't3', message: '第三則' },
-        ]}
-      />
+      <>
+        <Toast toast={{ id: 'single', message: '單則通知', tone: 'ok' }} />
+        <ToastViewport
+          compactBottom
+          toasts={[
+            { id: 't1', message: '第一則' },
+            { id: 't2', message: '第二則' },
+            { id: 't3', message: '第三則' },
+          ]}
+        />
+      </>
     );
+
+    const singleToast = screen.getByText('單則通知').closest('[role="status"]') as HTMLElement;
+    expect(singleToast.className).toContain('rounded-[var(--radius-inner)]');
+    expect(singleToast.className).toContain('shadow-[var(--shadow-popover)]');
+    expect(singleToast.className).toContain('dark:shadow-none');
 
     expect(screen.queryByText('第一則')).toBeNull();
     expect(screen.getByText('第二則')).toBeTruthy();
     expect(screen.getByText('第三則')).toBeTruthy();
-    const viewport = container.firstElementChild as HTMLElement;
+    const viewport = container.querySelector('[aria-live="polite"]') as HTMLElement;
     expect(viewport.className).toContain('z-[60]');
     expect(viewport.className).toContain('top-[calc(4.75rem+env(safe-area-inset-top,0px))]');
     expect(viewport.className).toContain('bottom-auto');
@@ -151,7 +261,17 @@ describe('UI primitives Wave 2 contracts', () => {
     expect(viewport.className).toContain('sm:right-6');
   });
 
-  it('ThemeToggle compact flips immediately from system to opposite theme, and radiogroup supports arrows', () => {
+  it('ThemeToggle syncs dual theme-color meta tags (#FAF7F3 / #0F1513), flips compact mode, and supports radiogroup arrows', () => {
+    const metaLight = document.createElement('meta');
+    metaLight.name = 'theme-color';
+    metaLight.media = '(prefers-color-scheme: light)';
+    metaLight.content = '#FAF7F3';
+    const metaDark = document.createElement('meta');
+    metaDark.name = 'theme-color';
+    metaDark.media = '(prefers-color-scheme: dark)';
+    metaDark.content = '#0F1513';
+    document.head.append(metaLight, metaDark);
+
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation(() => ({
@@ -160,6 +280,20 @@ describe('UI primitives Wave 2 contracts', () => {
         removeEventListener: vi.fn(),
       })),
     });
+
+    applyThemePreference('dark', false);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(metaLight.getAttribute('content')).toBe('#0F1513');
+    expect(metaDark.getAttribute('content')).toBe('#0F1513');
+
+    applyThemePreference('light', false);
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(metaLight.getAttribute('content')).toBe('#FAF7F3');
+    expect(metaDark.getAttribute('content')).toBe('#FAF7F3');
+
+    applyThemePreference('system', false);
+    expect(metaLight.getAttribute('content')).toBe('#FAF7F3');
+    expect(metaDark.getAttribute('content')).toBe('#0F1513');
 
     const onChangeCompact = vi.fn();
     render(<ThemeToggle value="system" onChange={onChangeCompact} compact />);
@@ -177,13 +311,14 @@ describe('UI primitives Wave 2 contracts', () => {
     expect(onChangeRadio).toHaveBeenCalledWith('dark');
   });
 
-  it('Tabs wires optional aria-controls and ProgressBar includes motion-reduce class', () => {
+  it('Tabs uses concentric capsule track with zero weight shift, keyboard navigation, and pill ProgressBar', () => {
+    const onTabChange = vi.fn();
     const { container } = render(
       <>
         <Tabs
           ariaLabel="檢視"
           value="a"
-          onChange={() => {}}
+          onChange={onTabChange}
           items={[
             { id: 'a', label: '分頁 A', controls: 'panel-a' },
             { id: 'b', label: '分頁 B', controls: 'panel-b' },
@@ -193,9 +328,29 @@ describe('UI primitives Wave 2 contracts', () => {
       </>
     );
 
-    expect(screen.getByRole('tab', { name: '分頁 A' }).getAttribute('aria-controls')).toBe('panel-a');
-    expect(container.querySelector('[role="progressbar"] > div')?.className).toContain(
-      'motion-reduce:transition-none'
-    );
+    const tablist = screen.getByRole('tablist', { name: '檢視' });
+    expect(tablist.className).toContain('rounded-[var(--radius-inner)]');
+    expect(tablist.className).toContain('bg-paper-recessed');
+
+    const tabA = screen.getByRole('tab', { name: '分頁 A' });
+    const tabB = screen.getByRole('tab', { name: '分頁 B' });
+    expect(tabA.getAttribute('aria-controls')).toBe('panel-a');
+    expect(tabA.className).toContain('font-medium');
+    expect(tabB.className).toContain('font-medium');
+    expect(tabA.className).toContain('bg-paper-surface');
+    expect(tabA.className).toContain('shadow-[var(--shadow-card)]');
+    expect(tabA.className).toContain('dark:border-hairline-default');
+    expect(tabA.className).toContain('dark:shadow-none');
+    expect(tabB.className).not.toMatch(/\bhover:/);
+
+    fireEvent.keyDown(tabA, { key: 'ArrowRight' });
+    expect(onTabChange).toHaveBeenCalledWith('b');
+
+    const progressTrack = container.querySelector('[role="progressbar"]') as HTMLElement;
+    const progressFill = progressTrack.firstElementChild as HTMLElement;
+    expect(progressTrack.className).toContain('rounded-full');
+    expect(progressFill.className).toContain('rounded-full');
+    expect(progressFill.className).toContain('bg-pine-solid');
+    expect(progressFill.className).toContain('motion-reduce:transition-none');
   });
 });

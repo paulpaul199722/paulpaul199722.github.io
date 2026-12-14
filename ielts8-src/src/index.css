@@ -22,6 +22,9 @@
   --color-pine-tint-border: var(--pine-tint-border);
   --color-on-accent: var(--on-accent);
 
+  --color-btn-primary-bg: var(--btn-primary-bg);
+  --color-btn-primary-fg: var(--btn-primary-fg);
+
   --color-status-ok-bg: var(--status-ok-bg);
   --color-status-ok-border: var(--status-ok-border);
   --color-status-ok-text: var(--status-ok-text);
@@ -53,6 +56,15 @@
   --color-hairline-subtle: var(--hairline-subtle);
   --color-hairline-default: var(--hairline-default);
   --color-hairline-strong: var(--hairline-strong);
+
+  --font-sans: var(--font-sans);
+  --font-serif: var(--font-serif);
+  --font-mono: var(--font-mono);
+
+  --radius-control: var(--radius-control);
+  --radius-inner: var(--radius-inner);
+  --radius-card: var(--radius-card);
+  --radius-sheet: var(--radius-sheet);
 }
 
 @layer base {
@@ -99,12 +111,12 @@
   select {
     font-family: var(--font-sans);
     font-size: 1rem;
-    caret-color: var(--ink-primary);
+    caret-color: var(--pine-ink);
   }
 
   input::placeholder,
   textarea::placeholder {
-    color: var(--ink-muted);
+    color: var(--ink-tertiary);
     opacity: 1;
   }
 
@@ -132,6 +144,7 @@
   button,
   [role="button"],
   [role="tab"],
+  [role="radio"],
   .ui-control {
     user-select: none;
     -webkit-user-select: none;
@@ -180,76 +193,58 @@
 }
 
 /* ==========================================================================
-   Typography Roles, Architectural Surfaces & Fluted Glass Gallery Stage
+   Warm Editorial Study Folio Typography, Surfaces & Tactile Primitives
    ========================================================================== */
 @layer components {
-  /* High-Legibility Display Roles (Atkinson Hyperlegible Next, sturdy 600 upright) */
-  .type-display-word {
-    font-family: var(--font-display);
-    font-style: normal;
-    font-weight: 600;
-    font-size: clamp(2.4rem, 5.5vw, 4.25rem);
-    line-height: 1.06;
-    letter-spacing: -0.015em;
-    color: var(--ink-primary);
-  }
-
+  /* Editorial English Academic Headword Roles (Newsreader optical serif) */
   .type-headword {
-    font-family: var(--font-display);
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
     font-style: normal;
     font-weight: 600;
     font-size: 2rem;
     line-height: 1.15;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.02em;
     color: var(--ink-primary);
   }
 
-  .type-display-num,
-  .type-kpi {
-    font-family: var(--font-display);
+  .type-display-word {
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
     font-style: normal;
     font-weight: 600;
-    font-size: clamp(2rem, 3.6vw, 3.1rem);
-    line-height: 1.04;
-    letter-spacing: -0.015em;
-    font-variant-numeric: tabular-nums;
-    color: var(--ink-primary);
-  }
-
-  .type-masthead {
-    font-family: var(--font-display);
-    font-style: normal;
-    font-weight: 600;
-    font-size: 1.125rem;
-    line-height: 1;
-    letter-spacing: -0.015em;
+    font-size: clamp(2.125rem, 5vw, 3.25rem);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
     color: var(--ink-primary);
   }
 
   .type-ledger-word {
-    font-family: var(--font-display);
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
     font-style: normal;
     font-weight: 600;
-    font-size: clamp(1.25rem, 1.8vw, 1.625rem);
-    line-height: 1.15;
-    letter-spacing: -0.01em;
+    font-size: clamp(1.25rem, 1.8vw, 1.5rem);
+    line-height: 1.2;
+    letter-spacing: -0.015em;
     color: var(--ink-primary);
   }
 
   .font-editorial {
-    font-family: var(--font-display);
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
     font-style: normal;
     font-weight: 600;
   }
 
-  /* UI & CJK Prose Roles (Atkinson Hyperlegible Next + Noto Sans TC) */
+  /* UI, KPI & Bilingual zh-Hant-HK / English Prose Roles (Plus Jakarta Sans + Noto Sans TC) */
   .type-title {
     font-family: var(--font-sans);
     font-style: normal;
-    font-size: clamp(1.375rem, 2.2vw, 1.75rem);
+    font-size: 1.5rem;
     font-weight: 600;
     line-height: 1.25;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.02em;
     color: var(--ink-primary);
     text-wrap: balance;
   }
@@ -257,7 +252,7 @@
   .type-section {
     font-family: var(--font-sans);
     font-style: normal;
-    font-size: 1.0625rem;
+    font-size: 1.125rem;
     font-weight: 600;
     line-height: 1.35;
     letter-spacing: -0.01em;
@@ -265,11 +260,33 @@
     text-wrap: balance;
   }
 
+  .type-display-num,
+  .type-kpi {
+    font-family: var(--font-sans);
+    font-style: normal;
+    font-weight: 600;
+    font-size: 1.75rem;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-primary);
+  }
+
+  .type-masthead {
+    font-family: var(--font-sans);
+    font-style: normal;
+    font-weight: 700;
+    font-size: 1.0625rem;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
+  }
+
   .type-body {
     font-family: var(--font-sans);
     font-size: 1rem;
     font-weight: 400;
-    line-height: 1.65;
+    line-height: 1.6;
     color: var(--ink-primary);
     text-wrap: pretty;
   }
@@ -282,7 +299,7 @@
     font-family: var(--font-sans);
     font-size: 1.125rem;
     font-weight: 400;
-    line-height: 1.8;
+    line-height: 1.75;
     max-width: 65ch;
     color: var(--ink-primary);
     text-wrap: pretty;
@@ -305,9 +322,9 @@
   .type-caption {
     font-family: var(--font-sans);
     font-size: 0.75rem;
-    font-weight: 400;
-    line-height: 1.45;
-    color: var(--ink-muted);
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--ink-tertiary);
   }
 
   .font-ipa,
@@ -321,25 +338,27 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Shared De-Carded Architectural Sections, Sheets & Ledgers */
+  /* Warm Folio Surface Helpers (backward compatible with Wave 2 migration) */
   .arch-section {
-    border-top: 1px solid var(--hairline-strong);
+    border-top: 1px solid var(--hairline-default);
     padding-top: 1.5rem;
   }
 
   .arch-sheet {
     background-color: var(--paper-surface);
     border: 1px solid var(--hairline-default);
-    border-radius: 0px;
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
   }
 
   .arch-ledger {
-    border-top: 1px solid var(--hairline-default);
-    border-bottom: 1px solid var(--hairline-default);
+    border: 1px solid var(--hairline-default);
+    border-radius: var(--radius-card);
+    overflow: hidden;
   }
 
   .arch-ledger > * + * {
-    border-top: 1px solid var(--hairline-default);
+    border-top: 1px solid var(--hairline-subtle);
   }
 
   /* App Shell & Chapter Reading-Veil Scrim */
@@ -358,16 +377,16 @@
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    background: color-mix(in oklch, var(--bg) 92%, transparent);
+    background: color-mix(in oklch, var(--bg) 94%, transparent);
   }
 
   .app-shell[data-chapter="home"]::before,
   .app-shell[data-chapter="complete"]::before {
     background: linear-gradient(
       180deg,
-      transparent 14%,
-      color-mix(in oklch, var(--bg) 86%, transparent) 32%,
-      color-mix(in oklch, var(--bg) 94%, transparent) 100%
+      color-mix(in oklch, var(--bg) 78%, transparent) 0%,
+      color-mix(in oklch, var(--bg) 92%, transparent) 32%,
+      var(--bg) 100%
     );
   }
 
@@ -376,10 +395,9 @@
     .app-shell[data-chapter="complete"]::before {
       background: linear-gradient(
         90deg,
-        color-mix(in oklch, var(--bg) 86%, transparent) 0%,
-        color-mix(in oklch, var(--bg) 70%, transparent) 58%,
-        color-mix(in oklch, var(--bg) 16%, transparent) 82%,
-        transparent 100%
+        color-mix(in oklch, var(--bg) 94%, transparent) 0%,
+        color-mix(in oklch, var(--bg) 88%, transparent) 64%,
+        color-mix(in oklch, var(--bg) 68%, transparent) 100%
       );
     }
 
@@ -389,14 +407,14 @@
     .app-shell[data-chapter="dashboard"]::before {
       background: linear-gradient(
         90deg,
-        color-mix(in oklch, var(--bg) 92%, transparent) 0%,
-        color-mix(in oklch, var(--bg) 88%, transparent) 72%,
-        color-mix(in oklch, var(--bg) 38%, transparent) 100%
+        color-mix(in oklch, var(--bg) 96%, transparent) 0%,
+        color-mix(in oklch, var(--bg) 94%, transparent) 72%,
+        color-mix(in oklch, var(--bg) 82%, transparent) 100%
       );
     }
   }
 
-  /* Full-Viewport Fluted Glass Backdrop & 8-Blade Pure CSS Fallback */
+  /* Full-Viewport Backdrop Compatibility Layer */
   .gallery-stage {
     position: fixed;
     inset: 0;
@@ -464,14 +482,14 @@
     grid-template-columns: repeat(8, minmax(0, 1fr));
     gap: 3px;
     transform: perspective(760px) rotateY(-6deg);
-    opacity: 0.78;
+    opacity: 0.45;
   }
 
   .gallery-stage[data-chapter="study"] .gallery-fallback-flutes,
   .gallery-stage[data-chapter="vocab"] .gallery-fallback-flutes,
   .gallery-stage[data-chapter="sunday"] .gallery-fallback-flutes,
   .gallery-stage[data-chapter="dashboard"] .gallery-fallback-flutes {
-    opacity: 0.42;
+    opacity: 0.24;
   }
 
   .gallery-fallback-blade {
@@ -509,8 +527,8 @@
     background: linear-gradient(
       180deg,
       transparent 14%,
-      color-mix(in oklch, var(--bg) 82%, transparent) 38%,
-      color-mix(in oklch, var(--bg) 92%, transparent) 100%
+      color-mix(in oklch, var(--bg) 86%, transparent) 38%,
+      color-mix(in oklch, var(--bg) 96%, transparent) 100%
     );
   }
 
@@ -551,7 +569,7 @@
       block-size: auto;
       gap: clamp(3px, 0.45vw, 7px);
       transform: perspective(960px) rotateY(-9deg);
-      opacity: 1;
+      opacity: 0.55;
     }
 
     .gallery-stage[data-chapter="study"] .gallery-fallback-flutes,
@@ -559,20 +577,20 @@
     .gallery-stage[data-chapter="sunday"] .gallery-fallback-flutes,
     .gallery-stage[data-chapter="dashboard"] .gallery-fallback-flutes {
       inset-inline: 68vw 2vw;
-      opacity: 0.48;
+      opacity: 0.28;
     }
 
     .gallery-fallback-veil {
       background: linear-gradient(
         90deg,
-        color-mix(in oklch, var(--bg) 80%, transparent) 0%,
-        color-mix(in oklch, var(--bg) 42%, transparent) 58%,
+        color-mix(in oklch, var(--bg) 88%, transparent) 0%,
+        color-mix(in oklch, var(--bg) 56%, transparent) 58%,
         transparent 82%
       );
     }
   }
 
-  /* Compact /home/ Moon/Sun Theme Toggle Crossfade */
+  /* Compact Moon/Sun Theme Toggle Crossfade */
   .theme-toggle__icons {
     display: grid;
     place-items: center;
@@ -626,56 +644,53 @@
   @media (prefers-reduced-motion: no-preference) {
     :root[data-theme-ready="true"] .theme-toggle__icon {
       transition:
-        opacity 280ms var(--ease-icon),
-        transform 280ms var(--ease-icon),
-        filter 280ms var(--ease-icon);
+        opacity 260ms var(--ease-icon),
+        transform 260ms var(--ease-icon),
+        filter 260ms var(--ease-icon);
     }
   }
 
-  /* Signature Architectural Ruled Cloze Blank (IBM Plex Sans, sharp 2px hairline) */
+  /* Signature Ruled Examination Cloze Blank */
   .cloze-blank {
     display: inline-flex;
     align-items: baseline;
     justify-content: center;
     min-width: 6.5rem;
-    padding: 0 0.5rem 0.0625rem;
+    padding: 0.0625rem 0.5rem 0.0625rem;
     margin: 0 0.25rem;
     border-bottom: 2px solid var(--hairline-strong);
-    border-radius: 0px;
+    border-radius: 6px 6px 0 0;
     font-family: var(--font-sans);
     font-weight: 500;
     color: var(--ink-primary);
-    transition: border-color var(--dur-fast) var(--ease-out),
+    transition:
+      border-color var(--dur-fast) var(--ease-out),
       background-color var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out);
   }
 
   .cloze-blank[data-state="filled"] {
-    border-bottom-color: var(--ink-primary);
-    background-color: var(--paper-recessed);
-    color: var(--ink-primary);
-    border-radius: 0px;
+    border-bottom-color: var(--pine-solid);
+    background-color: var(--pine-tint);
+    color: var(--pine-ink);
   }
 
   .cloze-blank[data-state="correct"] {
     border-bottom-color: var(--status-ok-text);
     background-color: var(--status-ok-bg);
     color: var(--status-ok-text);
-    border-radius: 0px;
   }
 
   .cloze-blank[data-state="warn"] {
     border-bottom-color: var(--status-warn-text);
     background-color: var(--status-warn-bg);
     color: var(--status-warn-text);
-    border-radius: 0px;
   }
 
   .cloze-blank[data-state="wrong"] {
     border-bottom-color: var(--status-err-text);
     background-color: var(--status-err-bg);
     color: var(--status-err-text);
-    border-radius: 0px;
   }
 
   /* Safe-Area Helpers */
@@ -691,7 +706,7 @@
     overscroll-behavior: contain;
   }
 
-  /* Interactive Motion Primitives */
+  /* Interactive Tactile Motion Primitives */
   .ui-pressable {
     transition:
       transform var(--dur-press) var(--ease-press),
@@ -705,12 +720,23 @@
     transform: scale(0.98);
   }
 
+  /* Immediate active tint feedback for primary Oxford Pine CTA */
+  .ui-btn-primary:active:not(:disabled) {
+    background-color: var(--pine-active);
+  }
+
   .ui-modal-backdrop {
     animation: ui-backdrop-enter var(--dur-base) var(--ease-out) both;
   }
 
   .ui-modal-panel {
-    animation: ui-modal-enter var(--dur-base) var(--ease-out) both;
+    animation: ui-sheet-enter var(--dur-base) var(--ease-out) both;
+  }
+
+  @media (min-width: 40rem) {
+    .ui-modal-panel {
+      animation: ui-modal-enter var(--dur-base) var(--ease-out) both;
+    }
   }
 
   .ui-toast-item {
@@ -722,9 +748,50 @@
   }
 }
 
+/* ==========================================================================
+   Capability-Gated Hover Rules (Zero Sticky Hover on Touch Devices)
+   ========================================================================== */
 @media (hover: hover) and (pointer: fine) {
+  .ui-btn-primary:hover:not(:disabled) {
+    background-color: var(--pine-hover);
+  }
+
+  .ui-btn-pine:hover:not(:disabled) {
+    background-color: color-mix(in oklch, var(--pine-tint) 82%, var(--pine-solid) 18%);
+    border-color: var(--pine-ink);
+  }
+
+  .ui-btn-secondary:hover:not(:disabled) {
+    background-color: var(--paper-hover);
+    border-color: var(--hairline-strong);
+  }
+
+  .ui-btn-ghost:hover:not(:disabled) {
+    background-color: var(--paper-hover);
+    color: var(--ink-primary);
+  }
+
+  .ui-btn-danger:hover:not(:disabled) {
+    background-color: color-mix(in oklch, var(--status-err-bg) 86%, var(--status-err-text) 14%);
+    border-color: var(--status-err-text);
+  }
+
   .ui-hover-surface:hover:not(:disabled) {
     background-color: var(--paper-hover);
+  }
+
+  .ui-hover-control:hover:not(:disabled) {
+    background-color: var(--paper-hover);
+    border-color: var(--hairline-default);
+  }
+
+  .ui-tab-inactive:hover:not(:disabled) {
+    color: var(--ink-primary);
+  }
+
+  .ui-card-interactive:hover {
+    background-color: var(--paper-hover);
+    border-color: var(--hairline-strong);
   }
 }
 
@@ -737,14 +804,25 @@
   }
 }
 
-@keyframes ui-modal-enter {
+@keyframes ui-sheet-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(16px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes ui-modal-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
   }
 }
 

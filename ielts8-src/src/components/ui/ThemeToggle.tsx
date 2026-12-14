@@ -2,8 +2,8 @@ import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import type { ThemePreference } from '../../types/ielts';
 
-const LIGHT_CHROME_HEX = '#E6E6E2';
-const DARK_CHROME_HEX = '#0A0B0C';
+const LIGHT_CHROME_HEX = '#FAF7F3';
+const DARK_CHROME_HEX = '#0F1513';
 const THEME_STORAGE_KEY = 'ielts8_theme';
 
 export interface ThemeToggleProps {
@@ -129,9 +129,8 @@ export function ThemeToggle({
         onClick={() => handleSelect(nextTheme)}
         className={[
           'relative inline-grid place-items-center shrink-0 size-11 p-0',
-          'rounded-[2px] border border-transparent bg-transparent text-ink-primary',
-          'cursor-pointer ui-pressable motion-reduce:transition-none',
-          'hover:border-hairline-default hover:bg-paper-hover',
+          'rounded-[var(--radius-control)] border border-transparent bg-transparent text-ink-primary',
+          'cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none',
           className,
         ]
           .filter(Boolean)
@@ -196,7 +195,7 @@ export function ThemeToggle({
       role="radiogroup"
       aria-label="外觀模式"
       className={[
-        'inline-flex items-center gap-1 p-1 rounded-[2px] bg-paper-recessed border border-hairline-default',
+        'inline-flex items-center gap-1 p-1 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle',
         className,
       ]
         .filter(Boolean)
@@ -219,10 +218,10 @@ export function ThemeToggle({
             onKeyDown={(e) => handleRadioKeyDown(e, idx)}
             className={[
               'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 px-3 py-1.5',
-              'rounded-[2px] border text-sm font-medium cursor-pointer ui-pressable motion-reduce:transition-none',
+              'rounded-[calc(var(--radius-inner)-4px)] border text-sm font-medium cursor-pointer ui-pressable motion-reduce:transition-none',
               selected
-                ? 'bg-paper-surface text-ink-primary border-hairline-strong'
-                : 'border-transparent text-ink-secondary hover:text-ink-primary',
+                ? 'bg-paper-surface text-ink-primary border-transparent shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none'
+                : 'border-transparent text-ink-secondary ui-tab-inactive',
             ].join(' ')}
           >
             <Icon className="size-3.5 shrink-0" aria-hidden="true" />

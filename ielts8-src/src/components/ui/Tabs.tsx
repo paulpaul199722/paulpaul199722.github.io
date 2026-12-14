@@ -84,12 +84,12 @@ export function Tabs<T extends string = string>({
               onClick={() => onChange(item.id)}
               onKeyDown={(e) => handleKeyDown(e, idx)}
               className={[
-                'relative inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 py-2 rounded-none',
+                'relative inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 py-2 rounded-t-[8px]',
                 'text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer ui-pressable',
                 'border-b-2 -mb-px transition-colors duration-150 motion-reduce:transition-none',
                 selected
-                  ? 'border-ink-primary text-ink-primary'
-                  : 'border-transparent text-ink-muted hover:text-ink-primary',
+                  ? 'border-pine-solid text-pine-ink'
+                  : 'border-transparent text-ink-tertiary ui-tab-inactive',
                 fullWidth ? 'flex-1' : '',
                 'disabled:opacity-45 disabled:cursor-not-allowed',
               ]
@@ -98,7 +98,7 @@ export function Tabs<T extends string = string>({
             >
               <span>{item.label}</span>
               {item.badge !== undefined && (
-                <span className="font-ipa tabular-nums-data text-xs text-ink-muted">{item.badge}</span>
+                <span className="font-ipa tabular-nums-data text-xs text-ink-tertiary">{item.badge}</span>
               )}
             </button>
           );
@@ -113,7 +113,7 @@ export function Tabs<T extends string = string>({
       aria-label={ariaLabel}
       className={[
         'inline-flex max-w-full items-center gap-1 overflow-x-auto p-1',
-        'rounded-[2px] bg-paper-recessed border border-hairline-default',
+        'rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle',
         fullWidth ? 'w-full' : '',
         className,
       ]
@@ -137,11 +137,11 @@ export function Tabs<T extends string = string>({
             onClick={() => onChange(item.id)}
             onKeyDown={(e) => handleKeyDown(e, idx)}
             className={[
-              'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 px-3 py-1.5',
-              'rounded-[2px] border text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer ui-pressable motion-reduce:transition-none',
+              'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 px-3.5 py-1.5',
+              'rounded-[calc(var(--radius-inner)-4px)] border text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer ui-pressable motion-reduce:transition-none',
               selected
-                ? 'bg-paper-surface text-ink-primary border-hairline-strong'
-                : 'border-transparent text-ink-secondary hover:text-ink-primary',
+                ? 'bg-paper-surface text-ink-primary border-transparent shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none'
+                : 'border-transparent text-ink-secondary ui-tab-inactive',
               fullWidth ? 'flex-1' : '',
               'disabled:opacity-45 disabled:cursor-not-allowed',
             ]
@@ -152,8 +152,8 @@ export function Tabs<T extends string = string>({
             {item.badge !== undefined && (
               <span
                 className={[
-                  'font-ipa tabular-nums-data rounded-[2px] px-1.5 py-0.5 text-xs leading-none',
-                  selected ? 'bg-ink-primary text-on-accent' : 'bg-paper-surface/70 text-ink-muted',
+                  'font-ipa tabular-nums-data rounded-full px-1.5 py-0.5 text-xs leading-none',
+                  selected ? 'bg-pine-tint text-pine-ink' : 'bg-paper-surface/70 text-ink-tertiary',
                 ].join(' ')}
               >
                 {item.badge}

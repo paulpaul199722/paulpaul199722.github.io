@@ -12,14 +12,17 @@ export interface CardProps extends HTMLAttributes<HTMLElement> {
 }
 
 const ELEVATION_CLASSES: Record<CardElevation, string> = {
-  raised: 'bg-paper-surface border border-hairline-default rounded-none',
-  flat: 'bg-transparent border-t border-hairline-strong rounded-none',
-  recessed: 'bg-paper-recessed border border-hairline-default rounded-[2px]',
+  raised:
+    'bg-paper-surface border border-hairline-default rounded-[var(--radius-card)] shadow-[var(--shadow-card)] dark:shadow-none',
+  flat:
+    'bg-paper-surface border border-hairline-subtle rounded-[var(--radius-card)]',
+  recessed:
+    'bg-paper-recessed border border-hairline-subtle rounded-[var(--radius-inner)]',
 };
 
 const PADDING_CLASSES: Record<CardPadding, string> = {
   none: 'p-0',
-  sm: 'p-3 sm:p-4',
+  sm: 'p-3.5 sm:p-4',
   md: 'p-4 sm:p-5',
   lg: 'p-5 sm:p-6',
 };
@@ -39,7 +42,7 @@ export function Card({
         ELEVATION_CLASSES[elevation],
         PADDING_CLASSES[padding],
         interactive
-          ? 'transition-colors duration-150 ease-[var(--ease-out)] motion-reduce:transition-none hover:bg-paper-hover'
+          ? 'ui-card-interactive transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none'
           : '',
         className,
       ]

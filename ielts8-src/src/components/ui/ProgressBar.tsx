@@ -12,14 +12,14 @@ export interface ProgressBarProps {
 }
 
 const TONE_FILL: Record<ProgressTone, string> = {
-  pine: 'bg-ink-primary',
+  pine: 'bg-pine-solid',
   ok: 'bg-pine-solid',
   warn: 'bg-status-warn-text',
 };
 
 const SIZE_HEIGHT: Record<ProgressSize, string> = {
-  sm: 'h-[2px]',
-  md: 'h-1',
+  sm: 'h-1.5',
+  md: 'h-2.5',
 };
 
 export function ProgressBar({
@@ -51,13 +51,13 @@ export function ProgressBar({
         aria-valuemax={safeMax}
         aria-valuenow={clamped}
         className={[
-          'w-full overflow-hidden rounded-none bg-paper-recessed',
+          'w-full overflow-hidden rounded-full bg-paper-recessed',
           SIZE_HEIGHT[size],
         ].join(' ')}
       >
         <div
           className={[
-            'h-full w-full origin-left rounded-none',
+            'h-full w-full origin-left rounded-full',
             'transition-transform duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
             TONE_FILL[tone],
           ].join(' ')}
