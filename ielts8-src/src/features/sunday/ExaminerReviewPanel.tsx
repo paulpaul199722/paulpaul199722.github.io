@@ -243,13 +243,13 @@ export function ExaminerReviewPanel({
         {displayedAiError && (
           <div
             role={aiError ? 'alert' : undefined}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
+            className="flex flex-col gap-2.5 rounded-[var(--radius-control)] bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
           >
-            <div className="flex items-start gap-2 min-w-0 flex-1">
+            <div className="flex items-start gap-2 min-w-0">
               <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>{displayedAiError.message}</span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+            <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
               {(displayedAiError.code === 'rate_limit' ||
                 displayedAiError.code === 'network' ||
                 displayedAiError.code === 'timeout' ||
@@ -375,25 +375,18 @@ export function ExaminerReviewPanel({
             sparkleKey={reviewBurstKey}
           />
         ) : (
-          <div className="rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed/70 p-3.5 space-y-3">
+          <div className="space-y-2.5" data-examiner-readiness="true">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink-secondary">
                 IELTS 四維批改指標
               </span>
-              <div className="flex items-center gap-1">
-                {BAND_DIMENSION_CODES.map((code) => (
-                  <span
-                    key={code}
-                    className="rounded-full border border-hairline-subtle bg-paper-surface px-2 py-0.5 font-ipa text-xs text-ink-tertiary"
-                  >
-                    {code}
-                  </span>
-                ))}
-              </div>
+              <span className="font-ipa text-xs text-ink-tertiary">
+                {BAND_DIMENSION_CODES.join(' · ')}
+              </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-hairline-subtle bg-paper-surface px-3 py-2">
+            <div className="grid grid-cols-2 divide-x divide-hairline-subtle rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed/55 text-xs">
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                 <span className="text-ink-tertiary">目標詞</span>
                 <span
                   className={[
@@ -408,7 +401,7 @@ export function ExaminerReviewPanel({
                 </span>
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-hairline-subtle bg-paper-surface px-3 py-2">
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                 <span className="text-ink-tertiary">字數進度</span>
                 <span
                   className={[
@@ -549,7 +542,7 @@ export function ExaminerReviewPanel({
         {IS_TEST_ENV ? (
           <details className="group rounded-[var(--radius-inner)] border border-hairline-default bg-paper-recessed/50 overflow-hidden">
             <summary className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-sm font-medium text-ink-secondary ui-hover-surface transition-colors duration-150 motion-reduce:transition-none">
-              <span className="min-w-0 truncate">進階：自備 API Key 直接批改</span>
+              <span className="min-w-0 truncate">進階：自備 API Key</span>
               <div className="flex items-center gap-2 shrink-0">
                 <Badge tone={hasLocalAiKey ? 'pine' : 'neutral'} size="sm">
                   {hasLocalAiKey ? providerLabel : '未設 Key'}
@@ -574,7 +567,7 @@ export function ExaminerReviewPanel({
               }}
               className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-sm font-medium text-ink-secondary ui-hover-surface transition-colors duration-150 motion-reduce:transition-none"
             >
-              <span className="min-w-0 truncate">進階：自備 API Key 直接批改</span>
+              <span className="min-w-0 truncate">進階：自備 API Key</span>
               <div className="flex items-center gap-2 shrink-0">
                 <Badge tone={hasLocalAiKey ? 'pine' : 'neutral'} size="sm">
                   {hasLocalAiKey ? providerLabel : '未設 Key'}

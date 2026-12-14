@@ -165,7 +165,7 @@ describe('SundayStudioView', () => {
     expect(screen.getByRole('status').textContent).toContain('已複製批改 Prompt');
 
     // Secondary BYOK direct review is collapsed by default inside <details>
-    const byokSummary = screen.getByText('進階：自備 API Key 直接批改');
+    const byokSummary = screen.getByText('進階：自備 API Key');
     const byokDetails = byokSummary.closest('details') as HTMLDetailsElement;
     expect(byokDetails).toBeTruthy();
     expect(byokDetails.open).toBe(false);
@@ -444,7 +444,7 @@ describe('SundayStudioView', () => {
       });
 
       // BYOK <details> is collapsed by default
-      const byokSummary = screen.getByText('進階：自備 API Key 直接批改');
+      const byokSummary = screen.getByText('進階：自備 API Key');
       const byokDetails = byokSummary.closest('details') as HTMLDetailsElement;
       expect(byokDetails.open).toBe(false);
       byokDetails.open = true;
@@ -1423,7 +1423,7 @@ describe('SundayStudioView', () => {
 
     // BYOK review finish (even without trailing JSON score block) -> gold SparkleBurst + playComplete
     const byokDetails = screen
-      .getByText('進階：自備 API Key 直接批改')
+      .getByText('進階：自備 API Key')
       .closest('details') as HTMLDetailsElement;
     byokDetails.open = true;
 
@@ -1437,5 +1437,113 @@ describe('SundayStudioView', () => {
     ) as HTMLElement;
     expect(byokBurst).toBeTruthy();
     expect(byokBurst.getAttribute('data-tone')).toBe('gold');
+  });
+
+  it('enforces D-01..D-06 layout invariants across dirty confirm, topic selector, single footer progress, flattened examiner panel, uniform speaking cue cards, and mobile history summary', async () => {
+    const scoredFeedback = [
+      '### 1. 評分估算',
+      '論點清晰，詞彙運用準確。',
+      '',
+      '```ielts8-score',
+      '{"tr":7.5,"cc":7.5,"lr":8.0,"gra":7.0,"overall":7.5,"topFix":"加強結尾句總結力道。"}',
+      '```',
+    ].join('\n');
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async () => undefined),
+        readText: vi.fn(async () => scoredFeedback),
+      },
+    });
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const { container } = render(
+      <AppStoreProvider>
+        <SundayStudioView onOpenSyncModal={vi.fn()} />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // D-06: Topic selector uses wider sm:max-w-sm container & concise non-truncating option copy
+    const topicSelect = screen.getByLabelText('主題') as HTMLSelectElement;
+    const topicFieldWrapper = topicSelect.closest('div')?.parentElement as HTMLElement;
+    expect(topicFieldWrapper.className).toContain('sm:max-w-sm');
+    expect(topicFieldWrapper.className).toContain('w-full');
+    const optionTexts = Array.from(topicSelect.options).map((o) => o.textContent);
+    expect(optionTexts).toContain('萬用論證 · Argument');
+    expect(optionTexts).toContain('城市規劃 · Urban');
+    expect(optionTexts).toContain('社會文化 · Society');
+    expect(optionTexts.every((t) => !t?.includes('（'))).toBe(true);
+
+    // D-03: Examiner readiness strip is flattened to a single divide-x band (zero 3-layer Matryoshka boxes) & BYOK title is concise
+    const examinerAside = screen.getByRole('complementary', { name: 'AI 考官批改室' });
+    const readinessStrip = examinerAside.querySelector(
+      '[data-examiner-readiness="true"]',
+    ) as HTMLElement;
+    expect(readinessStrip).toBeTruthy();
+    expect(readinessStrip.querySelector('.divide-x')).toBeTruthy();
+    expect(readinessStrip.querySelector('.bg-paper-surface')).toBeNull();
+    expect(within(examinerAside).getByText('進階：自備 API Key')).toBeTruthy();
+
+    // D-04: Writing footer renders a single progress indicator (ProgressRing) with zero duplicate ProgressBar
+    const writingSection = screen.getByLabelText('短文').closest('section')!;
+    const writingProgressBars = within(writingSection).getAllByRole('progressbar');
+    expect(writingProgressBars).toHaveLength(1);
+    expect(writingProgressBars[0].getAttribute('data-progress-ring')).toBe('true');
+
+    // D-01: Dirty draft confirmation bar stacks cleanly on mobile (flex-col -> sm:flex-row) so text never crushes
+    fireEvent.change(topicSelect, { target: { value: 'argument' } });
+    fireEvent.change(screen.getByLabelText('短文'), {
+      target: { value: 'Targeted policies mitigate urban housing shortages effectively.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '新草稿' }));
+    const confirmBar = screen.getByRole('alertdialog', { name: '草稿尚未保存確認' });
+    expect(confirmBar.className).toContain('flex-col');
+    expect(confirmBar.className).toContain('sm:flex-row');
+    expect(confirmBar.className).not.toContain('flex-wrap');
+    fireEvent.click(screen.getByRole('button', { name: '繼續編輯' }));
+
+    // D-05: Save with Gemini scores -> history <summary> uses mobile flex-col items-stretch & compact score bar uses bg-paper-surface (zero grey-on-grey)
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: '貼上 Gemini 評語並自動記分' }),
+      );
+    });
+    const historySection = screen
+      .getByRole('heading', { name: '產出紀錄' })
+      .closest('section')!;
+    const historySummary = historySection.querySelector('summary') as HTMLElement;
+    expect(historySummary).toBeTruthy();
+    expect(historySummary.className).toContain('flex-col');
+    expect(historySummary.className).toContain('items-stretch');
+    expect(historySummary.className).toContain('sm:flex-row');
+
+    const compactScoreBar = within(historySection).getByLabelText(
+      'IELTS 評分摘要 Overall 7.5',
+    );
+    expect(compactScoreBar.className).toContain('bg-paper-surface');
+    expect(compactScoreBar.className).not.toContain('bg-paper-recessed');
+
+    // D-02: Speaking cue cards use uniform flex-col justify-between h-full with full-width reading block separate from action buttons
+    fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
+    const cueCards = Array.from(
+      container.querySelectorAll('[data-speaking-cue-card="true"]'),
+    ) as HTMLElement[];
+    expect(cueCards).toHaveLength(5);
+    cueCards.forEach((card) => {
+      expect(card.className).toContain('flex-col');
+      expect(card.className).toContain('justify-between');
+      expect(card.className).toContain('h-full');
+      const markBtn = within(card).getByRole('button', { name: '標記' });
+      const zhMeaning = card.querySelector('p.text-sm') as HTMLElement;
+      expect(zhMeaning).toBeTruthy();
+      // Reading paragraph must NOT share the immediate flex header row with the action buttons
+      const actionsRow = markBtn.parentElement?.parentElement;
+      expect(actionsRow?.contains(zhMeaning)).toBe(false);
+    });
   });
 });
