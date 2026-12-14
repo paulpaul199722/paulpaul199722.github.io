@@ -1,15 +1,53 @@
 import type { ReactNode } from 'react';
+import { InteractiveText } from '../vocab/InteractiveText';
 
 export interface MarkdownViewProps {
   content: string;
   className?: string;
+  interactiveWords?: boolean;
 }
 
 const INLINE_TOKEN_SOURCE =
   '(`[^`\\n]+`|\\*\\*[^*\\n]+?\\*\\*|__[^_\\n]+?__|\\*(?!\\*|\\s)(?:\\*\\*[^*\\n]+?\\*\\*|[^*\\n])+?(?<!\\s)\\*(?!\\*)|→)';
 
-function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
-  if (depth > 4) return [text];
+function stripInlineMarkdown(line: string): string {
+  return line
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+    .replace(/__([^_\n]+?)__/g, '$1')
+    .replace(/\*(?!\*|\s)((?:\*\*[^*\n]+?\*\*|[^*\n])+?)(?<!\s)\*(?!\*)/g, '$1')
+    .trim();
+}
+
+function renderTextSegment(
+  segment: string,
+  key: string,
+  interactiveWords: boolean,
+  sourceSentence: string,
+): ReactNode {
+  if (!interactiveWords || !segment) {
+    return segment;
+  }
+  return (
+    <InteractiveText
+      key={key}
+      text={segment}
+      sourceSentence={sourceSentence}
+    />
+  );
+}
+
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  depth = 0,
+  interactiveWords = false,
+  sourceSentence?: string,
+): ReactNode[] {
+  const fullLine = sourceSentence ?? stripInlineMarkdown(text);
+  if (depth > 4) {
+    return [renderTextSegment(text, `${keyPrefix}-max`, interactiveWords, fullLine)];
+  }
   const nodes: ReactNode[] = [];
   const tokenRe = new RegExp(INLINE_TOKEN_SOURCE, 'g');
   let lastIndex = 0;
@@ -19,7 +57,14 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
 
   while (match !== null) {
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
+      nodes.push(
+        renderTextSegment(
+          text.slice(lastIndex, match.index),
+          `${keyPrefix}-seg-${tokenIdx++}`,
+          interactiveWords,
+          fullLine,
+        ),
+      );
     }
 
     const token = match[0];
@@ -40,7 +85,13 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
     ) {
       nodes.push(
         <strong key={key} className="font-semibold text-ink-primary">
-          {renderInline(token.slice(2, -2), `${key}-b`, depth + 1)}
+          {renderInline(
+            token.slice(2, -2),
+            `${key}-b`,
+            depth + 1,
+            interactiveWords,
+            fullLine,
+          )}
         </strong>
       );
     } else if (token.startsWith('*') && token.endsWith('*') && token.length >= 3) {
@@ -49,7 +100,13 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
           key={key}
           className="not-italic font-medium underline decoration-[var(--pine-tint-border)] underline-offset-4 text-ink-primary"
         >
-          {renderInline(token.slice(1, -1), `${key}-i`, depth + 1)}
+          {renderInline(
+            token.slice(1, -1),
+            `${key}-i`,
+            depth + 1,
+            interactiveWords,
+            fullLine,
+          )}
         </em>
       );
     } else if (token === '→') {
@@ -59,7 +116,7 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
         </span>
       );
     } else {
-      nodes.push(token);
+      nodes.push(renderTextSegment(token, key, interactiveWords, fullLine));
     }
 
     lastIndex = match.index + token.length;
@@ -67,7 +124,14 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
   }
 
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    nodes.push(
+      renderTextSegment(
+        text.slice(lastIndex),
+        `${keyPrefix}-tail`,
+        interactiveWords,
+        fullLine,
+      ),
+    );
   }
 
   return nodes;
@@ -80,7 +144,11 @@ const HR_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const BLOCKQUOTE_RE = /^\s*>\s?(.*)$/;
 const FENCE_RE = /^\s*```/;
 
-export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
+export function MarkdownView({
+  content,
+  className = '',
+  interactiveWords = false,
+}: MarkdownViewProps) {
   const normalized = content.replace(/\r\n?/g, '\n').trim();
   if (!normalized) return null;
 
@@ -174,7 +242,9 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
         >
           {quoteLines.map((qLine, idx) =>
             qLine.trim() ? (
-              <p key={`${key}-${idx}`}>{renderInline(qLine.trim(), `${key}-${idx}`)}</p>
+              <p key={`${key}-${idx}`}>
+                {renderInline(qLine.trim(), `${key}-${idx}`, 0, interactiveWords)}
+              </p>
             ) : null
           )}
         </blockquote>
@@ -198,7 +268,7 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
         >
           {items.map((itemText, idx) => (
             <li key={`${key}-${idx}`} className="text-pretty">
-              {renderInline(itemText, `${key}-${idx}`)}
+              {renderInline(itemText, `${key}-${idx}`, 0, interactiveWords)}
             </li>
           ))}
         </ul>
@@ -226,7 +296,7 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
         >
           {items.map((itemText, idx) => (
             <li key={`${key}-${idx}`} className="text-pretty">
-              {renderInline(itemText, `${key}-${idx}`)}
+              {renderInline(itemText, `${key}-${idx}`, 0, interactiveWords)}
             </li>
           ))}
         </ol>
@@ -253,12 +323,12 @@ export function MarkdownView({ content, className = '' }: MarkdownViewProps) {
     const key = `p-${blocks.length}`;
     blocks.push(
       <p key={key} className="type-body text-ink-primary max-w-[68ch]">
-        {paraLines.map((pLine, idx) => (
-          <span key={`${key}-${idx}`}>
-            {idx > 0 && <br />}
-            {renderInline(pLine, `${key}-${idx}`)}
-          </span>
-        ))}
+          {paraLines.map((pLine, idx) => (
+            <span key={`${key}-${idx}`}>
+              {idx > 0 && <br />}
+              {renderInline(pLine, `${key}-${idx}`, 0, interactiveWords)}
+            </span>
+          ))}
       </p>
     );
   }

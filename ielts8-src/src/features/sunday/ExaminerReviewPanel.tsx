@@ -337,7 +337,7 @@ export function ExaminerReviewPanel({
       </div>
 
       {renderedFeedbackContent.trim() && (
-        <MarkdownView content={renderedFeedbackContent} />
+        <MarkdownView content={renderedFeedbackContent} interactiveWords />
       )}
     </m.div>
   ) : null;

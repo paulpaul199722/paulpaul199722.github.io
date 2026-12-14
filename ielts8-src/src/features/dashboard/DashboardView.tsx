@@ -165,9 +165,20 @@ export function DashboardView({
     return null;
   }, [state.checkins]);
 
+  const pendingHarvestedCount = useMemo(
+    () =>
+      Object.values(state.harvestedWords ?? {}).filter(
+        (item) => item && item.status === 'pending',
+      ).length,
+    [state.harvestedWords],
+  );
+
+  const coreVocabCount =
+    kpi.coreVocabCount > 0 ? kpi.coreVocabCount : VOCAB_LIST.length;
+
   const q1ProgressPct = Math.min(
     100,
-    Math.round((kpi.matureCount / Q1_MATURE_TARGET) * 100),
+    Math.round((kpi.coreMatureCount / Q1_MATURE_TARGET) * 100),
   );
   const startedVocabCount = VOCAB_LIST.length - boxDistribution.unseen;
   const isPanoramicYear = heatmapView === '2027';
@@ -220,20 +231,20 @@ export function DashboardView({
           <div className="mt-2 flex h-8 items-baseline gap-x-1.5 whitespace-nowrap">
             <span translate="no" className="type-kpi text-ink-primary">
               <AnimatedNumber
-                value={kpi.matureCount}
+                value={kpi.coreMatureCount}
                 format={(n) => numberFormatter.format(n)}
               />
             </span>
             <span className="text-sm text-ink-tertiary tabular-nums-data">
-              / {numberFormatter.format(kpi.totalVocabCount)}
+              / {numberFormatter.format(coreVocabCount)}
             </span>
           </div>
           <div className="mt-auto pt-2.5 space-y-1.5">
             <ProgressBar
-              value={kpi.matureCount}
+              value={kpi.coreMatureCount}
               max={Q1_MATURE_TARGET}
               size="sm"
-              tone={kpi.matureCount >= 200 ? 'ok' : 'pine'}
+              tone={kpi.coreMatureCount >= 200 ? 'ok' : 'pine'}
             />
             <p className="type-caption truncate tabular-nums-data">
               Q1 進度 {q1ProgressPct}% · 250 詞
@@ -335,6 +346,7 @@ export function DashboardView({
                       boxCounts={boxDistribution.counts}
                       unseenCount={boxDistribution.unseen}
                       totalVocabCount={VOCAB_LIST.length}
+                      pendingHarvestedCount={pendingHarvestedCount}
                       onStartStudy={onStartStudy}
                       className={
                         isPanoramicYear ? 'lg:col-span-12' : 'lg:col-span-5'
@@ -388,6 +400,7 @@ export function DashboardView({
                     boxCounts={boxDistribution.counts}
                     unseenCount={boxDistribution.unseen}
                     totalVocabCount={VOCAB_LIST.length}
+                    pendingHarvestedCount={pendingHarvestedCount}
                     onStartStudy={onStartStudy}
                     className={
                       isPanoramicYear ? 'lg:col-span-12' : 'lg:col-span-5'
