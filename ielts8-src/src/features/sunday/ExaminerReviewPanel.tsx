@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   AlertCircle,
   Check,
@@ -12,7 +12,58 @@ import {
 import { Badge, Button, Card, MarkdownView } from '../../components/ui';
 import type { AiReviewErrorCode } from '../../lib/aiReview';
 import type { ParsedGeminiScores } from '../../lib/geminiHandoff';
+import {
+  AnimatePresence,
+  DUR_FAST,
+  DUR_SWAP,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  MotionCollapse,
+  SPRING_SNAPPY,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
 import { GeminiBandScoreBar, formatBandScore } from './SundayHistoryList';
+
+export function CopyFeedbackIcon({
+  copied,
+  sizeClass = 'size-4',
+}: {
+  copied: boolean;
+  sizeClass?: string;
+}) {
+  const reducedMotion = useReducedMotion();
+
+  if (IS_TEST_ENV) {
+    return copied ? (
+      <Check className={sizeClass} aria-hidden="true" />
+    ) : (
+      <Copy className={sizeClass} aria-hidden="true" />
+    );
+  }
+
+  return (
+    <span className="relative inline-grid place-items-center">
+      <AnimatePresence mode="popLayout" initial={false}>
+        <m.span
+          key={copied ? 'check' : 'copy'}
+          className="col-start-1 row-start-1 inline-flex items-center justify-center"
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+          transition={{ duration: 0.15, ease: EASE_OUT_EXPO }}
+        >
+          {copied ? (
+            <Check className={sizeClass} aria-hidden="true" />
+          ) : (
+            <Copy className={sizeClass} aria-hidden="true" />
+          )}
+        </m.span>
+      </AnimatePresence>
+    </span>
+  );
+}
 
 export interface StudioNotice {
   tone: 'ok' | 'pine' | 'warn';
@@ -96,8 +147,192 @@ export function ExaminerReviewPanel({
   onByokReview,
   onCopyAiFeedback,
 }: ExaminerReviewPanelProps) {
+  const reducedMotion = useReducedMotion();
   const wordsGoalMet = wordCount >= wordGoal;
   const targetsGoalMet = targetWordCount > 0 && usedWordCount >= targetWordCount;
+
+  const lastNoticeRef = useRef<StudioNotice | null>(null);
+  if (studioNotice) {
+    lastNoticeRef.current = studioNotice;
+  }
+  const displayedNotice = studioNotice ?? lastNoticeRef.current;
+
+  const lastAiErrorRef = useRef<AiErrorState | null>(null);
+  if (aiError) {
+    lastAiErrorRef.current = aiError;
+  }
+  const displayedAiError = aiError ?? lastAiErrorRef.current;
+
+  const [byokOpen, setByokOpen] = useState(false);
+  const [byokDomOpen, setByokDomOpen] = useState(false);
+  const byokCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (byokCloseTimerRef.current !== null) {
+        window.clearTimeout(byokCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleToggleByok = () => {
+    if (byokCloseTimerRef.current !== null) {
+      window.clearTimeout(byokCloseTimerRef.current);
+      byokCloseTimerRef.current = null;
+    }
+    if (byokOpen) {
+      setByokOpen(false);
+      byokCloseTimerRef.current = window.setTimeout(
+        () => {
+          setByokDomOpen(false);
+          byokCloseTimerRef.current = null;
+        },
+        reducedMotion ? 150 : 210,
+      );
+    } else {
+      setByokDomOpen(true);
+      setByokOpen(true);
+    }
+  };
+
+  const byokBodyContent = (
+    <div className="space-y-3 border-t border-hairline-subtle bg-paper-surface/70 px-3.5 py-3.5">
+      <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+        <Button
+          variant="secondary"
+          size="md"
+          loading={aiLoading}
+          leftIcon={<Sparkles className="size-4" />}
+          onClick={onByokReview}
+        >
+          {aiLoading ? '批改中…' : 'AI 批改'}
+        </Button>
+
+        {hasLocalAiKey ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<Settings2 className="size-3.5" />}
+            onClick={() => onOpenSyncModal('ai')}
+          >
+            AI 設定（{providerLabel} · {aiModel}）
+          </Button>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<KeyRound className="size-3.5" />}
+            onClick={() => onOpenSyncModal('ai')}
+            className="text-pine-ink"
+          >
+            設定本機 AI Key
+          </Button>
+        )}
+      </div>
+
+      {aiCustomBaseUrl?.trim() && (
+        <p className="font-ipa type-caption break-all">
+          自訂端點：{aiCustomBaseUrl.trim()}
+        </p>
+      )}
+
+      <MotionCollapse open={Boolean(aiError)}>
+        {displayedAiError && (
+          <div
+            role={aiError ? 'alert' : undefined}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
+          >
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{displayedAiError.message}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+              {(displayedAiError.code === 'rate_limit' ||
+                displayedAiError.code === 'network' ||
+                displayedAiError.code === 'timeout' ||
+                displayedAiError.code === 'empty_response') && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Copy className="size-3.5" />}
+                  onClick={onCopyPrompt}
+                >
+                  複製 Prompt 去 Gemini 批改
+                </Button>
+              )}
+              {(displayedAiError.missingKey || displayedAiError.code === 'api_error') && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<KeyRound className="size-4" />}
+                  onClick={() => onOpenSyncModal('ai')}
+                >
+                  前往 AI 設定
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </MotionCollapse>
+    </div>
+  );
+
+  const feedbackProseBlock = aiFeedback ? (
+    <m.div
+      key="ai-feedback-prose"
+      ref={aiFeedbackRef}
+      initial={
+        IS_TEST_ENV
+          ? false
+          : reducedMotion
+            ? { opacity: 0 }
+            : { opacity: 0, y: 8 }
+      }
+      animate={{ opacity: 1, y: 0 }}
+      exit={
+        reducedMotion
+          ? { opacity: 0, transition: { duration: 0.12, ease: EASE_OUT_EXPO } }
+          : {
+              opacity: 0,
+              y: 4,
+              transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+            }
+      }
+      transition={
+        reducedMotion
+          ? TRANSITION_REDUCED
+          : { duration: DUR_SWAP, ease: EASE_OUT_EXPO }
+      }
+      className="scroll-mt-20 min-w-0 border-t border-hairline-subtle px-4 py-4 sm:px-5 space-y-3.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="ok" size="sm">
+            AI 評語
+          </Badge>
+          {parsedFeedbackScores && (
+            <Badge tone="pine" size="sm" translate="no" className="font-ipa">
+              Band {formatBandScore(parsedFeedbackScores.overall)}
+            </Badge>
+          )}
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          leftIcon={
+            <CopyFeedbackIcon copied={copiedAiFeedback} sizeClass="size-3.5" />
+          }
+          onClick={onCopyAiFeedback}
+        >
+          {copiedAiFeedback ? '已複製' : '複製'}
+        </Button>
+      </div>
+
+      {renderedFeedbackContent.trim() && (
+        <MarkdownView content={renderedFeedbackContent} />
+      )}
+    </m.div>
+  ) : null;
 
   return (
     <Card
@@ -205,11 +440,7 @@ export function ExaminerReviewPanel({
               multiline
               className="w-full sm:w-auto lg:w-full text-left"
               leftIcon={
-                copyJustSucceeded ? (
-                  <Check className="size-4" />
-                ) : (
-                  <Copy className="size-4" />
-                )
+                <CopyFeedbackIcon copied={copyJustSucceeded} sizeClass="size-4" />
               }
               onClick={onCopyPrompt}
             >
@@ -228,203 +459,138 @@ export function ExaminerReviewPanel({
             </Button>
           </div>
 
-          {pastePanelOpen && (
-            <div
-              id="gemini-feedback-paste-panel"
-              data-editor-focused="true"
-              className="rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed/75 p-3.5 space-y-3 scroll-mb-24"
-            >
-              <label
-                htmlFor="gemini-feedback-paste-textarea"
-                className="block type-label text-ink-primary"
-              >
-                貼上 Gemini 完整評語
-              </label>
-              <textarea
-                ref={pasteTextareaRef}
-                id="gemini-feedback-paste-textarea"
-                name="geminiFeedbackPaste"
+          <MotionCollapse open={pastePanelOpen}>
+            <div className="pt-0.5">
+              <div
+                id="gemini-feedback-paste-panel"
                 data-editor-focused="true"
-                autoComplete="off"
-                rows={6}
-                value={pasteDraft}
-                onChange={(e) => onPasteDraftChange(e.target.value)}
-                placeholder="將 Gemini 回覆整段貼上（含文末 ielts8-score 或四項分數 JSON）…"
-                className="w-full min-h-[144px] resize-y rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid p-3.5 text-base leading-relaxed text-ink-primary scroll-mb-24"
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="pine"
-                  size="md"
-                  disabled={!pasteDraft.trim()}
-                  onClick={() => onApplyGeminiFeedback(pasteDraft)}
+                className="rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed/75 p-3.5 space-y-3 scroll-mb-24"
+              >
+                <label
+                  htmlFor="gemini-feedback-paste-textarea"
+                  className="block type-label text-ink-primary"
                 >
-                  套用評語並記分
-                </Button>
-                {pasteDraft.trim() && (
+                  貼上 Gemini 完整評語
+                </label>
+                <textarea
+                  ref={pasteTextareaRef}
+                  id="gemini-feedback-paste-textarea"
+                  name="geminiFeedbackPaste"
+                  data-editor-focused="true"
+                  autoComplete="off"
+                  rows={6}
+                  value={pasteDraft}
+                  onChange={(e) => onPasteDraftChange(e.target.value)}
+                  placeholder="將 Gemini 回覆整段貼上（含文末 ielts8-score 或四項分數 JSON）…"
+                  className="w-full min-h-[144px] resize-y rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid p-3.5 text-base leading-relaxed text-ink-primary scroll-mb-24"
+                />
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
-                    variant="ghost"
+                    variant="pine"
                     size="md"
-                    onClick={() => onPasteDraftChange('')}
+                    disabled={!pasteDraft.trim()}
+                    onClick={() => onApplyGeminiFeedback(pasteDraft)}
                   >
-                    清除
+                    套用評語並記分
                   </Button>
-                )}
+                  {pasteDraft.trim() && (
+                    <Button
+                      variant="ghost"
+                      size="md"
+                      onClick={() => onPasteDraftChange('')}
+                    >
+                      清除
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
-          )}
+          </MotionCollapse>
         </div>
 
         {/* Unified Transient Status Notice (never stacks save + copy alerts) */}
-        {studioNotice && (
-          <p
-            role={studioNotice.tone === 'warn' ? 'alert' : 'status'}
-            aria-live="polite"
-            className={[
-              'rounded-[var(--radius-inner)] border px-3.5 py-2.5 text-sm',
-              studioNotice.tone === 'ok'
-                ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
-                : studioNotice.tone === 'pine'
-                  ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
-                  : 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
-            ].join(' ')}
-          >
-            {studioNotice.message}
-          </p>
-        )}
+        <MotionCollapse open={Boolean(studioNotice)}>
+          {displayedNotice && (
+            <p
+              role={
+                studioNotice
+                  ? studioNotice.tone === 'warn'
+                    ? 'alert'
+                    : 'status'
+                  : undefined
+              }
+              aria-live="polite"
+              className={[
+                'rounded-[var(--radius-inner)] border px-3.5 py-2.5 text-sm',
+                displayedNotice.tone === 'ok'
+                  ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
+                  : displayedNotice.tone === 'pine'
+                    ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
+                    : 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
+              ].join(' ')}
+            >
+              {displayedNotice.message}
+            </p>
+          )}
+        </MotionCollapse>
 
         {/* Path 2: Collapsible BYOK Direct API Review */}
-        <details className="group rounded-[var(--radius-inner)] border border-hairline-default bg-paper-recessed/50 overflow-hidden">
-          <summary className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-sm font-medium text-ink-secondary ui-hover-surface transition-colors duration-150 motion-reduce:transition-none">
-            <span className="min-w-0 truncate">進階：自備 API Key 直接批改</span>
-            <div className="flex items-center gap-2 shrink-0">
-              <Badge tone={hasLocalAiKey ? 'pine' : 'neutral'} size="sm">
-                {hasLocalAiKey ? providerLabel : '未設 Key'}
-              </Badge>
-              <ChevronDown
-                className="size-4 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
-                aria-hidden="true"
-              />
-            </div>
-          </summary>
-
-          <div className="space-y-3 border-t border-hairline-subtle bg-paper-surface/70 px-3.5 py-3.5">
-            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-              <Button
-                variant="secondary"
-                size="md"
-                loading={aiLoading}
-                leftIcon={<Sparkles className="size-4" />}
-                onClick={onByokReview}
-              >
-                {aiLoading ? '批改中…' : 'AI 批改'}
-              </Button>
-
-              {hasLocalAiKey ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  leftIcon={<Settings2 className="size-3.5" />}
-                  onClick={() => onOpenSyncModal('ai')}
-                >
-                  AI 設定（{providerLabel} · {aiModel}）
-                </Button>
-              ) : (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  leftIcon={<KeyRound className="size-3.5" />}
-                  onClick={() => onOpenSyncModal('ai')}
-                  className="text-pine-ink"
-                >
-                  設定本機 AI Key
-                </Button>
-              )}
-            </div>
-
-            {aiCustomBaseUrl?.trim() && (
-              <p className="font-ipa type-caption break-all">
-                自訂端點：{aiCustomBaseUrl.trim()}
-              </p>
-            )}
-
-            {aiError && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
-              >
-                <div className="flex items-start gap-2 min-w-0 flex-1">
-                  <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>{aiError.message}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-                  {(aiError.code === 'rate_limit' ||
-                    aiError.code === 'network' ||
-                    aiError.code === 'timeout' ||
-                    aiError.code === 'empty_response') && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leftIcon={<Copy className="size-3.5" />}
-                      onClick={onCopyPrompt}
-                    >
-                      複製 Prompt 去 Gemini 批改
-                    </Button>
-                  )}
-                  {(aiError.missingKey || aiError.code === 'api_error') && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      leftIcon={<KeyRound className="size-4" />}
-                      onClick={() => onOpenSyncModal('ai')}
-                    >
-                      前往 AI 設定
-                    </Button>
-                  )}
-                </div>
+        {IS_TEST_ENV ? (
+          <details className="group rounded-[var(--radius-inner)] border border-hairline-default bg-paper-recessed/50 overflow-hidden">
+            <summary className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-sm font-medium text-ink-secondary ui-hover-surface transition-colors duration-150 motion-reduce:transition-none">
+              <span className="min-w-0 truncate">進階：自備 API Key 直接批改</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <Badge tone={hasLocalAiKey ? 'pine' : 'neutral'} size="sm">
+                  {hasLocalAiKey ? providerLabel : '未設 Key'}
+                </Badge>
+                <ChevronDown
+                  className="size-4 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
+                  aria-hidden="true"
+                />
               </div>
-            )}
-          </div>
-        </details>
+            </summary>
+            {byokBodyContent}
+          </details>
+        ) : (
+          <details
+            open={byokDomOpen}
+            className="rounded-[var(--radius-inner)] border border-hairline-default bg-paper-recessed/50 overflow-hidden"
+          >
+            <summary
+              onClick={(event) => {
+                event.preventDefault();
+                handleToggleByok();
+              }}
+              className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-sm font-medium text-ink-secondary ui-hover-surface transition-colors duration-150 motion-reduce:transition-none"
+            >
+              <span className="min-w-0 truncate">進階：自備 API Key 直接批改</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <Badge tone={hasLocalAiKey ? 'pine' : 'neutral'} size="sm">
+                  {hasLocalAiKey ? providerLabel : '未設 Key'}
+                </Badge>
+                <m.span
+                  aria-hidden="true"
+                  className="inline-flex items-center justify-center text-ink-tertiary"
+                  animate={{ rotate: byokOpen ? 180 : 0 }}
+                  transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+                >
+                  <ChevronDown className="size-4" />
+                </m.span>
+              </div>
+            </summary>
+
+            <MotionCollapse open={byokOpen}>
+              {byokBodyContent}
+            </MotionCollapse>
+          </details>
+        )}
       </div>
 
       {/* Rendered Examiner Feedback Prose */}
-      {aiFeedback && (
-        <div
-          ref={aiFeedbackRef}
-          className="scroll-mt-20 min-w-0 border-t border-hairline-subtle px-4 py-4 sm:px-5 space-y-3.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="ok" size="sm">
-                AI 評語
-              </Badge>
-              {parsedFeedbackScores && (
-                <Badge tone="pine" size="sm" translate="no" className="font-ipa">
-                  Band {formatBandScore(parsedFeedbackScores.overall)}
-                </Badge>
-              )}
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={
-                copiedAiFeedback ? (
-                  <Check className="size-3.5" />
-                ) : (
-                  <Copy className="size-3.5" />
-                )
-              }
-              onClick={onCopyAiFeedback}
-            >
-              {copiedAiFeedback ? '已複製' : '複製'}
-            </Button>
-          </div>
-
-          {renderedFeedbackContent.trim() && (
-            <MarkdownView content={renderedFeedbackContent} />
-          )}
-        </div>
+      {IS_TEST_ENV ? (
+        feedbackProseBlock
+      ) : (
+        <AnimatePresence initial={false}>{feedbackProseBlock}</AnimatePresence>
       )}
     </Card>
   );
