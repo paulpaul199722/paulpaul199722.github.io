@@ -1,6 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { SessionMode, ThemePreference } from './types/ielts';
 import { useAppStore } from './context/AppStore';
+import {
+  AnimatePresence,
+  IS_TEST_ENV,
+  getViewSwapVariants,
+  m,
+  useIsPresent,
+  useReducedMotion,
+  type Variants,
+  type ViewDirection,
+} from './lib/motion';
 import {
   ToastViewport,
   applyThemePreference,
@@ -24,6 +42,90 @@ interface ActiveSessionState {
 }
 
 const VALID_TABS = new Set<AppTab>(['today', 'dashboard', 'sunday', 'vocab']);
+
+const TAB_ORDER: Record<AppTab, number> = {
+  today: 0,
+  dashboard: 1,
+  sunday: 2,
+  vocab: 3,
+};
+
+export function computeTabDirection(fromTab: AppTab, toTab: AppTab): ViewDirection {
+  const delta = TAB_ORDER[toTab] - TAB_ORDER[fromTab];
+  if (delta > 0) return 1;
+  if (delta < 0) return -1;
+  return 0;
+}
+
+export function buildAppViewVariants(reducedMotion: boolean | null): Variants {
+  const base = getViewSwapVariants(reducedMotion);
+  if (reducedMotion) {
+    return {
+      initial: base.initial,
+      animate: base.animate,
+      exit: {
+        ...(typeof base.exit === 'object' ? base.exit : {}),
+        pointerEvents: 'none',
+      },
+    };
+  }
+
+  const baseInitial = base.initial as (direction?: ViewDirection) => Record<string, unknown>;
+  const baseExit = base.exit as (direction?: ViewDirection) => Record<string, unknown>;
+
+  return {
+    initial: (direction: ViewDirection = 0) => ({
+      ...baseInitial(direction),
+      scale: direction === 0 ? 0.985 : 1,
+    }),
+    animate: {
+      ...(typeof base.animate === 'object' ? base.animate : {}),
+      scale: 1,
+    },
+    exit: (direction: ViewDirection = 0) => ({
+      ...baseExit(direction),
+      scale: direction === 0 ? 0.985 : 1,
+      pointerEvents: 'none',
+    }),
+  };
+}
+
+interface AppViewStageProps {
+  viewKey: string;
+  direction: ViewDirection;
+  variants: Variants;
+  children: ReactNode;
+}
+
+const AppViewStage = forwardRef<HTMLDivElement, AppViewStageProps>(function AppViewStage(
+  { viewKey, direction, variants, children },
+  ref
+) {
+  const isPresent = useIsPresent();
+
+  return (
+    <m.div
+      ref={ref}
+      custom={direction}
+      variants={variants}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      data-view-key={viewKey}
+      data-view-direction={direction}
+      data-view-exiting={!isPresent ? 'true' : undefined}
+      aria-hidden={!isPresent || undefined}
+      className={[
+        'w-full origin-top [&>*]:mx-auto',
+        isPresent ? '' : 'pointer-events-none',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {children}
+    </m.div>
+  );
+});
 
 function scrollToTopInstant(): void {
   if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') {
@@ -91,11 +193,18 @@ export function App() {
   const { state, syncStatus, hydrated, updateSettings } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<AppTab>(getInitialTab);
+  const [viewDirection, setViewDirection] = useState<ViewDirection>(0);
   const [activeSession, setActiveSession] = useState<ActiveSessionState | null>(null);
   const [sessionComplete, setSessionComplete] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncSection, setSyncSection] = useState<SyncModalSection>('sync');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const reducedMotion = useReducedMotion();
+  const viewVariants = useMemo(
+    () => buildAppViewVariants(reducedMotion),
+    [reducedMotion]
+  );
 
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Record<string, number>>({});
@@ -154,31 +263,48 @@ export function App() {
     [dismissToast]
   );
 
-  const handleTabChange = useCallback((tab: AppTab) => {
-    if (tab === activeTabRef.current) {
-      scrollToTopSmooth();
-      return;
-    }
-    setActiveTab(tab);
-    if (typeof window !== 'undefined') {
-      try {
-        const url = new URL(window.location.href);
-        if (tab === 'today') {
-          url.searchParams.delete('tab');
-        } else {
-          url.searchParams.set('tab', tab);
-        }
-        window.history.replaceState(null, '', url.toString());
-      } catch {
-        // Ignore history restriction errors
+  const navigateToTab = useCallback(
+    (tab: AppTab, directionOverride?: ViewDirection) => {
+      if (tab === activeTabRef.current) {
+        scrollToTopSmooth();
+        return;
       }
-    }
-  }, []);
+      const nextDirection =
+        directionOverride !== undefined
+          ? directionOverride
+          : computeTabDirection(activeTabRef.current, tab);
+      activeTabRef.current = tab;
+      setViewDirection(nextDirection);
+      setActiveTab(tab);
+      if (typeof window !== 'undefined') {
+        try {
+          const url = new URL(window.location.href);
+          if (tab === 'today') {
+            url.searchParams.delete('tab');
+          } else {
+            url.searchParams.set('tab', tab);
+          }
+          window.history.replaceState(null, '', url.toString());
+        } catch {
+          // Ignore history restriction errors
+        }
+      }
+    },
+    []
+  );
+
+  const handleTabChange = useCallback(
+    (tab: AppTab) => {
+      navigateToTab(tab);
+    },
+    [navigateToTab]
+  );
 
   const startStudy = useCallback(
     (mode: SessionMode, options?: { allowExtraNew?: boolean }) => {
       clearToasts();
       setSessionComplete(false);
+      setViewDirection(0);
       setActiveSession({
         mode,
         allowExtraNew: Boolean(options?.allowExtraNew),
@@ -191,12 +317,13 @@ export function App() {
     (nextTab?: AppTab) => {
       clearToasts();
       setSessionComplete(false);
+      setViewDirection(0);
       setActiveSession(null);
-      if (nextTab) {
-        handleTabChange(nextTab);
+      if (nextTab && nextTab !== activeTabRef.current) {
+        navigateToTab(nextTab, 0);
       }
     },
-    [clearToasts, handleTabChange]
+    [clearToasts, navigateToTab]
   );
 
   const openSyncModal = useCallback((section: SyncModalSection = 'sync') => {
@@ -291,6 +418,13 @@ export function App() {
     }
   };
 
+  const viewKey = !hydrated
+    ? 'loading'
+    : activeSession !== null
+      ? 'study'
+      : activeTab;
+  const renderedView = renderContent();
+
   return (
     <>
       <AppShell
@@ -303,7 +437,27 @@ export function App() {
         hideNavigation={activeSession !== null}
         chapter={resolvedChapter}
       >
-        {renderContent()}
+        {IS_TEST_ENV ? (
+          <div
+            key={viewKey}
+            data-view-key={viewKey}
+            data-view-direction={viewDirection}
+            className="w-full [&>*]:mx-auto"
+          >
+            {renderedView}
+          </div>
+        ) : (
+          <AnimatePresence mode="popLayout" initial={false} custom={viewDirection}>
+            <AppViewStage
+              key={viewKey}
+              viewKey={viewKey}
+              direction={viewDirection}
+              variants={viewVariants}
+            >
+              {renderedView}
+            </AppViewStage>
+          </AnimatePresence>
+        )}
       </AppShell>
 
       <SyncSettingsModal

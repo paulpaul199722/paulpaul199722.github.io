@@ -1,11 +1,50 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { App, buildAppViewVariants, computeTabDirection } from '../../../App';
+import { AppStoreProvider } from '../../../context/AppStore';
+import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { ToastViewport } from '../../ui/Toast';
 import { AppShell } from '../AppShell';
+
+function createOfflineSupabaseMock(): SupabaseClient {
+  return {
+    from() {
+      return {
+        select() {
+          const chain = {
+            eq: () => chain,
+            order: () => chain,
+            then: (resolve: (val: { data: unknown[]; error: null }) => void) =>
+              Promise.resolve({ data: [], error: null }).then(resolve),
+          };
+          return chain;
+        },
+        upsert: async () => ({ error: null }),
+        delete: () => ({
+          eq: () => ({
+            then: (r: (v: { error: null }) => void) =>
+              Promise.resolve({ error: null }).then(r),
+          }),
+        }),
+      };
+    },
+    channel() {
+      const ch = {
+        on: () => ch,
+        subscribe: () => ch,
+      };
+      return ch;
+    },
+    removeChannel: vi.fn(),
+  } as unknown as SupabaseClient;
+}
 
 describe('AppShell', () => {
   afterEach(() => {
     cleanup();
+    setSupabaseClientOverride(null);
+    window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
   });
 
@@ -52,7 +91,10 @@ describe('AppShell', () => {
     expect(syncBtn.querySelector('.pointer-fine\\:hidden')).toBeNull();
     expect(syncBtn.parentElement?.className).toContain('shrink-0');
 
+    const syncIndicator = syncBtn.querySelector('[data-sync-indicator="syncing"]');
+    expect(syncIndicator).not.toBeNull();
     const spinnerSvg = syncBtn.querySelector('svg');
+    expect(spinnerSvg?.getAttribute('class') ?? '').toContain('animate-spin');
     expect(spinnerSvg?.getAttribute('class') ?? '').toContain('motion-reduce:animate-none');
     expect(syncBtn.querySelectorAll('svg').length).toBeGreaterThanOrEqual(2);
 
@@ -78,14 +120,23 @@ describe('AppShell', () => {
 
     const activeDesktopBtn = navButtons[0];
     expect(activeDesktopBtn.getAttribute('aria-current')).toBe('page');
-    expect(activeDesktopBtn.className).toContain('bg-pine-tint');
     expect(activeDesktopBtn.className).toContain('text-pine-ink');
     expect(activeDesktopBtn.className).toContain('rounded-full');
+    const desktopPill = activeDesktopBtn.querySelector('[data-nav-pill="desktop"]') as HTMLElement;
+    expect(desktopPill).not.toBeNull();
+    expect(desktopPill.className).toContain('bg-pine-tint');
+    expect(desktopPill.className).toContain('border-pine-tint-border');
+    expect(desktopPill.className).toContain('rounded-full');
+    expect(desktopPill.className).toContain('pointer-events-none');
+    expect(desktopNav.querySelectorAll('[data-nav-pill="desktop"]').length).toBe(1);
+    expect(activeDesktopBtn.querySelector('span.relative.z-10')?.textContent).toBe('今日');
 
     fireEvent.click(navButtons[1]);
     expect(onTabChange).toHaveBeenCalledWith('dashboard');
 
     const main = screen.getByRole('main');
+    expect(main.className).toContain('relative');
+    expect(main.className).toContain('overflow-x-clip');
     expect(main.className).toContain('mx-auto');
     expect(main.className).toContain('w-full');
     expect(main.className).toContain('max-w-5xl');
@@ -129,10 +180,165 @@ describe('AppShell', () => {
     const activeMobileBtn = mobileButtons[3];
     expect(activeMobileBtn.getAttribute('aria-current')).toBe('page');
     expect(activeMobileBtn.className).toContain('text-pine-ink');
+    expect(activeMobileBtn.className).not.toContain('overflow-hidden');
     expect(activeMobileBtn.querySelector('.bg-pine-tint')).not.toBeNull();
+    expect(activeMobileBtn.querySelector('[data-nav-pill="mobile"]')).not.toBeNull();
+    expect(mobileNav.querySelectorAll('[data-nav-pill="mobile"]').length).toBe(1);
 
     fireEvent.click(mobileButtons[2]);
     expect(onTabChange).toHaveBeenCalledWith('sunday');
+  });
+
+  it('moves desktop and mobile nav pills independently and transitions sync status indicators cleanly across states', () => {
+    const { rerender } = render(
+      <AppShell
+        activeTab="today"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'idle', label: '本機已存', pendingCount: 0 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+      >
+        <div>Today</div>
+      </AppShell>
+    );
+
+    const desktopNav = screen.getByRole('navigation', { name: '主要導覽' });
+    const mobileNav = screen.getByRole('navigation', { name: '行動版底部導覽' });
+
+    expect(desktopNav.querySelectorAll('[data-nav-pill="desktop"]').length).toBe(1);
+    expect(mobileNav.querySelectorAll('[data-nav-pill="mobile"]').length).toBe(1);
+    expect(screen.getByRole('button', { name: /雲端同步與設定/ }).querySelector('[data-sync-indicator="idle"]')).not.toBeNull();
+
+    rerender(
+      <AppShell
+        activeTab="sunday"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'syncing', label: '同步中…', pendingCount: 1 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+      >
+        <div>Sunday</div>
+      </AppShell>
+    );
+
+    const desktopButtons = desktopNav.querySelectorAll('button');
+    const mobileButtons = mobileNav.querySelectorAll('button');
+    expect(desktopButtons[0].querySelector('[data-nav-pill="desktop"]')).toBeNull();
+    expect(desktopButtons[2].querySelector('[data-nav-pill="desktop"]')).not.toBeNull();
+    expect(mobileButtons[0].querySelector('[data-nav-pill="mobile"]')).toBeNull();
+    expect(mobileButtons[2].querySelector('[data-nav-pill="mobile"]')).not.toBeNull();
+
+    const syncBtn = screen.getByRole('button', { name: /雲端同步與設定/ });
+    const syncingIndicator = syncBtn.querySelector('[data-sync-indicator="syncing"]');
+    expect(syncingIndicator).not.toBeNull();
+    expect(syncBtn.querySelectorAll('[data-sync-indicator]').length).toBe(1);
+    expect(syncingIndicator?.querySelector('svg')?.getAttribute('class') ?? '').toContain('animate-spin');
+
+    rerender(
+      <AppShell
+        activeTab="sunday"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'error', label: '同步受阻', pendingCount: 2 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+      >
+        <div>Sunday</div>
+      </AppShell>
+    );
+
+    expect(syncBtn.querySelector('[data-sync-indicator="error"]')).not.toBeNull();
+    expect(syncBtn.querySelector('[data-sync-indicator="syncing"]')).toBeNull();
+    expect(syncBtn.querySelectorAll('[data-sync-indicator]').length).toBe(1);
+  });
+
+  it('computes directional view swap vectors, exit pointer-events guards, and reduced-motion fallbacks', () => {
+    expect(computeTabDirection('today', 'dashboard')).toBe(1);
+    expect(computeTabDirection('today', 'vocab')).toBe(1);
+    expect(computeTabDirection('vocab', 'sunday')).toBe(-1);
+    expect(computeTabDirection('dashboard', 'today')).toBe(-1);
+    expect(computeTabDirection('sunday', 'sunday')).toBe(0);
+
+    const normalVariants = buildAppViewVariants(false);
+    const initialFn = normalVariants.initial as (dir: -1 | 0 | 1) => Record<string, unknown>;
+    const exitFn = normalVariants.exit as (dir: -1 | 0 | 1) => Record<string, unknown>;
+
+    expect(initialFn(1)).toEqual({ opacity: 0, x: 16, scale: 1 });
+    expect(initialFn(-1)).toEqual({ opacity: 0, x: -16, scale: 1 });
+    expect(initialFn(0)).toEqual({ opacity: 0, x: 0, scale: 0.985 });
+    expect(exitFn(1)).toMatchObject({ opacity: 0, x: -12, scale: 1, pointerEvents: 'none' });
+    expect(exitFn(-1)).toMatchObject({ opacity: 0, x: 12, scale: 1, pointerEvents: 'none' });
+    expect(exitFn(0)).toMatchObject({ opacity: 0, x: 0, scale: 0.985, pointerEvents: 'none' });
+
+    const reducedVariants = buildAppViewVariants(true);
+    expect(reducedVariants.initial).toEqual({ opacity: 0, x: 0 });
+    expect(reducedVariants.exit).toMatchObject({ opacity: 0, x: 0, pointerEvents: 'none' });
+  });
+
+  it('switches App views rapidly across tabs and StudySession with directional metadata and zero stale duplicate DOM', async () => {
+    const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    setSupabaseClientOverride(createOfflineSupabaseMock());
+
+    render(
+      <AppStoreProvider>
+        <App />
+      </AppStoreProvider>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const main = screen.getByRole('main');
+    expect(main.className).toContain('overflow-x-clip');
+
+    const getStage = () => main.querySelector('[data-view-key]') as HTMLElement;
+    expect(getStage().dataset.viewKey).toBe('today');
+    expect(getStage().dataset.viewDirection).toBe('0');
+
+    const desktopNav = screen.getByRole('navigation', { name: '主要導覽' });
+    const [todayBtn, dashboardBtn, sundayBtn, vocabBtn] = Array.from(
+      desktopNav.querySelectorAll('button')
+    );
+
+    // Rapid forward and backward tab clicks never leave duplicate views
+    fireEvent.click(dashboardBtn);
+    expect(main.querySelectorAll('[data-view-key]').length).toBe(1);
+    expect(getStage().dataset.viewKey).toBe('dashboard');
+    expect(getStage().dataset.viewDirection).toBe('1');
+
+    fireEvent.click(vocabBtn);
+    expect(main.querySelectorAll('[data-view-key]').length).toBe(1);
+    expect(getStage().dataset.viewKey).toBe('vocab');
+    expect(getStage().dataset.viewDirection).toBe('1');
+
+    fireEvent.click(sundayBtn);
+    expect(main.querySelectorAll('[data-view-key]').length).toBe(1);
+    expect(getStage().dataset.viewKey).toBe('sunday');
+    expect(getStage().dataset.viewDirection).toBe('-1');
+
+    fireEvent.click(todayBtn);
+    expect(main.querySelectorAll('[data-view-key]').length).toBe(1);
+    expect(getStage().dataset.viewKey).toBe('today');
+    expect(getStage().dataset.viewDirection).toBe('-1');
+
+    // Re-clicking active tab smoothly scrolls to top without changing view or remounting stage
+    const stageBeforeRepeatClick = getStage();
+    scrollToSpy.mockClear();
+    fireEvent.click(todayBtn);
+    expect(getStage()).toBe(stageBeforeRepeatClick);
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+
+    // Entering StudySession uses direction 0 and hides shell navigation synchronously in test env
+    const startBtn = screen.getByRole('button', { name: /開始今日 10 分鐘/ });
+    fireEvent.click(startBtn);
+    expect(main.querySelectorAll('[data-view-key]').length).toBe(1);
+    expect(getStage().dataset.viewKey).toBe('study');
+    expect(getStage().dataset.viewDirection).toBe('0');
+    expect(screen.queryByRole('navigation', { name: '主要導覽' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: '行動版底部導覽' })).toBeNull();
   });
 
   it('uses zero-GPU CSS paper backdrop with compatible __IELTS8_BG_DIAG__ diagnostics', () => {
@@ -192,7 +398,7 @@ describe('AppShell', () => {
   });
 
   it('removes top padding on main when hideNavigation is true so study header never jumps', () => {
-    render(
+    const { rerender } = render(
       <AppShell
         activeTab="today"
         onTabChange={vi.fn()}
@@ -211,6 +417,24 @@ describe('AppShell', () => {
     expect(main.className).not.toContain('pt-3');
     expect(screen.queryByRole('banner')).toBeNull();
     expect(screen.queryByRole('navigation', { name: '行動版底部導覽' })).toBeNull();
+
+    rerender(
+      <AppShell
+        activeTab="dashboard"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+        hideNavigation={false}
+      >
+        <div>Dashboard</div>
+      </AppShell>
+    );
+
+    expect(screen.getByRole('banner')).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: '行動版底部導覽' })).toBeTruthy();
+    expect(screen.getByRole('main').className).toContain('pt-6');
   });
 
   it('hides fixed mobile bottom nav while a textarea is focused on short keyboard viewports (<520px)', async () => {

@@ -11,6 +11,20 @@ import {
   Settings2,
 } from 'lucide-react';
 import type { SyncStatus, ThemePreference } from '../../types/ielts';
+import {
+  AnimatePresence,
+  DUR_SWAP,
+  EASE_DRAWER,
+  IS_TEST_ENV,
+  SPRING_PILL,
+  SPRING_SNAPPY,
+  TRANSITION_FAST,
+  TRANSITION_REDUCED,
+  m,
+  useIsPresent,
+  useReducedMotion,
+  type Transition,
+} from '../../lib/motion';
 import { ThemeToggle, resolveTheme } from '../ui';
 import { GalleryBackdrop, type GalleryChapter } from './GalleryBackdrop';
 
@@ -43,6 +57,56 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
 ];
 
 const COMPACT_KEYBOARD_HEIGHT_PX = 520;
+
+const NAV_DRAWER_TRANSITION: Transition = {
+  duration: DUR_SWAP,
+  ease: EASE_DRAWER,
+};
+
+interface AppShellHeaderProps {
+  reducedMotion: boolean | null;
+  navDrawerTransition: Transition;
+  children: ReactNode;
+}
+
+function AppShellHeader({
+  reducedMotion,
+  navDrawerTransition,
+  children,
+}: AppShellHeaderProps) {
+  const isPresent = useIsPresent();
+
+  return (
+    <m.header
+      initial={
+        IS_TEST_ENV
+          ? false
+          : reducedMotion
+            ? { opacity: 0 }
+            : { y: -12, opacity: 0 }
+      }
+      animate={{ y: 0, opacity: 1 }}
+      exit={
+        reducedMotion
+          ? { opacity: 0, pointerEvents: 'none', transition: TRANSITION_REDUCED }
+          : {
+              y: -12,
+              opacity: 0,
+              pointerEvents: 'none',
+              transition: NAV_DRAWER_TRANSITION,
+            }
+      }
+      transition={navDrawerTransition}
+      aria-hidden={!isPresent || undefined}
+      className={[
+        isPresent ? 'sticky top-0' : 'fixed inset-x-0 top-0 pointer-events-none',
+        'z-30 safe-top bg-paper-canvas/92 backdrop-blur-md border-b border-hairline-subtle @container',
+      ].join(' ')}
+    >
+      {children}
+    </m.header>
+  );
+}
 
 function readIsCompactViewport(): boolean {
   if (typeof window === 'undefined') return false;
@@ -182,11 +246,270 @@ export function AppShell({
     };
   }, []);
 
+  const reducedMotion = useReducedMotion();
+  const navPillTransition = reducedMotion ? TRANSITION_REDUCED : SPRING_PILL;
+  const navDrawerTransition = reducedMotion ? TRANSITION_REDUCED : NAV_DRAWER_TRANSITION;
+  const syncIndicatorTransition = reducedMotion ? TRANSITION_REDUCED : TRANSITION_FAST;
+
   const syncDisplay = getCompactSyncDisplay(syncStatus);
   const SyncIcon = syncDisplay.Icon;
-  const hideMobileBottomNav = hideNavigation || (editorFocused && isCompactViewport);
+  const keyboardHidden = editorFocused && isCompactViewport;
+  const hideMobileBottomNav = hideNavigation || keyboardHidden;
   const resolvedChapter: GalleryChapter =
     chapter ?? (activeTab === 'today' ? 'home' : activeTab);
+
+  const syncIndicatorNode = (
+    <m.span
+      key={syncStatus.state}
+      data-sync-indicator={syncStatus.state}
+      initial={
+        IS_TEST_ENV
+          ? false
+          : reducedMotion
+            ? { opacity: 0 }
+            : { opacity: 0, scale: 0.9 }
+      }
+      animate={{ opacity: 1, scale: 1 }}
+      exit={
+        reducedMotion
+          ? { opacity: 0, pointerEvents: 'none' }
+          : { opacity: 0, scale: 0.9, pointerEvents: 'none' }
+      }
+      transition={syncIndicatorTransition}
+      className="col-start-1 row-start-1 inline-flex items-center justify-center"
+      aria-hidden="true"
+    >
+      {SyncIcon ? (
+        <SyncIcon
+          className={[
+            'size-3.5 shrink-0',
+            syncDisplay.spinning
+              ? 'text-pine-ink animate-spin motion-reduce:animate-none'
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          aria-hidden="true"
+        />
+      ) : (
+        <span
+          className={[
+            'size-2 shrink-0 rounded-full transition-colors duration-150 motion-reduce:transition-none',
+            syncDisplay.dotClass ?? 'bg-ink-muted',
+          ].join(' ')}
+          aria-hidden="true"
+        />
+      )}
+    </m.span>
+  );
+
+  const headerElement = !hideNavigation ? (
+    <AppShellHeader
+      key="app-shell-header"
+      reducedMotion={reducedMotion}
+      navDrawerTransition={navDrawerTransition}
+    >
+      <div className="mx-auto flex min-h-14 sm:min-h-16 py-1.5 flex-wrap w-full max-w-5xl items-center justify-between gap-x-2.5 sm:gap-x-4 gap-y-1.5 px-4 sm:px-6 lg:px-8">
+        {/* Left: Quiet /home/ portal backlink + Oxford Pine folio colophon & IELTS 8.0 wordmark */}
+        <div className="order-1 flex items-center gap-1 sm:gap-2 min-w-0 max-w-full md:shrink-0 @min-[54em]:flex-1">
+          <a
+            href="/home/"
+            aria-label="返回 Paul 首頁"
+            title="返回 Paul 首頁"
+            className="inline-flex size-11 -ml-2 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-ink-tertiary ui-pressable ui-hover-control"
+          >
+            <ArrowLeft
+              className="size-4 shrink-0"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          </a>
+          <button
+            type="button"
+            onClick={() => onTabChange('today')}
+            className="relative inline-flex min-h-11 min-w-0 md:shrink-0 items-center gap-2.5 rounded-[var(--radius-control)] px-1.5 py-1 text-left cursor-pointer ui-pressable ui-hover-surface"
+          >
+            <span
+              aria-hidden="true"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-badge)] bg-pine-solid text-on-accent font-editorial text-[0.8125rem] font-semibold leading-none tracking-tight tabular-nums-data select-none"
+            >
+              8.0
+            </span>
+            <span className="flex flex-col min-w-0 leading-none">
+              <span
+                translate="no"
+                className="type-masthead text-[0.9375rem] sm:text-[1.0625rem] text-ink-primary whitespace-nowrap"
+              >
+                IELTS 8.0
+              </span>
+              <span className="hidden lg:block mt-1 text-[11px] font-medium leading-none text-ink-tertiary whitespace-nowrap">
+                每日 10 分鐘
+              </span>
+            </span>
+          </button>
+        </div>
+
+        {/* Center: Desktop horizontal capsule navigation (spring layoutId pill, zero font-weight shift) */}
+        <nav
+          aria-label="主要導覽"
+          className="order-3 hidden md:flex w-full flex-wrap items-center justify-center gap-1 border-t border-hairline-subtle pt-1.5 @min-[54em]:order-2 @min-[54em]:w-auto @min-[54em]:shrink-0 @min-[54em]:border-t-0 @min-[54em]:pt-0"
+        >
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => onTabChange(item.id)}
+                className={[
+                  'relative inline-flex min-h-11 items-center justify-center rounded-full border border-transparent',
+                  'px-4 py-2 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable',
+                  isActive
+                    ? 'text-pine-ink'
+                    : 'bg-transparent text-ink-secondary ui-btn-ghost',
+                ].join(' ')}
+              >
+                {isActive && (
+                  <m.span
+                    layoutId={IS_TEST_ENV ? undefined : 'desktop-nav-pill'}
+                    aria-hidden="true"
+                    data-nav-pill="desktop"
+                    style={{ borderRadius: 9999 }}
+                    className="pointer-events-none absolute -inset-px rounded-full bg-pine-tint border border-pine-tint-border"
+                    transition={navPillTransition}
+                  />
+                )}
+                <span className="relative z-10">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Calm rounded sync capsule + compact ThemeToggle */}
+        <div className="order-2 ml-auto flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 max-w-full @min-[54em]:order-3 @min-[54em]:ml-0 @min-[54em]:flex-1">
+          <button
+            type="button"
+            onClick={onOpenSyncModal}
+            aria-label={`雲端同步與設定（${syncStatus.label}）`}
+            title={syncStatus.label}
+            className={[
+              'relative inline-flex min-h-11 max-w-[9.5rem] sm:max-w-[11.5rem] items-center gap-1.5 sm:gap-2 rounded-full border',
+              'px-2.5 sm:px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
+              syncDisplay.toneClass,
+            ].join(' ')}
+          >
+            <span
+              className="inline-grid size-3.5 shrink-0 place-items-center"
+              aria-hidden="true"
+            >
+              {IS_TEST_ENV ? (
+                syncIndicatorNode
+              ) : (
+                <AnimatePresence initial={false}>{syncIndicatorNode}</AnimatePresence>
+              )}
+            </span>
+            <span className="min-w-0 truncate tabular-nums-data">
+              {syncDisplay.shortLabel}
+            </span>
+            <Settings2
+              className="size-3.5 shrink-0 text-ink-tertiary"
+              aria-hidden="true"
+            />
+          </button>
+
+          <ThemeToggle
+            value={theme}
+            onChange={onThemeChange}
+            compact
+            className="-mr-1.5"
+          />
+        </div>
+      </div>
+    </AppShellHeader>
+  ) : null;
+
+  const mobileBottomNavElement = !hideNavigation ? (
+    <m.nav
+      key="app-shell-mobile-nav"
+      aria-label="行動版底部導覽"
+      initial={
+        IS_TEST_ENV
+          ? false
+          : reducedMotion
+            ? { opacity: 0 }
+            : { y: '100%', opacity: 0 }
+      }
+      animate={{ y: 0, opacity: 1 }}
+      exit={
+        reducedMotion
+          ? { opacity: 0, pointerEvents: 'none', transition: TRANSITION_REDUCED }
+          : {
+              y: '100%',
+              opacity: 0,
+              pointerEvents: 'none',
+              transition: NAV_DRAWER_TRANSITION,
+            }
+      }
+      transition={navDrawerTransition}
+      className="md:hidden fixed inset-x-0 bottom-0 z-30 bg-paper-surface/95 backdrop-blur-md border-t border-hairline-default pb-[env(safe-area-inset-bottom,0px)]"
+    >
+      <div className="mx-auto grid h-16 max-w-lg grid-cols-4 gap-1 px-2 py-1.5">
+        {NAV_ITEMS.map(({ id, label, Icon }) => {
+          const isActive = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => onTabChange(id)}
+              className={[
+                'relative flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-[var(--radius-inner)]',
+                'px-1 py-0.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
+                isActive
+                  ? 'text-pine-ink'
+                  : 'text-ink-tertiary ui-tab-inactive',
+              ].join(' ')}
+            >
+              <span
+                aria-hidden="true"
+                className={[
+                  'relative inline-flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-150 motion-reduce:transition-none',
+                  isActive ? 'text-pine-ink' : 'text-current',
+                ].join(' ')}
+              >
+                {isActive && (
+                  <m.span
+                    layoutId={IS_TEST_ENV ? undefined : 'mobile-nav-pill'}
+                    aria-hidden="true"
+                    data-nav-pill="mobile"
+                    style={{ borderRadius: 9999 }}
+                    className="pointer-events-none absolute inset-0 rounded-full bg-pine-tint"
+                    transition={navPillTransition}
+                  />
+                )}
+                <m.span
+                  className="relative z-10 inline-flex items-center justify-center"
+                  initial={false}
+                  animate={{
+                    scale: IS_TEST_ENV || reducedMotion ? 1 : isActive ? 1.08 : 1,
+                  }}
+                  transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+                >
+                  <Icon
+                    className="size-[19px] shrink-0"
+                    strokeWidth={isActive ? 2 : 1.65}
+                    aria-hidden="true"
+                  />
+                </m.span>
+              </span>
+              <span className="truncate max-w-full leading-tight">{label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </m.nav>
+  ) : null;
 
   return (
     <>
@@ -200,134 +523,17 @@ export function AppShell({
           跳至主要內容
         </a>
 
-        {!hideNavigation && (
-          <header className="sticky top-0 z-30 safe-top bg-paper-canvas/92 backdrop-blur-md border-b border-hairline-subtle @container">
-            <div className="mx-auto flex min-h-14 sm:min-h-16 py-1.5 flex-wrap w-full max-w-5xl items-center justify-between gap-x-2.5 sm:gap-x-4 gap-y-1.5 px-4 sm:px-6 lg:px-8">
-              {/* Left: Quiet /home/ portal backlink + Oxford Pine folio colophon & IELTS 8.0 wordmark */}
-              <div className="order-1 flex items-center gap-1 sm:gap-2 min-w-0 max-w-full md:shrink-0 @min-[54em]:flex-1">
-                <a
-                  href="/home/"
-                  aria-label="返回 Paul 首頁"
-                  title="返回 Paul 首頁"
-                  className="inline-flex size-11 -ml-2 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-ink-tertiary ui-pressable ui-hover-control"
-                >
-                  <ArrowLeft
-                    className="size-4 shrink-0"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => onTabChange('today')}
-                  className="relative inline-flex min-h-11 min-w-0 md:shrink-0 items-center gap-2.5 rounded-[var(--radius-control)] px-1.5 py-1 text-left cursor-pointer ui-pressable ui-hover-surface"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-badge)] bg-pine-solid text-on-accent font-editorial text-[0.8125rem] font-semibold leading-none tracking-tight tabular-nums-data select-none"
-                  >
-                    8.0
-                  </span>
-                  <span className="flex flex-col min-w-0 leading-none">
-                    <span
-                      translate="no"
-                      className="type-masthead text-[0.9375rem] sm:text-[1.0625rem] text-ink-primary whitespace-nowrap"
-                    >
-                      IELTS 8.0
-                    </span>
-                    <span className="hidden lg:block mt-1 text-[11px] font-medium leading-none text-ink-tertiary whitespace-nowrap">
-                      每日 10 分鐘
-                    </span>
-                  </span>
-                </button>
-              </div>
-
-              {/* Center: Desktop horizontal capsule navigation (zero font-weight shift, wraps gracefully at zoom) */}
-              <nav
-                aria-label="主要導覽"
-                className="order-3 hidden md:flex w-full flex-wrap items-center justify-center gap-1 border-t border-hairline-subtle pt-1.5 @min-[54em]:order-2 @min-[54em]:w-auto @min-[54em]:shrink-0 @min-[54em]:border-t-0 @min-[54em]:pt-0"
-              >
-                {NAV_ITEMS.map((item) => {
-                  const isActive = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-current={isActive ? 'page' : undefined}
-                      onClick={() => onTabChange(item.id)}
-                      className={[
-                        'relative inline-flex min-h-11 items-center justify-center rounded-full border',
-                        'px-4 py-2 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable',
-                        isActive
-                          ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                          : 'border-transparent bg-transparent text-ink-secondary ui-btn-ghost',
-                      ].join(' ')}
-                    >
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
-
-              {/* Right: Calm rounded sync capsule + compact ThemeToggle */}
-              <div className="order-2 ml-auto flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 max-w-full @min-[54em]:order-3 @min-[54em]:ml-0 @min-[54em]:flex-1">
-                <button
-                  type="button"
-                  onClick={onOpenSyncModal}
-                  aria-label={`雲端同步與設定（${syncStatus.label}）`}
-                  title={syncStatus.label}
-                  className={[
-                    'relative inline-flex min-h-11 max-w-[9.5rem] sm:max-w-[11.5rem] items-center gap-1.5 sm:gap-2 rounded-full border',
-                    'px-2.5 sm:px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
-                    syncDisplay.toneClass,
-                  ].join(' ')}
-                >
-                  {SyncIcon ? (
-                    <SyncIcon
-                      className={[
-                        'size-3.5 shrink-0',
-                        syncDisplay.spinning
-                          ? 'text-pine-ink animate-spin motion-reduce:animate-none'
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <span
-                      className={[
-                        'size-2 shrink-0 rounded-full',
-                        syncDisplay.dotClass ?? 'bg-ink-muted',
-                      ].join(' ')}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="min-w-0 truncate tabular-nums-data">
-                    {syncDisplay.shortLabel}
-                  </span>
-                  <Settings2
-                    className="size-3.5 shrink-0 text-ink-tertiary"
-                    aria-hidden="true"
-                  />
-                </button>
-
-                <ThemeToggle
-                  value={theme}
-                  onChange={onThemeChange}
-                  compact
-                  className="-mr-1.5"
-                />
-              </div>
-            </div>
-          </header>
+        {IS_TEST_ENV ? (
+          headerElement
+        ) : (
+          <AnimatePresence initial={false}>{headerElement}</AnimatePresence>
         )}
 
         <main
           id="main-content"
           tabIndex={-1}
           className={[
-            'relative z-10 flex-1 w-full mx-auto focus:outline-none [&>*]:mx-auto',
+            'relative z-10 flex-1 w-full mx-auto overflow-x-clip focus:outline-none [&>*]:mx-auto',
             hideNavigation
               ? 'max-w-3xl px-4 sm:px-6 lg:px-8 pt-0 pb-[calc(2rem+env(safe-area-inset-bottom,0px))]'
               : hideMobileBottomNav
@@ -338,50 +544,13 @@ export function AppShell({
           {children}
         </main>
 
-        {!hideMobileBottomNav && (
-          <nav
-            aria-label="行動版底部導覽"
-            className="md:hidden fixed inset-x-0 bottom-0 z-30 bg-paper-surface/95 backdrop-blur-md border-t border-hairline-default pb-[env(safe-area-inset-bottom,0px)]"
-          >
-            <div className="mx-auto grid h-16 max-w-lg grid-cols-4 gap-1 px-2 py-1.5">
-              {NAV_ITEMS.map(({ id, label, Icon }) => {
-                const isActive = activeTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => onTabChange(id)}
-                    className={[
-                      'relative flex min-h-12 min-w-0 overflow-hidden flex-col items-center justify-center gap-0.5 rounded-[var(--radius-inner)]',
-                      'px-1 py-0.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
-                      isActive
-                        ? 'text-pine-ink'
-                        : 'text-ink-tertiary ui-tab-inactive',
-                    ].join(' ')}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={[
-                        'inline-flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-150 motion-reduce:transition-none',
-                        isActive
-                          ? 'bg-pine-tint text-pine-ink'
-                          : 'bg-transparent text-current',
-                      ].join(' ')}
-                    >
-                      <Icon
-                        className="size-[19px] shrink-0"
-                        strokeWidth={isActive ? 2 : 1.65}
-                        aria-hidden="true"
-                      />
-                    </span>
-                    <span className="truncate max-w-full leading-tight">{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
-        )}
+        {/* Keyboard-triggered hiding bypasses AnimatePresence to stay instant (never fights virtual keyboard) */}
+        {!keyboardHidden &&
+          (IS_TEST_ENV ? (
+            mobileBottomNavElement
+          ) : (
+            <AnimatePresence initial={false}>{mobileBottomNavElement}</AnimatePresence>
+          ))}
       </div>
     </>
   );
