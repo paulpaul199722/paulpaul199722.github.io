@@ -8,6 +8,18 @@ import { formatLocalDate } from '../../../lib/srs';
 import { VOCAB_LIST } from '../../../data/vocab';
 import { HomeView } from '../HomeView';
 
+const playTapMock = vi.fn();
+vi.mock('../../../lib/soundFx', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/soundFx')>();
+  return {
+    ...actual,
+    playTap: (...args: Parameters<typeof actual.playTap>) => {
+      playTapMock(...args);
+      return actual.playTap(...args);
+    },
+  };
+});
+
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
   return {
@@ -67,6 +79,7 @@ function createOfflineSupabaseMock(): SupabaseClient {
 
 describe('HomeView', () => {
   beforeEach(() => {
+    playTapMock.mockClear();
     vi.stubGlobal('localStorage', createMemoryStorage());
     setSupabaseClientOverride(createOfflineSupabaseMock());
   });
@@ -104,14 +117,20 @@ describe('HomeView', () => {
     expect(screen.queryByText('連續天數')).toBeNull();
     expect(screen.queryByText('7 日正確率')).toBeNull();
 
-    // Enforce strict single primary Oxford Pine CTA invariant
+    // Enforce strict single primary Oxford Pine CTA invariant + Day 1 readiness ProgressRing
     expect(container.querySelectorAll('.ui-btn-primary')).toHaveLength(1);
+    const day1Ring = container.querySelector('[data-progress-ring="true"]') as HTMLElement;
+    expect(day1Ring).not.toBeNull();
+    expect(day1Ring.getAttribute('aria-label')).toBe('今日待溫準備 4 張');
+    expect(day1Ring.textContent).toContain('待溫');
 
     fireEvent.click(screen.getByRole('button', { name: '開始今日 10 分鐘' }));
     expect(onStartStudy).toHaveBeenCalledWith('daily10');
+    expect(playTapMock).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: '2 分鐘保底' }));
     expect(onStartStudy).toHaveBeenCalledWith('floor2');
+    expect(playTapMock).toHaveBeenCalledTimes(2);
   });
 
   it('displays 4-metric returning strip with heatmap link and gentle backlog protection when more than 12 words are due', async () => {
@@ -303,8 +322,17 @@ describe('HomeView', () => {
     expect(screen.queryByRole('button', { name: '2 分鐘保底' })).toBeNull();
     expect(container.querySelectorAll('.ui-btn-primary')).toHaveLength(1);
 
+    // Completed state sweeps ProgressRing to 100% with SparkleBurst & magnetic bonus CTA
+    const completedRing = container.querySelector('[data-progress-ring="true"]') as HTMLElement;
+    expect(completedRing.getAttribute('data-progress')).toBe('100');
+    expect(completedRing.getAttribute('aria-label')).toBe('今日訓練已完成 100%');
+    expect(container.querySelector('[data-sparkle-burst="true"]')).not.toBeNull();
+    const bonusMagnetic = container.querySelector('[data-magnetic-cta="true"]') as HTMLElement;
+    expect(bonusMagnetic.querySelector('button')?.className).toContain('ui-btn-sheen');
+
     fireEvent.click(screen.getByRole('button', { name: '加碼學 4 個新詞' }));
     expect(onStartStudy).toHaveBeenCalledWith('daily10', { allowExtraNew: true });
+    expect(playTapMock).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: '3 詞快速重溫' }));
     expect(onStartStudy).toHaveBeenCalledWith('floor2');
@@ -470,20 +498,35 @@ describe('HomeView', () => {
     expect(container.querySelector('[data-motion-role="lead"]')).not.toBeNull();
     expect(container.querySelectorAll('[data-motion-role="support"]')).toHaveLength(3);
 
-    // Completed check-in seal rendered with MotionPop marker
+    // Completed check-in seal rendered inside 100% ProgressRing with SparkleBurst & MotionPop marker
     expect(container.querySelector('[data-motion-seal="completed"]')).not.toBeNull();
+    const completedRing = container.querySelector('[data-progress-ring="true"]') as HTMLElement;
+    expect(completedRing).not.toBeNull();
+    expect(completedRing.getAttribute('data-progress')).toBe('100');
+    expect(completedRing.getAttribute('data-tone')).toBe('ok');
+    const sparkleBurst = container.querySelector('[data-sparkle-burst="true"]') as HTMLElement;
+    expect(sparkleBurst).not.toBeNull();
+    expect(sparkleBurst.className).toContain('pointer-events-none');
+    expect(sparkleBurst.querySelectorAll('[data-sparkle-ray]')).toHaveLength(6);
 
-    // One Entrance Per Container: preview rows stay plain <li> without per-row motion wrappers
+    // Hero card & Sunday shortcut carry warm vellum paper sheen
+    const heroCard = container.querySelector('section[aria-label="今日訓練入口"]') as HTMLElement;
+    expect(heroCard.className).toContain('ui-vellum-sheen');
+
+    // Preview rows use crisp non-blocking micro-wave delays (0/30/55/75/90ms) without per-row data-motion-role
     const previewListItems = container.querySelectorAll('section[aria-labelledby="preview-heading"] ul > li');
     expect(previewListItems.length).toBeGreaterThan(0);
-    previewListItems.forEach((li) => {
+    const expectedDelays = ['0', '30', '55', '75', '90'];
+    previewListItems.forEach((li, index) => {
       expect(li.hasAttribute('data-motion-role')).toBe(false);
+      expect(li.getAttribute('data-preview-row-delay-ms')).toBe(expectedDelays[index]);
     });
 
     // Capability-gated 2px chevron hover nudge + tactile press feedback on Sunday card & 365-day heatmap CTA
     const heatmapBtn = screen.getByRole('button', { name: '365 日熱力圖' });
     const sundayBtn = screen.getByRole('button', { name: /週日產出/ });
     const vocabBtn = screen.getByRole('button', { name: '全部詞庫' });
+    expect(sundayBtn.className).toContain('ui-vellum-sheen');
 
     for (const btn of [heatmapBtn, sundayBtn, vocabBtn]) {
       expect(btn.className).toContain('group');
@@ -560,7 +603,8 @@ describe('HomeView', () => {
     expect(chevrons[0].style.transform).toBe('rotate(0deg)');
     expect(chevrons[1].style.transform).toBe('rotate(180deg)');
 
-    // Audio ripple binds strictly to activeAudioKey: word 1 -> word 2 -> example 2 -> ended
+    // Audio ripple + 3-bar live AudioWaveform bind strictly to activeAudioKey: word 1 -> word 2 -> example 2 -> ended
+    expect(speak1Btn.querySelector('[data-audio-waveform="true"]')).toBeNull();
     fireEvent.click(speak1Btn);
     expect(speak1Btn.getAttribute('data-playing')).toBe('true');
     expect(speak2Btn.getAttribute('data-playing')).toBe('false');
@@ -568,36 +612,166 @@ describe('HomeView', () => {
     expect(ripple1).not.toBeNull();
     expect(ripple1!.className).toContain('ui-audio-ripple');
     expect(ripple1!.className).toContain('motion-reduce:animate-none');
+    const wave1 = speak1Btn.querySelector('[data-audio-waveform="true"]') as HTMLElement;
+    expect(wave1).not.toBeNull();
+    expect(wave1.getAttribute('data-active')).toBe('true');
+    expect(wave1.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
     expect(speak2Btn.querySelector('[data-audio-ripple]')).toBeNull();
+    expect(speak2Btn.querySelector('[data-audio-waveform="true"]')).toBeNull();
 
     fireEvent.click(speak2Btn);
     expect(speak1Btn.getAttribute('data-playing')).toBe('false');
     expect(speak1Btn.querySelector('[data-audio-ripple]')).toBeNull();
+    expect(speak1Btn.querySelector('[data-audio-waveform="true"]')).toBeNull();
     expect(speak2Btn.getAttribute('data-playing')).toBe('true');
     expect(speak2Btn.querySelector('[data-audio-ripple="word"]')).not.toBeNull();
+    expect(speak2Btn.querySelector('[data-audio-waveform="true"]')?.getAttribute('data-active')).toBe('true');
 
     const speakExample2Btn = screen.getByRole('button', { name: `朗讀例句 ${word2.word}` });
     fireEvent.click(speakExample2Btn);
     expect(speak2Btn.getAttribute('data-playing')).toBe('false');
+    expect(speak2Btn.querySelector('[data-audio-waveform="true"]')).toBeNull();
     expect(speakExample2Btn.getAttribute('data-playing')).toBe('true');
     const exampleRipple = speakExample2Btn.querySelector('[data-audio-ripple="example"]');
     expect(exampleRipple).not.toBeNull();
     expect(exampleRipple!.className).toContain('ui-audio-ripple');
     expect(exampleRipple!.className).toContain('motion-reduce:animate-none');
+    const exampleWave = speakExample2Btn.querySelector('[data-audio-waveform="true"]') as HTMLElement;
+    expect(exampleWave).not.toBeNull();
+    expect(exampleWave.getAttribute('data-active')).toBe('true');
+    expect(exampleWave.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
 
-    // Collapsing active word stops playback and clears ripple immediately
+    // Collapsing active word stops playback and clears ripple + waveform immediately
     const latestAudio = () => audioInstances[audioInstances.length - 1];
     fireEvent.click(row2Btn);
     expect(latestAudio()?.paused).toBe(true);
     expect(container.querySelector('[data-audio-ripple]')).toBeNull();
+    expect(container.querySelector('[data-audio-waveform="true"]')).toBeNull();
 
-    // Ending audio naturally also clears ripple
+    // Ending audio naturally also clears ripple + waveform
     fireEvent.click(speak1Btn);
     expect(speak1Btn.querySelector('[data-audio-ripple="word"]')).not.toBeNull();
+    expect(speak1Btn.querySelector('[data-audio-waveform="true"]')).not.toBeNull();
     act(() => {
       latestAudio()?.onended?.();
     });
     expect(speak1Btn.getAttribute('data-playing')).toBe('false');
     expect(speak1Btn.querySelector('[data-audio-ripple]')).toBeNull();
+    expect(speak1Btn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+  });
+
+  it('renders rolling AnimatedNumber KPIs, pending mastery ProgressRing, magnetic sheen CTA, and tactile playTap SFX', async () => {
+    const state = createDefaultAppState('default');
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 86_400_000);
+    const yesterdayStr = formatLocalDate(yesterday);
+    const pastIso = yesterday.toISOString();
+    const futureIso = new Date(now.getTime() + 14 * 86_400_000).toISOString();
+
+    // Seed 30 mature Box 5 words (10% mastery) + 5 due Box 1 words (so all 5 preview rows render with 0/30/55/75/90ms)
+    for (let i = 0; i < 30; i += 1) {
+      state.progress[VOCAB_LIST[i].id] = {
+        box: 5,
+        nextReviewAt: futureIso,
+        lastReviewedAt: pastIso,
+        attempts: 6,
+        correctCount: 6,
+        wrongCount: 0,
+        streak: 6,
+        learnedDate: '2026-11-01',
+        updatedAt: pastIso,
+      };
+    }
+    for (let i = 30; i < 35; i += 1) {
+      state.progress[VOCAB_LIST[i].id] = {
+        box: 1,
+        nextReviewAt: pastIso,
+        lastReviewedAt: pastIso,
+        attempts: 1,
+        correctCount: 1,
+        wrongCount: 0,
+        streak: 1,
+        learnedDate: yesterdayStr,
+        updatedAt: pastIso,
+      };
+    }
+    state.dailyLogs[yesterdayStr] = {
+      date: yesterdayStr,
+      mode: 'daily10',
+      cardsReviewed: 10,
+      newWordsLearned: 4,
+      correctCount: 9,
+      totalAttempts: 10,
+      durationSec: 420,
+      updatedAt: pastIso,
+    };
+    saveLocalState(state);
+
+    const onStartStudy = vi.fn();
+    const { container } = render(
+      <AppStoreProvider>
+        <HomeView onStartStudy={onStartStudy} onNavigateTab={vi.fn()} />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 4-metric returning strip renders synchronous final values via AnimatedNumber (tabular-nums)
+    const kpiSection = container.querySelector('section[aria-label="學習指標"]') as HTMLElement;
+    const kpiNumbers = kpiSection.querySelectorAll('[data-animated-number="true"]');
+    expect(kpiNumbers).toHaveLength(4);
+    expect(Array.from(kpiNumbers).map((n) => n.textContent)).toEqual(['1', '30', '1', '90%']);
+    kpiNumbers.forEach((node) => {
+      expect(node.className).toContain('tabular-nums');
+    });
+
+    // Pending Hero ProgressRing reflects 10% mastery (30 / 300)
+    const masteryRing = container.querySelector('[data-progress-ring="true"]') as HTMLElement;
+    expect(masteryRing).not.toBeNull();
+    expect(masteryRing.getAttribute('role')).toBe('progressbar');
+    expect(masteryRing.getAttribute('data-progress')).toBe('10');
+    expect(masteryRing.getAttribute('aria-label')).toBe('詞庫熟練度 10%');
+    expect(masteryRing.textContent).toContain('10%');
+    expect(masteryRing.textContent).toContain('熟練');
+
+    // Primary CTA wrapped in magnetic container + Button carries .ui-btn-sheen
+    const magneticWrap = container.querySelector('[data-magnetic-cta="true"]') as HTMLElement;
+    expect(magneticWrap).not.toBeNull();
+    const primaryBtn = magneticWrap.querySelector('button') as HTMLButtonElement;
+    expect(primaryBtn.className).toContain('ui-btn-primary');
+    expect(primaryBtn.className).toContain('ui-btn-sheen');
+
+    // 5 preview rows carry exact 0/30/55/75/90ms micro-stagger markers
+    const previewRows = container.querySelectorAll('section[aria-labelledby="preview-heading"] ul > li');
+    expect(previewRows).toHaveLength(5);
+    expect(Array.from(previewRows).map((li) => li.getAttribute('data-preview-row-delay-ms'))).toEqual([
+      '0',
+      '30',
+      '55',
+      '75',
+      '90',
+    ]);
+
+    // Tactile playTap SFX fires on primary CTA, floor2 CTA, and accordion expand/collapse
+    playTapMock.mockClear();
+    fireEvent.click(primaryBtn);
+    expect(onStartStudy).toHaveBeenCalledWith('daily10');
+    expect(playTapMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '2 分鐘保底' }));
+    expect(onStartStudy).toHaveBeenCalledWith('floor2');
+    expect(playTapMock).toHaveBeenCalledTimes(2);
+
+    const firstPreviewRowBtn = screen.getByRole('button', {
+      name: new RegExp(`^${VOCAB_LIST[30].word}`),
+    });
+    fireEvent.click(firstPreviewRowBtn);
+    expect(firstPreviewRowBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(playTapMock).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(firstPreviewRowBtn);
+    expect(firstPreviewRowBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(playTapMock).toHaveBeenCalledTimes(4);
   });
 });
