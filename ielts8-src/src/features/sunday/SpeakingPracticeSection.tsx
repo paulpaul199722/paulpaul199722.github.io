@@ -349,7 +349,7 @@ export function SpeakingPracticeSection({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
           {targetWords.map((entry, idx) => {
             const isSpoken = spokenSet.has(entry.id);
             const isSpeakingThis =
@@ -362,128 +362,138 @@ export function SpeakingPracticeSection({
             return (
               <div
                 key={entry.id}
+                data-speaking-cue-card="true"
                 className={[
-                  'rounded-[var(--radius-inner)] border p-4 transition-colors duration-150 motion-reduce:transition-none',
+                  'flex h-full flex-col justify-between gap-3 rounded-[var(--radius-inner)] border p-4 transition-colors duration-150 motion-reduce:transition-none',
                   isSpoken
                     ? 'bg-status-ok-bg border-status-ok-border'
                     : 'bg-paper-recessed/65 border-hairline-subtle',
                   spanClass,
-                ].join(' ')}
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
-                <div className="flex flex-wrap items-start justify-between gap-2.5">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <div className="min-w-0 space-y-2">
+                  {/* Top Header Row: Left word + ipa + pos | Right fixed [標記] [🔊] actions */}
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <span
                         lang="en"
-                        className="type-ledger-word text-lg text-ink-primary break-words"
+                        className="block type-ledger-word text-lg leading-snug text-ink-primary break-words"
                       >
                         {entry.word}
                       </span>
-                      <span className="font-ipa text-xs text-ink-tertiary">
-                        {entry.ipa}
-                      </span>
-                      <span className="text-xs text-ink-tertiary">
-                        {POS_LABELS[entry.pos]}
-                      </span>
+                      <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="font-ipa text-xs text-ink-tertiary">
+                          {entry.ipa}
+                        </span>
+                        <span className="text-xs text-ink-tertiary">
+                          {POS_LABELS[entry.pos]}
+                        </span>
+                      </div>
                     </div>
-                    <p className="mt-1 font-ipa text-xs font-medium text-pine-ink break-words">
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-pressed={isSpoken}
+                        onClick={() => {
+                          playTap();
+                          onToggleCueWord(entry.id);
+                        }}
+                        className={[
+                          'inline-flex min-h-11 min-w-[4.75rem] shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium cursor-pointer ui-pressable',
+                          isSpoken
+                            ? 'bg-paper-surface text-status-ok-text border-status-ok-border'
+                            : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
+                        ].join(' ')}
+                      >
+                        {IS_TEST_ENV ? (
+                          isSpoken && (
+                            <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                          )
+                        ) : (
+                          <AnimatePresence mode="popLayout" initial={false}>
+                            {isSpoken && (
+                              <m.span
+                                key="spoken-check"
+                                aria-hidden="true"
+                                className="inline-flex items-center justify-center shrink-0"
+                                initial={
+                                  reducedMotion
+                                    ? { opacity: 0 }
+                                    : { opacity: 0, scale: 0.85 }
+                                }
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={
+                                  reducedMotion
+                                    ? { opacity: 0 }
+                                    : {
+                                        opacity: 0,
+                                        scale: 0.85,
+                                        transition: {
+                                          duration: DUR_FAST,
+                                          ease: EASE_OUT_EXPO,
+                                        },
+                                      }
+                                }
+                                transition={
+                                  reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY
+                                }
+                              >
+                                <Check className="size-3.5" />
+                              </m.span>
+                            )}
+                          </AnimatePresence>
+                        )}
+                        <span>{isSpoken ? '已用' : '標記'}</span>
+                      </button>
+
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={!speechSupported}
+                        aria-pressed={isSpeakingThis}
+                        aria-label={
+                          isSpeakingThis
+                            ? `停止朗讀 ${entry.word}`
+                            : `朗讀 ${entry.word}`
+                        }
+                        onClick={() => handleSpeakCueWord(entry)}
+                        className={[
+                          'min-h-11 min-w-11 shrink-0 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-full',
+                          isSpeakingThis ? 'text-pine-ink bg-pine-tint' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        {isSpeakingThis && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/45 ui-audio-ripple motion-reduce:animate-none"
+                          />
+                        )}
+                        {isSpeakingThis ? (
+                          <AudioWaveform active bars={3} className="h-3.5" />
+                        ) : (
+                          <Volume2 className="size-4" aria-hidden="true" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Full-width reading area below header row */}
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-ipa text-xs font-medium text-pine-ink break-words">
                       {entry.upgradeFrom}
                     </p>
-                    <p className="mt-1 text-sm text-ink-secondary break-words">
+                    <p className="text-sm leading-relaxed text-ink-secondary break-words">
                       {entry.zhMeaning}
                     </p>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
-                    <button
-                      type="button"
-                      aria-pressed={isSpoken}
-                      onClick={() => {
-                        playTap();
-                        onToggleCueWord(entry.id);
-                      }}
-                      className={[
-                        'inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer ui-pressable',
-                        isSpoken
-                          ? 'bg-paper-surface text-status-ok-text border-status-ok-border'
-                          : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
-                      ].join(' ')}
-                    >
-                      {IS_TEST_ENV ? (
-                        isSpoken && (
-                          <Check className="size-3.5 shrink-0" aria-hidden="true" />
-                        )
-                      ) : (
-                        <AnimatePresence mode="popLayout" initial={false}>
-                          {isSpoken && (
-                            <m.span
-                              key="spoken-check"
-                              aria-hidden="true"
-                              className="inline-flex items-center justify-center shrink-0"
-                              initial={
-                                reducedMotion
-                                  ? { opacity: 0 }
-                                  : { opacity: 0, scale: 0.85 }
-                              }
-                              animate={{ opacity: 1, scale: 1 }}
-                              exit={
-                                reducedMotion
-                                  ? { opacity: 0 }
-                                  : {
-                                      opacity: 0,
-                                      scale: 0.85,
-                                      transition: {
-                                        duration: DUR_FAST,
-                                        ease: EASE_OUT_EXPO,
-                                      },
-                                    }
-                              }
-                              transition={
-                                reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY
-                              }
-                            >
-                              <Check className="size-3.5" />
-                            </m.span>
-                          )}
-                        </AnimatePresence>
-                      )}
-                      <span>{isSpoken ? '已用' : '標記'}</span>
-                    </button>
-
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={!speechSupported}
-                      aria-pressed={isSpeakingThis}
-                      aria-label={
-                        isSpeakingThis
-                          ? `停止朗讀 ${entry.word}`
-                          : `朗讀 ${entry.word}`
-                      }
-                      onClick={() => handleSpeakCueWord(entry)}
-                      className={[
-                        'min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-full',
-                        isSpeakingThis ? 'text-pine-ink bg-pine-tint' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    >
-                      {isSpeakingThis && (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/45 ui-audio-ripple motion-reduce:animate-none"
-                        />
-                      )}
-                      {isSpeakingThis ? (
-                        <AudioWaveform active bars={3} className="h-3.5" />
-                      ) : (
-                        <Volume2 className="size-4" aria-hidden="true" />
-                      )}
-                    </Button>
-                  </div>
                 </div>
 
-                <ul className="mt-3 flex flex-wrap gap-1.5">
+                <ul className="flex flex-wrap gap-1.5">
                   {entry.collocations.slice(0, 3).map((col) => (
                     <li
                       key={col}

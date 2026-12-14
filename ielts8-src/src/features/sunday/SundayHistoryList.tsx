@@ -94,7 +94,10 @@ export function GeminiBandScoreBar({
       y={compact ? 0 : 6}
       initialScale={compact ? 0.98 : 0.96}
       aria-label={`IELTS 評分摘要 Overall ${formatBandScore(scores.overall)}`}
-      className="rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed/75 p-4 space-y-3.5"
+      className={[
+        'rounded-[var(--radius-inner)] border border-hairline-subtle p-4 space-y-3.5',
+        compact ? 'bg-paper-surface' : 'bg-paper-recessed/75',
+      ].join(' ')}
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-baseline gap-2.5">
@@ -157,7 +160,7 @@ export function GeminiBandScoreBar({
               </div>
               <div
                 aria-hidden="true"
-                className="h-1.5 w-full overflow-hidden rounded-full bg-paper-surface border border-hairline-subtle"
+                className="h-1.5 w-full overflow-hidden rounded-full bg-hairline-default"
               >
                 <m.div
                   initial={IS_TEST_ENV || reducedMotion ? false : { scaleX: 0 }}
@@ -265,25 +268,31 @@ const HistoryEntryRow = forwardRef<HTMLDivElement, HistoryEntryRowProps>(
           .join(' ')}
       >
         <details className="group">
-          <summary className="flex min-h-14 cursor-pointer list-none flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3.5 sm:px-6 sm:items-center ui-hover-surface transition-colors duration-150 motion-reduce:transition-none">
-            <div className="min-w-0 flex-1 space-y-1.5 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
-              <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
-                <span className="font-ipa text-xs sm:text-sm font-medium text-ink-tertiary tabular-nums-data">
-                  {entry.date}
-                </span>
-                <Badge tone={isSpeakingEntry ? 'info' : 'neutral'} size="sm">
-                  {isSpeakingEntry ? '口說' : '寫作'}
-                </Badge>
-                <Badge tone="pine" size="sm">
-                  {entryTopic?.label ?? entry.topic}
-                </Badge>
+          <summary className="flex min-h-14 cursor-pointer list-none flex-col items-stretch gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6 ui-hover-surface transition-colors duration-150 motion-reduce:transition-none">
+            <div className="min-w-0 flex-1 space-y-1.5 sm:space-y-0 sm:flex sm:items-center sm:gap-2.5">
+              <div className="flex items-center justify-between gap-2 sm:shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="font-ipa text-xs sm:text-sm font-medium text-ink-tertiary tabular-nums-data">
+                    {entry.date}
+                  </span>
+                  <Badge tone={isSpeakingEntry ? 'info' : 'neutral'} size="sm">
+                    {isSpeakingEntry ? '口說' : '寫作'}
+                  </Badge>
+                  <Badge tone="pine" size="sm">
+                    {entryTopic?.label ?? entry.topic}
+                  </Badge>
+                </div>
+                <ChevronDown
+                  className="size-4 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180 sm:hidden"
+                  aria-hidden="true"
+                />
               </div>
-              <span className="block min-w-0 max-w-full break-words text-base font-medium text-ink-primary sm:truncate">
+              <span className="block min-w-0 max-w-full break-words text-base font-medium leading-snug text-ink-primary sm:flex-1 sm:truncate">
                 {displayTitle}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full font-sans text-xs text-ink-secondary tabular-nums-data pt-0.5 sm:pt-0">
+            <div className="flex flex-wrap items-center gap-2 font-sans text-xs text-ink-secondary tabular-nums-data sm:shrink-0 sm:flex-nowrap">
               <span>
                 {isSpeakingEntry && entry.wordCount === 0
                   ? '1 分鐘'
@@ -305,7 +314,7 @@ const HistoryEntryRow = forwardRef<HTMLDivElement, HistoryEntryRowProps>(
                 </Badge>
               ) : null}
               <ChevronDown
-                className="size-4 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
+                className="hidden sm:block size-4 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
                 aria-hidden="true"
               />
             </div>
@@ -380,12 +389,12 @@ const HistoryEntryRow = forwardRef<HTMLDivElement, HistoryEntryRowProps>(
                     <div
                       role="group"
                       aria-label="確認刪除此紀錄"
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-status-err-border bg-status-err-bg px-3.5 py-2.5"
+                      className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-[var(--radius-control)] border border-status-err-border bg-status-err-bg px-3.5 py-2.5"
                     >
                       <span className="text-sm font-medium text-status-err-text">
                         確定刪除？
                       </span>
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         <Button
                           variant="ghost"
                           size="sm"

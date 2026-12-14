@@ -65,7 +65,6 @@ import {
   Button,
   Card,
   POS_LABELS,
-  ProgressBar,
   Tabs,
 } from '../../components/ui';
 import {
@@ -96,6 +95,17 @@ const STUDIO_MODE_TABS: ReadonlyArray<{ id: StudioMode; label: string }> = [
   { id: 'writing', label: '寫作 (80 字)' },
   { id: 'speaking', label: '口說 (1 分鐘)' },
 ];
+
+const TOPIC_SHORT_EN_LABELS: Record<TopicId, string> = {
+  argument: 'Argument',
+  environment: 'Environment',
+  education: 'Education',
+  technology: 'Technology',
+  health: 'Health',
+  economy: 'Economy',
+  urban: 'Urban',
+  society: 'Society',
+};
 
 type PendingConfirmAction =
   | { type: 'topic'; topic: TopicId }
@@ -1220,7 +1230,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     <>
       {/* Compact Topic Selector & Low-Key Word Batch Swap */}
       <div className="flex flex-col gap-3 border-b border-hairline-subtle px-4 py-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:max-w-xs">
+        <div className="flex items-center gap-2.5 min-w-0 w-full sm:flex-1 sm:min-w-[15rem] sm:max-w-sm">
           <label htmlFor="sunday-topic-select" className="type-label shrink-0">
             主題
           </label>
@@ -1238,7 +1248,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             >
               {TOPIC_LIST.map((topic) => (
                 <option key={topic.id} value={topic.id}>
-                  {topic.label}（{topic.enLabel}）
+                  {topic.label} · {TOPIC_SHORT_EN_LABELS[topic.id]}
                 </option>
               ))}
             </select>
@@ -1291,13 +1301,13 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               role={pendingAction ? 'alertdialog' : undefined}
               aria-label={pendingAction ? '草稿尚未保存確認' : undefined}
               className={[
-                'flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text',
+                'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text',
                 pendingAction ? '' : 'pointer-events-none',
               ]
                 .filter(Boolean)
                 .join(' ')}
             >
-              <div className="flex items-start gap-2 min-w-0 flex-1">
+              <div className="flex items-start gap-2 min-w-0 sm:flex-1">
                 <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
                   {displayedPendingAction.type === 'new_draft'
@@ -1305,7 +1315,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     : '草稿未保存，確定切換？'}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1653,62 +1663,54 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
         {/* Integrated Word-Count Progress & Single Primary Save Action */}
         <div className="border-t border-hairline-subtle bg-paper-canvas/40 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span
-                  data-word-goal-ring-wrap="true"
-                  className="relative inline-flex items-center justify-center shrink-0"
-                >
-                  <ProgressRing
-                    size={32}
-                    strokeWidth={3}
-                    progress={Math.min(1, wordCount / WRITING_WORD_GOAL)}
-                    tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
-                    ariaLabel={`寫作字數目標進度 ${Math.min(wordCount, WRITING_WORD_GOAL)} / ${WRITING_WORD_GOAL} 字`}
-                  >
-                    {wordCount >= WRITING_WORD_GOAL ? (
-                      <m.span
-                        initial={
-                          IS_TEST_ENV || reducedMotion
-                            ? false
-                            : { opacity: 0, scale: 0.78 }
-                        }
-                        animate={{ opacity: 1, scale: 1 }}
-                        transition={
-                          reducedMotion ? TRANSITION_REDUCED : SPRING_DELIGHT
-                        }
-                        className="inline-flex items-center justify-center text-status-ok-text"
-                      >
-                        <Check className="size-3.5" aria-hidden="true" />
-                      </m.span>
-                    ) : null}
-                  </ProgressRing>
-                  <SparkleBurst burstKey={wordGoalBurstKey} tone="gold" size={44} />
-                </span>
-                <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
-                  {wordCount} / {WRITING_WORD_GOAL} 字
-                </span>
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
               <span
-                className={[
-                  'font-sans text-xs font-medium tabular-nums-data',
-                  wordCount >= WRITING_WORD_GOAL
-                    ? 'text-status-ok-text'
-                    : 'text-ink-tertiary',
-                ].join(' ')}
+                data-word-goal-ring-wrap="true"
+                className="relative inline-flex items-center justify-center shrink-0"
               >
-                {wordCount >= WRITING_WORD_GOAL
-                  ? '已達 80 字目標'
-                  : `尚差 ${wordsRemaining} 字`}
+                <ProgressRing
+                  size={32}
+                  strokeWidth={3}
+                  progress={Math.min(1, wordCount / WRITING_WORD_GOAL)}
+                  tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
+                  ariaLabel={`寫作字數目標進度 ${Math.min(wordCount, WRITING_WORD_GOAL)} / ${WRITING_WORD_GOAL} 字`}
+                >
+                  {wordCount >= WRITING_WORD_GOAL ? (
+                    <m.span
+                      initial={
+                        IS_TEST_ENV || reducedMotion
+                          ? false
+                          : { opacity: 0, scale: 0.78 }
+                      }
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={
+                        reducedMotion ? TRANSITION_REDUCED : SPRING_DELIGHT
+                      }
+                      className="inline-flex items-center justify-center text-status-ok-text"
+                    >
+                      <Check className="size-3.5" aria-hidden="true" />
+                    </m.span>
+                  ) : null}
+                </ProgressRing>
+                <SparkleBurst burstKey={wordGoalBurstKey} tone="gold" size={44} />
+              </span>
+              <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
+                {wordCount} / {WRITING_WORD_GOAL} 字
               </span>
             </div>
-            <ProgressBar
-              value={wordCount}
-              max={WRITING_WORD_GOAL}
-              tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
-              size="sm"
-            />
+            <span
+              className={[
+                'font-sans text-xs font-medium tabular-nums-data',
+                wordCount >= WRITING_WORD_GOAL
+                  ? 'text-status-ok-text'
+                  : 'text-ink-tertiary',
+              ].join(' ')}
+            >
+              {wordCount >= WRITING_WORD_GOAL
+                ? '已達 80 字目標'
+                : `尚差 ${wordsRemaining} 字`}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
