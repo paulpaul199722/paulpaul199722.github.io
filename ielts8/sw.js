@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ielts8-shell-7225785d';
+const CACHE_NAME = 'ielts8-shell-ca0e689c';
 const AUDIO_CACHE_NAME = 'ielts8-audio-v1';
 const APP_SCOPE = '/ielts8/';
 const AUDIO_PATH_PREFIX = '/ielts8/audio/';
@@ -10,11 +10,11 @@ const PRECACHE_URLS = [
   '/ielts8/icon-192.png',
   '/ielts8/icon-512.png',
   '/ielts8/apple-touch-icon.png',
-  '/ielts8/assets/index-BpnjeqYo.js',
-  '/ielts8/assets/index-DfrtjR-m.css',
-  '/ielts8/assets/motion-DzycFPUP.js',
+  '/ielts8/assets/index-27OsQzCi.js',
+  '/ielts8/assets/index-BK9JwFnD.css',
+  '/ielts8/assets/motion-CPlW4iZl.js',
   '/ielts8/assets/supabase-ptLrTJHV.js',
-  '/ielts8/assets/vendor-ClbAhjL-.js',
+  '/ielts8/assets/vendor-Dg_OFZTO.js',
   '/ielts8/assets/vocab-data-CIhV4hHW.js',
 ];
 
