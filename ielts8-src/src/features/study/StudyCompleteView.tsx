@@ -246,9 +246,6 @@ export function StudyCompleteView({
                       日
                     </span>
                   </p>
-                  <p className="type-caption text-ink-tertiary tabular-nums-data">
-                    本次準確率 <AnimatedNumber value={accuracyPercent} duration={0.48} />%
-                  </p>
                 </>
               ) : (
                 <>
@@ -293,16 +290,16 @@ export function StudyCompleteView({
           </MotionPop>
         )}
 
-        {/* Symmetrical Recessed Metric Grid (warm tactile entrance + rolling AnimatedNumber) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        {/* Symmetrical Recessed Metric Grid (strict equal-height tiles on Mobile 2x2 & Desktop 4-col) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 items-stretch gap-2.5">
           <m.div
             initial={metricTileInitial}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={getMetricTileTransition(0)}
-            className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0"
+            className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0 flex flex-col justify-between"
           >
             <p className="type-caption text-ink-tertiary truncate">複習張數</p>
-            <p translate="no" className="mt-1.5 type-kpi text-ink-primary">
+            <p translate="no" className="mt-1.5 type-kpi text-ink-primary whitespace-nowrap">
               <AnimatedNumber value={cardsReviewed} duration={0.46} />
             </p>
           </m.div>
@@ -311,10 +308,10 @@ export function StudyCompleteView({
             initial={metricTileInitial}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={getMetricTileTransition(1)}
-            className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0"
+            className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0 flex flex-col justify-between"
           >
             <p className="type-caption text-ink-tertiary truncate">新詞數</p>
-            <p translate="no" className="mt-1.5 type-kpi text-ink-primary">
+            <p translate="no" className="mt-1.5 type-kpi text-ink-primary whitespace-nowrap">
               <AnimatedNumber value={newWordsLearned} duration={0.46} />
             </p>
           </m.div>
@@ -323,14 +320,14 @@ export function StudyCompleteView({
             initial={metricTileInitial}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={getMetricTileTransition(2)}
-            className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0"
+            className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0 flex flex-col justify-between"
           >
             <p className="type-caption text-ink-tertiary truncate">準確率</p>
-            <p className="mt-1.5 flex items-baseline gap-0.5">
+            <p className="mt-1.5 flex items-baseline gap-0.5 whitespace-nowrap">
               <span translate="no" className="type-kpi text-ink-primary">
                 <AnimatedNumber value={accuracyPercent} duration={0.52} />
               </span>
-              <span className="font-ipa text-sm text-ink-tertiary">%</span>
+              <span className="font-ipa text-sm leading-none text-ink-tertiary">%</span>
             </p>
           </m.div>
 
@@ -338,26 +335,31 @@ export function StudyCompleteView({
             initial={metricTileInitial}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={getMetricTileTransition(3)}
-            className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0"
+            className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0 flex flex-col justify-between"
           >
             <p className="type-caption text-ink-tertiary truncate">用時</p>
-            <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1">
-              {duration.mins > 0 && (
-                <>
-                  <span translate="no" className="type-kpi text-ink-primary">
-                    <AnimatedNumber value={duration.mins} duration={0.44} />
-                  </span>
-                  <span className="font-sans text-xs text-ink-tertiary">分</span>
-                </>
-              )}
-              <span translate="no" className="type-kpi text-ink-primary">
-                <AnimatedNumber
-                  value={duration.secs}
-                  format={duration.mins > 0 ? formatTwoDigits : undefined}
-                  duration={0.48}
-                />
+            <p
+              translate="no"
+              aria-label={
+                duration.mins > 0
+                  ? `${duration.mins} 分 ${duration.secs} 秒`
+                  : `${duration.secs} 秒`
+              }
+              className="mt-1.5 flex items-baseline whitespace-nowrap type-kpi text-ink-primary"
+            >
+              <AnimatedNumber
+                value={duration.mins}
+                format={formatTwoDigits}
+                duration={0.44}
+              />
+              <span aria-hidden="true" className="mx-0.5 text-ink-tertiary">
+                :
               </span>
-              <span className="font-sans text-xs text-ink-tertiary">秒</span>
+              <AnimatedNumber
+                value={duration.secs}
+                format={formatTwoDigits}
+                duration={0.48}
+              />
             </p>
           </m.div>
         </div>

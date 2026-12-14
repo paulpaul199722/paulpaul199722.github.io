@@ -1583,11 +1583,17 @@ describe('StudySession', () => {
     expect(btn2.querySelector('.ui-audio-ripple')).toBeNull();
     expect(btn2.querySelector('[data-audio-waveform="true"]')).toBeNull();
 
-    // Rolling AnimatedNumber nodes cover streak, sub-accuracy, 4 metric tiles (cards, new, accuracy, min/sec), and tomorrow due
+    // Hero focuses on streak without repeating accuracy subtitle when streak > 0
+    expect(screen.queryByText(/本次準確率/)).toBeNull();
+    const durationValueEl = screen.getByLabelText('2 分 12 秒');
+    expect(durationValueEl.textContent).toBe('02:12');
+    expect(durationValueEl.className).toContain('whitespace-nowrap');
+
+    // Rolling AnimatedNumber nodes cover streak, 4 metric tiles (cards, new, accuracy, MM:SS), and tomorrow due
     const animatedNumbers = Array.from(document.querySelectorAll('[data-animated-number="true"]'));
     expect(animatedNumbers.length).toBeGreaterThanOrEqual(7);
     expect(animatedNumbers.map((el) => el.textContent)).toEqual(
-      expect.arrayContaining(['05', '100', '2', '1', '12', '4'])
+      expect.arrayContaining(['05', '100', '2', '1', '02', '12', '4'])
     );
 
     // Box 5 graduation callout displays a golden SparkleBurst and completion ritual plays playComplete()
@@ -1894,5 +1900,182 @@ describe('StudySession', () => {
     expect(wrongSpy).toHaveBeenCalledTimes(1);
     expect(correctSpy).not.toHaveBeenCalled();
     expect(document.querySelector('[data-sparkle-burst="true"][data-tone="pine"]')).toBeNull();
+  });
+
+  it('enforces cross-state layout stability across C-01..C-05 (smooth Stage 2/3 collapse, unified feedback banner, MCQ 重睇 placeholder, frosted topbar, and equal-height CompleteView grid)', async () => {
+    const entry = VOCAB_BY_ID['v001'];
+    const speechStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: false,
+      activeAudioKey: null,
+      speak: vi.fn(),
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+
+    // C-04: StudySession sticky topbar has frosted paper backdrop and hairline-default border
+    const { unmount: unmountSession } = render(
+      <AppStoreProvider>
+        <StudySession
+          mode="floor2"
+          onExit={vi.fn()}
+          onNavigateDashboard={vi.fn()}
+        />
+      </AppStoreProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const stickyHeader = document.querySelector('header');
+    expect(stickyHeader).not.toBeNull();
+    expect(stickyHeader?.className).toContain('sticky');
+    expect(stickyHeader?.className).toContain('bg-paper-canvas/94');
+    expect(stickyHeader?.className).toContain('backdrop-blur-md');
+    expect(stickyHeader?.className).toContain('border-b');
+    expect(stickyHeader?.className).toContain('border-hairline-default');
+    unmountSession();
+
+    // C-02 & C-03: Stage 1 MCQ keeps 重睇 as invisible placeholder after reveal & uses unified 2-tier mobile feedback banner
+    const { unmount: unmountMcq } = render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'learn_mcq',
+          isNew: true,
+          isDue: false,
+          overdueDays: 0,
+          attemptKey: 1,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    const reviewBtnBefore = screen.getByRole('button', { name: '重睇' }) as HTMLButtonElement;
+    expect(reviewBtnBefore.disabled).toBe(false);
+    expect(reviewBtnBefore.className).not.toContain('invisible');
+    expect(reviewBtnBefore.getAttribute('aria-hidden')).toBeNull();
+
+    const wrongOption = entry.distractors[0];
+    const wrongBtn = Array.from(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelectorAll('button')
+    ).find((b) => b.textContent?.includes(wrongOption))!;
+    fireEvent.click(wrongBtn);
+
+    // 重睇 stays mounted in DOM as invisible non-interactive placeholder (0px Meta rail shift, zero inline pointerEvents)
+    expect(screen.queryByRole('button', { name: '重睇' })).toBeNull();
+    const reviewPlaceholder = Array.from(document.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '重睇'
+    ) as HTMLButtonElement | undefined;
+    expect(reviewPlaceholder).toBeDefined();
+    expect(reviewPlaceholder?.className).toContain('invisible');
+    expect(reviewPlaceholder?.className).toContain('pointer-events-none');
+    expect(reviewPlaceholder?.getAttribute('aria-hidden')).toBe('true');
+    expect(reviewPlaceholder?.tabIndex).toBe(-1);
+    expect(reviewPlaceholder?.disabled).toBe(true);
+    expect(reviewPlaceholder?.style.pointerEvents).toBe('');
+
+    // Feedback banner uses <sm flex-col items-stretch gap-2.5 two-tier layout & compact 「問 Gemini」 button with full aria-label
+    const statusEl = screen.getByRole('status');
+    const bannerRow = statusEl.parentElement!;
+    expect(bannerRow.className).toContain('flex-col');
+    expect(bannerRow.className).toContain('items-stretch');
+    expect(bannerRow.className).toContain('gap-2.5');
+    expect(bannerRow.className).toContain('sm:flex-row');
+
+    const askGeminiBtn = screen.getByRole('button', { name: '問 Gemini 點解錯' });
+    expect(askGeminiBtn.textContent?.trim()).toBe('問 Gemini');
+    expect(askGeminiBtn.getAttribute('aria-label')).toBe('問 Gemini 點解錯');
+    expect(askGeminiBtn.className).toContain('px-2.5');
+    expect(askGeminiBtn.className).toContain('text-xs');
+    expect(askGeminiBtn.className).toContain('sm:text-sm');
+    expect(askGeminiBtn.className).toContain('whitespace-nowrap');
+
+    const wordBtn = screen.getByRole('button', { name: '單字' });
+    const exampleBtn = screen.getByRole('button', { name: '例句' });
+    expect(wordBtn.className).toContain('px-2.5');
+    expect(wordBtn.className).toContain('text-xs');
+    expect(exampleBtn.className).toContain('px-2.5');
+    expect(exampleBtn.className).toContain('text-xs');
+    unmountMcq();
+
+    // C-01: Stage 2 (cloze_guided) & Stage 3 (cloze_audio_type) wrap input zones in MotionCollapse without parent space-y shift
+    const { unmount: unmountGuided } = render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'cloze_guided',
+          isNew: false,
+          isDue: true,
+          overdueDays: 1,
+          attemptKey: 2,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+    const guidedSentenceParent = document.querySelector('.cloze-blank')?.closest('p')?.parentElement;
+    expect(guidedSentenceParent?.className).not.toContain('space-y-5');
+    expect(screen.getByLabelText(/輸入空格詞彙/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '顯示答案' }));
+    expect(screen.queryByLabelText(/輸入空格詞彙/)).toBeNull();
+    expect(screen.queryByTestId('guided-mask')).toBeNull();
+    expect(document.querySelector('.cloze-blank')?.textContent).toBe(entry.clozeAnswer);
+    unmountGuided();
+
+    const { unmount: unmountDictation } = render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'cloze_audio_type',
+          isNew: false,
+          isDue: true,
+          overdueDays: 1,
+          attemptKey: 3,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={speechStub}
+        onGrade={vi.fn()}
+      />
+    );
+    expect(screen.getByLabelText(/主動串字輸入/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '顯示答案' }));
+    expect(screen.queryByLabelText(/主動串字輸入/)).toBeNull();
+    expect(screen.getByRole('button', { name: '播放例句語音' })).toBeTruthy();
+    expect(document.querySelector('.cloze-blank')?.textContent).toBe(entry.clozeAnswer);
+    unmountDictation();
+
+    // C-05: StudyCompleteView shows fallback hero accuracy when streak is 0 & compact MM:SS duration for <1 min
+    const { unmount: unmountComplete } = render(
+      <StudyCompleteView
+        mode="floor2"
+        cardsReviewed={3}
+        newWordsLearned={2}
+        correctCount={2}
+        totalAttempts={3}
+        durationSec={45}
+        currentStreak={0}
+        reviewedEntries={[{ entry, wasCorrect: true, outcome: 'solid' }]}
+        tomorrowDueCount={3}
+        speech={speechStub}
+        onReturnHome={vi.fn()}
+        onNavigateDashboard={vi.fn()}
+      />
+    );
+    expect(screen.getByText('本次準確率')).toBeTruthy();
+    const shortDuration = screen.getByLabelText('45 秒');
+    expect(shortDuration.textContent).toBe('00:45');
+    expect(shortDuration.className).toContain('whitespace-nowrap');
+    const metricGrid = screen.getByText('複習張數').closest('.grid');
+    expect(metricGrid?.className).toContain('items-stretch');
+    unmountComplete();
   });
 });
