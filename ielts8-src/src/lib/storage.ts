@@ -5,6 +5,8 @@ import type {
   AppState,
   BoxLevel,
   DailyLog,
+  HarvestedWord,
+  HarvestedWordStatus,
   QuarterId,
   QuarterlyCheckin,
   SessionMode,
@@ -43,6 +45,11 @@ const VALID_THEMES = new Set<ThemePreference>(['light', 'dark', 'system']);
 const VALID_ACCENTS = new Set<AccentLocale>(['en-GB', 'en-US']);
 const VALID_PROVIDERS = new Set<AiProvider>(['gemini', 'openai']);
 const VALID_MODES = new Set<SessionMode>(['floor2', 'daily10']);
+const VALID_HARVEST_STATUSES = new Set<HarvestedWordStatus>([
+  'pending',
+  'published',
+  'dismissed',
+]);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const DEFAULT_AI_MODELS: Record<AiProvider, string> = {
@@ -71,11 +78,31 @@ export interface PendingSyncQueue {
   writingIds: string[];
   deletedWritingIds: string[];
   checkinQuarters: QuarterId[];
+  harvestedLemmas: string[];
 }
 
 export type ParseImportResult =
   | { ok: true; state: AppState }
   | { ok: false; error: string };
+
+/**
+ * Normalize a harvested word lemma: lowercase + trim, fold smart quotes/dashes,
+ * strip leading/trailing non-letter chars, retain internal hyphens/apostrophes,
+ * and return empty string when no valid letters remain.
+ */
+export function normalizeHarvestLemma(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw
+    .replace(/[’‘]/g, "'")
+    .replace(/[‐‑–—]/g, '-')
+    .trim()
+    .toLowerCase()
+    .replace(/^[^a-z]+|[^a-z]+$/g, '')
+    .replace(/[^a-z'-]+/g, '')
+    .replace(/^[^a-z]+|[^a-z]+$/g, '');
+  if (!cleaned || !/[a-z]/.test(cleaned)) return '';
+  return cleaned.slice(0, 64);
+}
 
 /** Sanitize user-entered profile text to safe URL/storage identifier characters. */
 export function sanitizeProfileInput(raw: string | null | undefined): string {
@@ -216,6 +243,7 @@ export function createDefaultAppState(profileId: string = DEFAULT_PROFILE_ID): A
     dailyLogs: {},
     writings: [],
     checkins: {},
+    harvestedWords: {},
     settings: createDefaultSettings(profileId),
     starredIds: [],
   };
@@ -228,6 +256,7 @@ export function createEmptyPendingQueue(): PendingSyncQueue {
     writingIds: [],
     deletedWritingIds: [],
     checkinQuarters: [],
+    harvestedLemmas: [],
   };
 }
 
@@ -371,6 +400,62 @@ function sanitizeCheckin(raw: unknown, keyQuarter?: string): QuarterlyCheckin | 
   return checkin;
 }
 
+function sanitizeHarvestedWord(
+  raw: unknown,
+  keyLemma?: string
+): HarvestedWord | null {
+  if (!isPlainObject(raw)) return null;
+  const lemma =
+    normalizeHarvestLemma(typeof raw.lemma === 'string' ? raw.lemma : '') ||
+    normalizeHarvestLemma(keyLemma ?? '');
+  if (!lemma) return null;
+
+  const status = VALID_HARVEST_STATUSES.has(raw.status as HarvestedWordStatus)
+    ? (raw.status as HarvestedWordStatus)
+    : null;
+  if (!status) return null;
+
+  const updatedAt = sanitizeIso(raw.updatedAt, '');
+  if (!updatedAt) return null;
+
+  const surfaceWord =
+    typeof raw.surfaceWord === 'string' && raw.surfaceWord.trim()
+      ? raw.surfaceWord.trim()
+      : lemma;
+  const sourceSentence =
+    typeof raw.sourceSentence === 'string' ? raw.sourceSentence.trim() : '';
+
+  const word: HarvestedWord = {
+    lemma,
+    surfaceWord,
+    sourceSentence,
+    status,
+    createdAt: sanitizeIso(raw.createdAt, updatedAt),
+    updatedAt,
+  };
+
+  if (typeof raw.sourceWordId === 'string' && raw.sourceWordId.trim()) {
+    word.sourceWordId = raw.sourceWordId.trim();
+  }
+  if (typeof raw.publishedWordId === 'string' && raw.publishedWordId.trim()) {
+    word.publishedWordId = raw.publishedWordId.trim();
+  }
+
+  return word;
+}
+
+function sanitizeHarvestedWordsMap(
+  raw: unknown
+): Record<string, HarvestedWord> {
+  const harvestedWords: Record<string, HarvestedWord> = {};
+  if (!isPlainObject(raw)) return harvestedWords;
+  for (const [lemmaKey, item] of Object.entries(raw)) {
+    const clean = sanitizeHarvestedWord(item, lemmaKey);
+    if (clean) harvestedWords[clean.lemma] = clean;
+  }
+  return harvestedWords;
+}
+
 function sanitizeSettings(
   raw: unknown,
   profileId: string,
@@ -434,6 +519,7 @@ export function omitLocalOnlySecrets(state: AppState): PublicAppState {
   );
   return {
     ...state,
+    harvestedWords: sanitizeHarvestedWordsMap(state.harvestedWords),
     settings: safeSettings,
   };
 }
@@ -493,6 +579,7 @@ export function loadLocalState(profileId: string): AppState {
       }
     }
 
+    const harvestedWords = sanitizeHarvestedWordsMap(parsed.harvestedWords);
     const settings = sanitizeSettings(parsed.settings, pid, localAiKey);
     const starredIds = toStringArray(parsed.starredIds);
     const updatedAt = sanitizeIso(parsed.updatedAt, '');
@@ -502,6 +589,7 @@ export function loadLocalState(profileId: string): AppState {
       dailyLogs,
       writings,
       checkins,
+      harvestedWords,
       settings,
       starredIds,
       ...(updatedAt ? { updatedAt } : {}),
@@ -611,6 +699,20 @@ export function parseImportedStateJson(rawJson: string): ParseImportResult {
     checkins[clean.quarter] = clean;
   }
 
+  const harvestedWords: Record<string, HarvestedWord> = {};
+  if (candidate.harvestedWords !== undefined) {
+    if (!isPlainObject(candidate.harvestedWords)) {
+      return { ok: false, error: '自收生詞資料格式無效，必須為物件。' };
+    }
+    for (const [lemmaKey, item] of Object.entries(candidate.harvestedWords)) {
+      const clean = sanitizeHarvestedWord(item, lemmaKey);
+      if (!clean) {
+        return { ok: false, error: `自收生詞「${lemmaKey}」格式不完整或欄位無效。` };
+      }
+      harvestedWords[clean.lemma] = clean;
+    }
+  }
+
   const rawProfileId = isPlainObject(candidate.settings)
     ? (candidate.settings.profileId as string | undefined)
     : undefined;
@@ -626,6 +728,7 @@ export function parseImportedStateJson(rawJson: string): ParseImportResult {
       dailyLogs,
       writings,
       checkins,
+      harvestedWords,
       settings,
       starredIds,
       ...(updatedAt ? { updatedAt } : {}),
@@ -655,12 +758,20 @@ export function loadPendingSyncQueue(profileId: string): PendingSyncQueue {
     const quarters = toStringArray(parsed.checkinQuarters).filter((q): q is QuarterId =>
       VALID_QUARTERS.has(q as QuarterId)
     );
+    const harvestedLemmas = Array.from(
+      new Set(
+        toStringArray(parsed.harvestedLemmas)
+          .map((item) => normalizeHarvestLemma(item))
+          .filter(Boolean)
+      )
+    );
     return {
       progressIds: toStringArray(parsed.progressIds),
       dailyLogDates: toStringArray(parsed.dailyLogDates),
       writingIds: toStringArray(parsed.writingIds),
       deletedWritingIds: toStringArray(parsed.deletedWritingIds),
       checkinQuarters: quarters,
+      harvestedLemmas,
     };
   } catch {
     return createEmptyPendingQueue();
@@ -676,7 +787,8 @@ export function savePendingSyncQueue(
     queue.dailyLogDates.length > 0 ||
     queue.writingIds.length > 0 ||
     queue.deletedWritingIds.length > 0 ||
-    queue.checkinQuarters.length > 0;
+    queue.checkinQuarters.length > 0 ||
+    (queue.harvestedLemmas?.length ?? 0) > 0;
   const key = pendingSyncStorageKey(profileId);
   if (!hasAny) {
     return safeRemoveItem(key);

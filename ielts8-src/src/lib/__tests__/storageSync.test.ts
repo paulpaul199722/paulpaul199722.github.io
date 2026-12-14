@@ -7,19 +7,27 @@ import {
   THEME_STORAGE_KEY,
   clearLocalProfile,
   createDefaultAppState,
+  createEmptyPendingQueue,
   exportStateJson,
   loadLocalAiKey,
   loadLocalState,
+  loadPendingSyncQueue,
+  normalizeHarvestLemma,
   parseImportedStateJson,
+  pendingSyncStorageKey,
   saveLocalState,
+  savePendingSyncQueue,
   setHadCloudSync,
   stateStorageKey,
 } from '../storage';
 import {
   MISSING_SCHEMA_STATUS_LABEL,
   OFFLINE_STATUS_LABEL,
+  clearHarvestedTableUnavailable,
   clearRemoteSchemaUnavailable,
+  deleteHarvestedWordRemote,
   deleteWritingEntryRemote,
+  isHarvestedTableUnavailable,
   isRemoteSchemaUnavailable,
   mergeDailyLog,
   mergeStates,
@@ -27,13 +35,15 @@ import {
   pushCheckin,
   pushDailyLog,
   pushFullState,
+  pushHarvestedWord,
   pushWordProgress,
   pushWritingEntry,
   resetProfileRemote,
   setSupabaseClientOverride,
+  subscribeProfileRealtime,
 } from '../supabaseSync';
 import { AppStoreProvider, useAppStore } from '../../context/AppStore';
-import type { AppState, WordProgress } from '../../types/ielts';
+import type { AppState, HarvestedWord, WordProgress } from '../../types/ielts';
 
 function makeWordProgress(
   box: 0 | 1 | 2 | 3 | 4 | 5,
@@ -65,6 +75,11 @@ function createMockSupabaseClient(handlers: {
   const touchedTables: string[] = [];
   const upserts: Array<{ table: string; rows: unknown[] }> = [];
   const deletes: string[] = [];
+  const realtimeTables: string[] = [];
+  const realtimeListeners: Array<{
+    table: string;
+    callback: (payload: Record<string, unknown>) => void;
+  }> = [];
 
   const mockClient = {
     from(table: string) {
@@ -117,7 +132,15 @@ function createMockSupabaseClient(handlers: {
     },
     channel() {
       const ch = {
-        on() {
+        on(
+          _event: string,
+          opts: { table?: string },
+          cb: (payload: Record<string, unknown>) => void
+        ) {
+          if (opts?.table) {
+            realtimeTables.push(opts.table);
+            realtimeListeners.push({ table: opts.table, callback: cb });
+          }
           return ch;
         },
         subscribe(cb?: (status: string) => void) {
@@ -132,7 +155,14 @@ function createMockSupabaseClient(handlers: {
     },
   } as unknown as SupabaseClient;
 
-  return { mockClient, touchedTables, upserts, deletes };
+  return {
+    mockClient,
+    touchedTables,
+    upserts,
+    deletes,
+    realtimeTables,
+    realtimeListeners,
+  };
 }
 
 function createMemoryStorage(): Storage {
@@ -472,7 +502,7 @@ describe('storage & supabaseSync', () => {
     expect(firstPull.ok).toBe(false);
     expect(isRemoteSchemaUnavailable()).toBe(true);
     const callsAfterInitialPull = touchedTables.length;
-    expect(callsAfterInitialPull).toBe(4);
+    expect(callsAfterInitialPull).toBe(5);
 
     // 2. Subsequent writes make ZERO network calls while remoteSchemaUnavailable is true
     const sampleProgress = makeWordProgress(1, '2026-12-07T10:00:00.000Z');
@@ -533,7 +563,7 @@ describe('storage & supabaseSync', () => {
     const resetWhileMissing = await resetProfileRemote('default', mockClient);
     expect(resetWhileMissing.ok).toBe(false);
     expect(isRemoteSchemaUnavailable()).toBe(true);
-    expect(touchedTables.length).toBe(callsAfterInitialPull + 4);
+    expect(touchedTables.length).toBe(callsAfterInitialPull + 5);
 
     // 4. Once tables exist in Supabase, explicit pullRemoteState (or syncNow) clears the flag and writes resume
     tablesReady = true;
@@ -572,7 +602,7 @@ describe('storage & supabaseSync', () => {
       expect(result.current.syncStatus.state).toBe('offline');
     });
     const callsAfterMount = touchedTables.length;
-    expect(callsAfterMount).toBe(4);
+    expect(callsAfterMount).toBe(5);
 
     // Perform multiple offline mutations — should emit ZERO additional Supabase calls
     act(() => {
@@ -616,7 +646,7 @@ describe('storage & supabaseSync', () => {
     expect(upserts.some((u) => u.table === 'ielts8_checkins')).toBe(true);
   });
 
-  it('resetProfileRemote deletes ONLY the 4 ielts8_* tables and clearLocalProfile removes local keys', async () => {
+  it('resetProfileRemote deletes ONLY the 5 ielts8_* tables and clearLocalProfile removes local keys', async () => {
     const state = createDefaultAppState('reset-me');
     state.progress['v001'] = makeWordProgress(1, '2026-12-07T08:00:00.000Z');
     saveLocalState(state);
@@ -628,6 +658,7 @@ describe('storage & supabaseSync', () => {
     expect(deletes.sort()).toEqual([
       'ielts8_checkins',
       'ielts8_daily_logs',
+      'ielts8_harvested_words',
       'ielts8_progress',
       'ielts8_writing',
     ]);
@@ -1130,5 +1161,646 @@ describe('storage & supabaseSync', () => {
     expect(localStorage.getItem(AI_KEY_STORAGE_KEY)).toBeNull();
     expect(result.current.state.settings.aiApiKeyLocalOnly).toBe('');
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
+  });
+
+  it('normalizes harvest lemmas, keeps legacy storage/queue/backup backward-compatible, and strictly sanitizes harvestedWords', () => {
+    expect(normalizeHarvestLemma('  Wetlands,  ')).toBe('wetlands');
+    expect(normalizeHarvestLemma("  'Well-Being'. ")).toBe('well-being');
+    expect(normalizeHarvestLemma('  Don’t!  ')).toBe("don't");
+    expect(normalizeHarvestLemma('(state-of-the-art)?')).toBe('state-of-the-art');
+    expect(normalizeHarvestLemma('   ---   ')).toBe('');
+    expect(normalizeHarvestLemma('12345')).toBe('');
+    expect(normalizeHarvestLemma('')).toBe('');
+
+    // Legacy localStorage state without harvestedWords loads cleanly as {}
+    localStorage.setItem(
+      stateStorageKey('legacy-user'),
+      JSON.stringify({
+        progress: {},
+        dailyLogs: {},
+        writings: [],
+        checkins: {},
+        settings: { profileId: 'legacy-user', theme: 'light' },
+      })
+    );
+    const loadedLegacy = loadLocalState('legacy-user');
+    expect(loadedLegacy.harvestedWords).toEqual({});
+
+    // Legacy pending queue without harvestedLemmas loads cleanly as []
+    localStorage.setItem(
+      pendingSyncStorageKey('legacy-user'),
+      JSON.stringify({
+        progressIds: ['v001'],
+        dailyLogDates: [],
+        writingIds: [],
+        deletedWritingIds: [],
+        checkinQuarters: [],
+      })
+    );
+    const legacyQueue = loadPendingSyncQueue('legacy-user');
+    expect(legacyQueue.progressIds).toEqual(['v001']);
+    expect(legacyQueue.harvestedLemmas).toEqual([]);
+
+    // savePendingSyncQueue persists when only harvestedLemmas is non-empty and clears when empty
+    const onlyHarvestedQueue = {
+      ...createEmptyPendingQueue(),
+      harvestedLemmas: ['wetland'],
+    };
+    savePendingSyncQueue('legacy-user', onlyHarvestedQueue);
+    expect(loadPendingSyncQueue('legacy-user').harvestedLemmas).toEqual(['wetland']);
+    savePendingSyncQueue('legacy-user', createEmptyPendingQueue());
+    expect(localStorage.getItem(pendingSyncStorageKey('legacy-user'))).toBeNull();
+
+    // Backup round-trip preserves harvestedWords; legacy backup without harvestedWords imports seamlessly
+    const state = createDefaultAppState('harvest-backup');
+    state.harvestedWords = {
+      wetland: {
+        lemma: 'wetland',
+        surfaceWord: 'wetlands',
+        sourceSentence: 'Coastal wetlands absorb storm surges.',
+        sourceWordId: 'v012',
+        status: 'pending',
+        createdAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T08:00:00.000Z',
+      },
+    };
+    const exported = exportStateJson(state);
+    const parsedRoundTrip = parseImportedStateJson(exported);
+    expect(parsedRoundTrip.ok).toBe(true);
+    if (parsedRoundTrip.ok) {
+      expect(parsedRoundTrip.state.harvestedWords?.wetland?.surfaceWord).toBe('wetlands');
+      expect(parsedRoundTrip.state.harvestedWords?.wetland?.sourceWordId).toBe('v012');
+    }
+
+    const legacyBackupObj = JSON.parse(exported);
+    delete legacyBackupObj.harvestedWords;
+    const parsedLegacyBackup = parseImportedStateJson(JSON.stringify(legacyBackupObj));
+    expect(parsedLegacyBackup.ok).toBe(true);
+    if (parsedLegacyBackup.ok) {
+      expect(parsedLegacyBackup.state.harvestedWords).toEqual({});
+    }
+
+    // Malformed harvestedWords is rejected strictly
+    const badBackupObj = JSON.parse(exported);
+    badBackupObj.harvestedWords = {
+      wetland: {
+        lemma: 'wetland',
+        surfaceWord: 'wetlands',
+        sourceSentence: 'bad status',
+        status: 'unknown-status',
+        createdAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T08:00:00.000Z',
+      },
+    };
+    const rejected = parseImportedStateJson(JSON.stringify(badBackupObj));
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) expect(rejected.error).toContain('自收生詞');
+  });
+
+  it('merges harvestedWords deterministically by updatedAt (LWW) across local and remote', () => {
+    const local = createDefaultAppState('default');
+    local.harvestedWords = {
+      wetland: {
+        lemma: 'wetland',
+        surfaceWord: 'wetlands',
+        sourceSentence: 'Coastal wetlands buffer storms.',
+        status: 'dismissed', // newer locally -> prevents resurrection
+        createdAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T12:00:00.000Z',
+      },
+      sterile: {
+        lemma: 'sterile',
+        surfaceWord: 'sterile',
+        sourceSentence: 'A sterile debate.',
+        status: 'pending', // older locally
+        createdAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T09:00:00.000Z',
+      },
+      surge: {
+        lemma: 'surge',
+        surfaceWord: 'surges',
+        sourceSentence: 'Storm surges threaten cities.',
+        status: 'pending', // local only
+        createdAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T08:00:00.000Z',
+      },
+    };
+
+    const remote = {
+      progress: {},
+      dailyLogs: {},
+      writings: [],
+      checkins: {},
+      harvestedWords: {
+        wetland: {
+          lemma: 'wetland',
+          surfaceWord: 'wetlands',
+          sourceSentence: 'Coastal wetlands buffer storms.',
+          status: 'pending' as const, // older remotely
+          createdAt: '2026-12-14T08:00:00.000Z',
+          updatedAt: '2026-12-14T10:00:00.000Z',
+        },
+        sterile: {
+          lemma: 'sterile',
+          surfaceWord: 'sterile',
+          sourceSentence: 'A sterile debate.',
+          status: 'published' as const, // newer remotely
+          publishedWordId: 'h001',
+          createdAt: '2026-12-14T08:00:00.000Z',
+          updatedAt: '2026-12-14T20:00:00.000Z',
+        },
+        convert: {
+          lemma: 'convert',
+          surfaceWord: 'converted',
+          sourceSentence: 'Converted warehouses into lofts.',
+          status: 'pending' as const, // remote only
+          createdAt: '2026-12-14T11:00:00.000Z',
+          updatedAt: '2026-12-14T11:00:00.000Z',
+        },
+      },
+    };
+
+    const merged = mergeStates(local, remote);
+    expect(merged.harvestedWords?.wetland?.status).toBe('dismissed');
+    expect(merged.harvestedWords?.sterile?.status).toBe('published');
+    expect(merged.harvestedWords?.sterile?.publishedWordId).toBe('h001');
+    expect(merged.harvestedWords?.surge?.status).toBe('pending');
+    expect(merged.harvestedWords?.convert?.surfaceWord).toBe('converted');
+  });
+
+  it('isolates missing ielts8_harvested_words (404 / PGRST205 / 42P01) so the 4 core tables keep syncing cleanly', async () => {
+    let harvestedReady = false;
+    const missingHarvestedErr = {
+      code: 'PGRST205',
+      status: 404,
+      message: "Could not find the table 'public.ielts8_harvested_words' in the schema cache",
+    };
+
+    const { mockClient, touchedTables, upserts, realtimeTables } =
+      createMockSupabaseClient({
+        selectResult: (table) => {
+          if (table === 'ielts8_harvested_words' && !harvestedReady) {
+            return { data: null, error: missingHarvestedErr };
+          }
+          if (table === 'ielts8_progress') {
+            return {
+              data: [
+                {
+                  profile_id: 'default',
+                  word_id: 'v001',
+                  box: 3,
+                  next_review_at: '2026-12-20T08:00:00.000Z',
+                  last_reviewed_at: '2026-12-13T08:00:00.000Z',
+                  attempts: 4,
+                  correct_count: 4,
+                  wrong_count: 0,
+                  streak: 4,
+                  learned_date: '2026-12-07',
+                  updated_at: '2026-12-13T08:00:00.000Z',
+                },
+              ],
+              error: null,
+            };
+          }
+          if (table === 'ielts8_harvested_words' && harvestedReady) {
+            return {
+              data: [
+                {
+                  profile_id: 'default',
+                  lemma: 'wetland',
+                  surface_word: 'wetlands',
+                  source_sentence: 'Coastal wetlands absorb surges.',
+                  source_word_id: 'v001',
+                  status: 'published',
+                  published_word_id: 'h001',
+                  created_at: '2026-12-14T08:00:00.000Z',
+                  updated_at: '2026-12-14T20:00:00.000Z',
+                },
+              ],
+              error: null,
+            };
+          }
+          return { data: [], error: null };
+        },
+        upsertResult: (table) => {
+          if (table === 'ielts8_harvested_words' && !harvestedReady) {
+            return { error: missingHarvestedErr };
+          }
+          return { error: null };
+        },
+        deleteResult: (table) => {
+          if (table === 'ielts8_harvested_words' && !harvestedReady) {
+            return {
+              error: {
+                code: '42P01',
+                status: 404,
+                message: 'relation "public.ielts8_harvested_words" does not exist',
+              },
+            };
+          }
+          return { error: null };
+        },
+      });
+
+    // 1. pullRemoteState succeeds with core data + empty harvestedWords, without setting remoteSchemaUnavailable
+    const pullRes = await pullRemoteState('default', mockClient);
+    expect(pullRes.ok).toBe(true);
+    if (pullRes.ok) {
+      expect(pullRes.data.progress['v001']?.box).toBe(3);
+      expect(pullRes.data.harvestedWords).toEqual({});
+    }
+    expect(isRemoteSchemaUnavailable()).toBe(false);
+    expect(isHarvestedTableUnavailable()).toBe(true);
+
+    // 2. Core writes still work normally; harvested writes short-circuit with zero network calls
+    const corePush = await pushWordProgress(
+      'default',
+      'v002',
+      makeWordProgress(1, '2026-12-14T09:00:00.000Z'),
+      mockClient
+    );
+    expect(corePush.ok).toBe(true);
+    expect(isRemoteSchemaUnavailable()).toBe(false);
+
+    const callsBeforeHarvestShortCircuit = touchedTables.length;
+    const sampleWord: HarvestedWord = {
+      lemma: 'sterile',
+      surfaceWord: 'sterile',
+      sourceSentence: 'Sterile concrete plazas.',
+      status: 'pending',
+      createdAt: '2026-12-14T09:00:00.000Z',
+      updatedAt: '2026-12-14T09:00:00.000Z',
+    };
+    const hPush = await pushHarvestedWord('default', sampleWord, mockClient);
+    const hDel = await deleteHarvestedWordRemote('default', 'sterile', mockClient);
+    expect(hPush.ok).toBe(false);
+    expect(hDel.ok).toBe(false);
+    if (!hPush.ok) expect(hPush.missingSchema).toBe(true);
+    expect(touchedTables.length).toBe(callsBeforeHarvestShortCircuit);
+    expect(isRemoteSchemaUnavailable()).toBe(false);
+
+    // 3. pushFullState & resetProfileRemote both tolerate missing 5th table and return ok: true
+    const fullState = createDefaultAppState('default');
+    fullState.progress['v003'] = makeWordProgress(2, '2026-12-14T09:10:00.000Z');
+    fullState.harvestedWords = { sterile: sampleWord };
+    const fullPushRes = await pushFullState('default', fullState, mockClient);
+    expect(fullPushRes.ok).toBe(true);
+    expect(isRemoteSchemaUnavailable()).toBe(false);
+    expect(upserts.some((u) => u.table === 'ielts8_progress')).toBe(true);
+
+    const resetRes = await resetProfileRemote('default', mockClient);
+    expect(resetRes.ok).toBe(true);
+    expect(isRemoteSchemaUnavailable()).toBe(false);
+    expect(isHarvestedTableUnavailable()).toBe(true);
+
+    // 4. Realtime skips ielts8_harvested_words while keeping all 4 core tables active
+    const unsubBefore = subscribeProfileRealtime('default', {}, mockClient);
+    expect(realtimeTables.sort()).toEqual([
+      'ielts8_checkins',
+      'ielts8_daily_logs',
+      'ielts8_progress',
+      'ielts8_writing',
+    ]);
+    unsubBefore();
+
+    // 5. Once table is created, pullRemoteState recovers and harvested writes/realtime resume
+    harvestedReady = true;
+    realtimeTables.length = 0;
+    const recoveredPull = await pullRemoteState('default', mockClient);
+    expect(recoveredPull.ok).toBe(true);
+    expect(isHarvestedTableUnavailable()).toBe(false);
+    if (recoveredPull.ok) {
+      expect(recoveredPull.data.harvestedWords?.wetland?.publishedWordId).toBe('h001');
+    }
+
+    const pushAfterReady = await pushHarvestedWord('default', sampleWord, mockClient);
+    expect(pushAfterReady.ok).toBe(true);
+    const delAfterReady = await deleteHarvestedWordRemote('default', 'sterile', mockClient);
+    expect(delAfterReady.ok).toBe(true);
+
+    const unsubAfter = subscribeProfileRealtime('default', {}, mockClient);
+    expect(realtimeTables.sort()).toEqual([
+      'ielts8_checkins',
+      'ielts8_daily_logs',
+      'ielts8_harvested_words',
+      'ielts8_progress',
+      'ielts8_writing',
+    ]);
+    unsubAfter();
+    clearHarvestedTableUnavailable();
+  });
+
+  it('AppStoreProvider supports harvestWord, dismissHarvestedWord, requeueCoreWord, missing-table queue auto-flush, and Realtime updates', async () => {
+    let harvestedReady = false;
+    const missingHarvestedErr = {
+      code: 'PGRST205',
+      status: 404,
+      message: "Could not find the table 'public.ielts8_harvested_words' in the schema cache",
+    };
+
+    const { mockClient, touchedTables, upserts, realtimeTables, realtimeListeners } =
+      createMockSupabaseClient({
+        selectResult: (table) => {
+          if (table === 'ielts8_harvested_words' && !harvestedReady) {
+            return { data: null, error: missingHarvestedErr };
+          }
+          return { data: [], error: null };
+        },
+        upsertResult: (table) => {
+          if (table === 'ielts8_harvested_words' && !harvestedReady) {
+            return { error: missingHarvestedErr };
+          }
+          return { error: null };
+        },
+      });
+    setSupabaseClientOverride(mockClient);
+
+    // Seed an existing learned core word to test requeueCoreWord preservation
+    const seeded = createDefaultAppState('default');
+    seeded.progress['v001'] = makeWordProgress(4, '2026-12-10T08:00:00.000Z', {
+      attempts: 7,
+      correctCount: 6,
+      wrongCount: 1,
+      streak: 5,
+      learnedDate: '2026-12-01',
+      lastReviewedAt: '2026-12-10T08:00:00.000Z',
+    });
+    saveLocalState(seeded);
+
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(AppStoreProvider, null, children);
+    const { result } = renderHook(() => useAppStore(), { wrapper });
+
+    await waitFor(() => {
+      expect(result.current.hydrated).toBe(true);
+      expect(result.current.syncStatus.state).toBe('synced');
+    });
+    expect(isRemoteSchemaUnavailable()).toBe(false);
+    expect(isHarvestedTableUnavailable()).toBe(true);
+    expect(realtimeTables).not.toContain('ielts8_harvested_words');
+
+    // 1. harvestWord rejects empty/invalid lemmas, normalizes valid ones, preserves createdAt on re-harvest,
+    //    and queues safely without breaking global syncStatus when 5th table is missing
+    const callsBeforeHarvest = touchedTables.length;
+    let firstHarvest: HarvestedWord | null = null;
+    let invalidHarvest: HarvestedWord | null = null;
+    act(() => {
+      invalidHarvest = result.current.harvestWord({
+        lemma: '   ---123---  ',
+        surfaceWord: '123',
+        sourceSentence: 'No word here.',
+      });
+      firstHarvest = result.current.harvestWord({
+        lemma: '  Wetlands! ',
+        surfaceWord: 'wetlands',
+        sourceSentence: 'Coastal wetlands absorb storm surges.',
+        sourceWordId: 'v001',
+      });
+    });
+
+    expect(invalidHarvest).toBeNull();
+    expect(firstHarvest).not.toBeNull();
+    expect(firstHarvest!.lemma).toBe('wetlands');
+    expect(firstHarvest!.status).toBe('pending');
+    expect(result.current.state.harvestedWords?.wetlands?.sourceWordId).toBe('v001');
+    expect(result.current.syncStatus.state).toBe('synced');
+    expect(result.current.syncStatus.pendingCount).toBe(1);
+    expect(touchedTables.length).toBe(callsBeforeHarvest);
+    expect(loadPendingSyncQueue('default').harvestedLemmas).toEqual(['wetlands']);
+
+    // Re-harvesting preserves createdAt and refreshes sentence
+    const originalCreatedAt = firstHarvest!.createdAt;
+    let secondHarvest: HarvestedWord | null = null;
+    act(() => {
+      result.current.dismissHarvestedWord('wetlands');
+    });
+    expect(result.current.state.harvestedWords?.wetlands?.status).toBe('dismissed');
+
+    act(() => {
+      secondHarvest = result.current.harvestWord({
+        lemma: 'WETLANDS',
+        surfaceWord: 'Wetlands',
+        sourceSentence: 'Restoring wetlands mitigates flood risk.',
+      });
+    });
+    expect(secondHarvest!.createdAt).toBe(originalCreatedAt);
+    expect(secondHarvest!.status).toBe('pending');
+    expect(secondHarvest!.sourceSentence).toBe('Restoring wetlands mitigates flood risk.');
+
+    // Harvest a second word and dismiss it (LWW tombstone)
+    act(() => {
+      result.current.harvestWord({
+        lemma: 'sterile',
+        surfaceWord: 'sterile',
+        sourceSentence: 'Sterile urban districts lack warmth.',
+      });
+      result.current.dismissHarvestedWord('sterile');
+    });
+    expect(result.current.state.harvestedWords?.sterile?.status).toBe('dismissed');
+    expect(loadPendingSyncQueue('default').harvestedLemmas.sort()).toEqual([
+      'sterile',
+      'wetlands',
+    ]);
+
+    // 2. requeueCoreWord resets box -> 0, nextReviewAt/updatedAt -> nowIso, preserves stats, and syncs to ielts8_progress
+    const beforeRequeueMs = Date.now();
+    act(() => {
+      result.current.requeueCoreWord('v001');
+      result.current.requeueCoreWord('v099');
+    });
+
+    const requeued = result.current.state.progress['v001'];
+    expect(requeued.box).toBe(0);
+    expect(requeued.streak).toBe(0);
+    expect(requeued.attempts).toBe(7);
+    expect(requeued.correctCount).toBe(6);
+    expect(requeued.wrongCount).toBe(1);
+    expect(requeued.learnedDate).toBe('2026-12-01');
+    expect(requeued.lastReviewedAt).toBe('2026-12-10T08:00:00.000Z');
+    expect(Date.parse(requeued.nextReviewAt)).toBeGreaterThanOrEqual(beforeRequeueMs - 5);
+    expect(requeued.updatedAt).toBe(requeued.nextReviewAt);
+
+    expect(result.current.state.progress['v099']?.box).toBe(0);
+    expect(result.current.state.progress['v099']?.attempts).toBe(0);
+
+    await waitFor(() => {
+      expect(
+        upserts.some(
+          (u) =>
+            u.table === 'ielts8_progress' &&
+            JSON.stringify(u.rows).includes('"word_id":"v001"')
+        )
+      ).toBe(true);
+    });
+
+    // 3. Once ielts8_harvested_words is migrated in Supabase, syncNow auto-flushes queued lemmas & upgrades Realtime
+    harvestedReady = true;
+    realtimeTables.length = 0;
+    realtimeListeners.length = 0;
+    let synced = false;
+    await act(async () => {
+      synced = await result.current.syncNow();
+    });
+    expect(synced).toBe(true);
+    expect(isHarvestedTableUnavailable()).toBe(false);
+    expect(result.current.syncStatus.state).toBe('synced');
+    expect(result.current.syncStatus.pendingCount).toBe(0);
+    expect(loadPendingSyncQueue('default').harvestedLemmas).toEqual([]);
+    expect(
+      upserts.some(
+        (u) =>
+          u.table === 'ielts8_harvested_words' &&
+          JSON.stringify(u.rows).includes('"lemma":"wetlands"') &&
+          JSON.stringify(u.rows).includes('"status":"dismissed"')
+      )
+    ).toBe(true);
+    expect(realtimeTables).toContain('ielts8_harvested_words');
+
+    // 4. Realtime UPSERT (e.g. flywheel publishes h001) & DELETE update state cleanly
+    const harvestedListener = realtimeListeners.find(
+      (l) => l.table === 'ielts8_harvested_words'
+    );
+    expect(harvestedListener).toBeDefined();
+
+    act(() => {
+      harvestedListener?.callback({
+        eventType: 'UPDATE',
+        new: {
+          profile_id: 'default',
+          lemma: 'wetlands',
+          surface_word: 'wetlands',
+          source_sentence: 'Restoring wetlands mitigates flood risk.',
+          source_word_id: null,
+          status: 'published',
+          published_word_id: 'h001',
+          created_at: originalCreatedAt,
+          updated_at: '2099-01-01T00:00:00.000Z',
+        },
+      });
+    });
+    expect(result.current.state.harvestedWords?.wetlands?.status).toBe('published');
+    expect(result.current.state.harvestedWords?.wetlands?.publishedWordId).toBe('h001');
+
+    act(() => {
+      harvestedListener?.callback({
+        eventType: 'DELETE',
+        old: {
+          profile_id: 'default',
+          lemma: 'sterile',
+        },
+      });
+    });
+    expect(result.current.state.harvestedWords?.sterile).toBeUndefined();
+
+    // 5. resetActiveProfile clears harvestedWords and pending harvestedLemmas cleanly
+    await act(async () => {
+      const resetRes = await result.current.resetActiveProfile();
+      expect(resetRes.ok).toBe(true);
+    });
+    expect(result.current.state.harvestedWords).toEqual({});
+    expect(loadPendingSyncQueue('default').harvestedLemmas).toEqual([]);
+  });
+
+  it('keeps harvestedLemmas in pending queue when offline and when importing while 5th table is unmigrated', async () => {
+    let networkOnline = false;
+    let harvestedReady = false;
+    const missingHarvestedErr = {
+      code: 'PGRST205',
+      status: 404,
+      message: "Could not find the table 'public.ielts8_harvested_words' in the schema cache",
+    };
+
+    const { mockClient, upserts } = createMockSupabaseClient({
+      selectResult: (table) => {
+        if (!networkOnline) {
+          throw new TypeError('Failed to fetch');
+        }
+        if (table === 'ielts8_harvested_words' && !harvestedReady) {
+          return { data: null, error: missingHarvestedErr };
+        }
+        return { data: [], error: null };
+      },
+      upsertResult: (table) => {
+        if (!networkOnline) {
+          throw new TypeError('Failed to fetch');
+        }
+        if (table === 'ielts8_harvested_words' && !harvestedReady) {
+          return { error: missingHarvestedErr };
+        }
+        return { error: null };
+      },
+      deleteResult: (table) => {
+        if (!networkOnline) {
+          throw new TypeError('Failed to fetch');
+        }
+        if (table === 'ielts8_harvested_words' && !harvestedReady) {
+          return { error: missingHarvestedErr };
+        }
+        return { error: null };
+      },
+    });
+    setSupabaseClientOverride(mockClient);
+
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(AppStoreProvider, null, children);
+    const { result } = renderHook(() => useAppStore(), { wrapper });
+
+    await waitFor(() => {
+      expect(result.current.syncStatus.state).toBe('offline');
+    });
+
+    // Offline harvest queues lemma and stays offline
+    act(() => {
+      result.current.harvestWord({
+        lemma: 'convert',
+        surfaceWord: 'converted',
+        sourceSentence: 'Converted depots into parks.',
+      });
+    });
+    expect(loadPendingSyncQueue('default').harvestedLemmas).toEqual(['convert']);
+
+    // Network returns while 5th table is still unmigrated -> import backup preserves harvestedLemmas in queue
+    networkOnline = true;
+    const backup = createDefaultAppState('default');
+    backup.progress['v004'] = makeWordProgress(2, '2026-12-14T08:00:00.000Z');
+    backup.harvestedWords = {
+      surge: {
+        lemma: 'surge',
+        surfaceWord: 'surges',
+        sourceSentence: 'Storm surges increased.',
+        status: 'pending',
+        createdAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-14T08:00:00.000Z',
+      },
+    };
+    const rawBackup = exportStateJson(backup);
+
+    act(() => {
+      const importRes = result.current.importJson(rawBackup);
+      expect(importRes.ok).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(upserts.some((u) => u.table === 'ielts8_progress')).toBe(true);
+      expect(loadPendingSyncQueue('default').progressIds).toEqual([]);
+    });
+    expect(isRemoteSchemaUnavailable()).toBe(false);
+    expect(isHarvestedTableUnavailable()).toBe(true);
+    expect(loadPendingSyncQueue('default').harvestedLemmas).toEqual(['surge']);
+
+    // Once 5th table is created, syncNow flushes the deferred imported harvested word
+    harvestedReady = true;
+    await act(async () => {
+      const ok = await result.current.syncNow();
+      expect(ok).toBe(true);
+    });
+    expect(loadPendingSyncQueue('default').harvestedLemmas).toEqual([]);
+    expect(
+      upserts.some(
+        (u) =>
+          u.table === 'ielts8_harvested_words' &&
+          JSON.stringify(u.rows).includes('"lemma":"surge"')
+      )
+    ).toBe(true);
   });
 });

@@ -18,6 +18,8 @@ export type BandLevel = '7.0' | '7.5' | '8.0';
 
 export type PartOfSpeech = 'verb' | 'noun' | 'adj' | 'adv' | 'phrase';
 
+export type VocabSource = 'core' | 'harvested';
+
 export interface WordFamily {
   noun?: string;
   verb?: string;
@@ -44,6 +46,21 @@ export interface VocabEntry {
   clozeAnswer: string;
   distractors: [string, string, string];
   ieltsTip: string;
+  source?: VocabSource;
+  harvestedFromSentence?: string;
+}
+
+export type HarvestedWordStatus = 'pending' | 'published' | 'dismissed';
+
+export interface HarvestedWord {
+  lemma: string;
+  surfaceWord: string;
+  sourceSentence: string;
+  sourceWordId?: string;
+  status: HarvestedWordStatus;
+  publishedWordId?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** Leitner-style mastery box: 0 = unlearned/re-queued, 5 = long-term mastered */
@@ -149,6 +166,7 @@ export interface AppState {
   dailyLogs: Record<string, DailyLog>;
   writings: WritingEntry[];
   checkins: Partial<Record<QuarterId, QuarterlyCheckin>>;
+  harvestedWords?: Record<string, HarvestedWord>;
   settings: AppSettings;
   /** Optional list of flagged/starred word IDs for focused revision */
   starredIds?: string[];

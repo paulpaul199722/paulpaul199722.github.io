@@ -12,6 +12,7 @@ import type {
   AppSettings,
   AppState,
   DailyLog,
+  HarvestedWord,
   QuarterId,
   QuarterlyCheckin,
   SessionMode,
@@ -30,6 +31,7 @@ import {
   loadLocalAiKey,
   loadLocalState,
   loadPendingSyncQueue,
+  normalizeHarvestLemma,
   normalizeProfileId,
   parseImportedStateJson,
   sanitizeProfileInput,
@@ -43,9 +45,11 @@ import {
 import {
   MISSING_SCHEMA_STATUS_LABEL,
   OFFLINE_STATUS_LABEL,
+  clearHarvestedTableUnavailable,
   clearRemoteSchemaUnavailable,
   deleteWritingBatchRemote,
   deleteWritingEntryRemote,
+  isHarvestedTableUnavailable,
   isRemoteSchemaUnavailable,
   mergeDailyLog,
   mergeStates,
@@ -55,6 +59,8 @@ import {
   pushDailyLog,
   pushDailyLogBatch,
   pushFullState,
+  pushHarvestedWord,
+  pushHarvestedWordBatch,
   pushWordProgress,
   pushWordProgressBatch,
   pushWritingBatch,
@@ -94,6 +100,13 @@ export interface ResetProfileResult {
   error?: string;
 }
 
+export interface HarvestWordInput {
+  lemma: string;
+  surfaceWord: string;
+  sourceSentence: string;
+  sourceWordId?: string;
+}
+
 export interface AppStoreContextValue {
   state: AppState;
   syncStatus: SyncStatus;
@@ -106,6 +119,9 @@ export interface AppStoreContextValue {
   saveWriting: (entry: WritingEntry) => void;
   deleteWriting: (id: string) => void;
   saveCheckin: (checkin: QuarterlyCheckin) => void;
+  harvestWord: (input: HarvestWordInput) => HarvestedWord | null;
+  dismissHarvestedWord: (lemma: string) => void;
+  requeueCoreWord: (wordId: string) => void;
   updateSettings: (partial: Partial<AppSettings>) => void;
   toggleStarred: (wordId: string) => void;
   switchProfile: (newProfileId: string) => Promise<SwitchProfileResult>;
@@ -125,7 +141,8 @@ function countPending(queue: PendingSyncQueue): number {
     queue.dailyLogDates.length +
     queue.writingIds.length +
     queue.deletedWritingIds.length +
-    queue.checkinQuarters.length
+    queue.checkinQuarters.length +
+    queue.harvestedLemmas.length
   );
 }
 
@@ -230,6 +247,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             syncStatusRef.current.lastSyncedAt ??
             new Date().toISOString(),
           pendingCount: 0,
+        });
+      } else if (syncStatusRef.current.state === 'syncing') {
+        updateSyncStatus({
+          state: 'synced',
+          label: '已同步',
+          lastSyncedAt:
+            lastSyncedAt ??
+            syncStatusRef.current.lastSyncedAt ??
+            new Date().toISOString(),
+          pendingCount,
         });
       } else {
         updateSyncStatus({
@@ -470,6 +497,60 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             checkinQuarters: removeValue(q.checkinQuarters, quarter),
           }));
         },
+        onHarvestedWordUpsert: (remoteWord) => {
+          if (activeProfileRef.current !== profileId) return;
+          const local = stateRef.current.harvestedWords?.[remoteWord.lemma];
+          if (
+            local &&
+            toTimestamp(local.updatedAt) > toTimestamp(remoteWord.updatedAt)
+          ) {
+            return;
+          }
+          if (
+            local &&
+            local.updatedAt === remoteWord.updatedAt &&
+            local.status === remoteWord.status &&
+            local.publishedWordId === remoteWord.publishedWordId
+          ) {
+            commitPending(profileId, (q) => ({
+              ...q,
+              harvestedLemmas: removeValue(q.harvestedLemmas, remoteWord.lemma),
+            }));
+            markSyncedIfClean(profileId);
+            return;
+          }
+          commitState((prev) => ({
+            ...prev,
+            harvestedWords: {
+              ...(prev.harvestedWords ?? {}),
+              [remoteWord.lemma]: remoteWord,
+            },
+            updatedAt: remoteWord.updatedAt,
+          }));
+          commitPending(profileId, (q) => ({
+            ...q,
+            harvestedLemmas: removeValue(q.harvestedLemmas, remoteWord.lemma),
+          }));
+          markSyncedIfClean(profileId);
+        },
+        onHarvestedWordDelete: (lemma) => {
+          if (activeProfileRef.current !== profileId) return;
+          if (pendingRef.current.harvestedLemmas.includes(lemma)) return;
+          if (!stateRef.current.harvestedWords?.[lemma]) return;
+          commitState((prev) => {
+            const nextHarvested = { ...(prev.harvestedWords ?? {}) };
+            delete nextHarvested[lemma];
+            return {
+              ...prev,
+              harvestedWords: nextHarvested,
+              updatedAt: new Date().toISOString(),
+            };
+          });
+          commitPending(profileId, (q) => ({
+            ...q,
+            harvestedLemmas: removeValue(q.harvestedLemmas, lemma),
+          }));
+        },
       });
     },
     [commitPending, commitState, markSyncedIfClean]
@@ -488,7 +569,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     lastSyncFetchAtRef.current = Date.now();
 
     const runSync = async (): Promise<boolean> => {
+      const wasHarvestedUnavailable = isHarvestedTableUnavailable();
       clearRemoteSchemaUnavailable();
+      clearHarvestedTableUnavailable();
       updateSyncStatus({
         state: 'syncing',
         label: '同步中…',
@@ -538,11 +621,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
 
       const remote = pullRes.data;
+      const remoteHarvested = remote.harvestedWords ?? {};
       const remoteHasAnyData =
         Object.keys(remote.progress).length > 0 ||
         Object.keys(remote.dailyLogs).length > 0 ||
         remote.writings.length > 0 ||
-        Object.keys(remote.checkins).length > 0;
+        Object.keys(remote.checkins).length > 0 ||
+        Object.keys(remoteHarvested).length > 0;
 
       const hadCloud = getHadCloudSync(targetProfile);
       const qBefore = pendingRef.current;
@@ -550,7 +635,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         qBefore.progressIds.length > 0 ||
         qBefore.dailyLogDates.length > 0 ||
         qBefore.writingIds.length > 0 ||
-        qBefore.checkinQuarters.length > 0;
+        qBefore.checkinQuarters.length > 0 ||
+        qBefore.harvestedLemmas.length > 0;
 
       if (remoteHasAnyData) {
         setHadCloudSync(targetProfile, true);
@@ -672,11 +758,29 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      const localHarvested = localSnapshot.harvestedWords ?? {};
+      const harvestedToPush: HarvestedWord[] = [];
+      const syncedHarvestedLemmas: string[] = [];
+      for (const lemma of pendingRef.current.harvestedLemmas) {
+        const localItem = localHarvested[lemma];
+        const remoteItem = remoteHarvested[lemma];
+        if (
+          localItem &&
+          (!remoteItem ||
+            toTimestamp(localItem.updatedAt) > toTimestamp(remoteItem.updatedAt))
+        ) {
+          harvestedToPush.push(localItem);
+        } else {
+          syncedHarvestedLemmas.push(lemma);
+        }
+      }
+
       if (
         syncedProgressIds.length > 0 ||
         syncedLogDates.length > 0 ||
         syncedWritingIds.length > 0 ||
-        syncedQuarters.length > 0
+        syncedQuarters.length > 0 ||
+        syncedHarvestedLemmas.length > 0
       ) {
         commitPending(targetProfile, (q) => ({
           ...q,
@@ -692,14 +796,24 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           checkinQuarters: q.checkinQuarters.filter(
             (c) => !syncedQuarters.includes(c)
           ),
+          harvestedLemmas: q.harvestedLemmas.filter(
+            (l) => !syncedHarvestedLemmas.includes(l)
+          ),
         }));
       }
 
-      const pushResults = await Promise.all([
+      const [
+        progPushRes,
+        logsPushRes,
+        writingPushRes,
+        checkinsPushRes,
+        harvestedPushRes,
+      ] = await Promise.all([
         pushWordProgressBatch(targetProfile, progressToPush),
         pushDailyLogBatch(targetProfile, logsToPush),
         pushWritingBatch(targetProfile, writingsToPush),
         pushCheckinBatch(targetProfile, checkinsToPush),
+        pushHarvestedWordBatch(targetProfile, harvestedToPush),
       ]);
 
       if (
@@ -708,9 +822,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       ) {
         return false;
       }
-
-      const [progPushRes, logsPushRes, writingPushRes, checkinsPushRes] =
-        pushResults;
 
       commitPending(targetProfile, (q) => ({
         ...q,
@@ -750,11 +861,35 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               );
             })
           : q.checkinQuarters,
+        harvestedLemmas: harvestedPushRes.ok
+          ? q.harvestedLemmas.filter((lemma) => {
+              const pushed = harvestedToPush.find((w) => w.lemma === lemma);
+              const current = stateRef.current.harvestedWords?.[lemma];
+              return Boolean(
+                pushed && current && current.updatedAt !== pushed.updatedAt
+              );
+            })
+          : q.harvestedLemmas,
       }));
 
-      const firstFailure = pushResults.find((r) => !r.ok);
-      if (firstFailure && !firstFailure.ok) {
-        applySyncErrorStatus(targetProfile, firstFailure);
+      const coreFailure = [
+        progPushRes,
+        logsPushRes,
+        writingPushRes,
+        checkinsPushRes,
+      ].find((r) => !r.ok);
+      if (coreFailure && !coreFailure.ok) {
+        applySyncErrorStatus(targetProfile, coreFailure);
+        return false;
+      }
+
+      const harvestedToleratedMissing =
+        !harvestedPushRes.ok &&
+        Boolean(harvestedPushRes.missingSchema) &&
+        !isRemoteSchemaUnavailable();
+
+      if (!harvestedPushRes.ok && !harvestedToleratedMissing) {
+        applySyncErrorStatus(targetProfile, harvestedPushRes);
         return false;
       }
 
@@ -763,6 +898,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         logsToPush.length > 0 ||
         writingsToPush.length > 0 ||
         checkinsToPush.length > 0 ||
+        (harvestedToPush.length > 0 && harvestedPushRes.ok) ||
         remoteHasAnyData
       ) {
         setHadCloudSync(targetProfile, true);
@@ -770,7 +906,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
       const nowIso = new Date().toISOString();
       markSyncedIfClean(targetProfile, nowIso);
-      if (!unsubscribeRealtimeRef.current) {
+      if (
+        !unsubscribeRealtimeRef.current ||
+        (wasHarvestedUnavailable && !isHarvestedTableUnavailable())
+      ) {
         setupRealtimeForProfile(targetProfile);
       }
       return true;
@@ -1080,6 +1219,176 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ]
   );
 
+  const harvestWord = useCallback(
+    (input: HarvestWordInput): HarvestedWord | null => {
+      const lemma = normalizeHarvestLemma(input.lemma);
+      if (!lemma) return null;
+
+      const targetProfile = activeProfileRef.current;
+      const nowIso = new Date().toISOString();
+      const cleanSourceWordId =
+        typeof input.sourceWordId === 'string' && input.sourceWordId.trim()
+          ? input.sourceWordId.trim()
+          : undefined;
+
+      let savedWord!: HarvestedWord;
+      commitState((prev) => {
+        const existing = prev.harvestedWords?.[lemma];
+        savedWord = {
+          lemma,
+          surfaceWord: input.surfaceWord.trim() || lemma,
+          sourceSentence: input.sourceSentence.trim(),
+          ...(cleanSourceWordId ? { sourceWordId: cleanSourceWordId } : {}),
+          status: 'pending',
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        };
+        return {
+          ...prev,
+          harvestedWords: {
+            ...(prev.harvestedWords ?? {}),
+            [lemma]: savedWord,
+          },
+          updatedAt: nowIso,
+        };
+      });
+
+      const nextQueue = commitPending(targetProfile, (q) => ({
+        ...q,
+        harvestedLemmas: addUnique(q.harvestedLemmas, lemma),
+      }));
+      updateSyncStatus({
+        ...syncStatusRef.current,
+        pendingCount: countPending(nextQueue),
+      });
+
+      void pushHarvestedWord(targetProfile, savedWord).then((res) => {
+        if (activeProfileRef.current !== targetProfile) return;
+        if (res.ok) {
+          setHadCloudSync(targetProfile, true);
+          const current = stateRef.current.harvestedWords?.[lemma];
+          if (!current || current.updatedAt === savedWord.updatedAt) {
+            commitPending(targetProfile, (q) => ({
+              ...q,
+              harvestedLemmas: removeValue(q.harvestedLemmas, lemma),
+            }));
+          }
+          markSyncedIfClean(targetProfile);
+        } else if (res.missingSchema && !isRemoteSchemaUnavailable()) {
+          // 5th table not yet migrated while core 4 tables are healthy:
+          // leave lemma safely queued without flipping global sync status to offline.
+          updateSyncStatus({
+            ...syncStatusRef.current,
+            pendingCount: countPending(pendingRef.current),
+          });
+        } else {
+          applySyncErrorStatus(targetProfile, res);
+        }
+      });
+
+      return savedWord;
+    },
+    [
+      applySyncErrorStatus,
+      commitPending,
+      commitState,
+      markSyncedIfClean,
+      updateSyncStatus,
+    ]
+  );
+
+  const dismissHarvestedWord = useCallback(
+    (lemma: string) => {
+      const normalized = normalizeHarvestLemma(lemma);
+      if (!normalized) return;
+
+      const targetProfile = activeProfileRef.current;
+      const nowIso = new Date().toISOString();
+
+      let dismissedWord: HarvestedWord | null = null;
+      commitState((prev) => {
+        const existing = prev.harvestedWords?.[normalized];
+        if (!existing) return prev;
+        dismissedWord = {
+          ...existing,
+          status: 'dismissed',
+          updatedAt: nowIso,
+        };
+        return {
+          ...prev,
+          harvestedWords: {
+            ...(prev.harvestedWords ?? {}),
+            [normalized]: dismissedWord,
+          },
+          updatedAt: nowIso,
+        };
+      });
+
+      if (!dismissedWord) return;
+      const pushedWord: HarvestedWord = dismissedWord;
+
+      const nextQueue = commitPending(targetProfile, (q) => ({
+        ...q,
+        harvestedLemmas: addUnique(q.harvestedLemmas, normalized),
+      }));
+      updateSyncStatus({
+        ...syncStatusRef.current,
+        pendingCount: countPending(nextQueue),
+      });
+
+      void pushHarvestedWord(targetProfile, pushedWord).then((res) => {
+        if (activeProfileRef.current !== targetProfile) return;
+        if (res.ok) {
+          setHadCloudSync(targetProfile, true);
+          const current = stateRef.current.harvestedWords?.[normalized];
+          if (!current || current.updatedAt === pushedWord.updatedAt) {
+            commitPending(targetProfile, (q) => ({
+              ...q,
+              harvestedLemmas: removeValue(q.harvestedLemmas, normalized),
+            }));
+          }
+          markSyncedIfClean(targetProfile);
+        } else if (res.missingSchema && !isRemoteSchemaUnavailable()) {
+          updateSyncStatus({
+            ...syncStatusRef.current,
+            pendingCount: countPending(pendingRef.current),
+          });
+        } else {
+          applySyncErrorStatus(targetProfile, res);
+        }
+      });
+    },
+    [
+      applySyncErrorStatus,
+      commitPending,
+      commitState,
+      markSyncedIfClean,
+      updateSyncStatus,
+    ]
+  );
+
+  const requeueCoreWord = useCallback(
+    (wordId: string) => {
+      const cleanId = wordId.trim();
+      if (!cleanId) return;
+      const nowIso = new Date().toISOString();
+      const existing = stateRef.current.progress[cleanId];
+      const nextProgress: WordProgress = {
+        box: 0,
+        nextReviewAt: nowIso,
+        lastReviewedAt: existing?.lastReviewedAt ?? nowIso,
+        attempts: existing?.attempts ?? 0,
+        correctCount: existing?.correctCount ?? 0,
+        wrongCount: existing?.wrongCount ?? 0,
+        streak: 0,
+        learnedDate: existing?.learnedDate ?? formatLocalDate(),
+        updatedAt: nowIso,
+      };
+      recordWordReview(cleanId, nextProgress);
+    },
+    [recordWordReview]
+  );
+
   const updateSettings = useCallback(
     (partial: Partial<AppSettings>) => {
       commitState((prev) => ({
@@ -1185,6 +1494,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         writingIds: nextState.writings.map((w) => w.id),
         deletedWritingIds: [],
         checkinQuarters: Object.keys(nextState.checkins) as QuarterId[],
+        harvestedLemmas: Object.keys(nextState.harvestedWords ?? {}),
       };
       commitPending(targetProfile, () => nextQueue);
       updateSyncStatus({
@@ -1213,13 +1523,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (pushRes.ok) {
+          const importedHarvestedLemmas = Object.keys(
+            nextState.harvestedWords ?? {}
+          );
+          const harvestedDeferred =
+            isHarvestedTableUnavailable() && importedHarvestedLemmas.length > 0;
           const hasImportedRows =
             Object.keys(nextState.progress).length > 0 ||
             Object.keys(nextState.dailyLogs).length > 0 ||
             nextState.writings.length > 0 ||
-            Object.keys(nextState.checkins).length > 0;
+            Object.keys(nextState.checkins).length > 0 ||
+            (!isHarvestedTableUnavailable() &&
+              importedHarvestedLemmas.length > 0);
           setHadCloudSync(targetProfile, hasImportedRows);
-          commitPending(targetProfile, () => createEmptyPendingQueue());
+          commitPending(targetProfile, () => ({
+            ...createEmptyPendingQueue(),
+            harvestedLemmas: harvestedDeferred ? importedHarvestedLemmas : [],
+          }));
           markSyncedIfClean(targetProfile);
         } else {
           applySyncErrorStatus(targetProfile, pushRes);
@@ -1302,6 +1622,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       saveWriting,
       deleteWriting,
       saveCheckin,
+      harvestWord,
+      dismissHarvestedWord,
+      requeueCoreWord,
       updateSettings,
       toggleStarred,
       switchProfile,
@@ -1319,6 +1642,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       saveWriting,
       deleteWriting,
       saveCheckin,
+      harvestWord,
+      dismissHarvestedWord,
+      requeueCoreWord,
       updateSettings,
       toggleStarred,
       switchProfile,

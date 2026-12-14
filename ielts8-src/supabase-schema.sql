@@ -62,6 +62,22 @@ create table if not exists public.ielts8_checkins (
   primary key (profile_id, quarter)
 );
 
+create table if not exists public.ielts8_harvested_words (
+  profile_id text not null default 'default',
+  lemma text not null,
+  surface_word text not null,
+  source_sentence text not null default '',
+  source_word_id text,
+  status text not null default 'pending' check (status in ('pending', 'published', 'dismissed')),
+  published_word_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (profile_id, lemma)
+);
+
+-- Required so Supabase Realtime DELETE events filtered by profile_id include profile_id in WAL OLD rows
+alter table public.ielts8_harvested_words replica identity full;
+
 create index if not exists idx_ielts8_progress_review
   on public.ielts8_progress (profile_id, next_review_at);
 
@@ -74,10 +90,18 @@ create index if not exists idx_ielts8_writing_profile_date
 create index if not exists idx_ielts8_checkins_profile_updated
   on public.ielts8_checkins (profile_id, updated_at desc);
 
+create index if not exists idx_ielts8_harvested_words_profile_status
+  on public.ielts8_harvested_words (profile_id, status, updated_at desc);
+
+create index if not exists idx_ielts8_harvested_words_pending
+  on public.ielts8_harvested_words (status, created_at asc)
+  where status = 'pending';
+
 alter table public.ielts8_progress enable row level security;
 alter table public.ielts8_daily_logs enable row level security;
 alter table public.ielts8_writing enable row level security;
 alter table public.ielts8_checkins enable row level security;
+alter table public.ielts8_harvested_words enable row level security;
 
 drop policy if exists "ielts8_progress_anon_all" on public.ielts8_progress;
 create policy "ielts8_progress_anon_all"
@@ -107,10 +131,18 @@ create policy "ielts8_checkins_anon_all"
   using (true)
   with check (true);
 
+drop policy if exists "ielts8_harvested_words_anon_all" on public.ielts8_harvested_words;
+create policy "ielts8_harvested_words_anon_all"
+  on public.ielts8_harvested_words
+  for all to anon
+  using (true)
+  with check (true);
+
 grant select, insert, update, delete on public.ielts8_progress to anon;
 grant select, insert, update, delete on public.ielts8_daily_logs to anon;
 grant select, insert, update, delete on public.ielts8_writing to anon;
 grant select, insert, update, delete on public.ielts8_checkins to anon;
+grant select, insert, update, delete on public.ielts8_harvested_words to anon;
 
 do $$
 begin
@@ -140,5 +172,12 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'ielts8_checkins'
   ) then
     alter publication supabase_realtime add table public.ielts8_checkins;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'ielts8_harvested_words'
+  ) then
+    alter publication supabase_realtime add table public.ielts8_harvested_words;
   end if;
 end $$;
