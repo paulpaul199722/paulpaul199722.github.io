@@ -789,4 +789,110 @@ describe('SundayStudioView', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders two-pane writing studio with AI Examiner rail, speaking circular recorder with download link, and two-step inline history delete', async () => {
+    const trackStop = vi.fn();
+    const mockStream = {
+      getTracks: () => [{ stop: trackStop }],
+    } as unknown as MediaStream;
+
+    class MockMediaRecorder {
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      static isTypeSupported = () => true;
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['audio-data'], { type: 'audio/webm' }) });
+        this.onstop?.();
+      }
+    }
+
+    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(async () => mockStream) },
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-speaking-audio');
+    URL.revokeObjectURL = vi.fn();
+    const confirmSpy = vi.spyOn(window, 'confirm');
+
+    try {
+      const { container } = render(
+        <AppStoreProvider>
+          <SundayStudioView onOpenSyncModal={vi.fn()} />
+        </AppStoreProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Centered max-w-5xl studio with two-pane desktop grid (lg:grid-cols-12) and AI Examiner aside
+      const rootDiv = container.firstElementChild as HTMLElement;
+      expect(rootDiv.className).toContain('mx-auto');
+      expect(rootDiv.className).toContain('max-w-5xl');
+      expect(container.querySelector('.lg\\:grid-cols-12')).toBeTruthy();
+      expect(screen.getByRole('complementary', { name: 'AI 考官批改室' })).toBeTruthy();
+
+      // Save one writing entry and verify 寫作 badge + two-step inline delete (zero window.confirm)
+      fireEvent.change(screen.getByLabelText('主題'), { target: { value: 'argument' } });
+      fireEvent.change(screen.getByLabelText('短文'), {
+        target: { value: 'Urban parks mitigate heat stress across dense residential districts.' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+      const historySection = screen
+        .getByRole('heading', { name: '產出紀錄' })
+        .closest('section')!;
+      expect(within(historySection).getByText('寫作')).toBeTruthy();
+
+      fireEvent.click(within(historySection).getByRole('button', { name: '刪除' }));
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(within(historySection).getByText('確定刪除？')).toBeTruthy();
+      fireEvent.click(within(historySection).getByRole('button', { name: '取消' }));
+      expect(within(historySection).queryByText('確定刪除？')).toBeNull();
+
+      fireEvent.click(within(historySection).getByRole('button', { name: '刪除' }));
+      fireEvent.click(within(historySection).getByRole('button', { name: '確認刪除' }));
+      expect(within(historySection).getByText('0 篇')).toBeTruthy();
+
+      // Switch to Speaking mode: 5 cue cards appear above circular record button; recording produces replay + download
+      fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
+      const cueHeading = screen.getByRole('heading', { name: '口說提示詞' });
+      const recordBtn = screen.getByRole('button', { name: '開始錄音' });
+      expect(recordBtn.className).toContain('rounded-full');
+      expect(
+        Boolean(cueHeading.compareDocumentPosition(recordBtn) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ).toBe(true);
+
+      await act(async () => {
+        fireEvent.click(recordBtn);
+        await Promise.resolve();
+      });
+
+      const stopBtn = screen.getByRole('button', { name: '停止' });
+      expect(stopBtn.className).toContain('rounded-full');
+      fireEvent.click(stopBtn);
+
+      const audioEl = container.querySelector('audio');
+      expect(audioEl).toBeTruthy();
+      expect(audioEl?.getAttribute('src')).toBe('blob:mock-speaking-audio');
+
+      const downloadLink = screen.getByRole('link', { name: '下載錄音' });
+      expect(downloadLink.getAttribute('href')).toBe('blob:mock-speaking-audio');
+      expect(downloadLink.getAttribute('download')).toBe('ielts8-speaking-argument.webm');
+      cleanup();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
 });
