@@ -15,6 +15,7 @@ import { VOCAB_LIST } from '../../data/vocab';
 import { useSpeech } from '../../hooks/useSpeech';
 import {
   DAILY_NEW_WORD_LIMIT,
+  MAX_DAILY_CARDS,
   buildSessionQueue,
   computeKpiMetrics,
   formatLocalDate,
@@ -22,22 +23,102 @@ import {
 import { Badge, Button, Card, POS_LABELS } from '../../components/ui';
 import type { AppTab } from '../../components/layout/AppShell';
 import {
+  AnimatePresence,
+  AnimatedNumber,
+  AudioWaveform,
   DUR_FAST,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   MotionCollapse,
   MotionPop,
+  ProgressRing,
   SPRING_SNAPPY,
+  SparkleBurst,
+  TRANSITION_FAST,
   TRANSITION_REDUCED,
   m,
+  useMagneticHover,
   useReducedMotion,
+  type ProgressRingTone,
 } from '../../lib/motion';
+import { playTap } from '../../lib/soundFx';
 
 const HOME_SUPPORT_DURATION = 0.18;
 const HOME_DELAY_ACTIVITY = 0.035;
 const HOME_DELAY_LOWER = 0.065;
+const PREVIEW_ROW_DELAYS_SEC = [0, 0.03, 0.055, 0.075, 0.09] as const;
 const CHEVRON_NUDGE_CLASS =
   'size-4 shrink-0 transition-transform duration-150 ease-[var(--ease-out)] motion-reduce:transition-none pointer-fine:group-hover:translate-x-0.5';
+
+const formatPercentValue = (n: number): string => `${n}%`;
+const formatCountValue = (n: number): string => String(n);
+const formatCardsCountValue = (n: number): string => `${n} 張`;
+
+interface AudioStateIconProps {
+  playing: boolean;
+  slotClassName: string;
+  iconClassName: string;
+  waveClassName: string;
+}
+
+function AudioStateIcon({
+  playing,
+  slotClassName,
+  iconClassName,
+  waveClassName,
+}: AudioStateIconProps) {
+  const reducedMotion = useReducedMotion();
+
+  if (IS_TEST_ENV) {
+    return playing ? (
+      <AudioWaveform active bars={3} className={`relative z-10 ${waveClassName}`} />
+    ) : (
+      <Volume2
+        className={`relative z-10 shrink-0 ${iconClassName}`}
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  const transition = reducedMotion ? TRANSITION_REDUCED : TRANSITION_FAST;
+
+  return (
+    <span
+      className={`pointer-events-none relative z-10 inline-flex shrink-0 items-center justify-center ${slotClassName}`}
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        {playing ? (
+          <m.span
+            key="waveform"
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+            transition={transition}
+            className="inline-flex items-center justify-center"
+          >
+            <AudioWaveform active bars={3} className={waveClassName} />
+          </m.span>
+        ) : (
+          <m.span
+            key="speaker"
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+            transition={transition}
+            className="inline-flex items-center justify-center"
+          >
+            <Volume2
+              className={`shrink-0 ${iconClassName}`}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          </m.span>
+        )}
+      </AnimatePresence>
+    </span>
+  );
+}
 
 export interface StartStudyOptions {
   allowExtraNew?: boolean;
@@ -70,6 +151,7 @@ function formatQueueBadge(total: number, dueCount: number, newCount: number): st
 export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   const { state } = useAppStore();
   const reducedMotion = useReducedMotion();
+  const primaryCtaMagnetic = useMagneticHover(3);
   const [expandedWordId, setExpandedWordId] = useState<string | null>(null);
   const speech = useSpeech({
     accent: state.settings.accent,
@@ -163,6 +245,52 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   );
   const sundayGoalReached = kpi.weeklyUsedWordsCount >= kpi.weeklyUsedWordsGoal;
 
+  const pendingRing = useMemo((): {
+    progress: number;
+    tone: ProgressRingTone;
+    displayValue: number;
+    formatValue: (n: number) => string;
+    caption: string;
+    ariaLabel: string;
+  } => {
+    const tone: ProgressRingTone = dailyQueue.backlogPausedNew ? 'warn' : 'pine';
+    if (kpi.matureCount > 0 && kpi.totalVocabCount > 0) {
+      const ratio = kpi.matureCount / kpi.totalVocabCount;
+      const percent = Math.max(1, Math.round(ratio * 100));
+      return {
+        progress: ratio,
+        tone,
+        displayValue: percent,
+        formatValue: formatPercentValue,
+        caption: '熟練',
+        ariaLabel: `詞庫熟練度 ${percent}%`,
+      };
+    }
+    const readinessRatio =
+      MAX_DAILY_CARDS > 0
+        ? Math.min(1, dailyQueue.items.length / MAX_DAILY_CARDS)
+        : 0;
+    return {
+      progress: readinessRatio,
+      tone,
+      displayValue: dailyQueue.items.length,
+      formatValue: formatCountValue,
+      caption: '待溫',
+      ariaLabel: `今日待溫準備 ${dailyQueue.items.length} 張`,
+    };
+  }, [
+    dailyQueue.backlogPausedNew,
+    dailyQueue.items.length,
+    kpi.matureCount,
+    kpi.totalVocabCount,
+  ]);
+
+  const completedSparkleKey = todayLog
+    ? `${todayLog.date}:${todayLog.mode}:${todayLog.cardsReviewed}:${todayLog.updatedAt}`
+    : !hasDailyItems
+      ? 'today-complete'
+      : 0;
+
   const primaryPendingDescription = useMemo(() => {
     if (isFirstDay) {
       return `先從 ${dailyQueue.newCount || DAILY_NEW_WORD_LIMIT} 個高頻核心新詞開始，配合英式發音與語境例句，約 10 分鐘建立第一步節奏。`;
@@ -255,7 +383,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
               variant="ghost"
               size="sm"
               rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
-              onClick={() => onNavigateTab('dashboard')}
+              onClick={() => {
+                playTap();
+                onNavigateTab('dashboard');
+              }}
               className="group -mr-2 text-ink-secondary"
             >
               365 日熱力圖
@@ -267,9 +398,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
               <div className="min-w-0 px-4 py-3.5">
                 <dt className="type-caption truncate text-ink-tertiary">連續天數</dt>
                 <dd className="mt-1 flex items-baseline gap-1">
-                  <span className="type-kpi text-ink-primary">
-                    {kpi.currentStreak}
-                  </span>
+                  <AnimatedNumber
+                    value={kpi.currentStreak}
+                    className="type-kpi text-ink-primary"
+                  />
                   <span className="type-caption text-ink-tertiary">天</span>
                 </dd>
               </div>
@@ -277,9 +409,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
               <div className="min-w-0 border-l border-hairline-subtle px-4 py-3.5">
                 <dt className="type-caption truncate text-ink-tertiary">Box 5 熟字</dt>
                 <dd className="mt-1 flex items-baseline gap-1">
-                  <span className="type-kpi text-ink-primary">
-                    {kpi.matureCount}
-                  </span>
+                  <AnimatedNumber
+                    value={kpi.matureCount}
+                    className="type-kpi text-ink-primary"
+                  />
                   <span className="type-caption text-ink-tertiary">詞</span>
                 </dd>
               </div>
@@ -287,9 +420,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
               <div className="min-w-0 border-t border-hairline-subtle px-4 py-3.5 sm:border-t-0 sm:border-l">
                 <dt className="type-caption truncate text-ink-tertiary">累積打卡</dt>
                 <dd className="mt-1 flex items-baseline gap-1">
-                  <span className="type-kpi text-ink-primary">
-                    {kpi.checkedInDaysTotal}
-                  </span>
+                  <AnimatedNumber
+                    value={kpi.checkedInDaysTotal}
+                    className="type-kpi text-ink-primary"
+                  />
                   <span className="type-caption text-ink-tertiary">日</span>
                 </dd>
               </div>
@@ -298,9 +432,11 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                 <dt className="type-caption truncate text-ink-tertiary">7 日正確率</dt>
                 <dd className="mt-1 flex items-baseline gap-1">
                   {kpi.rolling7dAccuracyPercent !== null ? (
-                    <span className="type-kpi text-ink-primary">
-                      {kpi.rolling7dAccuracyPercent}%
-                    </span>
+                    <AnimatedNumber
+                      value={kpi.rolling7dAccuracyPercent}
+                      format={formatPercentValue}
+                      className="type-kpi text-ink-primary"
+                    />
                   ) : (
                     <span className="type-kpi font-normal text-ink-muted">—</span>
                   )}
@@ -324,22 +460,41 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
         animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
         transition={leadTransition}
       >
-        <Card as="section" elevation="raised" padding="lg" aria-label="今日訓練入口">
+        <Card as="section" elevation="raised" padding="lg" sheen aria-label="今日訓練入口">
           <div className="space-y-5">
             {/* State ② or Partial Completion Seal (Today Checked In) */}
             {(todayLog || !hasDailyItems) && (
               <div className="space-y-4">
                 <div className="flex items-start gap-3.5">
-                  <MotionPop
-                    delight
-                    y={0}
-                    initialScale={0.9}
-                    aria-hidden="true"
-                    data-motion-seal="completed"
-                    className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-pine-tint-border bg-pine-tint text-pine-ink"
-                  >
-                    <CheckCircle2 className="size-5" strokeWidth={1.75} />
-                  </MotionPop>
+                  <div className="relative mt-0.5 inline-flex shrink-0 items-center justify-center">
+                    <ProgressRing
+                      progress={1}
+                      size={56}
+                      strokeWidth={4}
+                      tone="ok"
+                      ariaLabel={
+                        todayLog?.mode === 'floor2'
+                          ? '今日保底已完成 100%'
+                          : '今日訓練已完成 100%'
+                      }
+                    >
+                      <MotionPop
+                        delight
+                        y={0}
+                        initialScale={0.9}
+                        aria-hidden="true"
+                        data-motion-seal="completed"
+                        className="inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-pine-tint-border bg-pine-tint text-pine-ink"
+                      >
+                        <CheckCircle2 className="size-5" strokeWidth={1.75} />
+                      </MotionPop>
+                    </ProgressRing>
+                    <SparkleBurst
+                      burstKey={completedSparkleKey}
+                      tone="gold"
+                      size={62}
+                    />
+                  </div>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="type-section text-ink-primary">
@@ -364,13 +519,23 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                     <div className="min-w-0 px-2 text-center sm:px-3">
                       <dt className="type-caption truncate text-ink-tertiary">今日張數</dt>
                       <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
-                        {todayLog.cardsReviewed} 張
+                        <AnimatedNumber
+                          value={todayLog.cardsReviewed}
+                          format={formatCardsCountValue}
+                        />
                       </dd>
                     </div>
                     <div className="min-w-0 px-2 text-center sm:px-3">
                       <dt className="type-caption truncate text-ink-tertiary">準確率</dt>
                       <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
-                        {todayAccPercent !== null ? `${todayAccPercent}%` : '—'}
+                        {todayAccPercent !== null ? (
+                          <AnimatedNumber
+                            value={todayAccPercent}
+                            format={formatPercentValue}
+                          />
+                        ) : (
+                          '—'
+                        )}
                       </dd>
                     </div>
                     <div className="min-w-0 px-2 text-center sm:px-3">
@@ -387,13 +552,37 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
             {/* State ① Pending Today Header & Queue Composition */}
             {!todayLog && hasDailyItems && (
               <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="type-section text-ink-primary">
-                    {isFirstDay ? '今日首課任務' : '今日 10 分鐘任務'}
-                  </h2>
-                  <Badge tone="pine" size="md">
-                    {queueBadgeLabel}
-                  </Badge>
+                <div className="flex items-center justify-between gap-3.5">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="type-section text-ink-primary">
+                        {isFirstDay ? '今日首課任務' : '今日 10 分鐘任務'}
+                      </h2>
+                      <Badge tone="pine" size="md">
+                        {queueBadgeLabel}
+                      </Badge>
+                    </div>
+                  </div>
+                  <ProgressRing
+                    progress={pendingRing.progress}
+                    size={56}
+                    strokeWidth={4}
+                    tone={pendingRing.tone}
+                    ariaLabel={pendingRing.ariaLabel}
+                    className="shrink-0"
+                  >
+                    <span className="flex flex-col items-center justify-center leading-none">
+                      <span className="text-xs font-semibold text-ink-primary tabular-nums-data">
+                        <AnimatedNumber
+                          value={pendingRing.displayValue}
+                          format={pendingRing.formatValue}
+                        />
+                      </span>
+                      <span className="mt-0.5 text-[10px] font-medium text-ink-tertiary">
+                        {pendingRing.caption}
+                      </span>
+                    </span>
+                  </ProgressRing>
                 </div>
                 <p className="type-body text-ink-secondary">
                   {primaryPendingDescription}
@@ -422,20 +611,30 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
             <div className="space-y-2.5 pt-0.5">
               {hasDailyItems ? (
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    multiline
-                    leftIcon={<Play className="size-4" />}
-                    onClick={() => onStartStudy('daily10')}
-                    className="min-h-12 w-full py-3 text-base sm:flex-1"
+                  <m.div
+                    data-magnetic-cta="true"
+                    style={primaryCtaMagnetic.style}
+                    {...primaryCtaMagnetic.handlers}
+                    className="w-full sm:flex-1"
                   >
-                    {todayLog?.mode === 'floor2'
-                      ? '升級今日 10 分鐘'
-                      : todayLog?.mode === 'daily10'
-                        ? '繼續今日複習'
-                        : '開始今日 10 分鐘'}
-                  </Button>
+                    <Button
+                      variant="primary"
+                      size="md"
+                      multiline
+                      leftIcon={<Play className="size-4" />}
+                      onClick={() => {
+                        playTap();
+                        onStartStudy('daily10');
+                      }}
+                      className="min-h-12 w-full py-3 text-base"
+                    >
+                      {todayLog?.mode === 'floor2'
+                        ? '升級今日 10 分鐘'
+                        : todayLog?.mode === 'daily10'
+                          ? '繼續今日複習'
+                          : '開始今日 10 分鐘'}
+                    </Button>
+                  </m.div>
 
                   {hasFloorItems && !todayLog && (
                     <Button
@@ -443,7 +642,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                       size="md"
                       multiline
                       leftIcon={<Clock className="size-4" />}
-                      onClick={() => onStartStudy('floor2')}
+                      onClick={() => {
+                        playTap();
+                        onStartStudy('floor2');
+                      }}
                       className="min-h-12 w-full py-3 text-sm sm:w-auto sm:min-w-[9.5rem]"
                     >
                       2 分鐘保底
@@ -455,7 +657,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                       variant="secondary"
                       size="md"
                       rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
-                      onClick={() => onNavigateTab('dashboard')}
+                      onClick={() => {
+                        playTap();
+                        onNavigateTab('dashboard');
+                      }}
                       className="group min-h-12 w-full py-3 text-sm sm:w-auto"
                     >
                       前往儀表板
@@ -464,16 +669,26 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                 </div>
               ) : canBonusNew ? (
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    multiline
-                    leftIcon={<Plus className="size-4" />}
-                    onClick={() => onStartStudy('daily10', { allowExtraNew: true })}
-                    className="min-h-12 w-full py-3 text-base sm:flex-1"
+                  <m.div
+                    data-magnetic-cta="true"
+                    style={primaryCtaMagnetic.style}
+                    {...primaryCtaMagnetic.handlers}
+                    className="w-full sm:flex-1"
                   >
-                    加碼學 {extraNewCount} 個新詞
-                  </Button>
+                    <Button
+                      variant="primary"
+                      size="md"
+                      multiline
+                      leftIcon={<Plus className="size-4" />}
+                      onClick={() => {
+                        playTap();
+                        onStartStudy('daily10', { allowExtraNew: true });
+                      }}
+                      className="min-h-12 w-full py-3 text-base"
+                    >
+                      加碼學 {extraNewCount} 個新詞
+                    </Button>
+                  </m.div>
 
                   {hasFloorItems && (
                     <Button
@@ -481,7 +696,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                       size="md"
                       multiline
                       leftIcon={<Play className="size-4" />}
-                      onClick={() => onStartStudy('floor2')}
+                      onClick={() => {
+                        playTap();
+                        onStartStudy('floor2');
+                      }}
                       className="min-h-12 w-full py-3 text-sm sm:w-auto"
                     >
                       3 詞快速重溫
@@ -492,7 +710,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                     variant="ghost"
                     size="md"
                     rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
-                    onClick={() => onNavigateTab('dashboard')}
+                    onClick={() => {
+                      playTap();
+                      onNavigateTab('dashboard');
+                    }}
                     className="group min-h-11 w-full text-sm sm:w-auto"
                   >
                     查看儀表板
@@ -500,26 +721,39 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                 </div>
               ) : (
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    multiline
-                    leftIcon={<Play className="size-4" />}
-                    onClick={() =>
-                      hasFloorItems
-                        ? onStartStudy('floor2')
-                        : onNavigateTab('vocab')
-                    }
-                    className="min-h-12 w-full py-3 text-base sm:flex-1"
+                  <m.div
+                    data-magnetic-cta="true"
+                    style={primaryCtaMagnetic.style}
+                    {...primaryCtaMagnetic.handlers}
+                    className="w-full sm:flex-1"
                   >
-                    {hasFloorItems ? '3 詞快速重溫' : '瀏覽雙語詞庫'}
-                  </Button>
+                    <Button
+                      variant="primary"
+                      size="md"
+                      multiline
+                      leftIcon={<Play className="size-4" />}
+                      onClick={() => {
+                        playTap();
+                        if (hasFloorItems) {
+                          onStartStudy('floor2');
+                        } else {
+                          onNavigateTab('vocab');
+                        }
+                      }}
+                      className="min-h-12 w-full py-3 text-base"
+                    >
+                      {hasFloorItems ? '3 詞快速重溫' : '瀏覽雙語詞庫'}
+                    </Button>
+                  </m.div>
 
                   <Button
                     variant="secondary"
                     size="md"
                     rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
-                    onClick={() => onNavigateTab('sunday')}
+                    onClick={() => {
+                      playTap();
+                      onNavigateTab('sunday');
+                    }}
                     className="group min-h-12 w-full py-3 text-sm sm:w-auto"
                   >
                     前往週日產出
@@ -552,8 +786,11 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
       >
         <button
           type="button"
-          onClick={() => onNavigateTab('sunday')}
-          className="group flex min-h-14 w-full items-center justify-between gap-4 rounded-[var(--radius-card)] border border-hairline-default bg-paper-surface px-4 py-3.5 text-left shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-card-interactive motion-reduce:transition-none sm:px-5"
+          onClick={() => {
+            playTap();
+            onNavigateTab('sunday');
+          }}
+          className="group flex min-h-14 w-full items-center justify-between gap-4 rounded-[var(--radius-card)] border border-hairline-default bg-paper-surface px-4 py-3.5 text-left shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-card-interactive ui-vellum-sheen motion-reduce:transition-none sm:px-5"
         >
           <span className="min-w-0 space-y-0.5">
             <span className="block text-sm font-medium text-ink-primary">
@@ -580,20 +817,14 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
         </button>
       </m.div>
 
-      {/* Expandable Today's Preview Word List (Support layer 2: 65ms, One Entrance Per Container) */}
+      {/* Expandable Today's Preview Word List (Support layer 2: quick non-blocking 0/30/55/75/90ms row micro-wave) */}
       {previewItems.length > 0 && (
         <m.section
           aria-labelledby="preview-heading"
           data-motion-role="support"
-          initial={
-            IS_TEST_ENV
-              ? false
-              : reducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, y: 6 }
-          }
-          animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-          transition={lowerSupportTransition}
+          initial={IS_TEST_ENV ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={decorationTransition}
           className="space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -610,7 +841,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
               variant="ghost"
               size="sm"
               rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
-              onClick={() => onNavigateTab('vocab')}
+              onClick={() => {
+                playTap();
+                onNavigateTab('vocab');
+              }}
               className="group -mr-2 text-ink-secondary"
             >
               全部詞庫
@@ -619,10 +853,13 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
 
           <Card as="div" elevation="raised" padding="none" className="overflow-hidden">
             <ul className="divide-y divide-hairline-subtle">
-              {previewItems.map((item) => {
+              {previewItems.map((item, rowIndex) => {
                 const { entry, isNew, progress } = item;
                 const isExpanded = expandedWordId === entry.id;
                 const drawerId = `home-preview-drawer-${entry.id}`;
+                const rowDelaySec =
+                  PREVIEW_ROW_DELAYS_SEC[rowIndex] ??
+                  PREVIEW_ROW_DELAYS_SEC[PREVIEW_ROW_DELAYS_SEC.length - 1];
                 const isSpeakingWord =
                   speech.isSpeaking &&
                   speech.activeAudioKey?.wordId === entry.id &&
@@ -644,6 +881,7 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                       };
 
                 const toggleExpand = () => {
+                  playTap();
                   if (isExpanded && speech.activeAudioKey?.wordId === entry.id) {
                     speech.stop();
                   }
@@ -651,7 +889,27 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                 };
 
                 return (
-                  <li key={entry.id}>
+                  <m.li
+                    key={entry.id}
+                    data-preview-row-delay-ms={String(Math.round(rowDelaySec * 1000))}
+                    initial={
+                      IS_TEST_ENV
+                        ? false
+                        : reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, y: 8 }
+                    }
+                    animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+                    transition={
+                      reducedMotion
+                        ? TRANSITION_REDUCED
+                        : {
+                            duration: HOME_SUPPORT_DURATION,
+                            ease: EASE_OUT_EXPO,
+                            delay: rowDelaySec,
+                          }
+                    }
+                  >
                     <div className="relative flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ease-[var(--ease-out)] ui-hover-surface motion-reduce:transition-none sm:px-5 sm:py-3.5">
                       <button
                         type="button"
@@ -703,10 +961,11 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                               className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/60 dark:border-pine-ink/60 ui-audio-ripple motion-reduce:animate-none motion-reduce:opacity-0"
                             />
                           )}
-                          <Volume2
-                            className="relative z-10 size-4 shrink-0"
-                            strokeWidth={1.75}
-                            aria-hidden="true"
+                          <AudioStateIcon
+                            playing={isSpeakingWord}
+                            slotClassName="size-4"
+                            iconClassName="size-4"
+                            waveClassName="h-3.5"
                           />
                         </button>
 
@@ -822,9 +1081,11 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                                       className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/60 dark:border-pine-ink/60 ui-audio-ripple motion-reduce:animate-none motion-reduce:opacity-0"
                                     />
                                   )}
-                                  <Volume2
-                                    className="relative z-10 size-3.5 shrink-0"
-                                    strokeWidth={1.75}
+                                  <AudioStateIcon
+                                    playing={isSpeakingExample}
+                                    slotClassName="size-3.5"
+                                    iconClassName="size-3.5"
+                                    waveClassName="h-3"
                                   />
                                 </span>
                                 <span>{isSpeakingExample ? '播放中…' : '聽例句'}</span>
@@ -855,7 +1116,7 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                         )}
                       </div>
                     </MotionCollapse>
-                  </li>
+                  </m.li>
                 );
               })}
             </ul>
