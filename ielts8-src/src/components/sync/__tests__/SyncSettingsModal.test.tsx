@@ -15,7 +15,10 @@ import {
   stateStorageKey,
 } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
-import { SyncSettingsModal } from '../SyncSettingsModal';
+import {
+  SETTINGS_TAB_SWAP_VARIANTS,
+  SyncSettingsModal,
+} from '../SyncSettingsModal';
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -585,5 +588,19 @@ describe('SyncSettingsModal', () => {
     expect(writeText).toHaveBeenCalledWith('default');
     expect(copyBtn.getAttribute('data-copy-state')).toBe('copied');
     expect(onToast).toHaveBeenCalledWith('已複製 Profile', 'success');
+
+    // 5. Interruptibility guard: exit variant never injects sticky inline pointerEvents: 'none'
+    //    (exiting pointer-events are controlled purely via useIsPresent() className so rapid A -> B -> A stays clickable)
+    const exitResolver = SETTINGS_TAB_SWAP_VARIANTS.exit as (dir: number) => Record<string, unknown>;
+    expect(exitResolver(1)).not.toHaveProperty('pointerEvents');
+    expect(exitResolver(-1)).not.toHaveProperty('pointerEvents');
+
+    fireEvent.click(screen.getByRole('tab', { name: '發音與 AI' }));
+    fireEvent.click(screen.getByRole('tab', { name: '雲端同步' }));
+    const activePanel = document.querySelector('[data-settings-panel="sync"]') as HTMLElement;
+    expect(activePanel).not.toBeNull();
+    expect(activePanel.className).not.toContain('pointer-events-none');
+    expect(activePanel.style.pointerEvents).not.toBe('none');
+    expect(screen.getByRole('button', { name: '立即同步' })).toBeTruthy();
   });
 });

@@ -646,7 +646,7 @@ export function VocabBankView() {
               return (
                 <li
                   key={entry.id}
-                  className="group relative flex flex-col rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none ui-card-interactive transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none"
+                  className="group relative flex flex-col rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none ui-card-interactive"
                 >
                   {/* Top Row: Serif Headword + Soft IPA Audio Capsule | Box Badge + >=44px Star */}
                   <div className="flex items-start justify-between gap-2 px-4 pt-3.5 sm:px-5 sm:pt-4">

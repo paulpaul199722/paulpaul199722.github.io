@@ -74,7 +74,7 @@ const SETTINGS_TAB_ORDER: Record<SyncModalSection, number> = {
   data: 2,
 };
 
-const SETTINGS_TAB_SWAP_VARIANTS: Variants = {
+export const SETTINGS_TAB_SWAP_VARIANTS: Variants = {
   initial: (direction: ViewDirection = 0) => ({
     opacity: 0,
     x: direction === 0 ? 0 : direction > 0 ? 12 : -12,
@@ -90,7 +90,6 @@ const SETTINGS_TAB_SWAP_VARIANTS: Variants = {
   exit: (direction: ViewDirection = 0) => ({
     opacity: 0,
     x: direction === 0 ? 0 : direction > 0 ? -12 : 12,
-    pointerEvents: 'none',
     transition: {
       duration: 0.14,
       ease: EASE_OUT_EXPO,
