@@ -21,6 +21,23 @@ import {
 } from '../../lib/srs';
 import { Badge, Button, Card, POS_LABELS } from '../../components/ui';
 import type { AppTab } from '../../components/layout/AppShell';
+import {
+  DUR_FAST,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  MotionCollapse,
+  MotionPop,
+  SPRING_SNAPPY,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
+
+const HOME_SUPPORT_DURATION = 0.18;
+const HOME_DELAY_ACTIVITY = 0.035;
+const HOME_DELAY_LOWER = 0.065;
+const CHEVRON_NUDGE_CLASS =
+  'size-4 shrink-0 transition-transform duration-150 ease-[var(--ease-out)] motion-reduce:transition-none pointer-fine:group-hover:translate-x-0.5';
 
 export interface StartStudyOptions {
   allowExtraNew?: boolean;
@@ -52,11 +69,31 @@ function formatQueueBadge(total: number, dueCount: number, newCount: number): st
 
 export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   const { state } = useAppStore();
+  const reducedMotion = useReducedMotion();
   const [expandedWordId, setExpandedWordId] = useState<string | null>(null);
   const speech = useSpeech({
     accent: state.settings.accent,
     rate: state.settings.speechRate,
   });
+
+  const decorationTransition = reducedMotion
+    ? TRANSITION_REDUCED
+    : { duration: DUR_FAST, ease: EASE_OUT_EXPO };
+  const leadTransition = reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY;
+  const activitySupportTransition = reducedMotion
+    ? TRANSITION_REDUCED
+    : {
+        duration: HOME_SUPPORT_DURATION,
+        ease: EASE_OUT_EXPO,
+        delay: HOME_DELAY_ACTIVITY,
+      };
+  const lowerSupportTransition = reducedMotion
+    ? TRANSITION_REDUCED
+    : {
+        duration: HOME_SUPPORT_DURATION,
+        ease: EASE_OUT_EXPO,
+        delay: HOME_DELAY_LOWER,
+      };
 
   const {
     todayDateLabel,
@@ -141,8 +178,14 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      {/* Warm Editorial Page Header */}
-      <header className="space-y-2.5">
+      {/* Warm Editorial Page Header (Decoration layer: 0ms opacity-only, 160ms EASE_OUT_EXPO) */}
+      <m.header
+        data-motion-role="decoration"
+        initial={IS_TEST_ENV ? false : { opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={decorationTransition}
+        className="space-y-2.5"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="type-label text-ink-tertiary tabular-nums-data">
             {todayDateLabel}
@@ -188,19 +231,32 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
             <h1 className="type-title text-ink-primary">今日訓練</h1>
           )}
         </div>
-      </header>
+      </m.header>
 
-      {/* Returning Activity Tracker Strip (Babbel Activity Tracker × Vocabulary Streak, zero nested cards) */}
+      {/* Returning Activity Tracker Strip (Support layer 1: 35ms, y: 6 -> 0, zero per-cell stagger) */}
       {!isFirstDay && (
-        <section aria-label="學習指標" className="space-y-2">
+        <m.section
+          aria-label="學習指標"
+          data-motion-role="support"
+          initial={
+            IS_TEST_ENV
+              ? false
+              : reducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, y: 6 }
+          }
+          animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+          transition={activitySupportTransition}
+          className="space-y-2"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="type-label text-ink-secondary">學習節奏</h2>
             <Button
               variant="ghost"
               size="sm"
-              rightIcon={<ChevronRight className="size-4" />}
+              rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
               onClick={() => onNavigateTab('dashboard')}
-              className="-mr-2 text-ink-secondary"
+              className="group -mr-2 text-ink-secondary"
             >
               365 日熱力圖
             </Button>
@@ -252,251 +308,294 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
               </div>
             </dl>
           </div>
-        </section>
+        </m.section>
       )}
 
-      {/* Single-Focus Hero Today Launchpad Card (Babbel Hero Card, strictly 1 Primary Oxford Pine CTA) */}
-      <Card as="section" elevation="raised" padding="lg" aria-label="今日訓練入口">
-        <div className="space-y-5">
-          {/* State ② or Partial Completion Seal (Today Checked In) */}
-          {(todayLog || !hasDailyItems) && (
-            <div className="space-y-4">
-              <div className="flex items-start gap-3.5">
-                <span
-                  aria-hidden="true"
-                  className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-pine-tint-border bg-pine-tint text-pine-ink"
-                >
-                  <CheckCircle2 className="size-5" strokeWidth={1.75} />
-                </span>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="type-section text-ink-primary">
-                      {todayLog?.mode === 'floor2' ? '保底已完成' : '今日已完成'}
-                    </h2>
-                    <Badge tone="ok" size="sm">
-                      {todayLog?.mode === 'floor2' ? '2 分鐘保底已打卡' : '10 分鐘達標'}
-                    </Badge>
-                  </div>
-                  <p className="type-body text-ink-secondary">
-                    {todayLog?.mode === 'floor2' && hasDailyItems
-                      ? `今日習慣已成功打卡；如仍有餘力，可升級完成餘下 ${dailyQueue.items.length} 張卡片（${queueBreakdown}）。`
-                      : hasDailyItems
-                        ? `今日已打卡，尚餘 ${dailyQueue.items.length} 張到期詞卡（${queueBreakdown}）可繼續溫習。`
-                        : '今日份量已全部清空，可以放鬆收工，或視精神狀態加碼新詞。'}
-                  </p>
-                </div>
-              </div>
-
-              {todayLog && (
-                <dl className="grid grid-cols-3 divide-x divide-hairline-subtle rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed py-3">
-                  <div className="min-w-0 px-2 text-center sm:px-3">
-                    <dt className="type-caption truncate text-ink-tertiary">今日張數</dt>
-                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
-                      {todayLog.cardsReviewed} 張
-                    </dd>
-                  </div>
-                  <div className="min-w-0 px-2 text-center sm:px-3">
-                    <dt className="type-caption truncate text-ink-tertiary">準確率</dt>
-                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
-                      {todayAccPercent !== null ? `${todayAccPercent}%` : '—'}
-                    </dd>
-                  </div>
-                  <div className="min-w-0 px-2 text-center sm:px-3">
-                    <dt className="type-caption truncate text-ink-tertiary">專注時長</dt>
-                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
-                      {formatDurationLabel(todayLog.durationSec)}
-                    </dd>
-                  </div>
-                </dl>
-              )}
-            </div>
-          )}
-
-          {/* State ① Pending Today Header & Queue Composition */}
-          {!todayLog && hasDailyItems && (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="type-section text-ink-primary">
-                  {isFirstDay ? '今日首課任務' : '今日 10 分鐘任務'}
-                </h2>
-                <Badge tone="pine" size="md">
-                  {queueBadgeLabel}
-                </Badge>
-              </div>
-              <p className="type-body text-ink-secondary">
-                {primaryPendingDescription}
-              </p>
-            </div>
-          )}
-
-          {/* State ③ Gentle Backlog Protection Callout (full hairline inset, zero border-l stripes) */}
-          {dailyQueue.backlogPausedNew && (
-            <div
-              role="status"
-              className="flex items-start gap-2.5 rounded-[var(--radius-inner)] border border-status-warn-border bg-status-warn-bg px-3.5 py-3 text-sm leading-relaxed text-status-warn-text tabular-nums-data"
-            >
-              <AlertCircle
-                className="mt-0.5 size-4 shrink-0"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <p className="min-w-0">
-                待複習 {dailyQueue.dueCount} 詞，已暫緩派發新詞。先輕鬆清空待複習詞彙，再迎接下一批新詞。
-              </p>
-            </div>
-          )}
-
-          {/* Action Rail: Strictly ONE Oxford Pine Primary CTA + Calm Secondary Controls */}
-          <div className="space-y-2.5 pt-0.5">
-            {hasDailyItems ? (
-              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                <Button
-                  variant="primary"
-                  size="md"
-                  multiline
-                  leftIcon={<Play className="size-4" />}
-                  onClick={() => onStartStudy('daily10')}
-                  className="min-h-12 w-full py-3 text-base sm:flex-1"
-                >
-                  {todayLog?.mode === 'floor2'
-                    ? '升級今日 10 分鐘'
-                    : todayLog?.mode === 'daily10'
-                      ? '繼續今日複習'
-                      : '開始今日 10 分鐘'}
-                </Button>
-
-                {hasFloorItems && !todayLog && (
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    multiline
-                    leftIcon={<Clock className="size-4" />}
-                    onClick={() => onStartStudy('floor2')}
-                    className="min-h-12 w-full py-3 text-sm sm:w-auto sm:min-w-[9.5rem]"
+      {/* Single-Focus Hero Today Launchpad Card (Lead layer: 0ms, y: 10 -> 0, SPRING_SNAPPY) */}
+      <m.div
+        data-motion-role="lead"
+        initial={
+          IS_TEST_ENV
+            ? false
+            : reducedMotion
+              ? { opacity: 0 }
+              : { opacity: 0, y: 10 }
+        }
+        animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+        transition={leadTransition}
+      >
+        <Card as="section" elevation="raised" padding="lg" aria-label="今日訓練入口">
+          <div className="space-y-5">
+            {/* State ② or Partial Completion Seal (Today Checked In) */}
+            {(todayLog || !hasDailyItems) && (
+              <div className="space-y-4">
+                <div className="flex items-start gap-3.5">
+                  <MotionPop
+                    delight
+                    y={0}
+                    initialScale={0.9}
+                    aria-hidden="true"
+                    data-motion-seal="completed"
+                    className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-pine-tint-border bg-pine-tint text-pine-ink"
                   >
-                    2 分鐘保底
-                  </Button>
-                )}
+                    <CheckCircle2 className="size-5" strokeWidth={1.75} />
+                  </MotionPop>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="type-section text-ink-primary">
+                        {todayLog?.mode === 'floor2' ? '保底已完成' : '今日已完成'}
+                      </h2>
+                      <Badge tone="ok" size="sm">
+                        {todayLog?.mode === 'floor2' ? '2 分鐘保底已打卡' : '10 分鐘達標'}
+                      </Badge>
+                    </div>
+                    <p className="type-body text-ink-secondary">
+                      {todayLog?.mode === 'floor2' && hasDailyItems
+                        ? `今日習慣已成功打卡；如仍有餘力，可升級完成餘下 ${dailyQueue.items.length} 張卡片（${queueBreakdown}）。`
+                        : hasDailyItems
+                          ? `今日已打卡，尚餘 ${dailyQueue.items.length} 張到期詞卡（${queueBreakdown}）可繼續溫習。`
+                          : '今日份量已全部清空，可以放鬆收工，或視精神狀態加碼新詞。'}
+                    </p>
+                  </div>
+                </div>
 
                 {todayLog && (
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    rightIcon={<ChevronRight className="size-4" />}
-                    onClick={() => onNavigateTab('dashboard')}
-                    className="min-h-12 w-full py-3 text-sm sm:w-auto"
-                  >
-                    前往儀表板
-                  </Button>
+                  <dl className="grid grid-cols-3 divide-x divide-hairline-subtle rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed py-3">
+                    <div className="min-w-0 px-2 text-center sm:px-3">
+                      <dt className="type-caption truncate text-ink-tertiary">今日張數</dt>
+                      <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                        {todayLog.cardsReviewed} 張
+                      </dd>
+                    </div>
+                    <div className="min-w-0 px-2 text-center sm:px-3">
+                      <dt className="type-caption truncate text-ink-tertiary">準確率</dt>
+                      <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                        {todayAccPercent !== null ? `${todayAccPercent}%` : '—'}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 px-2 text-center sm:px-3">
+                      <dt className="type-caption truncate text-ink-tertiary">專注時長</dt>
+                      <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                        {formatDurationLabel(todayLog.durationSec)}
+                      </dd>
+                    </div>
+                  </dl>
                 )}
               </div>
-            ) : canBonusNew ? (
-              <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
-                <Button
-                  variant="primary"
-                  size="md"
-                  multiline
-                  leftIcon={<Plus className="size-4" />}
-                  onClick={() => onStartStudy('daily10', { allowExtraNew: true })}
-                  className="min-h-12 w-full py-3 text-base sm:flex-1"
-                >
-                  加碼學 {extraNewCount} 個新詞
-                </Button>
+            )}
 
-                {hasFloorItems && (
+            {/* State ① Pending Today Header & Queue Composition */}
+            {!todayLog && hasDailyItems && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="type-section text-ink-primary">
+                    {isFirstDay ? '今日首課任務' : '今日 10 分鐘任務'}
+                  </h2>
+                  <Badge tone="pine" size="md">
+                    {queueBadgeLabel}
+                  </Badge>
+                </div>
+                <p className="type-body text-ink-secondary">
+                  {primaryPendingDescription}
+                </p>
+              </div>
+            )}
+
+            {/* State ③ Gentle Backlog Protection Callout (full hairline inset, zero border-l stripes) */}
+            {dailyQueue.backlogPausedNew && (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-[var(--radius-inner)] border border-status-warn-border bg-status-warn-bg px-3.5 py-3 text-sm leading-relaxed text-status-warn-text tabular-nums-data"
+              >
+                <AlertCircle
+                  className="mt-0.5 size-4 shrink-0"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <p className="min-w-0">
+                  待複習 {dailyQueue.dueCount} 詞，已暫緩派發新詞。先輕鬆清空待複習詞彙，再迎接下一批新詞。
+                </p>
+              </div>
+            )}
+
+            {/* Action Rail: Strictly ONE Oxford Pine Primary CTA + Calm Secondary Controls */}
+            <div className="space-y-2.5 pt-0.5">
+              {hasDailyItems ? (
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
                   <Button
-                    variant="secondary"
+                    variant="primary"
                     size="md"
                     multiline
                     leftIcon={<Play className="size-4" />}
-                    onClick={() => onStartStudy('floor2')}
-                    className="min-h-12 w-full py-3 text-sm sm:w-auto"
+                    onClick={() => onStartStudy('daily10')}
+                    className="min-h-12 w-full py-3 text-base sm:flex-1"
                   >
-                    3 詞快速重溫
+                    {todayLog?.mode === 'floor2'
+                      ? '升級今日 10 分鐘'
+                      : todayLog?.mode === 'daily10'
+                        ? '繼續今日複習'
+                        : '開始今日 10 分鐘'}
                   </Button>
-                )}
 
-                <Button
-                  variant="ghost"
-                  size="md"
-                  rightIcon={<ChevronRight className="size-4" />}
-                  onClick={() => onNavigateTab('dashboard')}
-                  className="min-h-11 w-full text-sm sm:w-auto"
-                >
-                  查看儀表板
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                <Button
-                  variant="primary"
-                  size="md"
-                  multiline
-                  leftIcon={<Play className="size-4" />}
-                  onClick={() =>
-                    hasFloorItems
-                      ? onStartStudy('floor2')
-                      : onNavigateTab('vocab')
-                  }
-                  className="min-h-12 w-full py-3 text-base sm:flex-1"
-                >
-                  {hasFloorItems ? '3 詞快速重溫' : '瀏覽雙語詞庫'}
-                </Button>
+                  {hasFloorItems && !todayLog && (
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      multiline
+                      leftIcon={<Clock className="size-4" />}
+                      onClick={() => onStartStudy('floor2')}
+                      className="min-h-12 w-full py-3 text-sm sm:w-auto sm:min-w-[9.5rem]"
+                    >
+                      2 分鐘保底
+                    </Button>
+                  )}
 
-                <Button
-                  variant="secondary"
-                  size="md"
-                  rightIcon={<ChevronRight className="size-4" />}
-                  onClick={() => onNavigateTab('sunday')}
-                  className="min-h-12 w-full py-3 text-sm sm:w-auto"
-                >
-                  前往週日產出
-                </Button>
-              </div>
-            )}
+                  {todayLog && (
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
+                      onClick={() => onNavigateTab('dashboard')}
+                      className="group min-h-12 w-full py-3 text-sm sm:w-auto"
+                    >
+                      前往儀表板
+                    </Button>
+                  )}
+                </div>
+              ) : canBonusNew ? (
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+                  <Button
+                    variant="primary"
+                    size="md"
+                    multiline
+                    leftIcon={<Plus className="size-4" />}
+                    onClick={() => onStartStudy('daily10', { allowExtraNew: true })}
+                    className="min-h-12 w-full py-3 text-base sm:flex-1"
+                  >
+                    加碼學 {extraNewCount} 個新詞
+                  </Button>
 
-            {hasDailyItems && hasFloorItems && !todayLog && (
-              <p className="type-caption text-ink-tertiary">
-                忙碌日可點「2 分鐘保底」，只溫 3 張卡也能輕鬆守住連續習慣。
-              </p>
-            )}
+                  {hasFloorItems && (
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      multiline
+                      leftIcon={<Play className="size-4" />}
+                      onClick={() => onStartStudy('floor2')}
+                      className="min-h-12 w-full py-3 text-sm sm:w-auto"
+                    >
+                      3 詞快速重溫
+                    </Button>
+                  )}
+
+                  <Button
+                    variant="ghost"
+                    size="md"
+                    rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
+                    onClick={() => onNavigateTab('dashboard')}
+                    className="group min-h-11 w-full text-sm sm:w-auto"
+                  >
+                    查看儀表板
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                  <Button
+                    variant="primary"
+                    size="md"
+                    multiline
+                    leftIcon={<Play className="size-4" />}
+                    onClick={() =>
+                      hasFloorItems
+                        ? onStartStudy('floor2')
+                        : onNavigateTab('vocab')
+                    }
+                    className="min-h-12 w-full py-3 text-base sm:flex-1"
+                  >
+                    {hasFloorItems ? '3 詞快速重溫' : '瀏覽雙語詞庫'}
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
+                    onClick={() => onNavigateTab('sunday')}
+                    className="group min-h-12 w-full py-3 text-sm sm:w-auto"
+                  >
+                    前往週日產出
+                  </Button>
+                </div>
+              )}
+
+              {hasDailyItems && hasFloorItems && !todayLog && (
+                <p className="type-caption text-ink-tertiary">
+                  忙碌日可點「2 分鐘保底」，只溫 3 張卡也能輕鬆守住連續習慣。
+                </p>
+              )}
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      </m.div>
 
-      {/* Quiet Secondary Workout Strip: Sunday Output Shortcut (Babbel Web rhythm) */}
-      <button
-        type="button"
-        onClick={() => onNavigateTab('sunday')}
-        className="flex min-h-14 w-full items-center justify-between gap-4 rounded-[var(--radius-card)] border border-hairline-default bg-paper-surface px-4 py-3.5 text-left shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-card-interactive motion-reduce:transition-none sm:px-5"
+      {/* Quiet Secondary Workout Strip: Sunday Output Shortcut (Support layer 2: 65ms, y: 6 -> 0) */}
+      <m.div
+        data-motion-role="support"
+        initial={
+          IS_TEST_ENV
+            ? false
+            : reducedMotion
+              ? { opacity: 0 }
+              : { opacity: 0, y: 6 }
+        }
+        animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+        transition={lowerSupportTransition}
       >
-        <span className="min-w-0 space-y-0.5">
-          <span className="block text-sm font-medium text-ink-primary">
-            週日產出
+        <button
+          type="button"
+          onClick={() => onNavigateTab('sunday')}
+          className="group flex min-h-14 w-full items-center justify-between gap-4 rounded-[var(--radius-card)] border border-hairline-default bg-paper-surface px-4 py-3.5 text-left shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-card-interactive motion-reduce:transition-none sm:px-5"
+        >
+          <span className="min-w-0 space-y-0.5">
+            <span className="block text-sm font-medium text-ink-primary">
+              週日產出
+            </span>
+            <span className="block type-caption text-ink-tertiary">
+              用本週所學詞彙寫 80 字短文或 60 秒口說練習
+            </span>
           </span>
-          <span className="block type-caption text-ink-tertiary">
-            用本週所學詞彙寫 80 字短文或 60 秒口說練習
-          </span>
-        </span>
 
-        <span className="inline-flex shrink-0 items-center gap-2 text-ink-tertiary">
-          <span
-            className={[
-              'inline-flex items-center rounded-full border px-2.5 py-0.5 font-ipa text-xs font-medium whitespace-nowrap tabular-nums-data',
-              sundayGoalReached
-                ? 'border-status-ok-border bg-status-ok-bg text-status-ok-text'
-                : 'border-hairline-default bg-paper-recessed text-ink-secondary',
-            ].join(' ')}
-          >
-            {kpi.weeklyUsedWordsCount} / {kpi.weeklyUsedWordsGoal}
+          <span className="inline-flex shrink-0 items-center gap-2 text-ink-tertiary">
+            <span
+              className={[
+                'inline-flex items-center rounded-full border px-2.5 py-0.5 font-ipa text-xs font-medium whitespace-nowrap tabular-nums-data',
+                sundayGoalReached
+                  ? 'border-status-ok-border bg-status-ok-bg text-status-ok-text'
+                  : 'border-hairline-default bg-paper-recessed text-ink-secondary',
+              ].join(' ')}
+            >
+              {kpi.weeklyUsedWordsCount} / {kpi.weeklyUsedWordsGoal}
+            </span>
+            <ChevronRight className={CHEVRON_NUDGE_CLASS} aria-hidden="true" />
           </span>
-          <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
-        </span>
-      </button>
+        </button>
+      </m.div>
 
-      {/* Expandable Today's Preview Word List (Vocabulary iOS Headword + Audio Capsule) */}
+      {/* Expandable Today's Preview Word List (Support layer 2: 65ms, One Entrance Per Container) */}
       {previewItems.length > 0 && (
-        <section aria-labelledby="preview-heading" className="space-y-3">
+        <m.section
+          aria-labelledby="preview-heading"
+          data-motion-role="support"
+          initial={
+            IS_TEST_ENV
+              ? false
+              : reducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, y: 6 }
+          }
+          animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+          transition={lowerSupportTransition}
+          className="space-y-3"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-baseline gap-2">
               <h2 id="preview-heading" className="type-section text-ink-primary">
@@ -510,9 +609,9 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
             <Button
               variant="ghost"
               size="sm"
-              rightIcon={<ChevronRight className="size-4" />}
+              rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
               onClick={() => onNavigateTab('vocab')}
-              className="-mr-2 text-ink-secondary"
+              className="group -mr-2 text-ink-secondary"
             >
               全部詞庫
             </Button>
@@ -584,6 +683,7 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                           disabled={!speech.isSupported}
                           aria-label={`朗讀單字 ${entry.word}`}
                           aria-pressed={isSpeakingWord}
+                          data-playing={isSpeakingWord ? 'true' : 'false'}
                           onClick={() =>
                             speech.speak(entry.word, {
                               audioKey: { wordId: entry.id, kind: 'word' },
@@ -596,34 +696,58 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                               : 'border-hairline-default bg-paper-recessed text-ink-secondary ui-hover-control',
                           ].join(' ')}
                         >
+                          {isSpeakingWord && (
+                            <span
+                              aria-hidden="true"
+                              data-audio-ripple="word"
+                              className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/60 dark:border-pine-ink/60 ui-audio-ripple motion-reduce:animate-none motion-reduce:opacity-0"
+                            />
+                          )}
                           <Volume2
-                            className="size-4 shrink-0"
+                            className="relative z-10 size-4 shrink-0"
                             strokeWidth={1.75}
                             aria-hidden="true"
                           />
                         </button>
 
-                        <span
+                        <m.span
                           aria-hidden="true"
-                          className="inline-flex size-9 items-center justify-center text-ink-tertiary"
+                          initial={false}
+                          animate={
+                            IS_TEST_ENV
+                              ? undefined
+                              : { rotate: isExpanded ? 180 : 0 }
+                          }
+                          transition={
+                            reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY
+                          }
+                          style={
+                            IS_TEST_ENV
+                              ? {
+                                  transform: isExpanded
+                                    ? 'rotate(180deg)'
+                                    : 'rotate(0deg)',
+                                }
+                              : undefined
+                          }
+                          data-chevron-expanded={isExpanded ? 'true' : 'false'}
+                          className={[
+                            'inline-flex size-9 items-center justify-center transition-colors duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
+                            isExpanded ? 'text-ink-primary' : 'text-ink-tertiary',
+                          ].join(' ')}
                         >
                           <ChevronDown
-                            className={[
-                              'size-4 shrink-0 transition-transform duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
-                              isExpanded ? 'rotate-180 text-ink-primary' : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' ')}
+                            className="size-4 shrink-0"
                             strokeWidth={1.75}
                           />
-                        </span>
+                        </m.span>
                       </div>
                     </div>
 
-                    {isExpanded && (
+                    <MotionCollapse open={isExpanded}>
                       <div
                         id={drawerId}
-                        className="ui-answer-reveal space-y-3.5 border-t border-hairline-subtle bg-paper-recessed px-4 py-4 sm:px-5"
+                        className="space-y-3.5 border-t border-hairline-subtle bg-paper-recessed px-4 py-4 sm:px-5"
                       >
                         {/* Vocabulary iOS IPA Capsule & Band Meta */}
                         <div className="flex flex-wrap items-center gap-2">
@@ -667,6 +791,7 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                                 type="button"
                                 aria-label={`朗讀例句 ${entry.word}`}
                                 aria-pressed={isSpeakingExample}
+                                data-playing={isSpeakingExample ? 'true' : 'false'}
                                 onClick={() =>
                                   speech.speak(entry.exampleSentence, {
                                     audioKey: { wordId: entry.id, kind: 'example' },
@@ -679,11 +804,29 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                                     : 'text-ink-tertiary ui-hover-surface',
                                 ].join(' ')}
                               >
-                                <Volume2
-                                  className="size-3.5 shrink-0"
-                                  strokeWidth={1.75}
+                                <span
                                   aria-hidden="true"
-                                />
+                                  className={[
+                                    'relative inline-flex size-6 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
+                                    isSpeakingExample
+                                      ? 'border border-pine-tint-border bg-pine-tint text-pine-ink'
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' ')}
+                                >
+                                  {isSpeakingExample && (
+                                    <span
+                                      aria-hidden="true"
+                                      data-audio-ripple="example"
+                                      className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/60 dark:border-pine-ink/60 ui-audio-ripple motion-reduce:animate-none motion-reduce:opacity-0"
+                                    />
+                                  )}
+                                  <Volume2
+                                    className="relative z-10 size-3.5 shrink-0"
+                                    strokeWidth={1.75}
+                                  />
+                                </span>
                                 <span>{isSpeakingExample ? '播放中…' : '聽例句'}</span>
                               </button>
                             )}
@@ -711,13 +854,13 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                           </div>
                         )}
                       </div>
-                    )}
+                    </MotionCollapse>
                   </li>
                 );
               })}
             </ul>
           </Card>
-        </section>
+        </m.section>
       )}
     </div>
   );
