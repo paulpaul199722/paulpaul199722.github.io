@@ -1,0 +1,566 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import { Check, Edit3 } from 'lucide-react';
+import type { QuarterId, QuarterlyCheckin } from '../../types/ielts';
+import { Badge, Button, Card } from '../../components/ui';
+import {
+  QUARTERS,
+  calculateIeltsOverall,
+  formatBand,
+  hasCheckinContent,
+  parseOptionalBand,
+  parseOptionalCount,
+  toDraft,
+  type CheckinDraft,
+} from './dashboardHelpers';
+
+export interface QuarterlyCheckinsCardProps {
+  checkins: Partial<Record<QuarterId, QuarterlyCheckin>>;
+  saveCheckin: (checkin: QuarterlyCheckin) => void;
+  numberFormatter: Intl.NumberFormat;
+  className?: string;
+}
+
+const SKILL_FIELDS = [
+  ['listening', 'Listening'],
+  ['reading', 'Reading'],
+  ['writing', 'Writing'],
+  ['speaking', 'Speaking'],
+] as const;
+
+export function QuarterlyCheckinsCard({
+  checkins,
+  saveCheckin,
+  numberFormatter,
+  className = '',
+}: QuarterlyCheckinsCardProps) {
+  const [editingQuarter, setEditingQuarter] = useState<QuarterId | null>(null);
+  const [confirmClearQuarter, setConfirmClearQuarter] =
+    useState<QuarterId | null>(null);
+  const [draft, setDraft] = useState<CheckinDraft>(() => toDraft());
+  const [checkinError, setCheckinError] = useState<string | null>(null);
+  const [savedQuarterNotice, setSavedQuarterNotice] =
+    useState<QuarterId | null>(null);
+  const [spotlightOverride, setSpotlightOverride] =
+    useState<QuarterId | null>(null);
+
+  const defaultSpotlightQuarter = useMemo<QuarterId>(() => {
+    for (let i = QUARTERS.length - 1; i >= 0; i -= 1) {
+      if (hasCheckinContent(checkins[QUARTERS[i].id])) {
+        return QUARTERS[i].id;
+      }
+    }
+    return QUARTERS[0].id;
+  }, [checkins]);
+
+  const activeSpotlightQuarter = spotlightOverride ?? defaultSpotlightQuarter;
+  const spotlightMeta =
+    QUARTERS.find((q) => q.id === activeSpotlightQuarter) ?? QUARTERS[0];
+  const spotlightRecord = checkins[activeSpotlightQuarter];
+  const spotlightOverall = calculateIeltsOverall(
+    spotlightRecord?.listening,
+    spotlightRecord?.reading,
+    spotlightRecord?.writing,
+    spotlightRecord?.speaking,
+  );
+  const spotlightReachedTarget =
+    spotlightOverall !== null && spotlightOverall >= 8.0;
+
+  const openEditorForQuarter = (quarter: QuarterId) => {
+    setSpotlightOverride(quarter);
+    setEditingQuarter(quarter);
+    setConfirmClearQuarter(null);
+    setDraft(toDraft(checkins[quarter]));
+    setCheckinError(null);
+    setSavedQuarterNotice(null);
+  };
+
+  const handleClearCheckin = (quarter: QuarterId) => {
+    saveCheckin({
+      quarter,
+      notes: '',
+      updatedAt: new Date().toISOString(),
+    });
+    setCheckinError(null);
+    setConfirmClearQuarter(null);
+    setEditingQuarter(null);
+    setSavedQuarterNotice(null);
+  };
+
+  const handleSaveCheckin = (event: FormEvent, quarter: QuarterId) => {
+    event.preventDefault();
+    const vocabRes = parseOptionalCount(draft.vocabEstimate);
+    const unknownRes = parseOptionalCount(draft.unknownPer300, 300);
+    const lRes = parseOptionalBand(draft.listening);
+    const rRes = parseOptionalBand(draft.reading);
+    const wRes = parseOptionalBand(draft.writing);
+    const sRes = parseOptionalBand(draft.speaking);
+
+    if (!vocabRes.valid) {
+      setCheckinError('詞量請填 0 以上整數。');
+      return;
+    }
+    if (!unknownRes.valid) {
+      setCheckinError('生字數請填 0 至 300 整數。');
+      return;
+    }
+    if (!lRes.valid || !rRes.valid || !wRes.valid || !sRes.valid) {
+      setCheckinError('分數需介乎 0.0 至 9.0（0.5 一級）。');
+      return;
+    }
+
+    const nextCheckin: QuarterlyCheckin = {
+      quarter,
+      notes: draft.notes.trim(),
+      updatedAt: new Date().toISOString(),
+      ...(vocabRes.value !== undefined ? { vocabEstimate: vocabRes.value } : {}),
+      ...(unknownRes.value !== undefined
+        ? { unknownPer300: unknownRes.value }
+        : {}),
+      ...(lRes.value !== undefined ? { listening: lRes.value } : {}),
+      ...(rRes.value !== undefined ? { reading: rRes.value } : {}),
+      ...(wRes.value !== undefined ? { writing: wRes.value } : {}),
+      ...(sRes.value !== undefined ? { speaking: sRes.value } : {}),
+    };
+
+    saveCheckin(nextCheckin);
+    setSpotlightOverride(quarter);
+    setCheckinError(null);
+    setConfirmClearQuarter(null);
+    setEditingQuarter(null);
+    setSavedQuarterNotice(hasCheckinContent(nextCheckin) ? quarter : null);
+  };
+
+  const { draftOverall, filledSkillsCount } = useMemo(() => {
+    const l = parseOptionalBand(draft.listening);
+    const r = parseOptionalBand(draft.reading);
+    const w = parseOptionalBand(draft.writing);
+    const s = parseOptionalBand(draft.speaking);
+    const filled = [l, r, w, s].filter(
+      (res) => res.valid && res.value !== undefined,
+    ).length;
+    if (!l.valid || !r.valid || !w.valid || !s.valid) {
+      return { draftOverall: null, filledSkillsCount: filled };
+    }
+    return {
+      draftOverall: calculateIeltsOverall(l.value, r.value, w.value, s.value),
+      filledSkillsCount: filled,
+    };
+  }, [draft.listening, draft.reading, draft.speaking, draft.writing]);
+
+  return (
+    <Card
+      as="section"
+      elevation="raised"
+      padding="lg"
+      className={['min-w-0', className].filter(Boolean).join(' ')}
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="type-section">每季檢視（2026-12 → 2027-Q4）</h2>
+          <p className="mt-0.5 type-caption">
+            依官方 0.25 / 0.75 進位規則計算四科 IELTS Overall Band
+          </p>
+        </div>
+        <Badge tone="pine" size="sm">
+          目標 ≥ 8.0
+        </Badge>
+      </div>
+
+      {/* Quarter Spotlight: Pill Selector + Overall Band Editorial Stamp + 4-Skill Cards */}
+      <div className="mt-4 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:p-4">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="快速切換焦點季度"
+        >
+          {QUARTERS.map((q) => {
+            const selected = q.id === activeSpotlightQuarter;
+            const recorded = hasCheckinContent(checkins[q.id]);
+            return (
+              <button
+                key={q.id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setSpotlightOverride(q.id)}
+                className={[
+                  'inline-flex min-h-11 pointer-fine:min-h-9 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium cursor-pointer ui-pressable motion-reduce:transition-none',
+                  selected
+                    ? 'bg-paper-surface text-ink-primary border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none'
+                    : 'bg-transparent text-ink-secondary border border-transparent ui-hover-surface',
+                ].join(' ')}
+              >
+                <span className="font-ipa tabular-nums-data">{q.label}</span>
+                {recorded && (
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-pine-solid"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)] md:items-center">
+          {/* Overall Band Stamp */}
+          <div
+            className={[
+              'flex items-center justify-between gap-3 rounded-[var(--radius-control)] border px-4 py-3.5',
+              spotlightReachedTarget
+                ? 'bg-status-ok-bg border-status-ok-border'
+                : 'bg-paper-surface border-hairline-default',
+            ].join(' ')}
+          >
+            <div className="min-w-0">
+              <p className="type-caption text-ink-tertiary">
+                {spotlightMeta.label} · {spotlightMeta.targetHint}
+              </p>
+              <p className="mt-0.5 text-sm font-medium text-ink-secondary">
+                {spotlightReachedTarget ? '已達 Band 8.0 目標' : '模考估計總分'}
+              </p>
+            </div>
+            <div className="shrink-0 text-right">
+              <span className="block text-[11px] font-medium text-ink-tertiary">
+                Band
+              </span>
+              <span
+                translate="no"
+                className={[
+                  'type-kpi leading-none',
+                  spotlightReachedTarget ? 'text-status-ok-text' : 'text-ink-primary',
+                ].join(' ')}
+              >
+                {formatBand(spotlightOverall)}
+              </span>
+            </div>
+          </div>
+
+          {/* 4-Skill Band Cards + Vocab Estimate */}
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {SKILL_FIELDS.map(([field, label]) => (
+                <div
+                  key={field}
+                  className="min-w-0 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-subtle px-3 py-2 text-center"
+                >
+                  <span className="block text-xs font-medium text-ink-tertiary">
+                    {label}
+                  </span>
+                  <span className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data">
+                    {formatBand(spotlightRecord?.[field])}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary tabular-nums-data">
+              <span>
+                詞彙量估算：
+                {spotlightRecord?.vocabEstimate !== undefined
+                  ? numberFormatter.format(spotlightRecord.vocabEstimate)
+                  : '—'}
+              </span>
+              <span>
+                300 字生字：
+                {spotlightRecord?.unknownPer300 !== undefined
+                  ? `${spotlightRecord.unknownPer300} / 300`
+                  : '—'}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 5-Quarter Timeline Ledger with Inline Disclosure Forms */}
+      <div className="mt-4 divide-y divide-hairline-subtle border-t border-hairline-subtle">
+        {QUARTERS.map((q) => {
+          const record = checkins[q.id];
+          const hasContent = hasCheckinContent(record);
+          const isEditing = editingQuarter === q.id;
+          const overall = calculateIeltsOverall(
+            record?.listening,
+            record?.reading,
+            record?.writing,
+            record?.speaking,
+          );
+          const isBand8 = overall !== null && overall >= 8.0;
+
+          return (
+            <div key={q.id} className="py-4 scroll-mt-16">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-ipa text-base font-medium text-ink-primary tabular-nums-data">
+                      {q.label}
+                    </span>
+                    <span className="type-caption">{q.targetHint}</span>
+                    {overall !== null && (
+                      <Badge tone={isBand8 ? 'ok' : 'pine'} size="sm">
+                        {isBand8
+                          ? `Overall ${overall.toFixed(1)} · 達標`
+                          : `Overall ${overall.toFixed(1)}`}
+                      </Badge>
+                    )}
+                    {savedQuarterNotice === q.id && !isEditing && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-status-ok-text">
+                        <Check className="size-3.5" aria-hidden="true" />
+                        已儲存
+                      </span>
+                    )}
+                  </div>
+
+                  {hasContent && record ? (
+                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-secondary tabular-nums-data break-words">
+                      <span>
+                        詞量{' '}
+                        {record.vocabEstimate !== undefined
+                          ? numberFormatter.format(record.vocabEstimate)
+                          : '—'}
+                      </span>
+                      <span>
+                        生字{' '}
+                        {record.unknownPer300 !== undefined
+                          ? `${record.unknownPer300}/300`
+                          : '—'}
+                      </span>
+                      <span>
+                        L {formatBand(record.listening)} · R{' '}
+                        {formatBand(record.reading)} · W{' '}
+                        {formatBand(record.writing)} · S{' '}
+                        {formatBand(record.speaking)}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-sm text-ink-tertiary">未記錄</p>
+                  )}
+
+                  {hasContent && record?.notes && !isEditing && (
+                    <p className="mt-1.5 type-body text-ink-secondary line-clamp-2">
+                      {record.notes}
+                    </p>
+                  )}
+                </div>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Edit3 className="size-3.5" />}
+                  onClick={() => {
+                    if (isEditing) {
+                      setEditingQuarter(null);
+                      setConfirmClearQuarter(null);
+                    } else {
+                      openEditorForQuarter(q.id);
+                    }
+                  }}
+                  aria-expanded={isEditing}
+                >
+                  {isEditing ? '收起' : hasContent ? '編輯' : '記錄'}
+                </Button>
+              </div>
+
+              {isEditing && (
+                <form
+                  noValidate
+                  onSubmit={(e) => handleSaveCheckin(e, q.id)}
+                  className="mt-3.5 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-4 sm:p-5 space-y-4"
+                >
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor={`vocab-est-${q.id}`}
+                        className="block type-label mb-1.5"
+                      >
+                        詞量估計
+                      </label>
+                      <input
+                        id={`vocab-est-${q.id}`}
+                        name="vocabEstimate"
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        placeholder="7500"
+                        value={draft.vocabEstimate}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            vocabEstimate: e.target.value,
+                          }))
+                        }
+                        className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary tabular-nums-data"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={`unknown-300-${q.id}`}
+                        className="block type-label mb-1.5"
+                      >
+                        生字數 / 300
+                      </label>
+                      <input
+                        id={`unknown-300-${q.id}`}
+                        name="unknownPer300"
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={300}
+                        placeholder="8"
+                        value={draft.unknownPer300}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            unknownPer300: e.target.value,
+                          }))
+                        }
+                        className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary tabular-nums-data"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 mt-1 mb-2.5">
+                      <span className="type-label">分項成績（0.5 級距）</span>
+                      {draftOverall !== null ? (
+                        <Badge
+                          tone={draftOverall >= 8.0 ? 'ok' : 'pine'}
+                          size="sm"
+                        >
+                          Overall {draftOverall.toFixed(1)}
+                          {draftOverall >= 8.0 ? ' · 達標' : ''}
+                        </Badge>
+                      ) : (
+                        filledSkillsCount > 0 && (
+                          <span className="text-xs text-ink-tertiary">
+                            填齊 4 科自動計算 Overall
+                          </span>
+                        )
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      {SKILL_FIELDS.map(([field, label]) => (
+                        <div key={field}>
+                          <label
+                            htmlFor={`${field}-${q.id}`}
+                            className="block text-xs font-medium text-ink-secondary mb-1.5"
+                          >
+                            {label}
+                          </label>
+                          <input
+                            id={`${field}-${q.id}`}
+                            name={field}
+                            type="number"
+                            inputMode="decimal"
+                            min={0}
+                            max={9}
+                            step={0.5}
+                            placeholder="7.5"
+                            value={draft[field]}
+                            onChange={(e) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                [field]: e.target.value,
+                              }))
+                            }
+                            className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary font-ipa tabular-nums-data"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={`notes-${q.id}`}
+                      className="block type-label mb-1.5"
+                    >
+                      筆記
+                    </label>
+                    <textarea
+                      id={`notes-${q.id}`}
+                      name="notes"
+                      rows={2}
+                      placeholder="弱項或下季重點…"
+                      value={draft.notes}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          notes: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2.5 text-base text-ink-primary"
+                    />
+                  </div>
+
+                  {checkinError && (
+                    <p
+                      role="alert"
+                      className="rounded-[var(--radius-control)] bg-status-err-bg border border-status-err-border px-3.5 py-2.5 text-sm text-status-err-text"
+                    >
+                      {checkinError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div>
+                      {hasContent && confirmClearQuarter !== q.id && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setConfirmClearQuarter(q.id)}
+                          className="text-status-err-text"
+                        >
+                          清除
+                        </Button>
+                      )}
+                      {hasContent && confirmClearQuarter === q.id && (
+                        <div
+                          role="alert"
+                          className="flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-status-err-border bg-status-err-bg px-3 py-1.5"
+                        >
+                          <span className="text-xs font-medium text-status-err-text">
+                            確定清除此季紀錄？
+                          </span>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => handleClearCheckin(q.id)}
+                          >
+                            確認清除
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setConfirmClearQuarter(null)}
+                          >
+                            取消清除
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setEditingQuarter(null);
+                          setConfirmClearQuarter(null);
+                          setCheckinError(null);
+                        }}
+                      >
+                        取消
+                      </Button>
+                      <Button type="submit" variant="primary" size="sm">
+                        儲存
+                      </Button>
+                    </div>
+                  </div>
+                </form>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}

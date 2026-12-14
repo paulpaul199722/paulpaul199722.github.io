@@ -1000,4 +1000,90 @@ describe('DashboardView', () => {
     expect(within(wordList).getAllByRole('listitem')).toHaveLength(10);
     expect(within(wordList).getAllByText('Starter')).toHaveLength(10);
   });
+
+  it('supports compact 2026-12 monthly calendar navigation, section focus tabs, Leitner CTA, and quarterly spotlight pills', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 14, 10, 0, 0));
+
+    const state = createDefaultAppState('default');
+    state.dailyLogs['2026-12-14'] = {
+      date: '2026-12-14',
+      mode: 'daily10',
+      cardsReviewed: 16,
+      newWordsLearned: 4,
+      correctCount: 14,
+      totalAttempts: 16,
+      durationSec: 580,
+      updatedAt: new Date().toISOString(),
+    };
+    state.checkins['2027-Q1'] = {
+      quarter: '2027-Q1',
+      vocabEstimate: 8200,
+      unknownPer300: 5,
+      listening: 8.5,
+      reading: 8.0,
+      writing: 7.5,
+      speaking: 8.0,
+      notes: 'Solid Q1 mock',
+      updatedAt: new Date().toISOString(),
+    };
+    saveLocalState(state);
+
+    const onStartStudy = vi.fn();
+    render(
+      <AppStoreProvider>
+        <DashboardView onStartStudy={onStartStudy} />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    // 1. Compact 2026-12 monthly calendar renders 31 numbered day tiles with horizontal+vertical arrow nav
+    const decRegion = screen.getByRole('region', { name: '2026-12 每日溫習打卡熱力圖' });
+    const decDayButtons = Array.from(decRegion.querySelectorAll('button'));
+    expect(decDayButtons).toHaveLength(31);
+    const dec14Btn = screen.getByRole('button', { name: /2026-12-14：10 分鐘完整/ });
+    expect(dec14Btn.tabIndex).toBe(0);
+    expect(dec14Btn.textContent).toContain('14');
+
+    fireEvent.keyDown(dec14Btn, { key: 'ArrowRight' });
+    expect(screen.getByText('2026-12-15')).toBeTruthy();
+
+    fireEvent.keyDown(screen.getByRole('button', { name: /^2026-12-15：/ }), {
+      key: 'ArrowDown',
+    });
+    expect(screen.getByText('2026-12-22')).toBeTruthy();
+
+    // 2. Leitner Retention card calm study CTA triggers daily10 study session
+    fireEvent.click(screen.getByRole('button', { name: '開始今日溫習' }));
+    expect(onStartStudy).toHaveBeenCalledWith('daily10');
+
+    // 3. Quarterly spotlight defaults to latest recorded quarter (2027 Q1 -> Band 8.0) and switches via pills
+    const spotlightGroup = screen.getByRole('group', { name: '快速切換焦點季度' });
+    expect(
+      within(spotlightGroup).getByRole('button', { name: '2027 Q1' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(screen.getByText('已達 Band 8.0 目標')).toBeTruthy();
+
+    fireEvent.click(within(spotlightGroup).getByRole('button', { name: '2026-12' }));
+    expect(
+      within(spotlightGroup).getByRole('button', { name: '2026-12' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(screen.getByText('模考估計總分')).toBeTruthy();
+
+    // 4. Segmented dashboard focus tabs filter cleanly and restore overview
+    fireEvent.click(screen.getByRole('tab', { name: '每季模考' }));
+    expect(screen.queryByText('執行紀錄')).toBeNull();
+    expect(screen.getByText('每季檢視（2026-12 → 2027-Q4）')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: '寫作電台' }));
+    expect(screen.getByText('寫作 Band 趨勢')).toBeTruthy();
+    expect(
+      screen.getByRole('region', { name: '本週弱詞 3 分鐘英式電台獨白' }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: '總覽' }));
+    expect(screen.getByText('執行紀錄')).toBeTruthy();
+    expect(screen.getByText('留存掌握')).toBeTruthy();
+  });
 });
