@@ -1,7 +1,16 @@
-import { useMemo, useState } from 'react';
+import { forwardRef, useMemo, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { VOCAB_LIST } from '../../data/vocab';
+import {
+  AnimatePresence,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  TRANSITION_REDUCED,
+  m,
+  useIsPresent,
+  useReducedMotion,
+} from '../../lib/motion';
 import {
   computeKpiMetrics,
   formatLocalDate,
@@ -32,11 +41,52 @@ export interface DashboardViewProps {
   onNavigateTab?: (tab: 'today' | 'dashboard' | 'sunday' | 'vocab') => void;
 }
 
+interface DashboardSectionPanelProps {
+  children: ReactNode;
+  reducedMotion: boolean | null;
+}
+
+const DashboardSectionPanel = forwardRef<HTMLDivElement, DashboardSectionPanelProps>(
+  function DashboardSectionPanel({ children, reducedMotion }, ref) {
+    const isPresent = useIsPresent();
+
+    return (
+      <m.div
+        ref={ref}
+        initial={
+          IS_TEST_ENV
+            ? false
+            : reducedMotion
+              ? { opacity: 0 }
+              : { opacity: 0, y: 6 }
+        }
+        animate={{ opacity: 1, y: 0 }}
+        exit={{
+          opacity: 0,
+          transition: {
+            duration: reducedMotion ? 0.12 : 0.14,
+            ease: EASE_OUT_EXPO,
+          },
+        }}
+        transition={
+          reducedMotion
+            ? TRANSITION_REDUCED
+            : { duration: 0.18, ease: EASE_OUT_EXPO }
+        }
+        className={!isPresent ? 'pointer-events-none' : undefined}
+      >
+        {children}
+      </m.div>
+    );
+  },
+);
+
 export function DashboardView({
   onStartStudy,
   onNavigateTab,
 }: DashboardViewProps) {
   const { state, saveCheckin } = useAppStore();
+  const reducedMotion = useReducedMotion();
   const numberFormatter = useMemo(() => new Intl.NumberFormat('zh-HK'), []);
   const dateFormatter = useMemo(
     () =>
@@ -233,176 +283,150 @@ export function DashboardView({
         />
       </div>
 
-      {/* Section: Overview ('all') */}
-      {sectionFilter === 'all' && (
-        <div className="space-y-6">
-          {isPanoramicYear ? (
-            <>
-              <HeatmapCard
-                dailyLogs={state.dailyLogs}
-                kpi={kpi}
-                todayStr={todayStr}
-                heatmapView={heatmapView}
-                onHeatmapViewChange={setHeatmapView}
-                numberFormatter={numberFormatter}
-              />
+      {/* Active Section Panel with Interruptible popLayout Transition */}
+      <div className="relative">
+        {(() => {
+          const activePanel = (
+            <DashboardSectionPanel
+              key={sectionFilter}
+              reducedMotion={reducedMotion}
+            >
+              {sectionFilter === 'all' && (
+                <div className="space-y-6">
+                  {/* Stable Bento Grid keeps HeatmapCard/RetentionCard mounted across 2026-12 <-> 2027 switches */}
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                    <HeatmapCard
+                      dailyLogs={state.dailyLogs}
+                      kpi={kpi}
+                      todayStr={todayStr}
+                      heatmapView={heatmapView}
+                      onHeatmapViewChange={setHeatmapView}
+                      numberFormatter={numberFormatter}
+                      className={
+                        isPanoramicYear
+                          ? 'order-1 lg:col-span-12'
+                          : 'order-1 lg:col-span-7'
+                      }
+                    />
+                    <RetentionCard
+                      kpi={kpi}
+                      boxCounts={boxDistribution.counts}
+                      unseenCount={boxDistribution.unseen}
+                      totalVocabCount={VOCAB_LIST.length}
+                      onStartStudy={onStartStudy}
+                      className={
+                        isPanoramicYear
+                          ? 'order-2 lg:col-span-7'
+                          : 'order-2 lg:col-span-5'
+                      }
+                    />
+                    <WritingTrendCard
+                      writings={state.writings}
+                      className={
+                        isPanoramicYear
+                          ? 'order-4 lg:col-span-12'
+                          : 'order-3 lg:col-span-8'
+                      }
+                    />
+                    <ActiveProductionCard
+                      kpi={kpi}
+                      writingsCount={state.writings.length}
+                      currentYear={currentYear}
+                      numberFormatter={numberFormatter}
+                      onNavigateTab={onNavigateTab}
+                      className={
+                        isPanoramicYear
+                          ? 'order-3 lg:col-span-5'
+                          : 'order-4 lg:col-span-4'
+                      }
+                    />
+                  </div>
 
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                <RetentionCard
-                  kpi={kpi}
-                  boxCounts={boxDistribution.counts}
-                  unseenCount={boxDistribution.unseen}
-                  totalVocabCount={VOCAB_LIST.length}
-                  onStartStudy={onStartStudy}
-                  className="lg:col-span-7"
-                />
-                <ActiveProductionCard
-                  kpi={kpi}
-                  writingsCount={state.writings.length}
-                  currentYear={currentYear}
+                  {/* Weak Words BBC Radio Monologue Card */}
+                  <WeakWordsRadioCard
+                    progress={state.progress}
+                    geminiSkillName={state.settings.geminiSkillName}
+                    numberFormatter={numberFormatter}
+                  />
+
+                  {/* Quarterly IELTS Check-ins Workspace */}
+                  <QuarterlyCheckinsCard
+                    checkins={state.checkins}
+                    saveCheckin={saveCheckin}
+                    numberFormatter={numberFormatter}
+                  />
+                </div>
+              )}
+
+              {sectionFilter === 'retention' && (
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                  <HeatmapCard
+                    dailyLogs={state.dailyLogs}
+                    kpi={kpi}
+                    todayStr={todayStr}
+                    heatmapView={heatmapView}
+                    onHeatmapViewChange={setHeatmapView}
+                    numberFormatter={numberFormatter}
+                    className={
+                      isPanoramicYear ? 'lg:col-span-12' : 'lg:col-span-7'
+                    }
+                  />
+                  <RetentionCard
+                    kpi={kpi}
+                    boxCounts={boxDistribution.counts}
+                    unseenCount={boxDistribution.unseen}
+                    totalVocabCount={VOCAB_LIST.length}
+                    onStartStudy={onStartStudy}
+                    className={
+                      isPanoramicYear ? 'lg:col-span-12' : 'lg:col-span-5'
+                    }
+                  />
+                </div>
+              )}
+
+              {sectionFilter === 'output' && (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                    <WritingTrendCard
+                      writings={state.writings}
+                      className="lg:col-span-8"
+                    />
+                    <ActiveProductionCard
+                      kpi={kpi}
+                      writingsCount={state.writings.length}
+                      currentYear={currentYear}
+                      numberFormatter={numberFormatter}
+                      onNavigateTab={onNavigateTab}
+                      className="lg:col-span-4"
+                    />
+                  </div>
+                  <WeakWordsRadioCard
+                    progress={state.progress}
+                    geminiSkillName={state.settings.geminiSkillName}
+                    numberFormatter={numberFormatter}
+                  />
+                </div>
+              )}
+
+              {sectionFilter === 'checkins' && (
+                <QuarterlyCheckinsCard
+                  checkins={state.checkins}
+                  saveCheckin={saveCheckin}
                   numberFormatter={numberFormatter}
-                  onNavigateTab={onNavigateTab}
-                  className="lg:col-span-5"
                 />
-              </div>
+              )}
+            </DashboardSectionPanel>
+          );
 
-              <WritingTrendCard writings={state.writings} />
-            </>
-          ) : (
-            <>
-              {/* Desktop 2-Col Bento Primary Hero: Compact Dec Calendar (7/12) + Leitner Box 0-5 Ladder (5/12) */}
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                <HeatmapCard
-                  dailyLogs={state.dailyLogs}
-                  kpi={kpi}
-                  todayStr={todayStr}
-                  heatmapView={heatmapView}
-                  onHeatmapViewChange={setHeatmapView}
-                  numberFormatter={numberFormatter}
-                  className="lg:col-span-7"
-                />
-                <RetentionCard
-                  kpi={kpi}
-                  boxCounts={boxDistribution.counts}
-                  unseenCount={boxDistribution.unseen}
-                  totalVocabCount={VOCAB_LIST.length}
-                  onStartStudy={onStartStudy}
-                  className="lg:col-span-5"
-                />
-              </div>
+          if (IS_TEST_ENV) return activePanel;
 
-              {/* Desktop 2-Col Bento Secondary Row: Writing Band Trend (8/12) + Active Production (4/12) */}
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                <WritingTrendCard
-                  writings={state.writings}
-                  className="lg:col-span-8"
-                />
-                <ActiveProductionCard
-                  kpi={kpi}
-                  writingsCount={state.writings.length}
-                  currentYear={currentYear}
-                  numberFormatter={numberFormatter}
-                  onNavigateTab={onNavigateTab}
-                  className="lg:col-span-4"
-                />
-              </div>
-            </>
-          )}
-
-          {/* Weak Words BBC Radio Monologue Card */}
-          <WeakWordsRadioCard
-            progress={state.progress}
-            geminiSkillName={state.settings.geminiSkillName}
-            numberFormatter={numberFormatter}
-          />
-
-          {/* Quarterly IELTS Check-ins Workspace */}
-          <QuarterlyCheckinsCard
-            checkins={state.checkins}
-            saveCheckin={saveCheckin}
-            numberFormatter={numberFormatter}
-          />
-        </div>
-      )}
-
-      {/* Focused Section: Execution & Retention */}
-      {sectionFilter === 'retention' && (
-        <div className="space-y-5">
-          {isPanoramicYear ? (
-            <>
-              <HeatmapCard
-                dailyLogs={state.dailyLogs}
-                kpi={kpi}
-                todayStr={todayStr}
-                heatmapView={heatmapView}
-                onHeatmapViewChange={setHeatmapView}
-                numberFormatter={numberFormatter}
-              />
-              <RetentionCard
-                kpi={kpi}
-                boxCounts={boxDistribution.counts}
-                unseenCount={boxDistribution.unseen}
-                totalVocabCount={VOCAB_LIST.length}
-                onStartStudy={onStartStudy}
-              />
-            </>
-          ) : (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              <HeatmapCard
-                dailyLogs={state.dailyLogs}
-                kpi={kpi}
-                todayStr={todayStr}
-                heatmapView={heatmapView}
-                onHeatmapViewChange={setHeatmapView}
-                numberFormatter={numberFormatter}
-                className="lg:col-span-7"
-              />
-              <RetentionCard
-                kpi={kpi}
-                boxCounts={boxDistribution.counts}
-                unseenCount={boxDistribution.unseen}
-                totalVocabCount={VOCAB_LIST.length}
-                onStartStudy={onStartStudy}
-                className="lg:col-span-5"
-              />
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Focused Section: Writing Trend & Weak Words Radio */}
-      {sectionFilter === 'output' && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <WritingTrendCard
-              writings={state.writings}
-              className="lg:col-span-8"
-            />
-            <ActiveProductionCard
-              kpi={kpi}
-              writingsCount={state.writings.length}
-              currentYear={currentYear}
-              numberFormatter={numberFormatter}
-              onNavigateTab={onNavigateTab}
-              className="lg:col-span-4"
-            />
-          </div>
-          <WeakWordsRadioCard
-            progress={state.progress}
-            geminiSkillName={state.settings.geminiSkillName}
-            numberFormatter={numberFormatter}
-          />
-        </div>
-      )}
-
-      {/* Focused Section: Quarterly Check-ins */}
-      {sectionFilter === 'checkins' && (
-        <QuarterlyCheckinsCard
-          checkins={state.checkins}
-          saveCheckin={saveCheckin}
-          numberFormatter={numberFormatter}
-        />
-      )}
+          return (
+            <AnimatePresence mode="popLayout" initial={false}>
+              {activePanel}
+            </AnimatePresence>
+          );
+        })()}
+      </div>
     </div>
   );
 }

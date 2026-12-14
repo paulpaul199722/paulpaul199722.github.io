@@ -1,12 +1,23 @@
 import {
+  forwardRef,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  AnimatePresence,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  TRANSITION_REDUCED,
+  m,
+  useIsPresent,
+  useReducedMotion,
+} from '../../lib/motion';
 import {
   buildHeatmapGrid,
   type HeatmapDayCell,
@@ -32,6 +43,40 @@ export interface HeatmapCardProps {
   className?: string;
 }
 
+interface HeatmapViewPanelProps {
+  children: ReactNode;
+  reducedMotion: boolean | null;
+}
+
+const HeatmapViewPanel = forwardRef<HTMLDivElement, HeatmapViewPanelProps>(
+  function HeatmapViewPanel({ children, reducedMotion }, ref) {
+    const isPresent = useIsPresent();
+
+    return (
+      <m.div
+        ref={ref}
+        initial={IS_TEST_ENV ? false : { opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{
+          opacity: 0,
+          transition: {
+            duration: reducedMotion ? 0.12 : 0.14,
+            ease: EASE_OUT_EXPO,
+          },
+        }}
+        transition={
+          reducedMotion
+            ? TRANSITION_REDUCED
+            : { duration: 0.18, ease: EASE_OUT_EXPO }
+        }
+        className={!isPresent ? 'pointer-events-none' : undefined}
+      >
+        {children}
+      </m.div>
+    );
+  },
+);
+
 export function HeatmapCard({
   dailyLogs,
   kpi,
@@ -41,12 +86,18 @@ export function HeatmapCard({
   numberFormatter,
   className = '',
 }: HeatmapCardProps) {
+  const reducedMotion = useReducedMotion();
   const [pinnedDate, setPinnedDate] = useState<string | null>(null);
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 
   const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
   const [heatmapCanScrollRight, setHeatmapCanScrollRight] = useState(false);
   const cellRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const didMountInspectorRef = useRef(false);
+
+  useEffect(() => {
+    didMountInspectorRef.current = true;
+  }, []);
 
   const heatmapGrid = useMemo(
     () => buildHeatmapGrid(dailyLogs, heatmapView),
@@ -389,232 +440,246 @@ export function HeatmapCard({
       </div>
 
       {/* Adaptive Visualization: CapWords Compact Monthly Calendar (2026-12) vs 53-Week Scrollable Ledger (2027) */}
-      <div className="mt-4 flex-1 min-w-0">
-        {heatmapView === '2026-12' ? (
-          <div
-            className="mx-auto w-full max-w-lg"
-            onMouseLeave={() => setHoveredDate(null)}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setHoveredDate(null);
-              }
-            }}
-          >
-            {/* Weekday Headers */}
-            <div
-              className="mb-2 grid grid-cols-7 gap-1.5 sm:gap-2 text-center"
-              aria-hidden="true"
-            >
-              {WEEKDAY_LABELS.map((dayLabel) => (
-                <span key={dayLabel} className="type-caption text-ink-tertiary">
-                  {dayLabel}
-                </span>
-              ))}
-            </div>
-
-            {/* Compact 7-Column Calendar Tiles */}
-            <div
-              role="region"
-              aria-label="2026-12 每日溫習打卡熱力圖"
-              className="grid grid-cols-7 gap-1.5 sm:gap-2"
-            >
-              {heatmapGrid.weeks.map((week, wIdx) =>
-                week.map((cell, dIdx) => {
-                  if (!cell) {
-                    return (
-                      <span
-                        key={`empty-${wIdx}-${dIdx}`}
-                        className="min-h-11 rounded-[var(--radius-control)]"
-                        aria-hidden="true"
-                      />
-                    );
-                  }
-                  const isSelected = activeDetailCell?.date === cell.date;
-                  const isRovingFocus = rovingDate === cell.date;
-                  const tileTone =
-                    cell.level === 2
-                      ? 'bg-[var(--heatmap-daily10)] text-[var(--on-accent)] border-transparent font-semibold'
-                      : cell.level === 1
-                        ? 'bg-[var(--heatmap-floor2)] text-ink-primary border-transparent font-medium'
-                        : 'bg-[var(--heatmap-empty)] text-ink-secondary border-hairline-subtle';
-
-                  return (
-                    <button
-                      key={cell.date}
-                      ref={(el) => {
-                        cellRefs.current[cell.date] = el;
-                      }}
-                      type="button"
-                      tabIndex={isRovingFocus ? 0 : -1}
-                      aria-label={getHeatmapCellAriaLabel(cell)}
-                      aria-pressed={isSelected}
-                      onClick={() => {
-                        setPinnedDate(cell.date);
-                        setHoveredDate(null);
-                      }}
-                      onMouseEnter={() => setHoveredDate(cell.date)}
-                      onFocus={() => setHoveredDate(cell.date)}
-                      onKeyDown={(e) => handleMonthlyKeyDown(e, cell)}
-                      className={[
-                        'relative flex min-h-11 flex-col items-center justify-center rounded-[var(--radius-control)] border text-sm tabular-nums-data cursor-pointer ui-pressable motion-reduce:transition-none',
-                        tileTone,
-                        cell.isFuture && cell.level === 0 ? 'opacity-60' : '',
-                        cell.isToday && !isSelected
-                          ? 'ring-2 ring-[var(--heatmap-today-ring)] ring-offset-2 ring-offset-paper-surface'
-                          : '',
-                        isSelected
-                          ? 'ring-2 ring-[var(--focus-ring)] ring-offset-2 ring-offset-paper-surface'
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    >
-                      <span>{cell.dayOfMonth}</span>
-                      {cell.isToday && (
-                        <span
-                          aria-hidden="true"
-                          className={[
-                            'mt-0.5 size-1 rounded-full',
-                            cell.level === 2
-                              ? 'bg-[var(--on-accent)]'
-                              : 'bg-[var(--heatmap-today-ring)]',
-                          ].join(' ')}
-                        />
-                      )}
-                    </button>
-                  );
-                }),
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="relative rounded-[var(--radius-inner)] bg-paper-canvas/60 border border-hairline-subtle p-3 sm:p-4">
-            <div
-              ref={heatmapScrollRef}
-              onScroll={updateHeatmapScrollFade}
-              className="overflow-x-auto px-1 pt-1 pb-2"
-              onMouseLeave={() => setHoveredDate(null)}
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                  setHoveredDate(null);
-                }
-              }}
-            >
-              <div className="inline-block min-w-max pr-4">
-                {/* Month labels row */}
-                <div className="mb-1.5 flex items-center pl-[22px]">
+      <div className="relative mt-4 flex-1 min-w-0 -m-1 p-1 overflow-hidden">
+        {(() => {
+          const activeVisualization = (
+            <HeatmapViewPanel key={heatmapView} reducedMotion={reducedMotion}>
+              {heatmapView === '2026-12' ? (
+                <div
+                  className="mx-auto w-full max-w-lg"
+                  onMouseLeave={() => setHoveredDate(null)}
+                  onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setHoveredDate(null);
+                    }
+                  }}
+                >
+                  {/* Weekday Headers */}
                   <div
-                    className="grid gap-[3px]"
-                    style={{
-                      gridTemplateColumns: `repeat(${heatmapGrid.weeks.length}, 14px)`,
-                    }}
-                  >
-                    {monthLabelsByWeek.map((label, idx) => (
-                      <span
-                        key={idx}
-                        className="type-caption tabular-nums-data whitespace-nowrap leading-none text-ink-tertiary overflow-visible"
-                      >
-                        {label ?? ''}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Weekday rail + 53-week columns */}
-                <div className="flex items-start gap-1.5">
-                  <div
-                    className="grid w-4 shrink-0 gap-[3px] pr-1 text-right"
+                    className="mb-2 grid grid-cols-7 gap-1.5 sm:gap-2 text-center"
                     aria-hidden="true"
-                    style={{ gridTemplateRows: 'repeat(7, 14px)' }}
                   >
-                    {WEEKDAY_LABELS.map((dayLabel, rowIdx) => (
-                      <span
-                        key={dayLabel}
-                        className="type-caption leading-[14px] text-ink-tertiary"
-                      >
-                        {rowIdx === 1 || rowIdx === 3 || rowIdx === 5 ? dayLabel : ''}
+                    {WEEKDAY_LABELS.map((dayLabel) => (
+                      <span key={dayLabel} className="type-caption text-ink-tertiary">
+                        {dayLabel}
                       </span>
                     ))}
                   </div>
 
+                  {/* Compact 7-Column Calendar Tiles */}
                   <div
                     role="region"
-                    aria-label="2027 每日溫習打卡熱力圖"
-                    className="flex gap-[3px]"
+                    aria-label="2026-12 每日溫習打卡熱力圖"
+                    className="grid grid-cols-7 gap-1.5 sm:gap-2"
                   >
-                    {heatmapGrid.weeks.map((week, wIdx) => (
-                      <div
-                        key={wIdx}
-                        className="grid gap-[3px]"
-                        style={{ gridTemplateRows: 'repeat(7, 14px)' }}
-                      >
-                        {week.map((cell, dIdx) => {
-                          if (!cell) {
-                            return (
-                              <span
-                                key={`empty-${wIdx}-${dIdx}`}
-                                className="size-[14px]"
-                                aria-hidden="true"
-                              />
-                            );
-                          }
-                          const isSelected = activeDetailCell?.date === cell.date;
-                          const isRovingFocus = rovingDate === cell.date;
-                          const levelColor =
-                            cell.level === 2
-                              ? 'bg-[var(--heatmap-daily10)]'
-                              : cell.level === 1
-                                ? 'bg-[var(--heatmap-floor2)]'
-                                : 'bg-[var(--heatmap-empty)]';
-
+                    {heatmapGrid.weeks.map((week, wIdx) =>
+                      week.map((cell, dIdx) => {
+                        if (!cell) {
                           return (
-                            <button
-                              key={cell.date}
-                              ref={(el) => {
-                                cellRefs.current[cell.date] = el;
-                              }}
-                              type="button"
-                              tabIndex={isRovingFocus ? 0 : -1}
-                              aria-label={getHeatmapCellAriaLabel(cell)}
-                              aria-pressed={isSelected}
-                              onClick={() => {
-                                setPinnedDate(cell.date);
-                                setHoveredDate(null);
-                              }}
-                              onMouseEnter={() => setHoveredDate(cell.date)}
-                              onFocus={() => setHoveredDate(cell.date)}
-                              onKeyDown={(e) => handleYearlyKeyDown(e, cell)}
-                              className={[
-                                'size-[14px] rounded-[3px] cursor-pointer transition-transform duration-100 motion-reduce:transition-none',
-                                'border border-hairline-subtle',
-                                levelColor,
-                                cell.isFuture && cell.level === 0 ? 'opacity-65' : '',
-                                cell.isToday
-                                  ? 'ring-1 ring-[var(--heatmap-today-ring)] ring-offset-1 ring-offset-paper-surface'
-                                  : '',
-                                isSelected
-                                  ? 'ring-2 ring-[var(--focus-ring)] ring-offset-1 ring-offset-paper-surface'
-                                  : '',
-                              ]
-                                .filter(Boolean)
-                                .join(' ')}
+                            <span
+                              key={`empty-${wIdx}-${dIdx}`}
+                              className="min-h-11 rounded-[var(--radius-control)]"
+                              aria-hidden="true"
                             />
                           );
-                        })}
-                      </div>
-                    ))}
+                        }
+                        const isSelected = activeDetailCell?.date === cell.date;
+                        const isRovingFocus = rovingDate === cell.date;
+                        const tileTone =
+                          cell.level === 2
+                            ? 'bg-[var(--heatmap-daily10)] text-[var(--on-accent)] border-transparent font-semibold'
+                            : cell.level === 1
+                              ? 'bg-[var(--heatmap-floor2)] text-ink-primary border-transparent font-medium'
+                              : 'bg-[var(--heatmap-empty)] text-ink-secondary border-hairline-subtle';
+
+                        return (
+                          <button
+                            key={cell.date}
+                            ref={(el) => {
+                              cellRefs.current[cell.date] = el;
+                            }}
+                            type="button"
+                            tabIndex={isRovingFocus ? 0 : -1}
+                            aria-label={getHeatmapCellAriaLabel(cell)}
+                            aria-pressed={isSelected}
+                            onClick={() => {
+                              setPinnedDate(cell.date);
+                              setHoveredDate(null);
+                            }}
+                            onMouseEnter={() => setHoveredDate(cell.date)}
+                            onFocus={() => setHoveredDate(cell.date)}
+                            onKeyDown={(e) => handleMonthlyKeyDown(e, cell)}
+                            className={[
+                              'relative flex min-h-11 flex-col items-center justify-center rounded-[var(--radius-control)] border text-sm tabular-nums-data cursor-pointer ui-pressable motion-reduce:transition-none',
+                              tileTone,
+                              cell.isFuture && cell.level === 0 ? 'opacity-60' : '',
+                              cell.isToday && !isSelected
+                                ? 'ring-2 ring-[var(--heatmap-today-ring)] ring-offset-2 ring-offset-paper-surface'
+                                : '',
+                              isSelected
+                                ? 'ring-2 ring-[var(--focus-ring)] ring-offset-2 ring-offset-paper-surface'
+                                : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                          >
+                            <span>{cell.dayOfMonth}</span>
+                            {cell.isToday && (
+                              <span
+                                aria-hidden="true"
+                                className={[
+                                  'mt-0.5 size-1 rounded-full',
+                                  cell.level === 2
+                                    ? 'bg-[var(--on-accent)]'
+                                    : 'bg-[var(--heatmap-today-ring)]',
+                                ].join(' ')}
+                              />
+                            )}
+                          </button>
+                        );
+                      }),
+                    )}
                   </div>
                 </div>
-              </div>
-            </div>
-            {heatmapCanScrollRight && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 w-10 rounded-r-[var(--radius-inner)] bg-gradient-to-l from-[var(--paper-surface)] to-transparent"
-              />
-            )}
-          </div>
-        )}
+              ) : (
+                <div className="relative rounded-[var(--radius-inner)] bg-paper-canvas/60 border border-hairline-subtle p-3 sm:p-4">
+                  <div
+                    ref={heatmapScrollRef}
+                    onScroll={updateHeatmapScrollFade}
+                    className="overflow-x-auto px-1 pt-1 pb-2"
+                    onMouseLeave={() => setHoveredDate(null)}
+                    onBlur={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setHoveredDate(null);
+                      }
+                    }}
+                  >
+                    <div className="inline-block min-w-max pr-4">
+                      {/* Month labels row */}
+                      <div className="mb-1.5 flex items-center pl-[22px]">
+                        <div
+                          className="grid gap-[3px]"
+                          style={{
+                            gridTemplateColumns: `repeat(${heatmapGrid.weeks.length}, 14px)`,
+                          }}
+                        >
+                          {monthLabelsByWeek.map((label, idx) => (
+                            <span
+                              key={idx}
+                              className="type-caption tabular-nums-data whitespace-nowrap leading-none text-ink-tertiary overflow-visible"
+                            >
+                              {label ?? ''}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Weekday rail + 53-week columns */}
+                      <div className="flex items-start gap-1.5">
+                        <div
+                          className="grid w-4 shrink-0 gap-[3px] pr-1 text-right"
+                          aria-hidden="true"
+                          style={{ gridTemplateRows: 'repeat(7, 14px)' }}
+                        >
+                          {WEEKDAY_LABELS.map((dayLabel, rowIdx) => (
+                            <span
+                              key={dayLabel}
+                              className="type-caption leading-[14px] text-ink-tertiary"
+                            >
+                              {rowIdx === 1 || rowIdx === 3 || rowIdx === 5 ? dayLabel : ''}
+                            </span>
+                          ))}
+                        </div>
+
+                        <div
+                          role="region"
+                          aria-label="2027 每日溫習打卡熱力圖"
+                          className="flex gap-[3px]"
+                        >
+                          {heatmapGrid.weeks.map((week, wIdx) => (
+                            <div
+                              key={wIdx}
+                              className="grid gap-[3px]"
+                              style={{ gridTemplateRows: 'repeat(7, 14px)' }}
+                            >
+                              {week.map((cell, dIdx) => {
+                                if (!cell) {
+                                  return (
+                                    <span
+                                      key={`empty-${wIdx}-${dIdx}`}
+                                      className="size-[14px]"
+                                      aria-hidden="true"
+                                    />
+                                  );
+                                }
+                                const isSelected = activeDetailCell?.date === cell.date;
+                                const isRovingFocus = rovingDate === cell.date;
+                                const levelColor =
+                                  cell.level === 2
+                                    ? 'bg-[var(--heatmap-daily10)]'
+                                    : cell.level === 1
+                                      ? 'bg-[var(--heatmap-floor2)]'
+                                      : 'bg-[var(--heatmap-empty)]';
+
+                                return (
+                                  <button
+                                    key={cell.date}
+                                    ref={(el) => {
+                                      cellRefs.current[cell.date] = el;
+                                    }}
+                                    type="button"
+                                    tabIndex={isRovingFocus ? 0 : -1}
+                                    aria-label={getHeatmapCellAriaLabel(cell)}
+                                    aria-pressed={isSelected}
+                                    onClick={() => {
+                                      setPinnedDate(cell.date);
+                                      setHoveredDate(null);
+                                    }}
+                                    onMouseEnter={() => setHoveredDate(cell.date)}
+                                    onFocus={() => setHoveredDate(cell.date)}
+                                    onKeyDown={(e) => handleYearlyKeyDown(e, cell)}
+                                    className={[
+                                      'size-[14px] rounded-[3px] cursor-pointer motion-reduce:transition-none',
+                                      'border border-hairline-subtle',
+                                      levelColor,
+                                      cell.isFuture && cell.level === 0 ? 'opacity-65' : '',
+                                      cell.isToday
+                                        ? 'ring-1 ring-[var(--heatmap-today-ring)] ring-offset-1 ring-offset-paper-surface'
+                                        : '',
+                                      isSelected
+                                        ? 'ring-2 ring-[var(--focus-ring)] ring-offset-1 ring-offset-paper-surface'
+                                        : '',
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' ')}
+                                  />
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  {heatmapCanScrollRight && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 w-10 rounded-r-[var(--radius-inner)] bg-gradient-to-l from-[var(--paper-surface)] to-transparent"
+                    />
+                  )}
+                </div>
+              )}
+            </HeatmapViewPanel>
+          );
+
+          if (IS_TEST_ENV) return activeVisualization;
+
+          return (
+            <AnimatePresence mode="popLayout" initial={false}>
+              {activeVisualization}
+            </AnimatePresence>
+          );
+        })()}
       </div>
 
       {/* Legend + Selected-Day Inspector Bar */}
@@ -656,37 +721,55 @@ export function HeatmapCard({
             </button>
             <div
               aria-live="polite"
-              className="flex min-h-11 max-w-full min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed px-3.5 py-1.5 text-sm"
+              className="flex min-h-11 max-w-full min-w-0 flex-1 items-center rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed px-3.5 py-1.5 text-sm overflow-hidden"
             >
-              <span className="font-ipa font-medium text-ink-primary tabular-nums-data">
-                {activeDetailCell.date}
-              </span>
-              {activeDetailCell.log ? (
-                <>
-                  <Badge
-                    tone={activeDetailCell.log.mode === 'daily10' ? 'ok' : 'pine'}
-                    size="sm"
-                  >
-                    {activeDetailCell.log.mode === 'daily10' ? '10 分鐘' : '2 分鐘'}
-                  </Badge>
-                  <span className="text-ink-secondary tabular-nums-data">
-                    {activeDetailCell.log.cardsReviewed} 詞
-                  </span>
-                  <span className="text-ink-tertiary tabular-nums-data">
-                    {activeDetailCell.log.totalAttempts > 0
-                      ? `${Math.round(
-                          (activeDetailCell.log.correctCount /
-                            activeDetailCell.log.totalAttempts) *
-                            100,
-                        )}%`
-                      : '—'}
-                  </span>
-                </>
-              ) : (
-                <span className="text-ink-tertiary">
-                  {activeDetailCell.isFuture ? '未到日期' : '未打卡'}
+              <m.div
+                key={activeDetailCell.date}
+                initial={
+                  IS_TEST_ENV || !didMountInspectorRef.current
+                    ? false
+                    : reducedMotion
+                      ? { opacity: 0.7 }
+                      : { opacity: 0, y: 4 }
+                }
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  reducedMotion
+                    ? TRANSITION_REDUCED
+                    : { duration: 0.15, ease: EASE_OUT_EXPO }
+                }
+                className="flex max-w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1"
+              >
+                <span className="font-ipa font-medium text-ink-primary tabular-nums-data">
+                  {activeDetailCell.date}
                 </span>
-              )}
+                {activeDetailCell.log ? (
+                  <>
+                    <Badge
+                      tone={activeDetailCell.log.mode === 'daily10' ? 'ok' : 'pine'}
+                      size="sm"
+                    >
+                      {activeDetailCell.log.mode === 'daily10' ? '10 分鐘' : '2 分鐘'}
+                    </Badge>
+                    <span className="text-ink-secondary tabular-nums-data">
+                      {activeDetailCell.log.cardsReviewed} 詞
+                    </span>
+                    <span className="text-ink-tertiary tabular-nums-data">
+                      {activeDetailCell.log.totalAttempts > 0
+                        ? `${Math.round(
+                            (activeDetailCell.log.correctCount /
+                              activeDetailCell.log.totalAttempts) *
+                              100,
+                          )}%`
+                        : '—'}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-ink-tertiary">
+                    {activeDetailCell.isFuture ? '未到日期' : '未打卡'}
+                  </span>
+                )}
+              </m.div>
             </div>
             <button
               type="button"

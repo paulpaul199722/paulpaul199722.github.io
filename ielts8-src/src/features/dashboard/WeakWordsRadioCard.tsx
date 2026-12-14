@@ -8,6 +8,15 @@ import {
   selectWeakWordsForRadio,
   supportsMobileNativeShare,
 } from '../../lib/geminiHandoff';
+import {
+  AnimatePresence,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  MotionCollapse,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
 import type { WordProgress } from '../../types/ielts';
 import { Badge, Button, Card } from '../../components/ui';
 import {
@@ -29,6 +38,7 @@ export function WeakWordsRadioCard({
   numberFormatter,
   className = '',
 }: WeakWordsRadioCardProps) {
+  const reducedMotion = useReducedMotion();
   const [radioNotice, setRadioNotice] = useState<RadioNotice | null>(null);
   const [radioAction, setRadioAction] = useState<'copy' | 'share' | null>(null);
   const [radioCopied, setRadioCopied] = useState(false);
@@ -211,11 +221,44 @@ export function WeakWordsRadioCard({
           loading={radioAction === 'copy'}
           disabled={radioSelection.words.length === 0}
           leftIcon={
-            radioCopied ? (
-              <Check className="size-4" />
-            ) : (
-              <Copy className="size-4" />
-            )
+            <span className="relative inline-flex size-4 items-center justify-center">
+              {IS_TEST_ENV ? (
+                radioCopied ? (
+                  <Check className="size-4" data-radio-icon="check" />
+                ) : (
+                  <Copy className="size-4" data-radio-icon="copy" />
+                )
+              ) : (
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <m.span
+                    key={radioCopied ? 'check' : 'copy'}
+                    initial={
+                      reducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, scale: 0.85 }
+                    }
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={
+                      reducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, scale: 0.85 }
+                    }
+                    transition={
+                      reducedMotion
+                        ? TRANSITION_REDUCED
+                        : { duration: 0.15, ease: EASE_OUT_EXPO }
+                    }
+                    className="pointer-events-none inline-flex items-center justify-center"
+                  >
+                    {radioCopied ? (
+                      <Check className="size-4" data-radio-icon="check" />
+                    ) : (
+                      <Copy className="size-4" data-radio-icon="copy" />
+                    )}
+                  </m.span>
+                </AnimatePresence>
+              )}
+            </span>
           }
           onClick={() => void handleRadioHandoff(false)}
         >
@@ -237,22 +280,26 @@ export function WeakWordsRadioCard({
         )}
       </div>
 
-      {radioNotice && (
-        <p
-          role={radioNotice.tone === 'warn' ? 'alert' : 'status'}
-          aria-live="polite"
-          className={[
-            'mt-3.5 rounded-[var(--radius-inner)] border px-3.5 py-2.5 text-sm',
-            radioNotice.tone === 'ok'
-              ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
-              : radioNotice.tone === 'warn'
-                ? 'bg-status-warn-bg border-status-warn-border text-status-warn-text'
-                : 'bg-paper-recessed border-hairline-subtle text-ink-secondary',
-          ].join(' ')}
-        >
-          {radioNotice.text}
-        </p>
-      )}
+      <MotionCollapse open={Boolean(radioNotice)}>
+        {radioNotice && (
+          <div className="pt-3.5">
+            <p
+              role={radioNotice.tone === 'warn' ? 'alert' : 'status'}
+              aria-live="polite"
+              className={[
+                'rounded-[var(--radius-inner)] border px-3.5 py-2.5 text-sm',
+                radioNotice.tone === 'ok'
+                  ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
+                  : radioNotice.tone === 'warn'
+                    ? 'bg-status-warn-bg border-status-warn-border text-status-warn-text'
+                    : 'bg-paper-recessed border-hairline-subtle text-ink-secondary',
+              ].join(' ')}
+            >
+              {radioNotice.text}
+            </p>
+          </div>
+        )}
+      </MotionCollapse>
     </Card>
   );
 }
