@@ -15,6 +15,7 @@ import { StudyCardPrompt } from '../StudyCardPrompt';
 import { StudyCompleteView } from '../StudyCompleteView';
 import { StudySession } from '../StudySession';
 import { LazyMotion, MotionConfig, domMax } from '../../../lib/motion';
+import * as soundFx from '../../../lib/soundFx';
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -1526,6 +1527,7 @@ describe('StudySession', () => {
   });
 
   it('renders StudyCompleteView SVG seal, Box 5 graduation callout, 4 metric tiles, and scoped recap audio ripple', () => {
+    const completeSpy = vi.spyOn(soundFx, 'playComplete');
     const entry1 = VOCAB_BY_ID['v001'];
     const entry2 = VOCAB_BY_ID['v002'];
     const speechStub: UseSpeechReturn = {
@@ -1569,12 +1571,328 @@ describe('StudySession', () => {
     expect(screen.getByText('複習張數')).toBeTruthy();
     expect(screen.getByText('明日待溫預告')).toBeTruthy();
 
-    // Only the actively speaking recap row shows .ui-audio-ripple
+    // Only the actively speaking recap row shows .ui-audio-ripple + 3-bar AudioWaveform
     const btn1 = screen.getByRole('button', { name: `朗讀 ${entry1.word}` });
     const btn2 = screen.getByRole('button', { name: `朗讀 ${entry2.word}` });
     expect(btn1.getAttribute('data-playing')).toBe('true');
     expect(btn1.querySelector('.ui-audio-ripple')).not.toBeNull();
+    const wave1 = btn1.querySelector('[data-audio-waveform="true"]');
+    expect(wave1?.getAttribute('data-active')).toBe('true');
+    expect(wave1?.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
     expect(btn2.getAttribute('data-playing')).toBeNull();
     expect(btn2.querySelector('.ui-audio-ripple')).toBeNull();
+    expect(btn2.querySelector('[data-audio-waveform="true"]')).toBeNull();
+
+    // Rolling AnimatedNumber nodes cover streak, sub-accuracy, 4 metric tiles (cards, new, accuracy, min/sec), and tomorrow due
+    const animatedNumbers = Array.from(document.querySelectorAll('[data-animated-number="true"]'));
+    expect(animatedNumbers.length).toBeGreaterThanOrEqual(7);
+    expect(animatedNumbers.map((el) => el.textContent)).toEqual(
+      expect.arrayContaining(['05', '100', '2', '1', '12', '4'])
+    );
+
+    // Box 5 graduation callout displays a golden SparkleBurst and completion ritual plays playComplete()
+    const goldBurst = document.querySelector('[data-sparkle-burst="true"][data-tone="gold"]');
+    expect(goldBurst).not.toBeNull();
+    expect(completeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders 3D stacked paper deck back layers scaling down with remaining cards and fires tactile StudySession SFX', async () => {
+    const tapSpy = vi.spyOn(soundFx, 'playTap');
+    const switchSpy = vi.spyOn(soundFx, 'playSwitch');
+    const sparkleSpy = vi.spyOn(soundFx, 'playSparkle');
+    const completeSpy = vi.spyOn(soundFx, 'playComplete');
+
+    render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <AppStoreProvider>
+            <StudySession
+              mode="floor2"
+              onExit={vi.fn()}
+              onNavigateDashboard={vi.fn()}
+            />
+          </AppStoreProvider>
+        </MotionConfig>
+      </LazyMotion>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 3 remaining cards -> 2 aria-hidden pointer-events-none paper deck back layers
+    const layersAt3 = Array.from(document.querySelectorAll('[data-deck-layer]'));
+    expect(layersAt3).toHaveLength(2);
+    expect(layersAt3.every((el) => el.getAttribute('aria-hidden') === 'true')).toBe(true);
+    expect(layersAt3.every((el) => el.className.includes('pointer-events-none'))).toBe(true);
+
+    // Top bar accent, speed, and pause controls fire playTap()
+    fireEvent.click(screen.getByRole('button', { name: /切換發音口音/ }));
+    fireEvent.click(screen.getByRole('button', { name: /切換語速/ }));
+    fireEvent.click(screen.getByRole('button', { name: '暫停計時' }));
+    expect(tapSpy).toHaveBeenCalledTimes(3);
+
+    // Card 1 -> grade 識晒 -> fires playSparkle() + playSwitch(), remaining drops to 2 (1 deck back layer)
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    switchSpy.mockClear();
+    const card1Opt = screen
+      .getByRole('group', { name: '選擇填入空格嘅詞彙' })
+      .querySelector('button')!;
+    fireEvent.click(card1Opt);
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+
+    expect(sparkleSpy).toHaveBeenCalledTimes(1);
+    expect(switchSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('[data-deck-layer]')).toHaveLength(1);
+    expect(document.querySelector('[data-deck-layer="1"]')).not.toBeNull();
+
+    // Card 2 -> grade 有啲難 -> fires playTap() + playSwitch(), remaining drops to 1 (0 deck back layers)
+    tapSpy.mockClear();
+    switchSpy.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    switchSpy.mockClear();
+    const card2Opt = screen
+      .getByRole('group', { name: '選擇填入空格嘅詞彙' })
+      .querySelector('button')!;
+    fireEvent.click(card2Opt);
+    fireEvent.click(screen.getByRole('button', { name: /有啲難/ }));
+
+    expect(tapSpy).toHaveBeenCalledTimes(1);
+    expect(switchSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('[data-deck-layer]')).toHaveLength(0);
+
+    // Card 3 (final card) -> grade 識晒 -> enters StudyCompleteView, fires playComplete() and does NOT fire playSwitch()
+    switchSpy.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    switchSpy.mockClear();
+    const card3Opt = screen
+      .getByRole('group', { name: '選擇填入空格嘅詞彙' })
+      .querySelector('button')!;
+    fireEvent.click(card3Opt);
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('訓練完成')).toBeTruthy();
+    expect(completeSpy).toHaveBeenCalledTimes(1);
+    expect(switchSpy).not.toHaveBeenCalled();
+  });
+
+  it('triggers SparkleBurst, AudioWaveform across all 5 StudyCardPrompt audio buttons, and answer/star/rating SFX', () => {
+    const correctSpy = vi.spyOn(soundFx, 'playCorrect');
+    const wrongSpy = vi.spyOn(soundFx, 'playWrong');
+    const sparkleSpy = vi.spyOn(soundFx, 'playSparkle');
+    const tapSpy = vi.spyOn(soundFx, 'playTap');
+
+    const entry = VOCAB_BY_ID['v001'];
+    const speakingStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: true,
+      activeAudioKey: null,
+      speak: vi.fn(),
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+
+    const { rerender, unmount } = render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <StudyCardPrompt
+            item={{
+              entry,
+              stage: 'learn_mcq',
+              isNew: true,
+              isDue: false,
+              overdueDays: 0,
+              attemptKey: 1,
+              requeuedThisSession: false,
+            }}
+            isStarred={false}
+            onToggleStar={vi.fn()}
+            speech={speakingStub}
+            onGrade={vi.fn()}
+          />
+        </MotionConfig>
+      </LazyMotion>
+    );
+
+    // Audio buttons 1 & 2 (Learn Card Word & Example) show 3-bar AudioWaveform + ripple only when active
+    const learnWordBtn = screen.getByRole('button', { name: `朗讀單字 ${entry.word}` });
+    const learnExampleBtn = screen.getByRole('button', { name: '朗讀例句' });
+    fireEvent.click(learnWordBtn);
+    expect(learnWordBtn.querySelector('[data-audio-waveform="true"][data-active="true"]')).not.toBeNull();
+    expect(learnWordBtn.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
+    expect(learnExampleBtn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+
+    fireEvent.click(learnExampleBtn);
+    expect(learnExampleBtn.querySelector('[data-audio-waveform="true"][data-active="true"]')).not.toBeNull();
+    expect(learnWordBtn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+
+    // Star button: false -> true emits golden SparkleBurst + playSparkle()
+    fireEvent.click(screen.getByRole('button', { name: `收藏 ${entry.word}` }));
+    expect(sparkleSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-sparkle-burst="true"][data-tone="gold"]')).not.toBeNull();
+
+    // Unstarring emits playTap() (no extra sparkle)
+    rerender(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <StudyCardPrompt
+            item={{
+              entry,
+              stage: 'learn_mcq',
+              isNew: true,
+              isDue: false,
+              overdueDays: 0,
+              attemptKey: 1,
+              requeuedThisSession: false,
+            }}
+            isStarred
+            onToggleStar={vi.fn()}
+            speech={speakingStub}
+            onGrade={vi.fn()}
+          />
+        </MotionConfig>
+      </LazyMotion>
+    );
+    tapSpy.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: `取消收藏 ${entry.word}` }));
+    expect(tapSpy).toHaveBeenCalledTimes(1);
+    expect(sparkleSpy).toHaveBeenCalledTimes(1);
+
+    // MCQ correct pick -> playCorrect() + pine SparkleBurst on chosen option + revealed Cloze span
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    const correctBtn = Array.from(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelectorAll('button')
+    ).find((b) => b.textContent?.includes(entry.clozeAnswer))!;
+    fireEvent.click(correctBtn);
+
+    expect(correctSpy).toHaveBeenCalledTimes(1);
+    expect(correctBtn.querySelector('[data-sparkle-burst="true"][data-tone="pine"]')).not.toBeNull();
+    expect(document.querySelector('[data-cloze-revealed="true"]')?.textContent).toBe(
+      entry.clozeAnswer
+    );
+
+    // Audio buttons 4 & 5 (Post-Answer 單字 & 例句) show 3-bar AudioWaveform when active
+    const bannerWordBtn = screen.getByRole('button', { name: '單字' });
+    const bannerExampleBtn = screen.getByRole('button', { name: '例句' });
+    fireEvent.click(bannerWordBtn);
+    expect(bannerWordBtn.querySelector('[data-audio-waveform="true"][data-active="true"]')).not.toBeNull();
+    expect(bannerExampleBtn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+
+    fireEvent.click(bannerExampleBtn);
+    expect(bannerExampleBtn.querySelector('[data-audio-waveform="true"][data-active="true"]')).not.toBeNull();
+    expect(bannerWordBtn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+    unmount();
+
+    // Stage 3 Dictation: Audio button 3 (播放例句語音) shows 3-bar AudioWaveform + wrong submission fires playWrong()
+    const { unmount: unmountDictation } = render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <StudyCardPrompt
+            item={{
+              entry,
+              stage: 'cloze_audio_type',
+              isNew: false,
+              isDue: true,
+              overdueDays: 1,
+              attemptKey: 2,
+              requeuedThisSession: false,
+            }}
+            isStarred={false}
+            onToggleStar={vi.fn()}
+            speech={speakingStub}
+            onGrade={vi.fn()}
+          />
+        </MotionConfig>
+      </LazyMotion>
+    );
+
+    const dictationPlayBtn = screen.getByRole('button', { name: '播放例句語音' });
+    fireEvent.click(dictationPlayBtn);
+    expect(
+      dictationPlayBtn.querySelector('[data-audio-waveform="true"][data-active="true"]')
+    ).not.toBeNull();
+    expect(dictationPlayBtn.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
+
+    fireEvent.change(screen.getByLabelText(/主動串字輸入/), {
+      target: { value: 'wrongword' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    expect(wrongSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.cloze-blank')?.className).toContain('ui-wrong-shake');
+    unmountDictation();
+
+    // Stage 2 Guided Cloze correct submission -> playCorrect() + pine SparkleBurst in status banner
+    correctSpy.mockClear();
+    const { unmount: unmountGuided } = render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <StudyCardPrompt
+            item={{
+              entry,
+              stage: 'cloze_guided',
+              isNew: false,
+              isDue: true,
+              overdueDays: 1,
+              attemptKey: 3,
+              requeuedThisSession: false,
+            }}
+            isStarred={false}
+            onToggleStar={vi.fn()}
+            speech={{ ...speakingStub, isSpeaking: false }}
+            onGrade={vi.fn()}
+          />
+        </MotionConfig>
+      </LazyMotion>
+    );
+    fireEvent.change(screen.getByLabelText(/輸入空格詞彙/), {
+      target: { value: entry.clozeAnswer },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    expect(correctSpy).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole('status').querySelector('[data-sparkle-burst="true"][data-tone="pine"]')
+    ).not.toBeNull();
+
+    // Grading 重溫 fires playTap()
+    tapSpy.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /重溫/ }));
+    expect(tapSpy).toHaveBeenCalledTimes(1);
+    unmountGuided();
+
+    // MCQ wrong pick -> playWrong() without pine SparkleBurst
+    wrongSpy.mockClear();
+    correctSpy.mockClear();
+    render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <StudyCardPrompt
+            item={{
+              entry,
+              stage: 'learn_mcq',
+              isNew: true,
+              isDue: false,
+              overdueDays: 0,
+              attemptKey: 4,
+              requeuedThisSession: false,
+            }}
+            isStarred={false}
+            onToggleStar={vi.fn()}
+            speech={{ ...speakingStub, isSpeaking: false }}
+            onGrade={vi.fn()}
+          />
+        </MotionConfig>
+      </LazyMotion>
+    );
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    const wrongOpt = entry.distractors[0];
+    const wrongBtn = Array.from(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelectorAll('button')
+    ).find((b) => b.textContent?.includes(wrongOpt))!;
+    fireEvent.click(wrongBtn);
+    expect(wrongSpy).toHaveBeenCalledTimes(1);
+    expect(correctSpy).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-sparkle-burst="true"][data-tone="pine"]')).toBeNull();
   });
 });

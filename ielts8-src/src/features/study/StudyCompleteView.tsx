@@ -1,17 +1,23 @@
+import { useEffect } from 'react';
 import { Award, BarChart3, Calendar, Home, Volume2 } from 'lucide-react';
 import type { SessionMode, VocabEntry } from '../../types/ielts';
 import type { UseSpeechReturn } from '../../hooks/useSpeech';
 import {
+  AnimatedNumber,
+  AudioWaveform,
+  CelebrationConfetti,
   DUR_FAST,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   MotionPop,
   SPRING_DELIGHT,
   SPRING_SNAPPY,
+  SparkleBurst,
   TRANSITION_REDUCED,
   m,
   useReducedMotion,
 } from '../../lib/motion';
+import { playComplete } from '../../lib/soundFx';
 import { Badge, Button, Card, type BadgeTone } from '../../components/ui';
 
 export type ReviewOutcome =
@@ -65,6 +71,8 @@ function splitStudyDuration(seconds: number): { mins: number; secs: number } {
 
 const METRIC_TILE_DELAYS = [0.09, 0.125, 0.15, 0.17] as const;
 
+const formatTwoDigits = (n: number): string => String(Math.round(n)).padStart(2, '0');
+
 export function StudyCompleteView({
   mode,
   cardsReviewed,
@@ -80,6 +88,11 @@ export function StudyCompleteView({
   onNavigateDashboard,
 }: StudyCompleteViewProps) {
   const reducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    playComplete();
+  }, []);
+
   const accuracyPercent =
     totalAttempts > 0 ? Math.round((correctCount / totalAttempts) * 100) : 100;
 
@@ -95,15 +108,19 @@ export function StudyCompleteView({
     ? false
     : reducedMotion
       ? { opacity: 0 }
-      : { opacity: 0, y: 6 };
+      : { opacity: 0, y: 8, scale: 0.97 };
 
   const getMetricTileTransition = (idx: number) =>
     reducedMotion
       ? TRANSITION_REDUCED
       : {
-          duration: DUR_FAST,
-          ease: EASE_OUT_EXPO,
+          ...SPRING_SNAPPY,
           delay: METRIC_TILE_DELAYS[idx] ?? 0.17,
+          opacity: {
+            duration: DUR_FAST,
+            ease: EASE_OUT_EXPO,
+            delay: METRIC_TILE_DELAYS[idx] ?? 0.17,
+          },
         };
 
   return (
@@ -122,62 +139,65 @@ export function StudyCompleteView({
       >
         {/* Centered Oxford Pine Seal + Title + Focal Streak/Accuracy Number */}
         <div className="flex flex-col items-center text-center space-y-3">
-          {/* Lead (0ms): Oxford Pine Seal with SVG pathLength checkmark + SPRING_DELIGHT from scale 0.9 */}
-          <m.div
-            initial={
-              IS_TEST_ENV
-                ? false
-                : reducedMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, scale: 0.9, rotate: -8 }
-            }
-            animate={{ opacity: 1, scale: 1, rotate: 0 }}
-            transition={reducedMotion ? TRANSITION_REDUCED : SPRING_DELIGHT}
-            className="inline-flex size-16 items-center justify-center rounded-full bg-pine-tint border border-pine-tint-border text-pine-ink"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.75}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="size-8"
-              aria-hidden="true"
-              data-motion-seal="true"
+          {/* Lead (0ms): Oxford Pine Seal with CelebrationConfetti + SVG pathLength checkmark + SPRING_DELIGHT */}
+          <div className="relative inline-flex items-center justify-center">
+            <CelebrationConfetti active />
+            <m.div
+              initial={
+                IS_TEST_ENV
+                  ? false
+                  : reducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, scale: 0.9, rotate: -8 }
+              }
+              animate={{ opacity: 1, scale: 1, rotate: 0 }}
+              transition={reducedMotion ? TRANSITION_REDUCED : SPRING_DELIGHT}
+              className="relative z-10 inline-flex size-16 items-center justify-center rounded-full bg-pine-tint border border-pine-tint-border text-pine-ink"
             >
-              <m.circle
-                cx="12"
-                cy="12"
-                r="10"
-                initial={
-                  IS_TEST_ENV || reducedMotion
-                    ? false
-                    : { pathLength: 0.15, opacity: 0 }
-                }
-                animate={{ pathLength: 1, opacity: 1 }}
-                transition={
-                  reducedMotion
-                    ? TRANSITION_REDUCED
-                    : { duration: 0.24, ease: EASE_OUT_EXPO }
-                }
-              />
-              <m.path
-                d="m9 12 2 2 4-4"
-                initial={
-                  IS_TEST_ENV || reducedMotion
-                    ? false
-                    : { pathLength: 0, opacity: 0 }
-                }
-                animate={{ pathLength: 1, opacity: 1 }}
-                transition={
-                  reducedMotion
-                    ? TRANSITION_REDUCED
-                    : { delay: 0.11, duration: 0.26, ease: EASE_OUT_EXPO }
-                }
-              />
-            </svg>
-          </m.div>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.75}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="size-8"
+                aria-hidden="true"
+                data-motion-seal="true"
+              >
+                <m.circle
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  initial={
+                    IS_TEST_ENV || reducedMotion
+                      ? false
+                      : { pathLength: 0.15, opacity: 0 }
+                  }
+                  animate={{ pathLength: 1, opacity: 1 }}
+                  transition={
+                    reducedMotion
+                      ? TRANSITION_REDUCED
+                      : { duration: 0.24, ease: EASE_OUT_EXPO }
+                  }
+                />
+                <m.path
+                  d="m9 12 2 2 4-4"
+                  initial={
+                    IS_TEST_ENV || reducedMotion
+                      ? false
+                      : { pathLength: 0, opacity: 0 }
+                  }
+                  animate={{ pathLength: 1, opacity: 1 }}
+                  transition={
+                    reducedMotion
+                      ? TRANSITION_REDUCED
+                      : { delay: 0.11, duration: 0.26, ease: EASE_OUT_EXPO }
+                  }
+                />
+              </svg>
+            </m.div>
+          </div>
 
           {/* Support 1 (60ms): Completion Badge + Heading + Focal Streak/Accuracy */}
           <m.div
@@ -206,7 +226,7 @@ export function StudyCompleteView({
 
             <h1 className="type-title text-ink-primary">訓練完成</h1>
 
-            {/* Calm Focal Metric (Streak or Accuracy) */}
+            {/* Calm Focal Metric (Streak or Accuracy with smooth rolling AnimatedNumber) */}
             <div className="pt-1 space-y-0.5">
               {streakDisplay !== null ? (
                 <>
@@ -216,14 +236,18 @@ export function StudyCompleteView({
                       translate="no"
                       className="type-kpi text-4xl sm:text-[2.5rem] text-pine-ink"
                     >
-                      {String(streakDisplay).padStart(2, '0')}
+                      <AnimatedNumber
+                        value={streakDisplay}
+                        format={formatTwoDigits}
+                        duration={0.56}
+                      />
                     </span>
                     <span className="font-sans text-base font-medium text-ink-secondary">
                       日
                     </span>
                   </p>
                   <p className="type-caption text-ink-tertiary tabular-nums-data">
-                    本次準確率 {accuracyPercent}%
+                    本次準確率 <AnimatedNumber value={accuracyPercent} duration={0.48} />%
                   </p>
                 </>
               ) : (
@@ -234,7 +258,7 @@ export function StudyCompleteView({
                       translate="no"
                       className="type-kpi text-4xl sm:text-[2.5rem] text-pine-ink"
                     >
-                      {accuracyPercent}
+                      <AnimatedNumber value={accuracyPercent} duration={0.52} />
                     </span>
                     <span className="font-ipa text-lg font-medium text-ink-secondary">%</span>
                   </p>
@@ -244,14 +268,21 @@ export function StudyCompleteView({
           </m.div>
         </div>
 
-        {/* Box 5 Mature Graduation Callout */}
+        {/* Box 5 Mature Graduation Callout with Golden SparkleBurst */}
         {newlyMaturedEntries.length > 0 && (
           <MotionPop delay={reducedMotion ? 0 : 0.11} delight initialScale={0.94} y={6}>
             <div
               role="status"
-              className="flex items-start gap-2.5 rounded-[var(--radius-inner)] bg-pine-tint border border-pine-tint-border px-4 py-3 text-sm font-medium text-pine-ink"
+              className="relative flex items-start gap-2.5 rounded-[var(--radius-inner)] bg-pine-tint border border-pine-tint-border px-4 py-3 text-sm font-medium text-pine-ink"
             >
-              <Award className="size-4 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+              <span className="relative inline-flex shrink-0 mt-0.5 items-center justify-center">
+                <SparkleBurst
+                  burstKey={`matured-${newlyMaturedEntries.length}`}
+                  tone="gold"
+                  size={32}
+                />
+                <Award className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              </span>
               <p className="min-w-0 leading-relaxed">
                 晉升 Box 5 熟字（{newlyMaturedEntries.length}）：
                 <span lang="en">
@@ -262,42 +293,42 @@ export function StudyCompleteView({
           </MotionPop>
         )}
 
-        {/* Symmetrical Recessed Metric Grid (non-uniform short rhythm < 280ms total, zero count-up) */}
+        {/* Symmetrical Recessed Metric Grid (warm tactile entrance + rolling AnimatedNumber) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <m.div
             initial={metricTileInitial}
-            animate={{ opacity: 1, y: 0 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={getMetricTileTransition(0)}
             className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0"
           >
             <p className="type-caption text-ink-tertiary truncate">複習張數</p>
             <p translate="no" className="mt-1.5 type-kpi text-ink-primary">
-              {cardsReviewed}
+              <AnimatedNumber value={cardsReviewed} duration={0.46} />
             </p>
           </m.div>
 
           <m.div
             initial={metricTileInitial}
-            animate={{ opacity: 1, y: 0 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={getMetricTileTransition(1)}
             className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0"
           >
             <p className="type-caption text-ink-tertiary truncate">新詞數</p>
             <p translate="no" className="mt-1.5 type-kpi text-ink-primary">
-              {newWordsLearned}
+              <AnimatedNumber value={newWordsLearned} duration={0.46} />
             </p>
           </m.div>
 
           <m.div
             initial={metricTileInitial}
-            animate={{ opacity: 1, y: 0 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={getMetricTileTransition(2)}
             className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0"
           >
             <p className="type-caption text-ink-tertiary truncate">準確率</p>
             <p className="mt-1.5 flex items-baseline gap-0.5">
               <span translate="no" className="type-kpi text-ink-primary">
-                {accuracyPercent}
+                <AnimatedNumber value={accuracyPercent} duration={0.52} />
               </span>
               <span className="font-ipa text-sm text-ink-tertiary">%</span>
             </p>
@@ -305,7 +336,7 @@ export function StudyCompleteView({
 
           <m.div
             initial={metricTileInitial}
-            animate={{ opacity: 1, y: 0 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={getMetricTileTransition(3)}
             className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0"
           >
@@ -314,13 +345,17 @@ export function StudyCompleteView({
               {duration.mins > 0 && (
                 <>
                   <span translate="no" className="type-kpi text-ink-primary">
-                    {duration.mins}
+                    <AnimatedNumber value={duration.mins} duration={0.44} />
                   </span>
                   <span className="font-sans text-xs text-ink-tertiary">分</span>
                 </>
               )}
               <span translate="no" className="type-kpi text-ink-primary">
-                {duration.mins > 0 ? String(duration.secs).padStart(2, '0') : duration.secs}
+                <AnimatedNumber
+                  value={duration.secs}
+                  format={duration.mins > 0 ? formatTwoDigits : undefined}
+                  duration={0.48}
+                />
               </span>
               <span className="font-sans text-xs text-ink-tertiary">秒</span>
             </p>
@@ -355,7 +390,7 @@ export function StudyCompleteView({
                 <span className="truncate">明日待溫預告</span>
               </div>
               <span className="font-medium text-ink-primary tabular-nums-data shrink-0">
-                {tomorrowDueCount} 詞
+                <AnimatedNumber value={tomorrowDueCount} duration={0.44} /> 詞
               </span>
             </div>
           )}
@@ -483,7 +518,11 @@ export function StudyCompleteView({
                               aria-hidden="true"
                             />
                           )}
-                          <Volume2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          {isPlayingWord ? (
+                            <AudioWaveform active bars={3} className="h-3.5" />
+                          ) : (
+                            <Volume2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          )}
                         </button>
                       )}
                     </div>
