@@ -65,6 +65,7 @@ export interface CabinAppHandle {
   readonly cabin: LoadedCabin;
   readonly loadedCabin: LoadedCabin;
   readonly japanWorld: LoadedJapanWorld | null;
+  readonly whenJapanReady?: Promise<LoadedJapanWorld | null>;
   getPerfTier(): PerfTier;
   getQualityMode(): QualityMode;
   setQualityMode(mode: QualityMode): void;
@@ -301,7 +302,8 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   const initialQualityMode = store.getState().qualityMode;
   const initialIsMobile = lifecycle.isMobileViewport();
 
-  // 3. Stream nordic_cabin[_mobile].glb + lightmap AND japan_sanctuary[_mobile].glb in parallel
+  // 3. 2-Stage Instant Boot: fire cabin & Japan fetches simultaneously at t=0,
+  //    but only await cabinPromise for Stage 1 first-frame reveal.
   lifecycle.setPreloaderProgress(
     0.12,
     t('preloader.loadingModel', store.getState().lang),
@@ -309,23 +311,35 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
   let loadedCabin: LoadedCabin;
   let japanWorld: LoadedJapanWorld | null = null;
+
+  const cabinPromise = loadCabinAssets(
+    import.meta.env.BASE_URL,
+    (ratio) => {
+      lifecycle.setPreloaderProgress(0.12 + clamp01(ratio) * 0.68);
+    },
+    { isMobile: initialIsMobile, qualityMode: initialQualityMode },
+  );
+  const japanPromise: Promise<LoadedJapanWorld | null> = loadJapanSanctuary(
+    import.meta.env.BASE_URL,
+    {
+      isMobile: initialIsMobile,
+      qualityMode: initialQualityMode,
+    },
+  ).catch(() => null);
+
+  const disposeUnmountedJapan = (): void => {
+    void japanPromise.then((res) => {
+      if (res && res !== japanWorld) {
+        res.dispose();
+      }
+    });
+  };
+
   try {
-    const [cabinResult, japanResult] = await Promise.all([
-      loadCabinAssets(
-        import.meta.env.BASE_URL,
-        (ratio) => {
-          lifecycle.setPreloaderProgress(0.12 + clamp01(ratio) * 0.68);
-        },
-        { isMobile: initialIsMobile, qualityMode: initialQualityMode },
-      ),
-      loadJapanSanctuary(import.meta.env.BASE_URL, {
-        isMobile: initialIsMobile,
-        qualityMode: initialQualityMode,
-      }).catch(() => null),
-    ]);
-    loadedCabin = cabinResult;
-    japanWorld = japanResult;
+    loadedCabin = await cabinPromise;
   } catch {
+    disposed = true;
+    disposeUnmountedJapan();
     stopWeatherSync();
     lifecycle.dispose();
     renderer.dispose();
@@ -358,9 +372,6 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     loadedCabin.syncBlindSlats();
 
     scene.add(loadedCabin.root);
-    if (japanWorld) {
-      scene.add(japanWorld.root);
-    }
 
     lightingRig = createLightingRig(scene, renderer, loadedCabin, {
       isMobile: initialIsMobile,
@@ -443,6 +454,8 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       },
     });
   } catch {
+    disposed = true;
+    disposeUnmountedJapan();
     stopWeatherSync();
     hud?.dispose();
     if (navigation) {
@@ -454,10 +467,6 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     seasonMaterials?.dispose();
     lightingRig?.dispose();
     postPipeline?.dispose();
-    if (japanWorld) {
-      scene.remove(japanWorld.root);
-      japanWorld.dispose();
-    }
     loadedCabin.dispose();
     lifecycle.dispose();
     renderer.dispose();
@@ -486,6 +495,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   let smoothedBlindsOpen = initialState.loftBlindsOpen;
   let smoothedRainIntensity = 0;
   let hasRevealedFirstFrame = false;
+  let latestElapsedSeconds = 0;
 
   // Pre-allocated mutable frame parameter objects (ZERO heap allocations per rAF frame)
   const lightingFrame: Mutable<LightingFrameParams> = {
@@ -729,31 +739,48 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     //    Vending glass, Onsen glow) appear crisply without triggering indoor-cabin LOD culling,
     //    and 'isometric' on wide aerial overview (>= 18m) to save draw calls.
     if (japanWorld) {
-      const sceneFog = scene.fog;
-      japanWorldFrame.time = elapsed;
-      japanWorldFrame.dt = dt;
-      japanWorldFrame.seasonValue = state.seasonValue;
-      japanWorldFrame.dayFactor = state.dayFactor;
-      japanWorldFrame.lanternsLit = true;
-      japanWorldFrame.onsenSteaming = true;
-      japanWorldFrame.matsuriFestival = false;
-      japanWorldFrame.collectedCranes = EMPTY_CRANES;
-      japanWorldFrame.playerPos = ORIGIN_POS;
-      japanWorldFrame.viewMode =
-        orbitDistance < JAPAN_DETAIL_CLOSE_DIST ? 'cutaway' : 'isometric';
-      japanWorldFrame.isMobile = isReducedQuality;
-      japanWorldFrame.singlePass = singlePass;
-      japanWorldFrame.reducedMotion = state.reducedMotion;
-      japanWorldFrame.skyMistColor =
-        sceneFog instanceof THREE.Fog || sceneFog instanceof THREE.FogExp2
-          ? sceneFog.color
-          : null;
-      japanWorld.update(japanWorldFrame);
+      syncJapanWorldUniforms(japanWorld, dt, elapsed, orbitDistance);
     }
+  };
+
+  const syncJapanWorldUniforms = (
+    targetJapan: LoadedJapanWorld,
+    dt: number,
+    elapsed: number,
+    orbitDistance: number,
+  ): void => {
+    const state = store.getState();
+    const isMobile = lifecycle.isMobileViewport();
+    const qualityMode = state.qualityMode;
+    const singlePass = qualityMode === 'eco';
+    const isReducedQuality =
+      isMobile || singlePass || lifecycle.getPerfTier() !== 'high';
+    const sceneFog = scene.fog;
+
+    japanWorldFrame.time = elapsed;
+    japanWorldFrame.dt = dt;
+    japanWorldFrame.seasonValue = state.seasonValue;
+    japanWorldFrame.dayFactor = state.dayFactor;
+    japanWorldFrame.lanternsLit = true;
+    japanWorldFrame.onsenSteaming = true;
+    japanWorldFrame.matsuriFestival = false;
+    japanWorldFrame.collectedCranes = EMPTY_CRANES;
+    japanWorldFrame.playerPos = ORIGIN_POS;
+    japanWorldFrame.viewMode =
+      orbitDistance < JAPAN_DETAIL_CLOSE_DIST ? 'cutaway' : 'isometric';
+    japanWorldFrame.isMobile = isReducedQuality;
+    japanWorldFrame.singlePass = singlePass;
+    japanWorldFrame.reducedMotion = state.reducedMotion;
+    japanWorldFrame.skyMistColor =
+      sceneFog instanceof THREE.Fog || sceneFog instanceof THREE.FogExp2
+        ? sceneFog.color
+        : null;
+    targetJapan.update(japanWorldFrame);
   };
 
   // 5. Pure Cinema Frame Loop (silky 60fps flight, 30fps paused idle, zero per-frame allocations)
   const onFrame = (dt: number, elapsed: number): void => {
+    latestElapsedSeconds = elapsed;
     store.stepSimulation(dt);
     activeNavigation.update(dt, elapsed);
 
@@ -825,6 +852,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     if (japanWorld) {
       scene.remove(japanWorld.root);
       japanWorld.dispose();
+      japanWorld = null;
     }
     loadedCabin.dispose();
     renderer.dispose();
@@ -865,24 +893,77 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     await postReadyPromise;
   }
   if (disposed) {
-    return null;
-  }
-  activePostPipeline.render(0);
-  if (typeof requestAnimationFrame === 'function') {
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => resolve());
-    });
-  }
-  if (disposed) {
+    disposeUnmountedJapan();
     return null;
   }
 
-  lifecycle.setPreloaderProgress(
-    0.96,
-    t('preloader.ready', store.getState().lang),
-  );
+  // Stage 2: non-blocking background Kyoto Sanctuary shader pre-compile & seamless mount
+  const whenJapanReady: Promise<LoadedJapanWorld | null> = (async () => {
+    const japanResult = await japanPromise;
+    if (!japanResult) {
+      return null;
+    }
+    if (disposed) {
+      japanResult.dispose();
+      return null;
+    }
 
-  // 6. Expose clean deterministic cinema showcase handle
+    syncJapanWorldUniforms(
+      japanResult,
+      0,
+      latestElapsedSeconds,
+      activeNavigation.getCameraDistance(),
+    );
+    japanResult.root.updateMatrixWorld(true);
+
+    if (typeof renderer.compileAsync === 'function') {
+      try {
+        await renderer.compileAsync(japanResult.root, camera, scene);
+      } catch {
+        if (!disposed) {
+          try {
+            renderer.compile(japanResult.root, camera, scene);
+          } catch {
+            // Ignore compile fallback error on context loss.
+          }
+        }
+      }
+    } else {
+      try {
+        renderer.compile(japanResult.root, camera, scene);
+      } catch {
+        // Ignore compile fallback error on context loss.
+      }
+    }
+
+    if (disposed) {
+      japanResult.dispose();
+      return null;
+    }
+
+    japanWorld = japanResult;
+    scene.add(japanWorld.root);
+    syncJapanWorldUniforms(
+      japanWorld,
+      0,
+      latestElapsedSeconds,
+      activeNavigation.getCameraDistance(),
+    );
+    activeLightingRig.requestShadowUpdate?.();
+    lifecycle.notifyActivity();
+
+    if (
+      typeof requestAnimationFrame === 'function' &&
+      (typeof document === 'undefined' || !document.hidden)
+    ) {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+    }
+    return disposed ? null : japanWorld;
+  })();
+
+  // 6. Expose clean deterministic cinema showcase handle & reveal Cabin Stage 1 immediately
   const appHandle: CabinAppHandle = {
     store,
     navigation: activeNavigation,
@@ -897,7 +978,10 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     lifecycle,
     cabin: loadedCabin,
     loadedCabin,
-    japanWorld,
+    get japanWorld(): LoadedJapanWorld | null {
+      return japanWorld;
+    },
+    whenJapanReady,
     getPerfTier: () => lifecycle.getPerfTier(),
     getQualityMode: () => store.getState().qualityMode,
     setQualityMode: (mode: QualityMode) => {
@@ -913,6 +997,14 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   window.__cabinApp = appHandle;
 
   lifecycle.start(onFrame);
+  activePostPipeline.render(0);
+  activeHud.update();
+  if (!hasRevealedFirstFrame) {
+    hasRevealedFirstFrame = true;
+    lifecycle.setPreloaderProgress(1, t('preloader.ready', store.getState().lang));
+    canvas.setAttribute('data-cabin-boot', 'ready');
+    lifecycle.revealCanvas();
+  }
 
   return appHandle;
 }

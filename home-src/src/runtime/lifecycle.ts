@@ -96,12 +96,12 @@ const DEFAULT_MOBILE_BREAKPOINT_PX = 768;
 const MAX_DT_SECONDS = 0.05;
 const MAX_EMA_SAMPLE_MS = 150;
 const MIN_EMA_SAMPLE_MS = 1;
-const INITIAL_WARMUP_FRAMES = 24;
+const INITIAL_WARMUP_FRAMES = 16;
 const RESUME_WARMUP_FRAMES = 18;
-const DOWNGRADE_FRAME_MS = 23.0;
-const DOWNGRADE_SUSTAIN_MS = 1500;
-const HEAVY_PRESSURE_FRAME_MS = 32.0;
-const HEAVY_PRESSURE_SUSTAIN_MS = 1000;
+const DOWNGRADE_FRAME_MS = 20.5;
+const DOWNGRADE_SUSTAIN_MS = 800;
+const HEAVY_PRESSURE_FRAME_MS = 27.0;
+const HEAVY_PRESSURE_SUSTAIN_MS = 550;
 const UPGRADE_FRAME_MS = 17.5;
 const UPGRADE_SUSTAIN_MS = 8000;
 const MAX_UPGRADE_ATTEMPTS = 2;
@@ -126,9 +126,9 @@ function clamp01(value: number): number {
 
 /**
  * Computes capped devicePixelRatio for the active performance tier & quality mode:
- * - Eco mode: capped at `1.25` (or `1.0` when tier === `'low'`)
- * - Ultra Desktop: `1.5` ('high'), `1.25` ('balanced'), `1.0` ('low')
- * - Ultra Mobile: `1.35` ('balanced' / 'high'), `1.0` ('low')
+ * - Eco mode: capped at `1.15` on mobile / `1.2` on desktop (or `1.0` when tier === `'low'`)
+ * - Ultra Desktop: `1.25` ('high'), `1.1` ('balanced'), `1.0` ('low')
+ * - Ultra Mobile: `1.25` ('balanced' / 'high'), `1.0` ('low')
  */
 export function computeCappedDpr(
   isMobile: boolean,
@@ -144,9 +144,9 @@ export function computeCappedDpr(
     return 1.0;
   }
   if (qualityMode === 'eco') {
-    return Math.max(1, Math.min(safeDpr, 1.25));
+    return Math.max(1, Math.min(safeDpr, isMobile ? 1.15 : 1.2));
   }
-  const maxAllowed = isMobile ? 1.35 : resolvedTier === 'high' ? 1.5 : 1.25;
+  const maxAllowed = isMobile ? 1.25 : resolvedTier === 'high' ? 1.25 : 1.1;
   return Math.max(1, Math.min(safeDpr, maxAllowed));
 }
 
@@ -299,7 +299,7 @@ function isTypingElement(target: EventTarget | null): boolean {
  * - Instant-LCP preloader progress & 800ms canvas reveal
  * - WebGL2 context loss / restore & inaccessible device fallback
  * - `visibilitychange` battery-saving rAF pause & zero-spike `dt` reset
- * - Adaptive DPR cap (`1.35` mobile / `1.5` desktop) + rolling 45-frame EMA performance governor (`high` / `balanced` / `low`)
+ * - Adaptive DPR cap (`1.15`–`1.25`) + fast rolling 45-frame EMA performance governor (`high` / `balanced` / `low`)
  * - Live `prefers-reduced-motion` sync into `CabinStore`
  * - Global keyboard shortcuts (`Escape`, `1`–`5`, `V`, `T`, `M`) & `#skip-links-nav` A11y wiring
  */
