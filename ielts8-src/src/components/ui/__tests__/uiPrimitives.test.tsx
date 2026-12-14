@@ -433,6 +433,19 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
       </Modal>
     );
     expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Rapid reopen must never leave backdrop stuck with pointer-events: none
+    modalRender.rerender(
+      <Modal open onClose={onClose} title="詞彙詳情">
+        <p>內容</p>
+      </Modal>
+    );
+    const reopenedDialog = screen.getByRole('dialog');
+    const reopenedBackdrop = reopenedDialog.parentElement as HTMLElement;
+    expect(reopenedBackdrop.className).not.toContain('pointer-events-none');
+    expect(reopenedBackdrop.style.pointerEvents).not.toBe('none');
+    fireEvent.mouseDown(reopenedBackdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('exports shared motion foundation constants, directional variants, and primitives cleanly', () => {
