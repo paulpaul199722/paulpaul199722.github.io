@@ -92,6 +92,10 @@ export interface KpiMetrics {
   requeuedCount: number;
   unseenCount: number;
   totalVocabCount: number;
+  coreVocabCount: number;
+  coreMatureCount: number;
+  harvestedVocabCount: number;
+  harvestedMatureCount: number;
   rolling7dCorrect: number;
   rolling7dAttempts: number;
   rolling7dAccuracy: number | null;
@@ -284,9 +288,14 @@ function compareDueEntries(
   return a.entry.id.localeCompare(b.entry.id);
 }
 
+function isHarvestedEntry(entry: VocabEntry): boolean {
+  return (entry as { source?: string }).source === 'harvested';
+}
+
 /**
- * Interleaves universal words (60%) with round-robin topic words (40%)
- * so Q1 stays practical from Day 1 without starving topic themes.
+ * Prioritises newly harvested unlearned words (newest-first) inside the daily
+ * new-word cap, then backfills remaining slots by interleaving core universal
+ * words (60%) with round-robin core topic words (40%).
  */
 function pickNewWords(
   vocab: VocabEntry[],
@@ -298,13 +307,21 @@ function pickNewWords(
   const unlearned = vocab.filter((entry) => !progress[entry.id]);
   if (unlearned.length === 0) return [];
 
-  const universalPool = unlearned.filter((e) => e.isUniversal);
+  const harvestedUnlearned = unlearned.filter(isHarvestedEntry).reverse();
+  const coreUnlearned = unlearned.filter((entry) => !isHarvestedEntry(entry));
+
+  const picked: VocabEntry[] = harvestedUnlearned.slice(0, maxCount);
+  if (picked.length >= maxCount || coreUnlearned.length === 0) {
+    return picked;
+  }
+
+  const universalPool = coreUnlearned.filter((e) => e.isUniversal);
   const topicBuckets = new Map<TopicId, VocabEntry[]>();
   for (const topic of SPECIFIC_TOPICS) {
     topicBuckets.set(topic, []);
   }
   const extraTopics: VocabEntry[] = [];
-  for (const entry of unlearned) {
+  for (const entry of coreUnlearned) {
     if (entry.isUniversal) continue;
     const bucket = topicBuckets.get(entry.topic);
     if (bucket) {
@@ -336,10 +353,13 @@ function pickNewWords(
     'universal',
     'topic',
   ];
-  const learnedCount = vocab.length - unlearned.length;
-  let phase = learnedCount % pattern.length;
+  const coreVocabCount = vocab.reduce(
+    (count, entry) => count + (isHarvestedEntry(entry) ? 0 : 1),
+    0,
+  );
+  const coreLearnedCount = coreVocabCount - coreUnlearned.length;
+  let phase = coreLearnedCount % pattern.length;
 
-  const picked: VocabEntry[] = [];
   let uIdx = 0;
   let tIdx = 0;
 
@@ -752,13 +772,29 @@ export function computeKpiMetrics({
   let learningCount = 0;
   let requeuedCount = 0;
   let unseenCount = 0;
+  let coreVocabCount = 0;
+  let coreMatureCount = 0;
+  let harvestedVocabCount = 0;
+  let harvestedMatureCount = 0;
 
   for (const entry of vocab) {
+    const harvested = isHarvestedEntry(entry);
+    if (harvested) {
+      harvestedVocabCount += 1;
+    } else {
+      coreVocabCount += 1;
+    }
+
     const p = progress[entry.id];
     if (!p) {
       unseenCount += 1;
     } else if (p.box >= MATURE_BOX_LEVEL) {
       matureCount += 1;
+      if (harvested) {
+        harvestedMatureCount += 1;
+      } else {
+        coreMatureCount += 1;
+      }
     } else if (p.box >= 1) {
       learningCount += 1;
     } else {
@@ -803,6 +839,10 @@ export function computeKpiMetrics({
     requeuedCount,
     unseenCount,
     totalVocabCount: vocab.length,
+    coreVocabCount,
+    coreMatureCount,
+    harvestedVocabCount,
+    harvestedMatureCount,
     rolling7dCorrect,
     rolling7dAttempts,
     rolling7dAccuracy,

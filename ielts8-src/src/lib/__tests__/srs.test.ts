@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { DailyLog, TopicId, VocabEntry, WordProgress, WritingEntry } from '../../types/ielts';
+import type { HarvestedVocabEntry } from '../../data/vocabHarvested';
+import {
+  VOCAB_CORE,
+  VOCAB_CORE_COUNT,
+  VOCAB_HARVESTED,
+  VOCAB_LIST,
+  isHarvestedVocabEntry,
+} from '../../data/vocab';
 import {
   BACKLOG_PAUSE_MESSAGE,
   BOX_INTERVAL_DAYS,
+  DAILY_NEW_WORD_LIMIT,
   MAX_DAILY_CARDS,
   buildHeatmapGrid,
   buildSessionQueue,
@@ -40,6 +49,18 @@ function makeVocabEntry(
     clozeAnswer: `word-${id}`,
     distractors: ['alpha', 'beta', 'gamma'],
     ieltsTip: '注意搭配用法。',
+  };
+}
+
+function makeHarvestedVocabEntry(
+  id: string,
+  topic: TopicId = 'environment',
+  isUniversal = topic === 'argument',
+): HarvestedVocabEntry {
+  return {
+    ...makeVocabEntry(id, topic, isUniversal),
+    source: 'harvested',
+    harvestedFromSentence: `Harvested context sentence containing word-${id}.`,
   };
 }
 
@@ -375,6 +396,158 @@ describe('buildSessionQueue', () => {
     expect(mixedFloor.items[1].entry.id).toBe(vocab[1].id);
     expect(mixedFloor.items[2].entry.id).toBe(vocab[3].id);
   });
+
+  it('prioritises harvested unlearned words newest-first within daily 4-new-word cap and backfills core words', () => {
+    const now = new Date(2027, 0, 15, 9, 0, 0);
+    const harvested: HarvestedVocabEntry[] = [
+      makeHarvestedVocabEntry('h001', 'environment', false),
+      makeHarvestedVocabEntry('h002', 'technology', false),
+    ];
+    const combinedVocab: VocabEntry[] = [...vocab, ...harvested];
+
+    const queue = buildSessionQueue(combinedVocab, {}, 'daily10', now);
+    expect(queue.dueCount).toBe(0);
+    expect(queue.newCount).toBe(DAILY_NEW_WORD_LIMIT);
+    expect(queue.items.map((item) => item.entry.id)).toEqual([
+      'h002',
+      'h001',
+      'u01',
+      'u02',
+    ]);
+    expect(queue.items.every((item) => item.isNew && item.stage === 'learn_mcq')).toBe(true);
+
+    // After h002 was learned yesterday (not due today), h001 goes first and core fills remaining 3 slots (2 universal + 1 topic)
+    const progressWithOneHarvested: Record<string, WordProgress> = {
+      h002: {
+        box: 1,
+        nextReviewAt: new Date(now.getTime() + MS_PER_DAY).toISOString(),
+        lastReviewedAt: new Date(now.getTime() - MS_PER_DAY).toISOString(),
+        attempts: 1,
+        correctCount: 1,
+        wrongCount: 0,
+        streak: 1,
+        learnedDate: '2027-01-14',
+        updatedAt: now.toISOString(),
+      },
+    };
+    const nextQueue = buildSessionQueue(combinedVocab, progressWithOneHarvested, 'daily10', now);
+    expect(nextQueue.newCount).toBe(4);
+    expect(nextQueue.items.map((item) => item.entry.id)).toEqual([
+      'h001',
+      'u01',
+      'u02',
+      'environment-1',
+    ]);
+  });
+
+  it('caps unlearned harvested words at DAILY_NEW_WORD_LIMIT (4) newest-first and respects learned-today count', () => {
+    const now = new Date(2027, 0, 16, 9, 0, 0);
+    const todayStr = formatLocalDate(now);
+    const tomorrowIso = new Date(now.getTime() + MS_PER_DAY).toISOString();
+    const harvested: HarvestedVocabEntry[] = [
+      makeHarvestedVocabEntry('h001', 'environment', false),
+      makeHarvestedVocabEntry('h002', 'education', false),
+      makeHarvestedVocabEntry('h003', 'technology', false),
+      makeHarvestedVocabEntry('h004', 'health', false),
+      makeHarvestedVocabEntry('h005', 'economy', false),
+      makeHarvestedVocabEntry('h006', 'urban', false),
+    ];
+    const combinedVocab: VocabEntry[] = [...vocab, ...harvested];
+
+    const fullNewQueue = buildSessionQueue(combinedVocab, {}, 'daily10', now);
+    expect(fullNewQueue.newCount).toBe(DAILY_NEW_WORD_LIMIT);
+    expect(fullNewQueue.items).toHaveLength(DAILY_NEW_WORD_LIMIT);
+    expect(fullNewQueue.items.map((item) => item.entry.id)).toEqual([
+      'h006',
+      'h005',
+      'h004',
+      'h003',
+    ]);
+
+    // If 2 words were already learned today, only 2 remaining slots are dealt (newest unlearned harvested)
+    const partialTodayProgress: Record<string, WordProgress> = {
+      h006: {
+        box: 1,
+        nextReviewAt: tomorrowIso,
+        lastReviewedAt: now.toISOString(),
+        attempts: 1,
+        correctCount: 1,
+        wrongCount: 0,
+        streak: 1,
+        learnedDate: todayStr,
+        updatedAt: now.toISOString(),
+      },
+      u01: {
+        box: 1,
+        nextReviewAt: tomorrowIso,
+        lastReviewedAt: now.toISOString(),
+        attempts: 1,
+        correctCount: 1,
+        wrongCount: 0,
+        streak: 1,
+        learnedDate: todayStr,
+        updatedAt: now.toISOString(),
+      },
+    };
+    const partialQueue = buildSessionQueue(combinedVocab, partialTodayProgress, 'daily10', now);
+    expect(partialQueue.newCount).toBe(2);
+    expect(partialQueue.items.map((item) => item.entry.id)).toEqual(['h005', 'h004']);
+  });
+
+  it('keeps backlog protection (dueCount > 12) and MAX_DAILY_CARDS (18) intact even with unlearned harvested words', () => {
+    const now = new Date(2027, 0, 18, 9, 0, 0);
+    const harvested: HarvestedVocabEntry[] = [
+      makeHarvestedVocabEntry('h001', 'environment', false),
+      makeHarvestedVocabEntry('h002', 'education', false),
+      makeHarvestedVocabEntry('h003', 'technology', false),
+      makeHarvestedVocabEntry('h004', 'health', false),
+      makeHarvestedVocabEntry('h005', 'economy', false),
+    ];
+    const combinedVocab: VocabEntry[] = [...vocab, ...harvested];
+
+    const makeDueProgress = (count: number): Record<string, WordProgress> => {
+      const progress: Record<string, WordProgress> = {};
+      for (let i = 0; i < count; i += 1) {
+        progress[vocab[i].id] = {
+          box: 1,
+          nextReviewAt: new Date(now.getTime() - MS_PER_DAY).toISOString(),
+          lastReviewedAt: new Date(now.getTime() - 2 * MS_PER_DAY).toISOString(),
+          attempts: 1,
+          correctCount: 1,
+          wrongCount: 0,
+          streak: 1,
+          learnedDate: '2027-01-10',
+          updatedAt: now.toISOString(),
+        };
+      }
+      return progress;
+    };
+
+    // At dueCount === 12: still deals 4 newest harvested words (total 16 <= 18)
+    const q12 = buildSessionQueue(combinedVocab, makeDueProgress(12), 'daily10', now);
+    expect(q12.backlogPausedNew).toBe(false);
+    expect(q12.newCount).toBe(4);
+    expect(q12.items).toHaveLength(16);
+    expect(q12.items.slice(12).map((item) => item.entry.id)).toEqual([
+      'h005',
+      'h004',
+      'h003',
+      'h002',
+    ]);
+
+    // At dueCount === 13: pauses ALL new words including harvested
+    const q13 = buildSessionQueue(combinedVocab, makeDueProgress(13), 'daily10', now);
+    expect(q13.backlogPausedNew).toBe(true);
+    expect(q13.newCount).toBe(0);
+    expect(q13.backlogMessage).toBe(BACKLOG_PAUSE_MESSAGE);
+    expect(q13.items).toHaveLength(13);
+
+    // At dueCount === 20: strictly caps total cards at MAX_DAILY_CARDS = 18 with 0 new words
+    const q20 = buildSessionQueue(combinedVocab, makeDueProgress(20), 'daily10', now);
+    expect(q20.backlogPausedNew).toBe(true);
+    expect(q20.newCount).toBe(0);
+    expect(q20.items).toHaveLength(MAX_DAILY_CARDS);
+  });
 });
 
 describe('pickSundayWords', () => {
@@ -598,6 +771,10 @@ describe('computeKpiMetrics & buildHeatmapGrid', () => {
     expect(metrics.matureCount).toBe(1);
     expect(metrics.learningCount).toBe(1);
     expect(metrics.unseenCount).toBe(vocab.length - 2);
+    expect(metrics.coreVocabCount).toBe(vocab.length);
+    expect(metrics.coreMatureCount).toBe(1);
+    expect(metrics.harvestedVocabCount).toBe(0);
+    expect(metrics.harvestedMatureCount).toBe(0);
     // 7d window (Jan 4..Jan 10): 17/20 = 85% -> optimal
     expect(metrics.rolling7dCorrect).toBe(17);
     expect(metrics.rolling7dAttempts).toBe(20);
@@ -683,5 +860,62 @@ describe('computeKpiMetrics & buildHeatmapGrid', () => {
         now,
       }).accuracyHealth,
     ).toBe('high');
+  });
+
+  it('separates coreVocabCount/coreMatureCount from harvestedVocabCount/harvestedMatureCount', () => {
+    const now = new Date(2027, 2, 1, 10, 0, 0);
+    const harvested: HarvestedVocabEntry[] = [
+      makeHarvestedVocabEntry('h001', 'environment', false),
+      makeHarvestedVocabEntry('h002', 'technology', false),
+      makeHarvestedVocabEntry('h003', 'argument', true),
+    ];
+    const combinedVocab: VocabEntry[] = [...vocab, ...harvested];
+
+    const makeProg = (box: 0 | 1 | 2 | 3 | 4 | 5): WordProgress => ({
+      box,
+      nextReviewAt: now.toISOString(),
+      lastReviewedAt: now.toISOString(),
+      attempts: Math.max(1, box),
+      correctCount: box,
+      wrongCount: box === 0 ? 1 : 0,
+      streak: box,
+      learnedDate: '2027-02-15',
+      updatedAt: now.toISOString(),
+    });
+
+    const progress: Record<string, WordProgress> = {
+      u01: makeProg(5),
+      'environment-1': makeProg(5),
+      u02: makeProg(2),
+      u03: makeProg(0),
+      h001: makeProg(5),
+      h002: makeProg(1),
+      // h003 remains unseen
+    };
+
+    const metrics = computeKpiMetrics({
+      vocab: combinedVocab,
+      progress,
+      dailyLogs: {},
+      writings: [],
+      now,
+    });
+
+    expect(metrics.totalVocabCount).toBe(vocab.length + 3);
+    expect(metrics.coreVocabCount).toBe(vocab.length);
+    expect(metrics.coreMatureCount).toBe(2);
+    expect(metrics.harvestedVocabCount).toBe(3);
+    expect(metrics.harvestedMatureCount).toBe(1);
+    expect(metrics.matureCount).toBe(3);
+    expect(metrics.learningCount).toBe(2);
+    expect(metrics.requeuedCount).toBe(1);
+    expect(metrics.unseenCount).toBe(vocab.length + 3 - 6);
+
+    // Helper & canonical vocab exports sanity check
+    expect(isHarvestedVocabEntry(harvested[0])).toBe(true);
+    expect(isHarvestedVocabEntry(vocab[0])).toBe(false);
+    expect(VOCAB_CORE_COUNT).toBe(300);
+    expect(VOCAB_CORE).toHaveLength(300);
+    expect(VOCAB_LIST).toHaveLength(VOCAB_CORE_COUNT + VOCAB_HARVESTED.length);
   });
 });

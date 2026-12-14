@@ -14,8 +14,8 @@ Uses Kokoro-82M (Apache 2.0, repo `hexgrad/Kokoro-82M`) with Misaki British Engl
 (`KPipeline(lang_code='b')`) and local FFmpeg (`libmp3lame`, mono 24 kHz 48 kbps CBR)
 with EBU R128 loudness normalization (-16 LUFS, -1.5 dBTP).
 
-Voice assignment (deterministic over global catalog index 0..299):
-  - Word clips (`{id}-w.mp3`):    ALL 300 entries use `bf_emma` (British RP female)
+Voice assignment (deterministic over global catalog index 0..N-1):
+  - Word clips (`{id}-w.mp3`):    ALL entries (300 core + harvested) use `bf_emma` (British RP female)
   - Example clips (`{id}-ex.mp3`): even index -> `bf_emma`, odd index -> `bm_george`
 
 Model and HuggingFace caches are kept strictly outside the git repository in
@@ -39,7 +39,10 @@ import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
+
+if TYPE_CHECKING:
+    import numpy as np
 
 # Configure cache & Apple Silicon MPS fallback BEFORE importing torch/kokoro/huggingface_hub.
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "ielts8-kokoro"
@@ -47,12 +50,11 @@ os.environ.setdefault("HF_HOME", str(DEFAULT_CACHE_DIR / "hf"))
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 
-import numpy as np
-
 IELTS8_SRC_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = IELTS8_SRC_DIR.parent
 VOCAB_BATCH_A = IELTS8_SRC_DIR / "src" / "data" / "vocabBatchA.ts"
 VOCAB_BATCH_B = IELTS8_SRC_DIR / "src" / "data" / "vocabBatchB.ts"
+VOCAB_HARVESTED = IELTS8_SRC_DIR / "src" / "data" / "vocabHarvested.ts"
 DEFAULT_OUTPUT_DIR = IELTS8_SRC_DIR / "public" / "audio" / "en-GB"
 
 KOKORO_REPO_ID = "hexgrad/Kokoro-82M"
@@ -74,7 +76,7 @@ FFMPEG_CANDIDATES = ("/opt/homebrew/bin/ffmpeg", "ffmpeg")
 
 @dataclass(frozen=True)
 class VocabItem:
-    index: int  # Global deterministic index 0..299 across VOCAB_BATCH_A + VOCAB_BATCH_B
+    index: int  # Global deterministic index across VOCAB_BATCH_A + VOCAB_BATCH_B + VOCAB_HARVESTED
     id: str
     word: str
     example_sentence: str
@@ -124,19 +126,101 @@ def normalize_for_tts(text: str) -> str:
     return " ".join(normalized.split())
 
 
+def _extract_array_object_blocks(content: str) -> list[str]:
+    """Extract top-level `{ ... }` entry blocks from an exported VOCAB_* array literal."""
+    match = re.search(r"export\s+const\s+VOCAB_\w+\b[^=]*=\s*\[", content)
+    if not match:
+        return []
+
+    blocks: list[str] = []
+    i = match.end()
+    n = len(content)
+    in_quote: str | None = None
+    in_line_comment = False
+    in_block_comment = False
+    escaped = False
+    brace_depth = 0
+    bracket_depth = 1
+    block_start: int | None = None
+
+    while i < n:
+        ch = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if in_quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ("'", '"', "`"):
+            in_quote = ch
+            i += 1
+            continue
+
+        if ch == "{":
+            if brace_depth == 0 and bracket_depth == 1:
+                block_start = i
+            brace_depth += 1
+        elif ch == "}":
+            brace_depth -= 1
+            if brace_depth == 0 and bracket_depth == 1 and block_start is not None:
+                blocks.append(content[block_start : i + 1])
+                block_start = None
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth -= 1
+            if bracket_depth == 0:
+                break
+
+        i += 1
+
+    return blocks
+
+
 def _parse_vocab_batch(ts_path: Path, start_index: int) -> list[VocabItem]:
     """Read-only parse of VocabEntry objects from a TypeScript batch file."""
     content = ts_path.read_text(encoding="utf-8")
-    blocks = re.split(r"\n  \{\n", content)[1:]
+    blocks = _extract_array_object_blocks(content)
     items: list[VocabItem] = []
 
-    id_re = re.compile(r"^\s*id:\s*'([^']+)'", re.MULTILINE)
+    id_re = re.compile(
+        r"""^\s*["']?id["']?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")""",
+        re.MULTILINE,
+    )
     word_re = re.compile(
-        r"""^\s*word:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")""",
+        r"""^\s*["']?word["']?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")""",
         re.MULTILINE,
     )
     ex_re = re.compile(
-        r"""^\s*exampleSentence:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")""",
+        r"""^\s*["']?exampleSentence["']?\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")""",
         re.MULTILINE,
     )
 
@@ -144,33 +228,50 @@ def _parse_vocab_batch(ts_path: Path, start_index: int) -> list[VocabItem]:
         m_id = id_re.search(block)
         m_word = word_re.search(block)
         m_ex = ex_re.search(block)
-        if not (m_id and m_word and m_ex):
-            raise ValueError(
-                f"Failed to parse VocabEntry #{offset} in {ts_path}: {block[:160]!r}"
-            )
-        word_raw = m_word.group(1) if m_word.group(1) is not None else m_word.group(2)
-        ex_raw = m_ex.group(1) if m_ex.group(1) is not None else m_ex.group(2)
+        if m_id and m_word and m_ex:
+            id_raw = m_id.group(1) if m_id.group(1) is not None else m_id.group(2)
+            word_raw = m_word.group(1) if m_word.group(1) is not None else m_word.group(2)
+            ex_raw = m_ex.group(1) if m_ex.group(1) is not None else m_ex.group(2)
+            item_id = _unescape_js_string(id_raw)
+            word = _unescape_js_string(word_raw)
+            example_sentence = _unescape_js_string(ex_raw)
+        else:
+            try:
+                parsed = json.loads(block)
+                item_id = str(parsed["id"])
+                word = str(parsed["word"])
+                example_sentence = str(parsed["exampleSentence"])
+            except Exception as exc:
+                raise ValueError(
+                    f"Failed to parse VocabEntry #{offset} in {ts_path}: {block[:160]!r}"
+                ) from exc
         items.append(
             VocabItem(
                 index=start_index + offset,
-                id=m_id.group(1),
-                word=_unescape_js_string(word_raw),
-                example_sentence=_unescape_js_string(ex_raw),
+                id=item_id,
+                word=word,
+                example_sentence=example_sentence,
             )
         )
     return items
 
 
 def load_vocab_catalog() -> list[VocabItem]:
-    """Read-only load of all 300 vocab items in exact VOCAB_LIST order (0..299)."""
+    """Read-only load of all vocab items in exact VOCAB_LIST order (core 0..299 + harvested 300+)."""
     batch_a = _parse_vocab_batch(VOCAB_BATCH_A, start_index=0)
     batch_b = _parse_vocab_batch(VOCAB_BATCH_B, start_index=len(batch_a))
-    catalog = batch_a + batch_b
+    core_count = len(batch_a) + len(batch_b)
+    harvested = (
+        _parse_vocab_batch(VOCAB_HARVESTED, start_index=core_count)
+        if VOCAB_HARVESTED.exists()
+        else []
+    )
+    catalog = batch_a + batch_b + harvested
     ids = [item.id for item in catalog]
     if len(ids) != len(set(ids)):
         raise ValueError("Duplicate vocab IDs detected in catalog")
-    if len(catalog) != 300:
-        raise ValueError(f"Expected 300 vocab items, found {len(catalog)}")
+    if len(catalog) < 300:
+        raise ValueError(f"Expected at least 300 vocab items, found {len(catalog)}")
     return catalog
 
 
@@ -185,6 +286,8 @@ def trim_and_polish_waveform(
     fade_out_ms: float = 10.0,
 ) -> np.ndarray:
     """Trim excess leading/trailing silence from Kokoro output without clipping consonants."""
+    import numpy as np
+
     wav = np.asarray(audio, dtype=np.float32).reshape(-1)
     if wav.size == 0:
         raise ValueError("Kokoro returned an empty waveform")
@@ -278,6 +381,8 @@ def _measure_loudnorm(ffmpeg_bin: str, pcm_bytes: bytes) -> dict[str, float] | N
 
 def _active_rms_gain_db(wav: np.ndarray, target_rms_db: float = -18.0) -> float:
     """Fallback linear gain calculation based on active-speech RMS."""
+    import numpy as np
+
     peak = float(np.max(np.abs(wav)))
     if peak < 1e-6:
         return 0.0
@@ -327,6 +432,8 @@ def encode_normalized_mp3(
             )
     else:
         # Short single-word / phrase clip: tile ONLY for EBU R128 loudness estimation.
+        import numpy as np
+
         reps = max(2, int(math.ceil(4.0 / max(duration_sec, 0.1))))
         tiled = np.tile(wav, reps)
         stats = _measure_loudnorm(ffmpeg_bin, tiled.tobytes())
@@ -378,6 +485,8 @@ def encode_normalized_mp3(
 
 
 def _synthesize_text(pipe, text: str, voice: str, speed: float) -> np.ndarray:
+    import numpy as np
+
     chunks: list[np.ndarray] = []
     for _, _, audio in pipe(normalize_for_tts(text), voice=voice, speed=speed):
         if audio is None:
@@ -518,9 +627,24 @@ def _shard_round_robin(items: list[VocabItem], n_shards: int) -> list[list[Vocab
     return [s for s in shards if s]
 
 
+def _has_valid_mp3(path: Path) -> bool:
+    return path.exists() and path.stat().st_size > 0
+
+
+def _find_missing_items(items: list[VocabItem], output_dir: Path) -> list[VocabItem]:
+    return [
+        it
+        for it in items
+        if not (
+            _has_valid_mp3(output_dir / f"{it.id}-w.mp3")
+            and _has_valid_mp3(output_dir / f"{it.id}-ex.mp3")
+        )
+    ]
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Generate 600 British RP (en-GB) Kokoro-82M MP3 clips for IELTS 8.0 vocab."
+        description="Generate British RP (en-GB) Kokoro-82M MP3 clips for IELTS 8.0 core + harvested vocab."
     )
     parser.add_argument(
         "--output-dir",
@@ -538,7 +662,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--limit",
         type=int,
         default=None,
-        help="Only process the first N vocab items in catalog order.",
+        help="Only process the first N vocab items in catalog order (or first N missing with --only-missing).",
     )
     parser.add_argument(
         "--only-ids",
@@ -547,6 +671,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Only process specific vocab IDs (space or comma separated, e.g. v001,v006,v018).",
     )
     mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--only-missing",
+        action="store_true",
+        help="Only select and synthesize entries missing {id}-w.mp3 or {id}-ex.mp3 (fast-exits before loading torch/kokoro if 0 missing).",
+    )
     mode_group.add_argument(
         "--skip-existing",
         action="store_true",
@@ -588,15 +717,11 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
-    ffmpeg_bin = find_ffmpeg()
     catalog = load_vocab_catalog()
     only_ids = _parse_only_ids(args.only_ids)
-    items = _select_items(catalog, only_ids=only_ids, limit=args.limit)
 
     output_dir = args.output_dir.resolve()
     cache_dir = args.cache_dir.expanduser().resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    cache_dir.mkdir(parents=True, exist_ok=True)
 
     # Guard against accidentally placing cache inside the git repo.
     try:
@@ -609,63 +734,68 @@ def main(argv: Iterable[str] | None = None) -> int:
         )
 
     overwrite = bool(args.overwrite)
+    only_missing = bool(args.only_missing)
 
-    # Decide workers & device.
+    # Check which items actually need work BEFORE importing torch / kokoro / numpy.
+    if only_missing:
+        items = _select_items(catalog, only_ids=only_ids, limit=None)
+        pending_items = _find_missing_items(items, output_dir)
+        if args.limit is not None:
+            if args.limit < 1:
+                raise ValueError("--limit must be >= 1")
+            pending_items = pending_items[: args.limit]
+    else:
+        items = _select_items(catalog, only_ids=only_ids, limit=args.limit)
+        pending_items = items if overwrite else _find_missing_items(items, output_dir)
+
+    if not pending_items:
+        print(
+            f"[ielts8-audio] All {len(items) * 2} requested MP3s already exist "
+            f"({len(items)} entries, 0 missing); nothing to do (use --overwrite to regenerate).",
+            flush=True,
+        )
+        return 0
+
+    ffmpeg_bin = find_ffmpeg()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    # Decide workers & device based on actual pending work.
     import torch
 
+    work_count = len(pending_items)
     mps_available = bool(torch.backends.mps.is_available())
     if args.device == "mps":
         device = "mps"
         workers = 1
     elif args.device == "cpu":
         device = "cpu"
-        workers = args.workers if args.workers > 0 else min(4, max(1, len(items)))
+        workers = args.workers if args.workers > 0 else min(4, max(1, work_count))
     else:
         # auto
         if args.workers == 1 and mps_available:
             device = "mps"
             workers = 1
-        elif len(items) <= 8 and mps_available and args.workers == 0:
+        elif work_count <= 8 and mps_available and args.workers == 0:
             device = "mps"
             workers = 1
         else:
             device = "cpu"
             workers = args.workers if args.workers > 0 else min(4, max(1, (os.cpu_count() or 4) // 2))
 
-    workers = max(1, min(workers, len(items)))
+    workers = max(1, min(workers, work_count))
     cpu_threads = max(1, (os.cpu_count() or 4) // workers) if device == "cpu" else 4
 
     print(
         f"[ielts8-audio] Kokoro-82M ({KOKORO_REPO_ID}, lang='{KOKORO_LANG_CODE}') | "
-        f"items={len(items)} ({len(items) * 2} MP3s) | device={device} workers={workers} | "
+        f"pending={work_count}/{len(items)} ({work_count * 2} target MP3s) | "
+        f"device={device} workers={workers} | "
         f"speed=(word={args.word_speed:.2f}, ex={args.example_speed:.2f}) | "
-        f"overwrite={overwrite} | out={output_dir} | cache={cache_dir}",
+        f"only_missing={only_missing} overwrite={overwrite} | out={output_dir} | cache={cache_dir}",
         flush=True,
     )
 
     t0 = time.time()
-
-    # Check which items actually need work when not overwriting.
-    pending_items = items
-    if not overwrite:
-        pending_items = [
-            it
-            for it in items
-            if not (
-                (output_dir / f"{it.id}-w.mp3").exists()
-                and (output_dir / f"{it.id}-w.mp3").stat().st_size > 0
-                and (output_dir / f"{it.id}-ex.mp3").exists()
-                and (output_dir / f"{it.id}-ex.mp3").stat().st_size > 0
-            )
-        ]
-
-    if not pending_items:
-        print(
-            f"[ielts8-audio] All {len(items) * 2} requested MP3s already exist; nothing to do "
-            f"(use --overwrite to regenerate).",
-            flush=True,
-        )
-        return 0
 
     if workers > 1:
         # Ensure HuggingFace weights & voices are cached before spawning workers.
