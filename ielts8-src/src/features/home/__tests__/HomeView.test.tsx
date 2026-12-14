@@ -423,4 +423,181 @@ describe('HomeView', () => {
     expect(screen.queryByText(firstWord.ipa)).toBeNull();
     expect(screen.queryByText(firstWord.exampleSentence)).toBeNull();
   });
+
+  it('choreographs 3 non-uniform entrance layers, mounts completed seal, and gates chevron hover nudge to fine hover pointers', async () => {
+    const state = createDefaultAppState('default');
+    const now = new Date();
+    const todayStr = formatLocalDate(now);
+    const pastIso = new Date(now.getTime() - 86_400_000).toISOString();
+    const nowIso = now.toISOString();
+
+    for (let i = 0; i < 3; i += 1) {
+      state.progress[VOCAB_LIST[i].id] = {
+        box: 1,
+        nextReviewAt: pastIso,
+        lastReviewedAt: pastIso,
+        attempts: 1,
+        correctCount: 1,
+        wrongCount: 0,
+        streak: 1,
+        learnedDate: '2026-12-05',
+        updatedAt: pastIso,
+      };
+    }
+    state.dailyLogs[todayStr] = {
+      date: todayStr,
+      mode: 'floor2',
+      cardsReviewed: 3,
+      newWordsLearned: 0,
+      correctCount: 3,
+      totalAttempts: 3,
+      durationSec: 120,
+      updatedAt: nowIso,
+    };
+    saveLocalState(state);
+
+    const { container } = render(
+      <AppStoreProvider>
+        <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 3 choreography roles: Decoration (header), Lead (hero card), Support (activity strip + sunday strip + preview frame)
+    expect(container.querySelector('header[data-motion-role="decoration"]')).not.toBeNull();
+    expect(container.querySelector('[data-motion-role="lead"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-motion-role="support"]')).toHaveLength(3);
+
+    // Completed check-in seal rendered with MotionPop marker
+    expect(container.querySelector('[data-motion-seal="completed"]')).not.toBeNull();
+
+    // One Entrance Per Container: preview rows stay plain <li> without per-row motion wrappers
+    const previewListItems = container.querySelectorAll('section[aria-labelledby="preview-heading"] ul > li');
+    expect(previewListItems.length).toBeGreaterThan(0);
+    previewListItems.forEach((li) => {
+      expect(li.hasAttribute('data-motion-role')).toBe(false);
+    });
+
+    // Capability-gated 2px chevron hover nudge + tactile press feedback on Sunday card & 365-day heatmap CTA
+    const heatmapBtn = screen.getByRole('button', { name: '365 日熱力圖' });
+    const sundayBtn = screen.getByRole('button', { name: /週日產出/ });
+    const vocabBtn = screen.getByRole('button', { name: '全部詞庫' });
+
+    for (const btn of [heatmapBtn, sundayBtn, vocabBtn]) {
+      expect(btn.className).toContain('group');
+      expect(btn.className).toContain('ui-pressable');
+      expect(btn.className).not.toMatch(/\bhover:/);
+      const chevron = btn.querySelector('svg');
+      expect(chevron).not.toBeNull();
+      const chevronClass = chevron!.getAttribute('class') ?? '';
+      expect(chevronClass).toContain('pointer-fine:group-hover:translate-x-0.5');
+      expect(chevronClass).toContain('motion-reduce:transition-none');
+    }
+  });
+
+  it('supports interruptible accordion switching, spring chevron rotation, and single-source-of-truth audio ripples', async () => {
+    const audioInstances: FakeAudio[] = [];
+    class FakeAudio {
+      src = '';
+      playbackRate = 1;
+      defaultPlaybackRate = 1;
+      preservesPitch = true;
+      paused = true;
+      currentTime = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onpause: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      pause() {
+        this.paused = true;
+      }
+      play() {
+        this.paused = false;
+        audioInstances.push(this);
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('Audio', FakeAudio);
+
+    const { container } = render(
+      <AppStoreProvider>
+        <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const word1 = VOCAB_LIST[0];
+    const word2 = VOCAB_LIST[1];
+
+    const row1Btn = screen.getByRole('button', { name: new RegExp(`^${word1.word}`) });
+    const row2Btn = screen.getByRole('button', { name: new RegExp(`^${word2.word}`) });
+    const speak1Btn = screen.getByRole('button', { name: `朗讀單字 ${word1.word}` });
+    const speak2Btn = screen.getByRole('button', { name: `朗讀單字 ${word2.word}` });
+
+    // Open row 1: drawer uses MotionCollapse (no legacy ui-answer-reveal) and rotates chevron to 180deg
+    fireEvent.click(row1Btn);
+    const drawer1 = document.getElementById(`home-preview-drawer-${word1.id}`);
+    expect(drawer1).not.toBeNull();
+    expect(drawer1!.className).not.toContain('ui-answer-reveal');
+
+    const chevrons = container.querySelectorAll<HTMLElement>('[data-chevron-expanded]');
+    expect(chevrons[0].getAttribute('data-chevron-expanded')).toBe('true');
+    expect(chevrons[0].style.transform).toBe('rotate(180deg)');
+    expect(chevrons[1].getAttribute('data-chevron-expanded')).toBe('false');
+    expect(chevrons[1].style.transform).toBe('rotate(0deg)');
+
+    // Interrupt by switching directly to row 2: row 1 closes while row 2 opens cleanly
+    fireEvent.click(row2Btn);
+    expect(row1Btn.getAttribute('aria-expanded')).toBe('false');
+    expect(row2Btn.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById(`home-preview-drawer-${word1.id}`)).toBeNull();
+    expect(document.getElementById(`home-preview-drawer-${word2.id}`)).not.toBeNull();
+    expect(chevrons[0].style.transform).toBe('rotate(0deg)');
+    expect(chevrons[1].style.transform).toBe('rotate(180deg)');
+
+    // Audio ripple binds strictly to activeAudioKey: word 1 -> word 2 -> example 2 -> ended
+    fireEvent.click(speak1Btn);
+    expect(speak1Btn.getAttribute('data-playing')).toBe('true');
+    expect(speak2Btn.getAttribute('data-playing')).toBe('false');
+    const ripple1 = speak1Btn.querySelector('[data-audio-ripple="word"]');
+    expect(ripple1).not.toBeNull();
+    expect(ripple1!.className).toContain('ui-audio-ripple');
+    expect(ripple1!.className).toContain('motion-reduce:animate-none');
+    expect(speak2Btn.querySelector('[data-audio-ripple]')).toBeNull();
+
+    fireEvent.click(speak2Btn);
+    expect(speak1Btn.getAttribute('data-playing')).toBe('false');
+    expect(speak1Btn.querySelector('[data-audio-ripple]')).toBeNull();
+    expect(speak2Btn.getAttribute('data-playing')).toBe('true');
+    expect(speak2Btn.querySelector('[data-audio-ripple="word"]')).not.toBeNull();
+
+    const speakExample2Btn = screen.getByRole('button', { name: `朗讀例句 ${word2.word}` });
+    fireEvent.click(speakExample2Btn);
+    expect(speak2Btn.getAttribute('data-playing')).toBe('false');
+    expect(speakExample2Btn.getAttribute('data-playing')).toBe('true');
+    const exampleRipple = speakExample2Btn.querySelector('[data-audio-ripple="example"]');
+    expect(exampleRipple).not.toBeNull();
+    expect(exampleRipple!.className).toContain('ui-audio-ripple');
+    expect(exampleRipple!.className).toContain('motion-reduce:animate-none');
+
+    // Collapsing active word stops playback and clears ripple immediately
+    const latestAudio = () => audioInstances[audioInstances.length - 1];
+    fireEvent.click(row2Btn);
+    expect(latestAudio()?.paused).toBe(true);
+    expect(container.querySelector('[data-audio-ripple]')).toBeNull();
+
+    // Ending audio naturally also clears ripple
+    fireEvent.click(speak1Btn);
+    expect(speak1Btn.querySelector('[data-audio-ripple="word"]')).not.toBeNull();
+    act(() => {
+      latestAudio()?.onended?.();
+    });
+    expect(speak1Btn.getAttribute('data-playing')).toBe('false');
+    expect(speak1Btn.querySelector('[data-audio-ripple]')).toBeNull();
+  });
 });
