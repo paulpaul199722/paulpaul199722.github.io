@@ -9,6 +9,14 @@ export interface ClozeSentenceTextProps {
 
 const BLANK_TOKEN = '______';
 
+const BLANK_STATE_EXTRA: Record<ClozeBlankState, string> = {
+  empty: 'bg-paper-recessed/75 text-ink-muted',
+  filled: 'font-medium',
+  correct: 'font-semibold',
+  warn: 'font-semibold',
+  wrong: 'font-semibold',
+};
+
 export function ClozeSentenceText({
   sentence,
   filledWord,
@@ -42,7 +50,10 @@ export function ClozeSentenceText({
     >
       <span>{before}</span>
       <span
-        className="cloze-blank max-w-full break-words [min-width:min(100%,6.5rem)]"
+        className={[
+          'cloze-blank max-w-full break-words [min-width:min(100%,6.5rem)] motion-reduce:transition-none',
+          BLANK_STATE_EXTRA[resolvedState],
+        ].join(' ')}
         data-state={resolvedState}
         aria-label={trimmedFill ? `已填：${trimmedFill}` : '待填空格'}
       >

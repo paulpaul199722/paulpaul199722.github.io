@@ -132,8 +132,9 @@ describe('StudySession', () => {
 
     expect(screen.getByText('2 分鐘完成')).toBeTruthy();
     expect(screen.getByText('訓練完成')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '查看儀表板' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回今日' }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -732,7 +733,7 @@ describe('StudySession', () => {
     const askGeminiBtn = screen.getByRole('button', { name: '問 Gemini 點解錯' });
     expect(askGeminiBtn).toBeTruthy();
     expect(askGeminiBtn.className).toContain('min-h-11');
-    expect(askGeminiBtn.className).toContain('rounded-none');
+    expect(askGeminiBtn.className).toContain('rounded-[var(--radius-control)]');
     expect(askGeminiBtn.className).toContain('border-hairline-default');
 
     await act(async () => {
@@ -1006,23 +1007,25 @@ describe('StudySession', () => {
       buttonsAfterRight.filter((b) => b.getAttribute('data-mcq-state') === 'muted')
     ).toHaveLength(3);
 
-    // Compact calm footer: 單字 / 例句 + 3 ratings visible, NO giant display word, NO open dictionary wall, NO sticky clipping
+    // Unified calm explanation block: Upgrade From + collocation pills + IELTS tip visible immediately,
+    // while full example / paraphrases / word family remain in collapsible drawer (zero layout bounce)
     expect(document.querySelector('.type-display-word')).toBeNull();
     expect(screen.getByRole('button', { name: '單字' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '例句' })).toBeTruthy();
     const goodBtn = screen.getByRole('button', { name: /識晒/ });
     expect(goodBtn.closest('.sticky')).toBeNull();
-    expect(screen.queryByText(entry1.ieltsTip)).toBeNull();
+    expect(screen.getByText(entry1.upgradeFrom)).toBeTruthy();
+    expect(screen.getByText(entry1.collocations[0])).toBeTruthy();
+    expect(screen.getByText(entry1.ieltsTip)).toBeTruthy();
     expect(screen.queryByText(entry1.exampleSentence)).toBeNull();
 
-    // Progressive disclosure drawer expands on demand
+    // Progressive disclosure drawer expands example, paraphrases & word family on demand
     const drawerToggle = screen.getByRole('button', { name: /展開詳情/ });
     expect(drawerToggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(drawerToggle);
     expect(drawerToggle.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText(entry1.exampleSentence)).toBeTruthy();
-    expect(screen.getByText(entry1.collocations.join(' · '))).toBeTruthy();
-    expect(screen.getByText(entry1.ieltsTip)).toBeTruthy();
+    expect(screen.getByText(entry1.paraphrases.join(' · '))).toBeTruthy();
 
     // Rerender same instance with next card -> drawer resets to collapsed automatically
     rerender(
@@ -1045,7 +1048,7 @@ describe('StudySession', () => {
     expect(screen.getByRole('button', { name: /展開詳情/ }).getAttribute('aria-expanded')).toBe(
       'false'
     );
-    expect(screen.queryByText(entry2.ieltsTip)).toBeNull();
+    expect(screen.queryByText(entry2.exampleSentence)).toBeNull();
     cleanup();
 
     // Fresh card 2: pick WRONG distractor -> verify inline states + blank fills with CORRECT answer
@@ -1093,14 +1096,15 @@ describe('StudySession', () => {
     expect(blankEl?.textContent).toBe(entry2.clozeAnswer);
     expect(blankEl?.getAttribute('data-state')).toBe('wrong');
 
-    // Concise refresher (no duplicate zhMeaning on MCQ) + grouped Gemini CTA + collapsed drawer by default
+    // Unified calm explanation (no duplicate zhMeaning on MCQ) + grouped Gemini CTA + collapsed example drawer by default
     expect(screen.getAllByText(entry2.zhMeaning)).toHaveLength(1);
     expect(document.querySelector('.type-display-word')).toBeNull();
     expect(screen.getByRole('button', { name: '問 Gemini 點解錯' })).toBeTruthy();
+    expect(screen.getByText(entry2.ieltsTip)).toBeTruthy();
     expect(screen.getByRole('button', { name: /展開詳情/ }).getAttribute('aria-expanded')).toBe(
       'false'
     );
-    expect(screen.queryByText(entry2.ieltsTip)).toBeNull();
+    expect(screen.queryByText(entry2.exampleSentence)).toBeNull();
   });
 
   it('keeps Stage 3 dictation audio bar mounted after reveal so sentence stays stationary and replayable', () => {
@@ -1250,5 +1254,106 @@ describe('StudySession', () => {
     // Subsequent discrete Enter grades cleanly
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(onGrade).toHaveBeenCalledTimes(1);
+  });
+
+  it('enforces warm folio typography, >=16px recessed cloze input, tactile >=48px rating buttons, and ceremonial completion navigation', async () => {
+    const onNavigateDashboard = vi.fn();
+    const state = createDefaultAppState('default');
+    const pastIso = new Date(Date.now() - 86_400_000).toISOString();
+    const entry = VOCAB_LIST[0];
+
+    state.progress[entry.id] = {
+      box: 1,
+      nextReviewAt: pastIso,
+      lastReviewedAt: pastIso,
+      attempts: 1,
+      correctCount: 1,
+      wrongCount: 0,
+      streak: 1,
+      learnedDate: '2026-12-01',
+      updatedAt: pastIso,
+    };
+    saveLocalState(state);
+
+    const { unmount } = render(
+      <StudyCardPrompt
+        item={{
+          entry,
+          stage: 'learn_mcq',
+          isNew: true,
+          isDue: false,
+          overdueDays: 0,
+          attemptKey: 1,
+          requeuedThisSession: false,
+        }}
+        isStarred={false}
+        onToggleStar={vi.fn()}
+        speech={{
+          isSupported: true,
+          isSpeaking: false,
+          activeAudioKey: null,
+          speak: vi.fn(),
+          stop: vi.fn(),
+          availableAccent: 'en-GB',
+        }}
+        onGrade={vi.fn()}
+      />
+    );
+
+    // Stage 1A uses Newsreader .type-headword lockup
+    const headword = screen.getByRole('heading', { level: 2, name: entry.word });
+    expect(headword.className).toContain('type-headword');
+    expect(screen.getByText('Upgrade From')).toBeTruthy();
+    unmount();
+
+    // Guided Cloze uses >=16px recessed rounded input + tactile >=48px Leitner rating buttons
+    render(
+      <AppStoreProvider>
+        <StudySession
+          mode="floor2"
+          onExit={vi.fn()}
+          onNavigateDashboard={onNavigateDashboard}
+        />
+      </AppStoreProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const clozeInput = screen.getByLabelText(/輸入空格詞彙/);
+    expect(clozeInput.className).toContain('text-base');
+    expect(clozeInput.className).toContain('bg-paper-recessed');
+    expect(clozeInput.className).toContain('rounded-[var(--radius-control)]');
+
+    fireEvent.change(clozeInput, { target: { value: entry.clozeAnswer } });
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+
+    const againBtn = screen.getByRole('button', { name: /重溫/ });
+    const hardBtn = screen.getByRole('button', { name: /有啲難/ });
+    const goodBtn = screen.getByRole('button', { name: /識晒/ });
+    expect(againBtn.className).toContain('min-h-[56px]');
+    expect(hardBtn.className).toContain('min-h-[56px]');
+    expect(goodBtn.className).toContain('min-h-[56px]');
+    fireEvent.click(goodBtn);
+
+    // Finish remaining 2 new cards in floor2 queue
+    for (let i = 0; i < 2; i += 1) {
+      fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+      const option = screen
+        .getByRole('group', { name: '選擇填入空格嘅詞彙' })
+        .querySelector('button')!;
+      fireEvent.click(option);
+      fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+    }
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('複習張數')).toBeTruthy();
+    expect(screen.getByText('新詞數')).toBeTruthy();
+    expect(screen.getByText('本輪詞彙回顧')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看儀表板' }));
+    expect(onNavigateDashboard).toHaveBeenCalledTimes(1);
   });
 });
