@@ -502,6 +502,7 @@ describe('DashboardView', () => {
 
     const svg = within(section).getByRole('img', { name: /寫作 Band 趨勢圖：共 1 篇評分/ });
     expect(svg.querySelector('polyline')).toBeNull();
+    expect(svg.querySelector('path[data-trend-path="true"]')).toBeNull();
 
     const circles = Array.from(svg.querySelectorAll('circle'));
     expect(circles.length).toBeGreaterThanOrEqual(1);
@@ -638,17 +639,19 @@ describe('DashboardView', () => {
     const svg = within(section).getByRole('img', {
       name: /寫作 Band 趨勢圖：共 7 篇評分，由 2026-12-06 Band 6\.0 至 2027-02-14 Band 8\.0/,
     });
-    const polyline = svg.querySelector('polyline');
-    expect(polyline).toBeTruthy();
-    const coords = (polyline!.getAttribute('points') ?? '').trim().split(/\s+/);
-    expect(coords).toHaveLength(7);
+    const trendPath = svg.querySelector('path[data-trend-path="true"]');
+    expect(trendPath).toBeTruthy();
+    const dAttr = trendPath!.getAttribute('d') ?? '';
+    expect(dAttr).not.toContain('NaN');
+    const coordMatches = Array.from(
+      dAttr.matchAll(/[ML]\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g),
+    );
+    expect(coordMatches).toHaveLength(7);
 
     let prevX = -Infinity;
-    for (const pair of coords) {
-      expect(pair).not.toContain('NaN');
-      const [xStr, yStr] = pair.split(',');
-      const x = Number(xStr);
-      const y = Number(yStr);
+    for (const match of coordMatches) {
+      const x = Number(match[1]);
+      const y = Number(match[2]);
       expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
       expect(x).toBeGreaterThan(prevX);
       prevX = x;
@@ -1085,5 +1088,104 @@ describe('DashboardView', () => {
     fireEvent.click(screen.getByRole('tab', { name: '總覽' }));
     expect(screen.getByText('執行紀錄')).toBeTruthy();
     expect(screen.getByText('留存掌握')).toBeTruthy();
+  });
+
+  it('keeps dashboard motion transitions interruptible across rapid section swaps, GPU scaleX bars, quarter pills, and copy icon feedback', async () => {
+    const state = createDefaultAppState('default');
+    const nowIso = new Date().toISOString();
+
+    state.progress[VOCAB_LIST[0].id] = {
+      box: 5,
+      nextReviewAt: nowIso,
+      lastReviewedAt: nowIso,
+      attempts: 6,
+      correctCount: 6,
+      wrongCount: 0,
+      streak: 6,
+      learnedDate: '2026-12-01',
+      updatedAt: nowIso,
+    };
+    state.progress[VOCAB_LIST[1].id] = {
+      box: 2,
+      nextReviewAt: nowIso,
+      lastReviewedAt: nowIso,
+      attempts: 3,
+      correctCount: 2,
+      wrongCount: 1,
+      streak: 1,
+      learnedDate: '2026-12-02',
+      updatedAt: nowIso,
+    };
+    saveLocalState(state);
+
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origOpen = window.open;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    window.open = vi.fn().mockReturnValue({});
+
+    try {
+      const { container } = render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+
+      await flushStoreSync();
+
+      // 1. GPU scaleX Leitner ladder bars render for populated boxes (Box 5 & Box 2)
+      const box5Bar = container.querySelector('[data-box-bar="5"]') as HTMLElement | null;
+      const box2Bar = container.querySelector('[data-box-bar="2"]') as HTMLElement | null;
+      expect(box5Bar).toBeTruthy();
+      expect(box2Bar).toBeTruthy();
+      expect(box5Bar!.className).toContain('origin-left');
+      expect(box5Bar!.style.transform).toContain('scaleX(');
+
+      // 2. Rapid section switching never leaves stale sections mounted in test env
+      fireEvent.click(screen.getByRole('tab', { name: '進度' }));
+      fireEvent.click(screen.getByRole('tab', { name: '寫作電台' }));
+      fireEvent.click(screen.getByRole('tab', { name: '每季模考' }));
+      expect(screen.queryByText('執行紀錄')).toBeNull();
+      expect(screen.queryByText('寫作 Band 趨勢')).toBeNull();
+      expect(screen.getByText('每季檢視（2026-12 → 2027-Q4）')).toBeTruthy();
+
+      // 3. Quarter spotlight pill moves uniquely and switching inline forms from Q1 -> Q2 stays single & clean
+      const spotlightGroup = screen.getByRole('group', { name: '快速切換焦點季度' });
+      expect(spotlightGroup.querySelectorAll('[data-quarter-pill="active"]')).toHaveLength(1);
+      fireEvent.click(within(spotlightGroup).getByRole('button', { name: '2027 Q2' }));
+      expect(spotlightGroup.querySelectorAll('[data-quarter-pill="active"]')).toHaveLength(1);
+      expect(container.querySelector('[data-band-stamp="true"]')).toBeTruthy();
+
+      const recordButtons = screen.getAllByRole('button', { name: '記錄' });
+      fireEvent.click(recordButtons[0]); // open 2026-12 editor
+      expect(container.querySelectorAll('form')).toHaveLength(1);
+      fireEvent.click(screen.getAllByRole('button', { name: '記錄' })[0]); // directly switch to next quarter editor
+      expect(container.querySelectorAll('form')).toHaveLength(1);
+
+      // 4. Switch to 寫作電台 and confirm Copy <-> Check feedback icon updates on handoff
+      fireEvent.click(screen.getByRole('tab', { name: '寫作電台' }));
+      const radioSection = screen.getByRole('region', {
+        name: '本週弱詞 3 分鐘英式電台獨白',
+      });
+      expect(radioSection.querySelector('[data-radio-icon="copy"]')).toBeTruthy();
+      fireEvent.click(
+        within(radioSection).getByRole('button', {
+          name: '複製電台獨白 Prompt 去 Gemini',
+        }),
+      );
+      await waitFor(() => {
+        expect(radioSection.querySelector('[data-radio-icon="check"]')).toBeTruthy();
+      });
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, 'clipboard', origClipboard);
+      } else {
+        delete (navigator as { clipboard?: Clipboard }).clipboard;
+      }
+      window.open = origOpen;
+    }
   });
 });

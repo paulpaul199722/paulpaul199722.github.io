@@ -1,6 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { parseGeminiFeedbackScores } from '../../lib/geminiHandoff';
+import {
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  SPRING_SNAPPY,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
 import type { KpiMetrics } from '../../lib/srs';
 import type { WritingEntry } from '../../types/ielts';
 import { Badge, Button, Card, ProgressBar } from '../../components/ui';
@@ -130,6 +138,7 @@ export function WritingTrendCard({
   writings,
   className = '',
 }: WritingTrendCardProps) {
+  const reducedMotion = useReducedMotion();
   const trendChartWrapRef = useRef<HTMLDivElement | null>(null);
   const [trendSvgWidth, setTrendSvgWidth] = useState(TREND_DEFAULT_SVG_WIDTH);
   const [selectedWritingId, setSelectedWritingId] = useState<string | null>(null);
@@ -174,6 +183,13 @@ export function WritingTrendCard({
         : null,
     [scoredWritings, trendSvgWidth],
   );
+
+  const trendPathD = useMemo(() => {
+    if (!trendChart || trendChart.points.length < 2) return '';
+    return trendChart.points
+      .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`)
+      .join(' ');
+  }, [trendChart]);
 
   const latestScored =
     scoredWritings.length > 0 ? scoredWritings[scoredWritings.length - 1] : null;
@@ -385,7 +401,7 @@ export function WritingTrendCard({
                 vectorEffect="non-scaling-stroke"
               />
 
-              {/* Single-Point Datum Guide or Multi-Point Area + Polyline */}
+              {/* Single-Point Datum Guide or Multi-Point Area + Animated Path */}
               {trendChart.points.length === 1 ? (
                 <line
                   x1={trendChart.points[0].x}
@@ -400,19 +416,51 @@ export function WritingTrendCard({
               ) : (
                 <>
                   {trendChart.areaPolygonPoints && (
-                    <polygon
+                    <m.polygon
                       points={trendChart.areaPolygonPoints}
                       fill={`url(#${trendGradientId})`}
+                      initial={
+                        IS_TEST_ENV || reducedMotion ? false : { opacity: 0 }
+                      }
+                      animate={{ opacity: 1 }}
+                      transition={
+                        reducedMotion
+                          ? TRANSITION_REDUCED
+                          : { duration: 0.32, delay: 0.18, ease: EASE_OUT_EXPO }
+                      }
                     />
                   )}
-                  <polyline
-                    fill="none"
-                    stroke="var(--pine-solid)"
-                    strokeWidth={2}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    points={trendChart.polylinePoints}
-                  />
+                  {trendPathD && (
+                    <m.path
+                      data-trend-path="true"
+                      d={trendPathD}
+                      fill="none"
+                      stroke="var(--pine-solid)"
+                      strokeWidth={2}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      initial={
+                        IS_TEST_ENV || reducedMotion
+                          ? false
+                          : { pathLength: 0, opacity: 0.45 }
+                      }
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={
+                        reducedMotion
+                          ? TRANSITION_REDUCED
+                          : {
+                              pathLength: {
+                                duration: 0.55,
+                                ease: EASE_OUT_EXPO,
+                              },
+                              opacity: {
+                                duration: 0.18,
+                                ease: EASE_OUT_EXPO,
+                              },
+                            }
+                      }
+                    />
+                  )}
                 </>
               )}
 
@@ -490,7 +538,7 @@ export function WritingTrendCard({
                     <circle cx={pt.x} cy={pt.y} r={22} fill="transparent" />
                     {isSelected ? (
                       <>
-                        <circle
+                        <m.circle
                           cx={pt.x}
                           cy={pt.y}
                           r={8}
@@ -498,14 +546,42 @@ export function WritingTrendCard({
                           stroke="var(--pine-ink)"
                           strokeOpacity={0.45}
                           strokeWidth={1.25}
+                          style={{
+                            transformBox: 'fill-box',
+                            transformOrigin: 'center',
+                          }}
+                          initial={
+                            IS_TEST_ENV
+                              ? false
+                              : reducedMotion
+                                ? { opacity: 0 }
+                                : { scale: 0.9, opacity: 0 }
+                          }
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={
+                            reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY
+                          }
                         />
-                        <circle
+                        <m.circle
                           cx={pt.x}
                           cy={pt.y}
                           r={4.25}
                           fill="var(--pine-ink)"
                           stroke="var(--paper-surface)"
                           strokeWidth={1.5}
+                          style={{
+                            transformBox: 'fill-box',
+                            transformOrigin: 'center',
+                          }}
+                          initial={
+                            IS_TEST_ENV || reducedMotion
+                              ? false
+                              : { scale: 0.9 }
+                          }
+                          animate={{ scale: 1 }}
+                          transition={
+                            reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY
+                          }
                         />
                       </>
                     ) : (

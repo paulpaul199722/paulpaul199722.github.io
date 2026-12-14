@@ -1,5 +1,16 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Check, Edit3 } from 'lucide-react';
+import {
+  IS_TEST_ENV,
+  LayoutGroup,
+  MotionCollapse,
+  MotionPop,
+  SPRING_DELIGHT,
+  SPRING_PILL,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
 import type { QuarterId, QuarterlyCheckin } from '../../types/ielts';
 import { Badge, Button, Card } from '../../components/ui';
 import {
@@ -33,6 +44,9 @@ export function QuarterlyCheckinsCard({
   numberFormatter,
   className = '',
 }: QuarterlyCheckinsCardProps) {
+  const reducedMotion = useReducedMotion();
+  const quarterGroupId = useId();
+  const didMountStampRef = useRef(false);
   const [editingQuarter, setEditingQuarter] = useState<QuarterId | null>(null);
   const [confirmClearQuarter, setConfirmClearQuarter] =
     useState<QuarterId | null>(null);
@@ -42,6 +56,10 @@ export function QuarterlyCheckinsCard({
     useState<QuarterId | null>(null);
   const [spotlightOverride, setSpotlightOverride] =
     useState<QuarterId | null>(null);
+
+  useEffect(() => {
+    didMountStampRef.current = true;
+  }, []);
 
   const defaultSpotlightQuarter = useMemo<QuarterId>(() => {
     for (let i = QUARTERS.length - 1; i >= 0; i -= 1) {
@@ -169,44 +187,61 @@ export function QuarterlyCheckinsCard({
 
       {/* Quarter Spotlight: Pill Selector + Overall Band Editorial Stamp + 4-Skill Cards */}
       <div className="mt-4 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:p-4">
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label="快速切換焦點季度"
-        >
-          {QUARTERS.map((q) => {
-            const selected = q.id === activeSpotlightQuarter;
-            const recorded = hasCheckinContent(checkins[q.id]);
-            return (
-              <button
-                key={q.id}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => setSpotlightOverride(q.id)}
-                className={[
-                  'inline-flex min-h-11 pointer-fine:min-h-9 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium cursor-pointer ui-pressable motion-reduce:transition-none',
-                  selected
-                    ? 'bg-paper-surface text-ink-primary border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none'
-                    : 'bg-transparent text-ink-secondary border border-transparent ui-hover-surface',
-                ].join(' ')}
-              >
-                <span className="font-ipa tabular-nums-data">{q.label}</span>
-                {recorded && (
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 rounded-full bg-pine-solid"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <LayoutGroup id={quarterGroupId}>
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="快速切換焦點季度"
+          >
+            {QUARTERS.map((q) => {
+              const selected = q.id === activeSpotlightQuarter;
+              const recorded = hasCheckinContent(checkins[q.id]);
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setSpotlightOverride(q.id)}
+                  className={[
+                    'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium cursor-pointer ui-pressable transition-colors duration-150 motion-reduce:transition-none',
+                    selected
+                      ? 'text-ink-primary'
+                      : 'text-ink-secondary ui-hover-surface',
+                  ].join(' ')}
+                >
+                  {selected && (
+                    <m.span
+                      layoutId={
+                        IS_TEST_ENV ? undefined : 'dashboard-quarter-pill'
+                      }
+                      aria-hidden="true"
+                      data-quarter-pill="active"
+                      className="pointer-events-none absolute inset-0 rounded-full bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none"
+                      transition={
+                        reducedMotion ? TRANSITION_REDUCED : SPRING_PILL
+                      }
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <span className="font-ipa tabular-nums-data">{q.label}</span>
+                    {recorded && (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 rounded-full bg-pine-solid"
+                      />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
 
         <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)] md:items-center">
           {/* Overall Band Stamp */}
           <div
             className={[
-              'flex items-center justify-between gap-3 rounded-[var(--radius-control)] border px-4 py-3.5',
+              'flex items-center justify-between gap-3 rounded-[var(--radius-control)] border px-4 py-3.5 transition-colors duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
               spotlightReachedTarget
                 ? 'bg-status-ok-bg border-status-ok-border'
                 : 'bg-paper-surface border-hairline-default',
@@ -220,7 +255,22 @@ export function QuarterlyCheckinsCard({
                 {spotlightReachedTarget ? '已達 Band 8.0 目標' : '模考估計總分'}
               </p>
             </div>
-            <div className="shrink-0 text-right">
+            <m.div
+              key={`${activeSpotlightQuarter}-${spotlightOverall ?? 'empty'}`}
+              data-band-stamp="true"
+              initial={
+                IS_TEST_ENV || !didMountStampRef.current
+                  ? false
+                  : reducedMotion
+                    ? { opacity: 0.65 }
+                    : { opacity: 0, scale: 0.9, y: 4 }
+              }
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={
+                reducedMotion ? TRANSITION_REDUCED : SPRING_DELIGHT
+              }
+              className="shrink-0 text-right"
+            >
               <span className="block text-[11px] font-medium text-ink-tertiary">
                 Band
               </span>
@@ -233,7 +283,7 @@ export function QuarterlyCheckinsCard({
               >
                 {formatBand(spotlightOverall)}
               </span>
-            </div>
+            </m.div>
           </div>
 
           {/* 4-Skill Band Cards + Vocab Estimate */}
@@ -302,10 +352,15 @@ export function QuarterlyCheckinsCard({
                       </Badge>
                     )}
                     {savedQuarterNotice === q.id && !isEditing && (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-status-ok-text">
+                      <MotionPop
+                        delight
+                        y={4}
+                        initialScale={0.92}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-status-ok-text"
+                      >
                         <Check className="size-3.5" aria-hidden="true" />
                         已儲存
-                      </span>
+                      </MotionPop>
                     )}
                   </div>
 
@@ -359,204 +414,217 @@ export function QuarterlyCheckinsCard({
                 </Button>
               </div>
 
-              {isEditing && (
-                <form
-                  noValidate
-                  onSubmit={(e) => handleSaveCheckin(e, q.id)}
-                  className="mt-3.5 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-4 sm:p-5 space-y-4"
+              <MotionCollapse open={isEditing}>
+                <div
+                  className={[
+                    'pt-3.5',
+                    !isEditing ? 'pointer-events-none' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label
-                        htmlFor={`vocab-est-${q.id}`}
-                        className="block type-label mb-1.5"
-                      >
-                        詞量估計
-                      </label>
-                      <input
-                        id={`vocab-est-${q.id}`}
-                        name="vocabEstimate"
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        placeholder="7500"
-                        value={draft.vocabEstimate}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            vocabEstimate: e.target.value,
-                          }))
-                        }
-                        className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary tabular-nums-data"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor={`unknown-300-${q.id}`}
-                        className="block type-label mb-1.5"
-                      >
-                        生字數 / 300
-                      </label>
-                      <input
-                        id={`unknown-300-${q.id}`}
-                        name="unknownPer300"
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        max={300}
-                        placeholder="8"
-                        value={draft.unknownPer300}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            unknownPer300: e.target.value,
-                          }))
-                        }
-                        className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary tabular-nums-data"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 mt-1 mb-2.5">
-                      <span className="type-label">分項成績（0.5 級距）</span>
-                      {draftOverall !== null ? (
-                        <Badge
-                          tone={draftOverall >= 8.0 ? 'ok' : 'pine'}
-                          size="sm"
+                  <form
+                    noValidate
+                    onSubmit={(e) => handleSaveCheckin(e, q.id)}
+                    className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-4 sm:p-5 space-y-4"
+                  >
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor={`vocab-est-${q.id}`}
+                          className="block type-label mb-1.5"
                         >
-                          Overall {draftOverall.toFixed(1)}
-                          {draftOverall >= 8.0 ? ' · 達標' : ''}
-                        </Badge>
-                      ) : (
-                        filledSkillsCount > 0 && (
-                          <span className="text-xs text-ink-tertiary">
-                            填齊 4 科自動計算 Overall
-                          </span>
-                        )
-                      )}
+                          詞量估計
+                        </label>
+                        <input
+                          id={`vocab-est-${q.id}`}
+                          name="vocabEstimate"
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          placeholder="7500"
+                          value={draft.vocabEstimate}
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              vocabEstimate: e.target.value,
+                            }))
+                          }
+                          className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary tabular-nums-data"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={`unknown-300-${q.id}`}
+                          className="block type-label mb-1.5"
+                        >
+                          生字數 / 300
+                        </label>
+                        <input
+                          id={`unknown-300-${q.id}`}
+                          name="unknownPer300"
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={300}
+                          placeholder="8"
+                          value={draft.unknownPer300}
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              unknownPer300: e.target.value,
+                            }))
+                          }
+                          className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary tabular-nums-data"
+                        />
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                      {SKILL_FIELDS.map(([field, label]) => (
-                        <div key={field}>
-                          <label
-                            htmlFor={`${field}-${q.id}`}
-                            className="block text-xs font-medium text-ink-secondary mb-1.5"
-                          >
-                            {label}
-                          </label>
-                          <input
-                            id={`${field}-${q.id}`}
-                            name={field}
-                            type="number"
-                            inputMode="decimal"
-                            min={0}
-                            max={9}
-                            step={0.5}
-                            placeholder="7.5"
-                            value={draft[field]}
-                            onChange={(e) =>
-                              setDraft((prev) => ({
-                                ...prev,
-                                [field]: e.target.value,
-                              }))
-                            }
-                            className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary font-ipa tabular-nums-data"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
 
-                  <div>
-                    <label
-                      htmlFor={`notes-${q.id}`}
-                      className="block type-label mb-1.5"
-                    >
-                      筆記
-                    </label>
-                    <textarea
-                      id={`notes-${q.id}`}
-                      name="notes"
-                      rows={2}
-                      placeholder="弱項或下季重點…"
-                      value={draft.notes}
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          notes: e.target.value,
-                        }))
-                      }
-                      className="w-full rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2.5 text-base text-ink-primary"
-                    />
-                  </div>
-
-                  {checkinError && (
-                    <p
-                      role="alert"
-                      className="rounded-[var(--radius-control)] bg-status-err-bg border border-status-err-border px-3.5 py-2.5 text-sm text-status-err-text"
-                    >
-                      {checkinError}
-                    </p>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <div>
-                      {hasContent && confirmClearQuarter !== q.id && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setConfirmClearQuarter(q.id)}
-                          className="text-status-err-text"
-                        >
-                          清除
-                        </Button>
-                      )}
-                      {hasContent && confirmClearQuarter === q.id && (
-                        <div
-                          role="alert"
-                          className="flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-status-err-border bg-status-err-bg px-3 py-1.5"
-                        >
-                          <span className="text-xs font-medium text-status-err-text">
-                            確定清除此季紀錄？
-                          </span>
-                          <Button
-                            variant="danger"
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 mt-1 mb-2.5">
+                        <span className="type-label">分項成績（0.5 級距）</span>
+                        {draftOverall !== null ? (
+                          <Badge
+                            tone={draftOverall >= 8.0 ? 'ok' : 'pine'}
                             size="sm"
-                            onClick={() => handleClearCheckin(q.id)}
                           >
-                            確認清除
-                          </Button>
+                            Overall {draftOverall.toFixed(1)}
+                            {draftOverall >= 8.0 ? ' · 達標' : ''}
+                          </Badge>
+                        ) : (
+                          filledSkillsCount > 0 && (
+                            <span className="text-xs text-ink-tertiary">
+                              填齊 4 科自動計算 Overall
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        {SKILL_FIELDS.map(([field, label]) => (
+                          <div key={field}>
+                            <label
+                              htmlFor={`${field}-${q.id}`}
+                              className="block text-xs font-medium text-ink-secondary mb-1.5"
+                            >
+                              {label}
+                            </label>
+                            <input
+                              id={`${field}-${q.id}`}
+                              name={field}
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              max={9}
+                              step={0.5}
+                              placeholder="7.5"
+                              value={draft[field]}
+                              onChange={(e) =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  [field]: e.target.value,
+                                }))
+                              }
+                              className="w-full min-h-11 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2 text-base text-ink-primary font-ipa tabular-nums-data"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={`notes-${q.id}`}
+                        className="block type-label mb-1.5"
+                      >
+                        筆記
+                      </label>
+                      <textarea
+                        id={`notes-${q.id}`}
+                        name="notes"
+                        rows={2}
+                        placeholder="弱項或下季重點…"
+                        value={draft.notes}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            notes: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-[var(--radius-control)] bg-paper-surface border border-hairline-default focus:border-pine-solid px-3.5 py-2.5 text-base text-ink-primary"
+                      />
+                    </div>
+
+                    <MotionCollapse open={Boolean(checkinError)}>
+                      {checkinError && (
+                        <p
+                          role="alert"
+                          className="rounded-[var(--radius-control)] bg-status-err-bg border border-status-err-border px-3.5 py-2.5 text-sm text-status-err-text"
+                        >
+                          {checkinError}
+                        </p>
+                      )}
+                    </MotionCollapse>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div>
+                        {hasContent && confirmClearQuarter !== q.id && (
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => setConfirmClearQuarter(null)}
+                            onClick={() => setConfirmClearQuarter(q.id)}
+                            className="text-status-err-text"
                           >
-                            取消清除
+                            清除
                           </Button>
-                        </div>
-                      )}
+                        )}
+                        <MotionCollapse
+                          open={hasContent && confirmClearQuarter === q.id}
+                        >
+                          <div
+                            role="alert"
+                            className="flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-status-err-border bg-status-err-bg px-3 py-1.5"
+                          >
+                            <span className="text-xs font-medium text-status-err-text">
+                              確定清除此季紀錄？
+                            </span>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              onClick={() => handleClearCheckin(q.id)}
+                            >
+                              確認清除
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setConfirmClearQuarter(null)}
+                            >
+                              取消清除
+                            </Button>
+                          </div>
+                        </MotionCollapse>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEditingQuarter(null);
+                            setConfirmClearQuarter(null);
+                            setCheckinError(null);
+                          }}
+                        >
+                          取消
+                        </Button>
+                        <Button type="submit" variant="primary" size="sm">
+                          儲存
+                        </Button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setEditingQuarter(null);
-                          setConfirmClearQuarter(null);
-                          setCheckinError(null);
-                        }}
-                      >
-                        取消
-                      </Button>
-                      <Button type="submit" variant="primary" size="sm">
-                        儲存
-                      </Button>
-                    </div>
-                  </div>
-                </form>
-              )}
+                  </form>
+                </div>
+              </MotionCollapse>
             </div>
           );
         })}

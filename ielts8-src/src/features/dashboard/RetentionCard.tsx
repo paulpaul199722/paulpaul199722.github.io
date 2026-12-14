@@ -1,8 +1,18 @@
 import { ArrowRight } from 'lucide-react';
+import {
+  IS_TEST_ENV,
+  SPRING_SNAPPY,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
 import type { KpiMetrics } from '../../lib/srs';
 import type { BoxLevel, SessionMode } from '../../types/ielts';
 import { Button, Card, ProgressBar } from '../../components/ui';
 import { BOX_TIERS, Q1_MATURE_TARGET } from './dashboardHelpers';
+
+/** Non-linear 0..95ms cascade delays for Box 5 -> Box 0 ladder bars (total settle <= 280ms) */
+const LADDER_STAGGER_DELAYS = [0, 0.025, 0.045, 0.065, 0.08, 0.095] as const;
 
 export interface RetentionCardProps {
   kpi: KpiMetrics;
@@ -21,6 +31,7 @@ export function RetentionCard({
   onStartStudy,
   className = '',
 }: RetentionCardProps) {
+  const reducedMotion = useReducedMotion();
   const startedCount = totalVocabCount - unseenCount;
   const maxBoxCount = Math.max(
     10,
@@ -72,34 +83,44 @@ export function RetentionCard({
         />
       </div>
 
-      {/* Stacked Corpus Proportion Overview Bar (Uxcel style) */}
+      {/* Stacked Corpus Proportion Overview Bar (GPU single scaleX container unfold) */}
       <div className="mt-4">
         <div
-          className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-paper-recessed"
+          className="h-2 w-full overflow-hidden rounded-full bg-paper-recessed"
           role="img"
           aria-label={`詞彙分佈：Box 5 ${boxCounts[5]} 詞，Box 1 至 4 共 ${
             boxCounts[1] + boxCounts[2] + boxCounts[3] + boxCounts[4]
           } 詞，Box 0 ${boxCounts[0]} 詞，未學 ${unseenCount} 詞`}
         >
-          {BOX_TIERS.map((tier) => {
-            const count = boxCounts[tier.box];
-            if (count <= 0) return null;
-            return (
-              <div
-                key={tier.box}
-                className={`h-full ${tier.barCls}`}
-                style={{ width: `${(count / totalVocabCount) * 100}%` }}
-              />
-            );
-          })}
+          <m.div
+            initial={IS_TEST_ENV || reducedMotion ? false : { scaleX: 0 }}
+            animate={{ scaleX: 1 }}
+            transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+            style={IS_TEST_ENV ? { transform: 'scaleX(1)' } : undefined}
+            className="flex h-full w-full origin-left gap-0.5"
+          >
+            {BOX_TIERS.map((tier) => {
+              const count = boxCounts[tier.box];
+              if (count <= 0) return null;
+              return (
+                <div
+                  key={tier.box}
+                  className={`h-full ${tier.barCls}`}
+                  style={{ width: `${(count / totalVocabCount) * 100}%` }}
+                />
+              );
+            })}
+          </m.div>
         </div>
       </div>
 
       {/* Stepped Horizontal Box 5 -> Box 0 Ladder (Codecademy + Uxcel) */}
       <div className="mt-4 flex-1 space-y-2.5" aria-label="各層記憶箱字數分佈">
-        {BOX_TIERS.map((tier) => {
+        {BOX_TIERS.map((tier, idx) => {
           const count = boxCounts[tier.box];
           const ratio = maxBoxCount > 0 ? count / maxBoxCount : 0;
+          const targetScale = Math.max(0.05, ratio);
+          const staggerDelay = LADDER_STAGGER_DELAYS[idx] ?? 0.095;
           return (
             <div
               key={tier.box}
@@ -120,11 +141,27 @@ export function RetentionCard({
 
               <div className="h-2 w-full overflow-hidden rounded-full bg-paper-recessed">
                 {count > 0 && (
-                  <div
-                    className={`h-full w-full origin-left rounded-full ${tier.barCls} transition-transform duration-200 ease-[var(--ease-out)] motion-reduce:transition-none`}
-                    style={{
-                      transform: `scaleX(${Math.max(0.05, ratio)})`,
-                    }}
+                  <m.div
+                    data-box-bar={tier.box}
+                    initial={
+                      IS_TEST_ENV
+                        ? false
+                        : reducedMotion
+                          ? { opacity: 0, scaleX: targetScale }
+                          : { scaleX: 0 }
+                    }
+                    animate={{ opacity: 1, scaleX: targetScale }}
+                    transition={
+                      reducedMotion
+                        ? TRANSITION_REDUCED
+                        : { ...SPRING_SNAPPY, delay: staggerDelay }
+                    }
+                    style={
+                      IS_TEST_ENV
+                        ? { transform: `scaleX(${targetScale})` }
+                        : undefined
+                    }
+                    className={`h-full w-full origin-left rounded-full ${tier.barCls} motion-reduce:transition-none`}
                   />
                 )}
               </div>
