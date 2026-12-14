@@ -356,7 +356,7 @@ const HistoryEntryRow = forwardRef<HTMLDivElement, HistoryEntryRowProps>(
                     <GeminiBandScoreBar scores={parsedScores} compact />
                   )}
                   {cleanedFeedback.trim() && (
-                    <MarkdownView content={cleanedFeedback} />
+                    <MarkdownView content={cleanedFeedback} interactiveWords />
                   )}
                 </div>
               )}

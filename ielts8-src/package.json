@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "validate:vocab": "node scripts/validate-vocab.mjs"
+    "validate:vocab": "node scripts/validate-vocab.mjs",
+    "audit:lexicon": "node scripts/audit-click-lexicon.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.4",

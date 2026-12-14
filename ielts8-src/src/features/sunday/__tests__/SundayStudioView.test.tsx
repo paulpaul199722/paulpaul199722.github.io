@@ -1654,6 +1654,15 @@ describe('SundayStudioView', () => {
     expect(examinerAside.querySelector('[data-lookup-word="rawCodeToken"]')).toBeNull();
     expect(examinerAside.querySelector('[data-lookup-word="fencedCodeWord"]')).toBeNull();
 
+    // 5. SundayHistoryList archived AI feedback also enables interactiveWords while keeping code plain
+    const historySection = screen
+      .getByRole('heading', { name: '產出紀錄' })
+      .closest('section')!;
+    expect(historySection.querySelector('[data-lookup-word="exacerbate"]')).not.toBeNull();
+    expect(historySection.querySelector('[data-lookup-word="myopic"]')).not.toBeNull();
+    expect(historySection.querySelector('[data-lookup-word="rawCodeToken"]')).toBeNull();
+    expect(historySection.querySelector('[data-lookup-word="fencedCodeWord"]')).toBeNull();
+
     // Clicking an English word in ExaminerReviewPanel opens WordLookupPopover
     fireEvent.click(myopicBtn!);
     expect(screen.getByRole('dialog')).toBeTruthy();

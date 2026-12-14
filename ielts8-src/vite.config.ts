@@ -145,6 +145,9 @@ export default defineConfig({
           ) {
             return 'vendor';
           }
+          if (id.includes('clickLexicon.json')) {
+            return 'click-lexicon';
+          }
           if (id.includes('/src/data/')) {
             return 'vocab-data';
           }
