@@ -1,6 +1,8 @@
 import type { TopicId, VocabEntry } from '../types/ielts';
 import { VOCAB_BATCH_A } from './vocabBatchA';
 import { VOCAB_BATCH_B } from './vocabBatchB';
+import { VOCAB_HARVESTED } from './vocabHarvested';
+import type { HarvestedVocabEntry } from './vocabHarvested';
 
 export interface TopicPrompt {
   id: string;
@@ -274,7 +276,15 @@ export const TOPIC_META: Record<TopicId, TopicMeta> = {
 
 export const TOPIC_LIST: TopicMeta[] = TOPIC_ORDER.map((id) => TOPIC_META[id]);
 
-export const VOCAB_LIST: VocabEntry[] = [...VOCAB_BATCH_A, ...VOCAB_BATCH_B];
+export function isHarvestedVocabEntry(entry: VocabEntry): entry is HarvestedVocabEntry {
+  return (entry as { source?: string }).source === 'harvested';
+}
+
+export const VOCAB_CORE: VocabEntry[] = [...VOCAB_BATCH_A, ...VOCAB_BATCH_B];
+
+export const VOCAB_CORE_COUNT = VOCAB_CORE.length;
+
+export const VOCAB_LIST: VocabEntry[] = [...VOCAB_CORE, ...VOCAB_HARVESTED];
 
 export const VOCAB_BY_ID: Record<string, VocabEntry> = Object.fromEntries(
   VOCAB_LIST.map((entry) => [entry.id, entry])
@@ -295,4 +305,5 @@ for (const entry of VOCAB_LIST) {
   VOCAB_BY_TOPIC[entry.topic].push(entry);
 }
 
-export { VOCAB_BATCH_A, VOCAB_BATCH_B };
+export { VOCAB_BATCH_A, VOCAB_BATCH_B, VOCAB_HARVESTED };
+export type { HarvestedVocabEntry };

@@ -39,7 +39,8 @@ function transpileFile(tsPath, outPath, rewriteRelative = false) {
   if (rewriteRelative) {
     js = js
       .replace(/from\s+(['"])\.\/vocabBatchA\1/g, "from './vocabBatchA.mjs'")
-      .replace(/from\s+(['"])\.\/vocabBatchB\1/g, "from './vocabBatchB.mjs'");
+      .replace(/from\s+(['"])\.\/vocabBatchB\1/g, "from './vocabBatchB.mjs'")
+      .replace(/from\s+(['"])\.\/vocabHarvested\1/g, "from './vocabHarvested.mjs'");
   }
 
   fs.writeFileSync(outPath, js, 'utf8');
@@ -51,6 +52,10 @@ async function loadVocabModule() {
     const dataDir = path.join(projectRoot, 'src', 'data');
     transpileFile(path.join(dataDir, 'vocabBatchA.ts'), path.join(tmpDir, 'vocabBatchA.mjs'));
     transpileFile(path.join(dataDir, 'vocabBatchB.ts'), path.join(tmpDir, 'vocabBatchB.mjs'));
+    transpileFile(
+      path.join(dataDir, 'vocabHarvested.ts'),
+      path.join(tmpDir, 'vocabHarvested.mjs')
+    );
     transpileFile(path.join(dataDir, 'vocab.ts'), path.join(tmpDir, 'vocab.mjs'), true);
     return await import(pathToFileURL(path.join(tmpDir, 'vocab.mjs')).href);
   } finally {
@@ -64,31 +69,85 @@ function isNonEmptyString(value) {
 
 function validate() {
   return loadVocabModule().then((mod) => {
-    const { VOCAB_BATCH_A, VOCAB_BATCH_B, VOCAB_LIST, VOCAB_BY_ID, VOCAB_BY_TOPIC, TOPIC_META } =
-      mod;
+    const {
+      VOCAB_BATCH_A,
+      VOCAB_BATCH_B,
+      VOCAB_CORE,
+      VOCAB_CORE_COUNT,
+      VOCAB_HARVESTED,
+      VOCAB_LIST,
+      VOCAB_BY_ID,
+      VOCAB_BY_TOPIC,
+      TOPIC_META,
+    } = mod;
 
     const errors = [];
 
     if (!Array.isArray(VOCAB_BATCH_A) || VOCAB_BATCH_A.length !== 150) {
-      errors.push(`VOCAB_BATCH_A must contain 150 entries (got ${VOCAB_BATCH_A?.length ?? 'invalid'})`);
+      errors.push(
+        `VOCAB_BATCH_A must contain 150 entries (got ${VOCAB_BATCH_A?.length ?? 'invalid'})`
+      );
     }
     if (!Array.isArray(VOCAB_BATCH_B) || VOCAB_BATCH_B.length !== 150) {
-      errors.push(`VOCAB_BATCH_B must contain 150 entries (got ${VOCAB_BATCH_B?.length ?? 'invalid'})`);
+      errors.push(
+        `VOCAB_BATCH_B must contain 150 entries (got ${VOCAB_BATCH_B?.length ?? 'invalid'})`
+      );
     }
-    if (!Array.isArray(VOCAB_LIST) || VOCAB_LIST.length !== 300) {
-      errors.push(`VOCAB_LIST must contain exactly 300 entries (got ${VOCAB_LIST?.length ?? 'invalid'})`);
+    if (!Array.isArray(VOCAB_CORE) || VOCAB_CORE.length !== 300) {
+      errors.push(
+        `VOCAB_CORE must contain exactly 300 entries (got ${VOCAB_CORE?.length ?? 'invalid'})`
+      );
+    }
+    if (VOCAB_CORE_COUNT !== 300 || VOCAB_CORE_COUNT !== VOCAB_CORE?.length) {
+      errors.push(
+        `VOCAB_CORE_COUNT must equal 300 and match VOCAB_CORE.length (got ${VOCAB_CORE_COUNT})`
+      );
+    }
+    if (!Array.isArray(VOCAB_HARVESTED)) {
+      errors.push('VOCAB_HARVESTED must be an array');
+    }
+
+    const coreList = Array.isArray(VOCAB_CORE) ? VOCAB_CORE : [];
+    const harvestedList = Array.isArray(VOCAB_HARVESTED) ? VOCAB_HARVESTED : [];
+    const expectedTotal = 300 + harvestedList.length;
+
+    if (!Array.isArray(VOCAB_LIST) || VOCAB_LIST.length !== expectedTotal) {
+      errors.push(
+        `VOCAB_LIST must contain exactly ${expectedTotal} entries (300 core + ${harvestedList.length} harvested; got ${VOCAB_LIST?.length ?? 'invalid'})`
+      );
     }
 
     const seenIds = new Set();
     const seenWords = new Set();
-    const topicCounts = Object.fromEntries(Object.keys(EXPECTED_TOPICS).map((k) => [k, 0]));
+    const coreTopicCounts = Object.fromEntries(Object.keys(EXPECTED_TOPICS).map((k) => [k, 0]));
+    const harvestedTopicCounts = Object.fromEntries(
+      Object.keys(EXPECTED_TOPICS).map((k) => [k, 0])
+    );
+    const totalTopicCounts = Object.fromEntries(Object.keys(EXPECTED_TOPICS).map((k) => [k, 0]));
     const bandCounts = { '7.0': 0, '7.5': 0, '8.0': 0 };
     const posCounts = { verb: 0, noun: 0, adj: 0, adv: 0, phrase: 0 };
-    let universalCount = 0;
-    let thematicCount = 0;
+    let coreUniversalCount = 0;
+    let coreThematicCount = 0;
 
-    for (const [index, entry] of (VOCAB_LIST || []).entries()) {
-      const tag = entry?.id || `index:${index}`;
+    function validateEntry(entry, index, isHarvested) {
+      const prefix = isHarvested ? 'harvested' : 'core';
+      const tag = entry?.id || `${prefix}:${index}`;
+
+      if (isHarvested) {
+        if (entry?.source !== 'harvested') {
+          errors.push(
+            `${tag}: harvested entry must set source="harvested" (got ${JSON.stringify(entry?.source)})`
+          );
+        }
+        if (
+          entry?.harvestedFromSentence !== undefined &&
+          typeof entry.harvestedFromSentence !== 'string'
+        ) {
+          errors.push(`${tag}: harvestedFromSentence must be a string when defined`);
+        }
+      } else if (entry?.source !== undefined && entry.source !== 'core') {
+        errors.push(`${tag}: core entry cannot set source="${entry.source}"`);
+      }
 
       if (!isNonEmptyString(entry?.id)) {
         errors.push(`${tag}: missing non-empty id`);
@@ -140,7 +199,12 @@ function validate() {
       if (!topicSpec) {
         errors.push(`${tag}: unknown topic "${entry?.topic}"`);
       } else {
-        topicCounts[entry.topic] += 1;
+        totalTopicCounts[entry.topic] += 1;
+        if (isHarvested) {
+          harvestedTopicCounts[entry.topic] += 1;
+        } else {
+          coreTopicCounts[entry.topic] += 1;
+        }
         if (typeof entry.isUniversal !== 'boolean') {
           errors.push(`${tag}: isUniversal must be boolean`);
         } else if (entry.isUniversal !== topicSpec.isUniversal) {
@@ -150,22 +214,40 @@ function validate() {
         }
       }
 
-      if (entry?.isUniversal === true) universalCount += 1;
-      else if (entry?.isUniversal === false) thematicCount += 1;
+      if (!isHarvested) {
+        if (entry?.isUniversal === true) coreUniversalCount += 1;
+        else if (entry?.isUniversal === false) coreThematicCount += 1;
+      }
 
-      if (!Array.isArray(entry?.collocations) || entry.collocations.length < 2 || entry.collocations.length > 3) {
-        errors.push(`${tag}: collocations must have 2–3 items (got ${entry?.collocations?.length ?? 'invalid'})`);
+      if (
+        !Array.isArray(entry?.collocations) ||
+        entry.collocations.length < 2 ||
+        entry.collocations.length > 3
+      ) {
+        errors.push(
+          `${tag}: collocations must have 2–3 items (got ${entry?.collocations?.length ?? 'invalid'})`
+        );
       } else if (entry.collocations.some((c) => !isNonEmptyString(c))) {
         errors.push(`${tag}: collocations contains empty string`);
       }
 
-      if (!Array.isArray(entry?.paraphrases) || entry.paraphrases.length < 2 || entry.paraphrases.length > 3) {
-        errors.push(`${tag}: paraphrases must have 2–3 items (got ${entry?.paraphrases?.length ?? 'invalid'})`);
+      if (
+        !Array.isArray(entry?.paraphrases) ||
+        entry.paraphrases.length < 2 ||
+        entry.paraphrases.length > 3
+      ) {
+        errors.push(
+          `${tag}: paraphrases must have 2–3 items (got ${entry?.paraphrases?.length ?? 'invalid'})`
+        );
       } else if (entry.paraphrases.some((p) => !isNonEmptyString(p))) {
         errors.push(`${tag}: paraphrases contains empty string`);
       }
 
-      if (!entry?.wordFamily || typeof entry.wordFamily !== 'object' || Array.isArray(entry.wordFamily)) {
+      if (
+        !entry?.wordFamily ||
+        typeof entry.wordFamily !== 'object' ||
+        Array.isArray(entry.wordFamily)
+      ) {
         errors.push(`${tag}: wordFamily must be an object`);
       } else {
         for (const [wfKey, wfVal] of Object.entries(entry.wordFamily)) {
@@ -183,17 +265,24 @@ function validate() {
         errors.push(`${tag}: acceptedForms contains empty string`);
       }
 
-      const normAccepted = new Set((entry?.acceptedForms || []).map((f) => String(f).trim().toLowerCase()));
+      const normAccepted = new Set(
+        (entry?.acceptedForms || []).map((f) => String(f).trim().toLowerCase())
+      );
       if (isNonEmptyString(entry?.word) && !normAccepted.has(entry.word.trim().toLowerCase())) {
         errors.push(`${tag}: word "${entry.word}" must appear in acceptedForms`);
       }
-      if (isNonEmptyString(entry?.clozeAnswer) && !normAccepted.has(entry.clozeAnswer.trim().toLowerCase())) {
+      if (
+        isNonEmptyString(entry?.clozeAnswer) &&
+        !normAccepted.has(entry.clozeAnswer.trim().toLowerCase())
+      ) {
         errors.push(`${tag}: clozeAnswer "${entry.clozeAnswer}" not found in acceptedForms`);
       }
 
       const blankCount = (String(entry?.clozeSentence || '').match(/______/g) || []).length;
       if (blankCount !== 1) {
-        errors.push(`${tag}: clozeSentence must contain EXACTLY ONE "______" (found ${blankCount})`);
+        errors.push(
+          `${tag}: clozeSentence must contain EXACTLY ONE "______" (found ${blankCount})`
+        );
       }
 
       if (
@@ -218,35 +307,74 @@ function validate() {
             errors.push(`${tag}: duplicate distractor "${d}"`);
           }
           normDistractors.add(nd);
-          if (nd === String(entry?.clozeAnswer || '').trim().toLowerCase() || normAccepted.has(nd)) {
+          if (
+            nd === String(entry?.clozeAnswer || '').trim().toLowerCase() ||
+            normAccepted.has(nd)
+          ) {
             errors.push(`${tag}: distractor "${d}" collides with clozeAnswer or acceptedForms`);
           }
         }
       }
     }
 
-    // Topic distribution checks
-    if (universalCount !== 180) {
-      errors.push(`Expected exactly 180 universal entries (isUniversal: true), got ${universalCount}`);
+    for (const [index, entry] of coreList.entries()) {
+      validateEntry(entry, index, false);
     }
-    if (thematicCount !== 120) {
-      errors.push(`Expected exactly 120 thematic entries (isUniversal: false), got ${thematicCount}`);
+    for (const [index, entry] of harvestedList.entries()) {
+      validateEntry(entry, index, true);
+    }
+
+    // Core 300 topic distribution checks (unaffected by harvested additions)
+    if (coreUniversalCount !== 180) {
+      errors.push(
+        `Expected exactly 180 core universal entries (isUniversal: true), got ${coreUniversalCount}`
+      );
+    }
+    if (coreThematicCount !== 120) {
+      errors.push(
+        `Expected exactly 120 core thematic entries (isUniversal: false), got ${coreThematicCount}`
+      );
     }
     for (const [topic, spec] of Object.entries(EXPECTED_TOPICS)) {
-      const count = topicCounts[topic];
+      const count = coreTopicCounts[topic];
       if (count < spec.min || count > spec.max) {
-        errors.push(`Topic "${topic}" count ${count} outside expected range ${spec.min}–${spec.max}`);
+        errors.push(
+          `Core topic "${topic}" count ${count} outside expected range ${spec.min}–${spec.max}`
+        );
+      }
+    }
+
+    // Verify VOCAB_LIST equals [...VOCAB_CORE, ...VOCAB_HARVESTED]
+    const expectedEntries = [...coreList, ...harvestedList];
+    if (Array.isArray(VOCAB_LIST) && VOCAB_LIST.length === expectedEntries.length) {
+      for (let i = 0; i < expectedEntries.length; i += 1) {
+        if (VOCAB_LIST[i]?.id !== expectedEntries[i]?.id) {
+          errors.push(
+            `VOCAB_LIST[${i}] mismatch: expected "${expectedEntries[i]?.id}", got "${VOCAB_LIST[i]?.id}"`
+          );
+          break;
+        }
       }
     }
 
     // Lookup maps & TOPIC_META checks
-    if (!VOCAB_BY_ID || Object.keys(VOCAB_BY_ID).length !== 300) {
-      errors.push(`VOCAB_BY_ID must have 300 keys (got ${Object.keys(VOCAB_BY_ID || {}).length})`);
+    if (!VOCAB_BY_ID || Object.keys(VOCAB_BY_ID).length !== expectedTotal) {
+      errors.push(
+        `VOCAB_BY_ID must have ${expectedTotal} keys (got ${Object.keys(VOCAB_BY_ID || {}).length})`
+      );
+    } else {
+      for (const id of seenIds) {
+        if (!VOCAB_BY_ID[id]) {
+          errors.push(`VOCAB_BY_ID missing key "${id}"`);
+        }
+      }
     }
     for (const topic of Object.keys(EXPECTED_TOPICS)) {
       const list = VOCAB_BY_TOPIC?.[topic];
-      if (!Array.isArray(list) || list.length !== topicCounts[topic]) {
-        errors.push(`VOCAB_BY_TOPIC.${topic} length mismatch`);
+      if (!Array.isArray(list) || list.length !== totalTopicCounts[topic]) {
+        errors.push(
+          `VOCAB_BY_TOPIC.${topic} length mismatch (expected ${totalTopicCounts[topic]}, got ${list?.length ?? 'invalid'})`
+        );
       }
       const meta = TOPIC_META?.[topic];
       if (!meta || !isNonEmptyString(meta.label) || !isNonEmptyString(meta.shortDesc)) {
@@ -255,7 +383,12 @@ function validate() {
         errors.push(`TOPIC_META.${topic}.prompts must contain 2–3 prompts`);
       } else {
         for (const p of meta.prompts) {
-          if (!isNonEmptyString(p.id) || !isNonEmptyString(p.title) || !isNonEmptyString(p.question) || !isNonEmptyString(p.angleHint)) {
+          if (
+            !isNonEmptyString(p.id) ||
+            !isNonEmptyString(p.title) ||
+            !isNonEmptyString(p.question) ||
+            !isNonEmptyString(p.angleHint)
+          ) {
             errors.push(`TOPIC_META.${topic} prompt "${p?.id || '?'}" has empty fields`);
           }
         }
@@ -264,19 +397,25 @@ function validate() {
 
     // Breakdown Report
     console.log('\n=== IELTS 8.0 Vocabulary Bank Validation ===');
-    console.log(`Batch A: ${VOCAB_BATCH_A?.length ?? 0} | Batch B: ${VOCAB_BATCH_B?.length ?? 0} | Total: ${VOCAB_LIST?.length ?? 0}`);
-    console.log(`Universal (argument): ${universalCount}/180 (${((universalCount / 300) * 100).toFixed(1)}%)`);
-    console.log(`Thematic (7 topics):  ${thematicCount}/120 (${((thematicCount / 300) * 100).toFixed(1)}%)\n`);
+    console.log(
+      `Batch A: ${VOCAB_BATCH_A?.length ?? 0} | Batch B: ${VOCAB_BATCH_B?.length ?? 0} | Core: ${coreList.length} | Harvested: ${harvestedList.length} | Total: ${VOCAB_LIST?.length ?? 0}`
+    );
+    console.log(
+      `Core Universal (argument): ${coreUniversalCount}/180 (${((coreUniversalCount / 300) * 100).toFixed(1)}%)`
+    );
+    console.log(
+      `Core Thematic (7 topics):  ${coreThematicCount}/120 (${((coreThematicCount / 300) * 100).toFixed(1)}%)\n`
+    );
 
     console.log('Topic Breakdown:');
-    console.log('  Topic         Type       Count  Prompts  HK Label');
-    console.log('  ------------  ---------  -----  -------  ----------------');
-    for (const [topic, count] of Object.entries(topicCounts)) {
+    console.log('  Topic         Type       Core  Harvested  Total  Prompts  HK Label');
+    console.log('  ------------  ---------  ----  ---------  -----  -------  ----------------');
+    for (const topic of Object.keys(EXPECTED_TOPICS)) {
       const kind = EXPECTED_TOPICS[topic].isUniversal ? 'Universal' : 'Thematic ';
       const promptCount = TOPIC_META?.[topic]?.prompts?.length ?? 0;
       const label = TOPIC_META?.[topic]?.label ?? '';
       console.log(
-        `  ${topic.padEnd(12)}  ${kind}  ${String(count).padStart(5)}  ${String(promptCount).padStart(7)}  ${label}`
+        `  ${topic.padEnd(12)}  ${kind}  ${String(coreTopicCounts[topic]).padStart(4)}  ${String(harvestedTopicCounts[topic]).padStart(9)}  ${String(totalTopicCounts[topic]).padStart(5)}  ${String(promptCount).padStart(7)}  ${label}`
       );
     }
 
@@ -294,7 +433,9 @@ function validate() {
       process.exit(1);
     }
 
-    console.log('\n[PASS] All 300/300 entries, TOPIC_META, and lookup maps passed strict validation.');
+    console.log(
+      `\n[PASS] All ${coreList.length}/300 core + ${harvestedList.length} harvested (${VOCAB_LIST.length} total) entries, TOPIC_META, and lookup maps passed strict validation.`
+    );
   });
 }
 
