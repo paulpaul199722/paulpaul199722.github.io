@@ -21,6 +21,7 @@ export interface ParticleFrameParams {
   readonly cutawayFactor?: number;
   readonly isInterior?: boolean;
   readonly isMobile?: boolean;
+  readonly cameraDistance?: number;
 }
 
 export type SeasonParticlesUpdateParams = ParticleFrameParams;
@@ -2592,6 +2593,35 @@ export function createSeasonParticles(opts?: SeasonParticlesOptions): SeasonPart
   const espressoSteam = createEspressoSteamSystem(sharedUniforms);
   const interiorDust = createInteriorDustSystem(sharedUniforms);
 
+  // Sleep non-default seasonal & indoor micro-particles upfront so Three.js compileAsync()
+  // skips compiling dormant shaders at boot (-5 programs) and submits 0 draw calls until active.
+  petals.mesh.visible = false;
+  fireflies.points.visible = false;
+  leaves.mesh.visible = true;
+  snow.points.visible = false;
+  espressoSteam.mesh.visible = false;
+  interiorDust.points.visible = false;
+
+  // Live PerspectiveCamera distance probe (zero allocations, shadow-camera safe) for >14m culling
+  // when callers omit `params.cameraDistance`.
+  let liveCamOriginDist = 32.0;
+  const captureParticleCamDist = (
+    _renderer: THREE.WebGLRenderer,
+    _scene: THREE.Scene,
+    cam: THREE.Camera,
+  ): void => {
+    if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) {
+      const e = cam.matrixWorld.elements;
+      liveCamOriginDist = Math.hypot(e[12]!, e[13]!, e[14]!);
+    }
+  };
+  petals.mesh.onBeforeRender = captureParticleCamDist;
+  fireflies.points.onBeforeRender = captureParticleCamDist;
+  leaves.mesh.onBeforeRender = captureParticleCamDist;
+  snow.points.onBeforeRender = captureParticleCamDist;
+  smoke.mesh.onBeforeRender = captureParticleCamDist;
+  tubSteam.mesh.onBeforeRender = captureParticleCamDist;
+
   group.add(
     petals.mesh,
     fireflies.points,
@@ -2654,15 +2684,31 @@ export function createSeasonParticles(opts?: SeasonParticlesOptions): SeasonPart
     const rawHearth = clamp01(params.hearthIntensity);
     const targetHearth = isHearthLit ? (rawHearth > 0.001 ? rawHearth : stageFallback) : 0.0;
 
-    // v2 Hinoki tub, espresso steam & interior dust targets
+    // v2 Hinoki tub, espresso steam & interior dust targets (culled >14m outside close interior view)
+    const isMobile = Boolean(params.isMobile);
+    const cutawayVal = clamp01(params.cutawayFactor ?? 0);
+    const isCloseInterior = Boolean(params.isInterior) || cutawayVal > 0.15;
+    const effectiveCamDist =
+      params.cameraDistance ?? (params.isInterior ? 3.0 : liveCamOriginDist);
+    const withinIndoorMicroRange = isCloseInterior || effectiveCamDist <= 14.0;
+
     const targetTubActive = params.terraceTubOn !== false ? 1.0 : 0.0;
-    const targetEspressoSteam = clamp01(
+    const rawEspressoSteam = clamp01(
       Math.max(params.espressoBrewing ? 0.9 : 0.0, params.espressoSteamLevel ?? 0.0),
     );
-    const cutawayReveal = smoothstepRange(0.2, 0.72, clamp01(params.cutawayFactor ?? 0));
-    const contextReveal = Math.max(params.isInterior ? 1.0 : 0.0, cutawayReveal);
-    const isMobile = Boolean(params.isMobile);
-    const targetDustVis = (0.18 + 0.82 * contextReveal) * (isMobile ? 0.85 : 1.0);
+    const targetEspressoSteam = withinIndoorMicroRange ? rawEspressoSteam : 0.0;
+
+    let targetDustVis = 0.0;
+    if (withinIndoorMicroRange) {
+      if (isCloseInterior) {
+        const cutawayReveal = smoothstepRange(0.2, 0.72, cutawayVal);
+        const contextReveal = Math.max(params.isInterior ? 1.0 : 0.0, cutawayReveal);
+        targetDustVis = (0.18 + 0.82 * contextReveal) * (isMobile ? 0.85 : 1.0);
+      } else if (!isMobile) {
+        // Gentle close-exterior window peek fade (<13.2m), strictly 0 at >=13.5m & on mobile exterior
+        targetDustVis = 0.18 * (1.0 - smoothstepRange(9.5, 13.5, effectiveCamDist));
+      }
+    }
 
     if (!initialized) {
       initialized = true;
@@ -2688,29 +2734,45 @@ export function createSeasonParticles(opts?: SeasonParticlesOptions): SeasonPart
         if (isHearthLit) {
           const hearthDamp = 1 - Math.exp(-stepDt * 10.0);
           effectiveHearth += (targetHearth - effectiveHearth) * hearthDamp;
-        } else {
+        } else if (effectiveHearth > 0) {
           // Smooth die-down when fireplace extinguishes, capped by store's hearthIntensity
           const offDamp = 1 - Math.exp(-stepDt * 5.0);
           effectiveHearth += (0 - effectiveHearth) * offDamp;
           if (rawHearth < effectiveHearth) {
             effectiveHearth = rawHearth;
           }
-          if (effectiveHearth < 0.002) {
+          if (effectiveHearth < 0.005) {
             effectiveHearth = 0;
           }
         }
 
-        const tubDamp = 1 - Math.exp(-stepDt * 4.5);
-        effectiveTubActive += (targetTubActive - effectiveTubActive) * tubDamp;
-        if (targetTubActive === 0 && effectiveTubActive < 0.002) effectiveTubActive = 0;
+        if (targetTubActive !== effectiveTubActive) {
+          const tubDamp = 1 - Math.exp(-stepDt * 4.5);
+          effectiveTubActive += (targetTubActive - effectiveTubActive) * tubDamp;
+          if (targetTubActive === 0 && effectiveTubActive < 0.005) effectiveTubActive = 0;
+        }
 
-        const espressoRate = targetEspressoSteam > effectiveEspressoSteam ? 4.5 : 2.6;
-        const espressoDamp = 1 - Math.exp(-stepDt * espressoRate);
-        effectiveEspressoSteam += (targetEspressoSteam - effectiveEspressoSteam) * espressoDamp;
-        if (targetEspressoSteam === 0 && effectiveEspressoSteam < 0.002) effectiveEspressoSteam = 0;
-
-        const dustDamp = 1 - Math.exp(-stepDt * 5.0);
-        effectiveDustVisibility += (targetDustVis - effectiveDustVisibility) * dustDamp;
+        if (!withinIndoorMicroRange) {
+          effectiveEspressoSteam = 0;
+          effectiveDustVisibility = 0;
+        } else {
+          if (targetEspressoSteam > 0 || effectiveEspressoSteam > 0) {
+            const espressoRate = targetEspressoSteam > effectiveEspressoSteam ? 4.5 : 2.6;
+            const espressoDamp = 1 - Math.exp(-stepDt * espressoRate);
+            effectiveEspressoSteam +=
+              (targetEspressoSteam - effectiveEspressoSteam) * espressoDamp;
+            if (targetEspressoSteam === 0 && effectiveEspressoSteam < 0.005) {
+              effectiveEspressoSteam = 0;
+            }
+          }
+          if (targetDustVis > 0 || effectiveDustVisibility > 0) {
+            const dustDamp = 1 - Math.exp(-stepDt * 5.0);
+            effectiveDustVisibility += (targetDustVis - effectiveDustVisibility) * dustDamp;
+            if (targetDustVis === 0 && effectiveDustVisibility < 0.005) {
+              effectiveDustVisibility = 0;
+            }
+          }
+        }
       } else {
         motionSpeed = targetSpeed;
         reducedBlend = targetReduced;
@@ -2726,41 +2788,113 @@ export function createSeasonParticles(opts?: SeasonParticlesOptions): SeasonPart
     const autumnW = cyclicSeasonWeight(params.seasonValue, 2);
     const winterW = cyclicSeasonWeight(params.seasonValue, 3);
     const smokeW = clamp01(params.chimneySmokeIntensity);
-    // Boost NW terrace Hinoki tub steam 1.55x in crisp Autumn & Winter
-    const tubSteamBoost = 1.0 + 0.55 * clamp01(autumnW + winterW);
 
-    sharedUniforms.uMotionTime.value = motionTime;
-    sharedUniforms.uDayFactor.value = clamp01(params.dayFactor);
-    sharedUniforms.uReducedMotion.value = reducedBlend;
-    sharedUniforms.uSpringWeight.value = springW;
-    sharedUniforms.uSummerWeight.value = summerW;
-    sharedUniforms.uAutumnWeight.value = autumnW;
-    sharedUniforms.uWinterWeight.value = winterW;
-    sharedUniforms.uHearthIntensity.value = effectiveHearth;
-    sharedUniforms.uSmokeIntensity.value = smokeW;
-    sharedUniforms.uTubActive.value = effectiveTubActive;
-    sharedUniforms.uTubSteamBoost.value = tubSteamBoost;
-    sharedUniforms.uEspressoSteam.value = effectiveEspressoSteam;
-    sharedUniforms.uDustVisibility.value = effectiveDustVisibility;
-    sharedUniforms.uPixelRatio.value =
-      typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    const springActive = springW >= 0.005;
+    const summerActive = summerW >= 0.005;
+    const autumnActive = autumnW >= 0.005;
+    const winterActive = winterW >= 0.005;
+    const hearthActive = effectiveHearth >= 0.005;
+    const smokeActive = smokeW >= 0.005;
+    const tubActive = effectiveTubActive >= 0.005;
+    const espressoActive = withinIndoorMicroRange && effectiveEspressoSteam >= 0.005;
+    const dustActive = withinIndoorMicroRange && effectiveDustVisibility >= 0.005;
+    const hasBoundTubWater = boundTubWaterMesh !== null;
 
-    // Scale interior dust mote count down 0.5x on mobile viewports for lean GPU budget
-    const targetDustDrawCount = isMobile ? Math.round(INTERIOR_DUST_COUNT * 0.5) : INTERIOR_DUST_COUNT;
-    if (interiorDust.geometry.drawRange.count !== targetDustDrawCount) {
-      interiorDust.geometry.setDrawRange(0, targetDustDrawCount);
+    const anyActive =
+      springActive ||
+      summerActive ||
+      autumnActive ||
+      winterActive ||
+      hearthActive ||
+      smokeActive ||
+      tubActive ||
+      espressoActive ||
+      dustActive ||
+      hasBoundTubWater;
+
+    if (anyActive) {
+      sharedUniforms.uMotionTime.value = motionTime;
+      sharedUniforms.uDayFactor.value = clamp01(params.dayFactor);
+      sharedUniforms.uReducedMotion.value = reducedBlend;
+      if (summerActive || winterActive || hearthActive || dustActive) {
+        sharedUniforms.uPixelRatio.value =
+          typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+      }
     }
 
-    // Visibility-gate inactive particle systems to save GPU draw calls
-    petals.mesh.visible = springW > 0.002;
-    fireflies.points.visible = summerW > 0.002;
-    leaves.mesh.visible = autumnW > 0.002;
-    snow.points.visible = winterW > 0.002;
-    fireplace.group.visible = effectiveHearth > 0.002;
-    smoke.mesh.visible = smokeW > 0.002;
-    tubSteam.mesh.visible = effectiveTubActive > 0.002;
-    espressoSteam.mesh.visible = effectiveEspressoSteam > 0.002;
-    interiorDust.points.visible = effectiveDustVisibility > 0.002;
+    // 0-Draw-Call hibernation for inactive seasonal & >14m indoor particle systems:
+    // skip uniform & drawRange writes whenever weight < 0.005 or outside 14m indoor range.
+    if (petals.mesh.visible !== springActive) {
+      petals.mesh.visible = springActive;
+    }
+    if (springActive) {
+      sharedUniforms.uSpringWeight.value = springW;
+    }
+
+    if (fireflies.points.visible !== summerActive) {
+      fireflies.points.visible = summerActive;
+    }
+    if (summerActive) {
+      sharedUniforms.uSummerWeight.value = summerW;
+    }
+
+    if (leaves.mesh.visible !== autumnActive) {
+      leaves.mesh.visible = autumnActive;
+    }
+    if (autumnActive) {
+      sharedUniforms.uAutumnWeight.value = autumnW;
+    }
+
+    if (snow.points.visible !== winterActive) {
+      snow.points.visible = winterActive;
+    }
+    if (winterActive || hasBoundTubWater) {
+      sharedUniforms.uWinterWeight.value = winterW;
+    }
+
+    if (fireplace.group.visible !== hearthActive) {
+      fireplace.group.visible = hearthActive;
+    }
+    if (hearthActive || dustActive) {
+      sharedUniforms.uHearthIntensity.value = effectiveHearth;
+    }
+
+    if (smoke.mesh.visible !== smokeActive) {
+      smoke.mesh.visible = smokeActive;
+    }
+    if (smokeActive) {
+      sharedUniforms.uSmokeIntensity.value = smokeW;
+    }
+
+    if (tubSteam.mesh.visible !== tubActive) {
+      tubSteam.mesh.visible = tubActive;
+    }
+    if (tubActive || hasBoundTubWater) {
+      sharedUniforms.uTubActive.value = effectiveTubActive;
+      if (tubActive) {
+        sharedUniforms.uTubSteamBoost.value = 1.0 + 0.55 * clamp01(autumnW + winterW);
+      }
+    }
+
+    if (espressoSteam.mesh.visible !== espressoActive) {
+      espressoSteam.mesh.visible = espressoActive;
+    }
+    if (espressoActive) {
+      sharedUniforms.uEspressoSteam.value = effectiveEspressoSteam;
+    }
+
+    if (interiorDust.points.visible !== dustActive) {
+      interiorDust.points.visible = dustActive;
+    }
+    if (dustActive) {
+      sharedUniforms.uDustVisibility.value = effectiveDustVisibility;
+      const targetDustDrawCount = isMobile
+        ? Math.round(INTERIOR_DUST_COUNT * 0.5)
+        : INTERIOR_DUST_COUNT;
+      if (interiorDust.geometry.drawRange.count !== targetDustDrawCount) {
+        interiorDust.geometry.setDrawRange(0, targetDustDrawCount);
+      }
+    }
   };
 
   const dispose = (): void => {

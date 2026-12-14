@@ -32,6 +32,7 @@ export interface JapanWorldFrameParams {
   readonly singlePass: boolean;
   readonly reducedMotion: boolean;
   readonly skyMistColor?: THREE.Color | null;
+  readonly cameraPos?: readonly [number, number, number];
 }
 
 export interface LoadedJapanWorld {
@@ -85,6 +86,43 @@ const ONSEN_STEAM_MOBILE_COUNT = 28;
 const SHISHI_CYCLE_SECONDS = 9.0;
 const SHISHI_FILL_SECONDS = 7.45;
 const INDOOR_LOD_CULL_DIST_SQ = 14.0 * 14.0;
+const ONSEN_CULL_HIDE_DIST_SQ = 20.0 * 20.0;
+const ONSEN_CULL_SHOW_DIST_SQ = 19.0 * 19.0;
+const WIDE_MICRO_VFX_HIDE_DIST_SQ = 20.5 * 20.5;
+const WIDE_MICRO_VFX_SHOW_DIST_SQ = 19.2 * 19.2;
+
+const NO_SHADOW_JAPAN_MATERIALS = new Set<string>([
+  'Mat_JP_Moss_Ground',
+  'Mat_JP_Gold_Brass',
+  'Mat_JP_Lacquer_Semi',
+  'Mat_JP_Sanctuary_Art',
+  'Mat_JP_Detail_Atlas',
+  'Mat_JP_Detail_Emissive',
+  'Mat_JP_Granite_Dark',
+]);
+
+const NO_SHADOW_JAPAN_SUBSTRINGS: readonly string[] = [
+  'Plinth',
+  'Terrain',
+  'Ground',
+  'Gravel',
+  'Karesansui',
+  'Stepping',
+  'Tobi',
+  'Pebble',
+  'Moss',
+  'Basin',
+  'CD_',
+  'Detail_',
+  'W2_',
+  'Enrich_',
+  'Ema_',
+  'Shishi_',
+  'Suzu_',
+  'Jizo_',
+  'Onsen_Pool',
+  'Vending_Machine',
+];
 
 interface LanternGlowSpec {
   readonly pos: readonly [number, number, number];
@@ -2366,22 +2404,22 @@ export async function loadJapanSanctuary(
       }
     }
 
-    // Selective directional shadows: architectural structures & trees cast shadows; flat terrain/moss/gravel only receives
+    // Selective directional shadows: only primary landmarks (Torii, Tea Pavilion, Inari Honden,
+    // Kawara roofs, bamboo culms, tree trunks & large canopies) cast directional shadows; all
+    // Detail_*/W2_*/CD_* micro-props, brass/lacquer small items, ground/plinth & art planes do not.
     const combinedNames = `${parentName} ${name}`;
-    const isFlatGroundOrDetail =
-      combinedNames.includes('Plinth') ||
-      combinedNames.includes('Terrain') ||
-      combinedNames.includes('Ground') ||
-      combinedNames.includes('Gravel') ||
-      combinedNames.includes('Karesansui') ||
-      combinedNames.includes('Stepping') ||
-      combinedNames.includes('Tobi') ||
-      combinedNames.includes('Pebble') ||
-      combinedNames.includes('Moss') ||
-      combinedNames.includes('Basin') ||
-      hasMaterialName(obj, (m) => m === 'Mat_JP_Moss_Ground');
+    let hasNoShadowSubstring = false;
+    for (let sIdx = 0; sIdx < NO_SHADOW_JAPAN_SUBSTRINGS.length; sIdx++) {
+      if (combinedNames.includes(NO_SHADOW_JAPAN_SUBSTRINGS[sIdx]!)) {
+        hasNoShadowSubstring = true;
+        break;
+      }
+    }
+    const allNoShadowMaterials =
+      !inFoliage &&
+      getMaterials(obj.material).every((m) => NO_SHADOW_JAPAN_MATERIALS.has(m.name || ''));
 
-    obj.castShadow = !isFlatGroundOrDetail;
+    obj.castShadow = !hasNoShadowSubstring && !allNoShadowMaterials;
     obj.receiveShadow = true;
 
     // Collect far-corner tiny foliage/detail meshes for Smart Indoor LOD culling (>14m from interior player)
@@ -2450,13 +2488,45 @@ export async function loadJapanSanctuary(
     onsenWaterMesh.renderOrder = 2;
   }
 
+  // Live main PerspectiveCamera world-position tracker (zero allocations, shadow-camera safe)
+  let liveCamX = 20.2;
+  let liveCamY = 13.4;
+  let liveCamZ = 21.6;
+  const captureMainCameraPos = (
+    _renderer: THREE.WebGLRenderer,
+    _scene: THREE.Scene,
+    cam: THREE.Camera,
+  ): void => {
+    if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) {
+      const e = cam.matrixWorld.elements;
+      liveCamX = e[12]!;
+      liveCamY = e[13]!;
+      liveCamZ = e[14]!;
+    }
+  };
+
   // 1-draw-call feathered atmospheric lantern & Onsen mist halos (0 extra PointLights!)
   const glowHalos = createJapanGlowHalos();
   glowHalos.uniforms.uHasLightmap.value = hasLightmap ? 1.0 : 0.0;
+  glowHalos.mesh.onBeforeRender = captureMainCameraPos;
   root.add(glowHalos.mesh);
 
-  // GPU Onsen Steam Plume (28 mobile / 44 desktop)
+  // Also attach camera tracker to an always-visible opaque static mesh so daylight frames stay exact
+  let boundStaticCamProbe = false;
+  root.traverse((obj) => {
+    if (!boundStaticCamProbe && obj instanceof THREE.Mesh && obj !== glowHalos.mesh && obj.visible) {
+      const prevHook = obj.onBeforeRender;
+      obj.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
+        if (prevHook) prevHook.call(obj, renderer, scene, camera, geometry, material, group);
+        captureMainCameraPos(renderer, scene, camera);
+      };
+      boundStaticCamProbe = true;
+    }
+  });
+
+  // GPU Onsen Steam Plume (28 mobile / 44 desktop; starts hidden on Mobile Eco wide view to save 1 boot shader program)
   const onsenSteam = createOnsenSteamPlume(preferMobile);
+  onsenSteam.points.visible = !preferMobile;
   root.add(onsenSteam.points);
 
   // Unified 1-Draw-Call Organic Micro-Life VFX (Fireflies, Shrine/Jizo Incense Wisps, Koi/Onsen Ripple Sparkles).
@@ -2584,6 +2654,8 @@ export async function loadJapanSanctuary(
   let lastMicroVfxDisabled: boolean | null = null;
   let lastMicroVfxWideCulled: boolean | null = null;
   let wasIndoorCulled = false;
+  let onsenDistCulled = true;
+  let wideMicroVfxDistCulled = true;
 
   const triggerSuzuBell = (): void => {
     suzuSwingEnergy = 1.0;
@@ -2828,29 +2900,60 @@ export async function loadJapanSanctuary(
     onsenWater.uniforms.uLanternDrive.value = effectiveLanternDrive;
     onsenWater.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
 
-    // 5. Onsen GPU Steam Plume (28 mobile / 44 desktop; paused when strictly indoors)
-    if (lastIsMobile !== params.isMobile) {
-      lastIsMobile = params.isMobile;
-      onsenSteam.geometry.setDrawRange(
-        0,
-        params.isMobile ? ONSEN_STEAM_MOBILE_COUNT : ONSEN_STEAM_DESKTOP_COUNT,
-      );
+    // 5. Onsen GPU Steam Plume (28 mobile / 44 desktop; paused & hidden when > 20m from Onsen, indoors, or Mobile Eco wide view)
+    const camX = params.cameraPos ? params.cameraPos[0] : liveCamX;
+    const camY = params.cameraPos ? params.cameraPos[1] : liveCamY;
+    const camZ = params.cameraPos ? params.cameraPos[2] : liveCamZ;
+    const onsenDx = camX - ONSEN_STEAM_ORIGIN[0];
+    const onsenDy = camY - ONSEN_STEAM_ORIGIN[1];
+    const onsenDz = camZ - ONSEN_STEAM_ORIGIN[2];
+    const onsenDistSq = onsenDx * onsenDx + onsenDy * onsenDy + onsenDz * onsenDz;
+    if (!onsenDistCulled && onsenDistSq > ONSEN_CULL_HIDE_DIST_SQ) {
+      onsenDistCulled = true;
+    } else if (onsenDistCulled && onsenDistSq < ONSEN_CULL_SHOW_DIST_SQ) {
+      onsenDistCulled = false;
     }
-    if (!playerStrictlyInside) {
-      steamMotionTime += stepDt * motionScale;
-    }
-    const steamBoost = 1.0 + 0.45 * winterWeight + 0.20 * autumnWeight;
-    onsenSteam.uniforms.uMotionTime.value = steamMotionTime;
-    onsenSteam.uniforms.uDayFactor.value = dayFactor;
-    onsenSteam.uniforms.uWinterWeight.value = winterWeight;
-    onsenSteam.uniforms.uSteamBoost.value = steamBoost;
-    onsenSteam.uniforms.uOnsenSteaming.value = effectiveOnsenSteam;
-    onsenSteam.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
-    onsenSteam.uniforms.uPixelRatio.value =
-      typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
-    onsenSteam.points.visible = !hideMobileWideExtras && effectiveOnsenSteam > 0.004;
 
-    // 5B. Unified Organic Micro-Life VFX (Desktop Ultra only -> +1 draw call; detached on Mobile/Eco -> +0 progs/+0 calls)
+    const pauseOnsenSteam =
+      playerStrictlyInside ||
+      hideMobileWideExtras ||
+      onsenDistCulled ||
+      effectiveOnsenSteam <= 0.004;
+
+    if (pauseOnsenSteam) {
+      if (onsenSteam.points.visible) {
+        onsenSteam.points.visible = false;
+      }
+    } else {
+      if (lastIsMobile !== params.isMobile) {
+        lastIsMobile = params.isMobile;
+        onsenSteam.geometry.setDrawRange(
+          0,
+          params.isMobile ? ONSEN_STEAM_MOBILE_COUNT : ONSEN_STEAM_DESKTOP_COUNT,
+        );
+      }
+      steamMotionTime += stepDt * motionScale;
+      const steamBoost = 1.0 + 0.45 * winterWeight + 0.20 * autumnWeight;
+      onsenSteam.uniforms.uMotionTime.value = steamMotionTime;
+      onsenSteam.uniforms.uDayFactor.value = dayFactor;
+      onsenSteam.uniforms.uWinterWeight.value = winterWeight;
+      onsenSteam.uniforms.uSteamBoost.value = steamBoost;
+      onsenSteam.uniforms.uOnsenSteaming.value = effectiveOnsenSteam;
+      onsenSteam.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
+      onsenSteam.uniforms.uPixelRatio.value =
+        typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
+      if (!onsenSteam.points.visible) {
+        onsenSteam.points.visible = true;
+      }
+    }
+
+    // 5B. Unified Organic Micro-Life VFX (paused & hidden on Mobile Eco or far aerial > 20.5m overview)
+    const camOriginDistSq = camX * camX + camY * camY + camZ * camZ;
+    if (!wideMicroVfxDistCulled && camOriginDistSq > WIDE_MICRO_VFX_HIDE_DIST_SQ) {
+      wideMicroVfxDistCulled = true;
+    } else if (wideMicroVfxDistCulled && camOriginDistSq < WIDE_MICRO_VFX_SHOW_DIST_SQ) {
+      wideMicroVfxDistCulled = false;
+    }
     const disableMicroVfx = params.singlePass;
     if (
       lastMicroVfxDisabled !== disableMicroVfx ||
@@ -2860,8 +2963,18 @@ export async function loadJapanSanctuary(
       lastMicroVfxWideCulled = hideTinyInWideDiorama;
       microVfx.setMobileMode(disableMicroVfx, hideTinyInWideDiorama);
     }
-    if (microVfx.points.parent !== null && microVfx.points.visible && !playerStrictlyInside) {
-      microVfx.update(params.time, dayFactor, seasonWrapped, params.reducedMotion);
+    const pauseMicroVfx =
+      disableMicroVfx ||
+      playerStrictlyInside ||
+      (hideTinyInWideDiorama && (params.isMobile || (onsenDistCulled && wideMicroVfxDistCulled)));
+    if (microVfx.points.parent !== null) {
+      const wantMicroVisible = !pauseMicroVfx;
+      if (microVfx.points.visible !== wantMicroVisible) {
+        microVfx.points.visible = wantMicroVisible;
+      }
+      if (wantMicroVisible) {
+        microVfx.update(params.time, dayFactor, seasonWrapped, params.reducedMotion);
+      }
     }
 
     // 6. Seasonal Sakura / Maple foliage tinting (dirty-checked)
@@ -2910,36 +3023,41 @@ export async function loadJapanSanctuary(
       }
     }
 
-    // 7. Shishi-odoshi periodic 9s tip + damped bounce
+    // 7. Shishi-odoshi periodic 9s tip + damped bounce (skip trig & matrix dirtying when hidden in wide view)
     if (shishiArmPivot) {
       shishiTimer = (shishiTimer + stepDt) % SHISHI_CYCLE_SECONDS;
-      let tipAngle = 0;
-      if (shishiTimer < SHISHI_FILL_SECONDS) {
-        // Gradual water-fill lean forward
-        const fillT = shishiTimer / SHISHI_FILL_SECONDS;
-        tipAngle = -0.18 + fillT * 0.34;
-      } else {
-        // Rapid tip down + strike + realistic damped rebound
-        const clackElapsed = shishiTimer - SHISHI_FILL_SECONDS;
-        const clackDur = SHISHI_CYCLE_SECONDS - SHISHI_FILL_SECONDS;
-        const u = clamp01(clackElapsed / clackDur);
-        if (u < 0.20) {
-          const k = u / 0.20;
-          tipAngle = 0.16 + 0.44 * (k * k); // fast tip to 0.60 rad
-        } else if (u < 0.45) {
-          const k = (u - 0.20) / 0.25;
-          tipAngle = 0.60 - 0.84 * Math.sin(k * Math.PI * 0.5); // swing back to -0.24 rad
+      if (shishiArmPivot.visible && !playerStrictlyInside) {
+        let tipAngle = 0;
+        if (shishiTimer < SHISHI_FILL_SECONDS) {
+          // Gradual water-fill lean forward
+          const fillT = shishiTimer / SHISHI_FILL_SECONDS;
+          tipAngle = -0.18 + fillT * 0.34;
         } else {
-          // Damped bamboo rest bounce against support stone
-          const k = (u - 0.45) / 0.55;
-          const dampBounce = Math.exp(-k * 5.2) * Math.sin(k * Math.PI * 3.5) * 0.14;
-          tipAngle = -0.24 + (k * 0.06) + dampBounce;
+          // Rapid tip down + strike + realistic damped rebound
+          const clackElapsed = shishiTimer - SHISHI_FILL_SECONDS;
+          const clackDur = SHISHI_CYCLE_SECONDS - SHISHI_FILL_SECONDS;
+          const u = clamp01(clackElapsed / clackDur);
+          if (u < 0.20) {
+            const k = u / 0.20;
+            tipAngle = 0.16 + 0.44 * (k * k); // fast tip to 0.60 rad
+          } else if (u < 0.45) {
+            const k = (u - 0.20) / 0.25;
+            tipAngle = 0.60 - 0.84 * Math.sin(k * Math.PI * 0.5); // swing back to -0.24 rad
+          } else {
+            // Damped bamboo rest bounce against support stone
+            const k = (u - 0.45) / 0.55;
+            const dampBounce = Math.exp(-k * 5.2) * Math.sin(k * Math.PI * 3.5) * 0.14;
+            tipAngle = -0.24 + (k * 0.06) + dampBounce;
+          }
         }
-      }
-      if (shishiTipAxis === 'x') {
-        shishiArmPivot.rotation.x = shishiBaseRotX + tipAngle;
-      } else {
-        shishiArmPivot.rotation.z = shishiBaseRotZ + tipAngle;
+        const nextRot = (shishiTipAxis === 'x' ? shishiBaseRotX : shishiBaseRotZ) + tipAngle;
+        if (shishiTipAxis === 'x') {
+          if (Math.abs(shishiArmPivot.rotation.x - nextRot) > 1e-5) {
+            shishiArmPivot.rotation.x = nextRot;
+          }
+        } else if (Math.abs(shishiArmPivot.rotation.z - nextRot) > 1e-5) {
+          shishiArmPivot.rotation.z = nextRot;
+        }
       }
     }
 
@@ -2947,10 +3065,12 @@ export async function loadJapanSanctuary(
     if (suzuPivot && suzuSwingEnergy > 0.001) {
       suzuSwingPhase += stepDt;
       suzuSwingEnergy *= Math.exp(-stepDt * 2.35);
-      const swayX = suzuSwingEnergy * 0.42 * Math.sin(suzuSwingPhase * 11.5);
-      const swayZ = suzuSwingEnergy * 0.14 * Math.cos(suzuSwingPhase * 8.4);
-      suzuPivot.rotation.x = suzuBaseRotX + swayX;
-      suzuPivot.rotation.z = suzuBaseRotZ + swayZ;
+      if (suzuPivot.visible) {
+        const swayX = suzuSwingEnergy * 0.42 * Math.sin(suzuSwingPhase * 11.5);
+        const swayZ = suzuSwingEnergy * 0.14 * Math.cos(suzuSwingPhase * 8.4);
+        suzuPivot.rotation.x = suzuBaseRotX + swayX;
+        suzuPivot.rotation.z = suzuBaseRotZ + swayZ;
+      }
       if (suzuSwingEnergy <= 0.001) {
         suzuSwingEnergy = 0;
         suzuPivot.rotation.x = suzuBaseRotX;
@@ -2958,11 +3078,12 @@ export async function loadJapanSanctuary(
       }
     }
 
-    // 9. Pause Koi swimming when strictly inside cabin (serene passive living world)
-    if (!playerStrictlyInside) {
-      // 10. 5 Swimming Koi on smooth figure-8 / elliptical paths
+    // 9. Pause Koi swimming & skip matrix recomposition when hidden in wide diorama or strictly inside cabin
+    if (!playerStrictlyInside && !hideTinyInWideDiorama && koiConfigs.length > 0) {
+      // 10. 5 Swimming Koi on smooth figure-8 / elliptical paths (zero heap allocations)
       for (let i = 0; i < koiConfigs.length; i++) {
         const k = koiConfigs[i]!;
+        if (!k.node.visible) continue;
         const theta = motionTime * k.speed + k.phaseOffset;
         const rx = KOI_POND_RX * k.rxScale;
         const rz = KOI_POND_RZ * k.rzScale;

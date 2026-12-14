@@ -89,18 +89,25 @@ interface TierConfig {
   readonly luminanceResolutionScale: number;
 }
 
+function isHiDpiDisplay(): boolean {
+  if (typeof window === 'undefined') return false;
+  const dpr = window.devicePixelRatio;
+  return Number.isFinite(dpr) && dpr >= 1.5;
+}
+
 function resolveTierConfig(
   tier: PostQualityTier,
   isMobile: boolean,
   supportsWebGL2: boolean,
 ): TierConfig {
   if (tier === 'high') {
+    const hiDpi = isHiDpiDisplay();
     return {
-      multisampling: !isMobile && supportsWebGL2 ? 2 : 0,
+      multisampling: !isMobile && supportsWebGL2 && !hiDpi ? 2 : 0,
       bloomEnabled: true,
-      bloomLevels: 5,
+      bloomLevels: 4,
       bloomResolutionScale: 0.35,
-      luminanceResolutionScale: 0.5,
+      luminanceResolutionScale: 0.35,
     };
   }
   if (tier === 'balanced') {
@@ -423,6 +430,10 @@ export function createPostPipeline(
     lastWidth = safeWidth;
     lastHeight = safeHeight;
     if (!composer) return;
+    const cfg = resolveTierConfig(currentTier, currentIsMobile, supportsWebGL2);
+    if (composer.multisampling !== cfg.multisampling) {
+      composer.multisampling = cfg.multisampling;
+    }
     composer.setSize(safeWidth, safeHeight, false);
   };
 

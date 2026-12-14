@@ -143,7 +143,9 @@ function isCleanPropGlassMesh(mesh: THREE.Mesh): boolean {
     meshName === 'Espresso_Glass_Carafe' ||
     parentName === 'Espresso_Glass_Carafe' ||
     meshName === 'Deck_Lantern_Glass' ||
-    parentName === 'Deck_Lantern_Glass'
+    parentName === 'Deck_Lantern_Glass' ||
+    ((meshName.startsWith('CD_') || parentName.startsWith('CD_')) &&
+      (meshName.includes('Glass') || parentName.includes('Glass')))
   ) {
     return true;
   }
@@ -172,7 +174,9 @@ function isReflectiveMirrorMesh(mesh: THREE.Mesh): boolean {
   const parentName = mesh.parent?.name || '';
   if (
     meshName === 'Wellness_Mirror_Frame_Mirror' ||
-    parentName === 'Wellness_Mirror_Frame_Mirror'
+    parentName === 'Wellness_Mirror_Frame_Mirror' ||
+    meshName === 'CD_18_Mirror_Glass' ||
+    parentName === 'CD_18_Mirror_Glass'
   ) {
     return true;
   }
@@ -262,17 +266,30 @@ function downgradePhysicalMaterialCached(
 const MICRO_INTERIOR_LOD_NODE_NAMES: readonly string[] = [
   'Prop_Espresso_Bar',
   'Prop_Vinyl_Player',
+  'Prop_Vinyl_Tonearm',
+  'Prop_Vinyl_Platter',
   'Prop_Wall_Clock',
+  'Clock_Hand_Hour',
+  'Clock_Hand_Minute',
+  'Clock_Hand_Second',
   'Prop_Dumbbells',
   'Prop_Pill_Box',
   'Prop_Main_Dimmer',
   'Dimmer_Backplate',
   'Prop_Wellness_Mirror',
+  'Wellness_Mirror_Frame_Mirror',
+  'CD_18_Mirror_Glass',
   'Emissive_Dimmer_Halo',
+  'Emissive_Mantel_Candles',
+  'Loft_Blinds_Headrail',
+  'Desk_Lamp_Arm',
+  'Bedside_Lamp_Base',
+  'Study_PC_Chassis',
+  'Prop_Weather_Anemometer',
 ];
 
-const LOD_HIDE_DISTANCE = 11.2;
-const LOD_SHOW_DISTANCE = 10.4;
+const LOD_HIDE_DISTANCE = 11.5;
+const LOD_SHOW_DISTANCE = 10.6;
 
 /**
  * Finds the exact named pivot `Object3D` for an animated child node (e.g.
@@ -480,59 +497,51 @@ const NON_SHADOW_CASTING_NODE_NAMES = new Set<string>([
   'Prop_Main_Dimmer',
   'Dimmer_Backplate',
   'Prop_Atrium_Pendant',
+  'Prop_Loft_Blinds',
+  'Prop_String_Lights',
+  'Prop_Garden_Lights',
+  'Prop_Weather_Station',
   'Prop_Weather_Anemometer',
   'Deck_Table_Lantern',
+  'Loft_Sheer_Curtains',
+  'Terrace_Planter_Foliage',
   'Yard_Boulder_Pebbles',
   'Yard_Crevice_Moss',
   'Yard_Drainage_Basins',
 ]);
 
 const NON_SHADOW_CASTING_PREFIXES: readonly string[] = [
+  'CD_',
+  'Detail_',
+  'W2_',
   'Living_',
   'Study_',
   'Loft_',
   'Wellness_',
+  'Blind_Slat_',
+  'Clock_Hand_',
   'Yard_Boulder_Pebbles',
   'Yard_Crevice_Moss',
   'Yard_Drainage_Basins',
 ];
 
 const ALWAYS_SHADOW_CASTING_NODE_NAMES = new Set<string>([
-  'Prop_Loft_Blinds',
   'Prop_Front_Door',
   'Prop_Patio_Door',
   'Chimney_Flue_Stack',
-  'Prop_String_Lights',
-  'Prop_Garden_Lights',
 ]);
 
 const ALWAYS_SHADOW_CASTING_PREFIXES: readonly string[] = [
-  'Deck_Lounge_Chair_',
-  'Terrace_Lounge_Chair',
-  'Deck_Round_Stone_Table',
-  'Cabin_Firewood_Shed',
   'Cabin_Brise_Soleil',
 ];
 
-const TERRACE_TUB_DECOR_MATERIALS = new Set<string>([
-  'Mat_Int_Linen_Ivory',
-  'Mat_Int_Ceramic_Dark',
-  'Mat_Int_Amber_Apothecary',
-  'Mat_Int_Steel_Blackened',
-  'Mat_Int_Matcha_Tea',
-]);
-
-const OUTDOOR_FURNITURE_INT_MATERIALS = new Set<string>([
-  'Mat_Int_Teak_Outdoor',
-  'Mat_Int_Linen_Oatmeal',
-  'Mat_Int_Honed_Travertine',
-  'Mat_Int_Stone_Basalt',
+const TERRACE_TUB_BARREL_MATERIALS = new Set<string>([
+  'Mat_Int_Walnut_Deep',
   'Mat_Int_Hinoki_Cedar',
   'Mat_Int_Hinoki_Cedar_Wet',
-  'Mat_Int_Bronze_Blackened',
 ]);
 
-const FLAT_GROUND_NO_SHADOW_MATERIALS = new Set<string>([
+const NO_SHADOW_CABIN_STATIC_MATERIALS = new Set<string>([
   'Mat_Yard_Gravel',
   'Mat_Yard_Moss',
   'Mat_Basalt_Flagstone',
@@ -540,22 +549,27 @@ const FLAT_GROUND_NO_SHADOW_MATERIALS = new Set<string>([
   'Mat_Basalt_Flagstone_Deep',
   'Mat_Garden_Edging',
   'Mat_Obsidian_Plinth',
-]);
-
-const PLANTER_SOIL_NO_SHADOW_MATERIALS = new Set<string>([
+  'Mat_Oak_Floor',
+  'Mat_Birch_Bark',
   'Mat_Soil_Dark',
   'Mat_Planter_Soil',
   'Mat_Int_Soil_Dark',
-]);
-
-const TINY_ACCENT_NO_SHADOW_MATERIALS = new Set<string>([
   'Mat_Int_Brass_Brushed',
   'Mat_Int_Linen_Ivory',
+  'Mat_Int_Linen_Oatmeal',
+  'Mat_Int_Wool_Rug_Cream',
+  'Mat_Int_Walnut_Deep',
+  'Mat_Int_Steel_Blackened',
+  'Mat_Int_Honed_Travertine',
   'Mat_Int_Beeswax_Candle',
   'Mat_Int_Matcha_Tea',
   'Mat_Int_Towel_Charcoal',
   'Mat_Int_Espresso_Crema',
   'Mat_Int_Porcelain_White',
+  'Mat_Int_Ceramic_Dark',
+  'Mat_Int_Amber_Apothecary',
+  'Mat_Int_Curtain_Sheer_Linen',
+  'Mat_Int_Glass_Carafe',
   'Mat_Brushed_Brass',
 ]);
 
@@ -567,10 +581,8 @@ const EXTERIOR_SHELL_MATERIALS = new Set<string>([
   'Mat_Walnut_Treads',
   'Mat_Brushed_Steel',
   'Mat_Zinc_Roof',
-  'Mat_Birch_Bark',
   'Mat_Basalt_Stone',
   'Mat_Basalt_Charcoal',
-  'Mat_Oak_Floor',
   'Mat_Yard_Rock',
   'Mat_Lead_Flashing',
 ]);
@@ -622,7 +634,13 @@ function shouldMeshCastDirectionalShadow(
   const matNames = getMaterials(mesh.material).map((m) => m.name || '');
 
   if (groupName === 'Foliage_Crowns') {
-    // Skip tiny 3cm ground-level Spring micro-blooms while keeping all tree/shrub canopies casting dappled shadows.
+    // Skip tiny 3cm ground-level Spring micro-blooms & small terrace planter shrub while keeping major tree/shrub canopies casting dappled shadows.
+    if (
+      mesh.name === 'Terrace_Planter_Foliage' ||
+      mesh.parent?.name === 'Terrace_Planter_Foliage'
+    ) {
+      return false;
+    }
     if (matNames.length > 0 && matNames.every((n) => n === 'Mat_Foliage_Blooms')) {
       return false;
     }
@@ -641,41 +659,7 @@ function shouldMeshCastDirectionalShadow(
     cursor = cursor.parent;
   }
 
-  // 1) Explicit moving-opening & exterior prop rules take priority before prefix culling
-  //    (e.g. `Prop_Loft_Blinds` contains `Loft_Blinds_Headrail`).
-  for (const name of ancestors) {
-    if (ALWAYS_SHADOW_CASTING_NODE_NAMES.has(name)) {
-      return true;
-    }
-    if (ALWAYS_SHADOW_CASTING_PREFIXES.some((prefix) => name.startsWith(prefix))) {
-      return true;
-    }
-    if (name === 'Prop_Weather_Station') {
-      // Mast casts shadow; tiny continuously spinning anemometer cups do not.
-      return !ancestors.includes('Prop_Weather_Anemometer');
-    }
-    if (name === 'Prop_Terrace_Tub') {
-      // Coopered Hinoki tub body & bronze hoops cast shadows; tiny caddy teacup/towel/oil bottle
-      // sitting on the top rim (`Y >= 3.88`, height <= 0.15m) do not.
-      if (
-        matNames.length > 0 &&
-        matNames.every((n) => TERRACE_TUB_DECOR_MATERIALS.has(n))
-      ) {
-        return false;
-      }
-      const tubPartBox = computeMeshWorldBounds(mesh, scratchBox);
-      if (
-        tubPartBox &&
-        tubPartBox.min.y >= 3.88 &&
-        tubPartBox.max.y - tubPartBox.min.y <= 0.15
-      ) {
-        return false;
-      }
-      return true;
-    }
-  }
-
-  // 2) Explicitly culled indoor props, interior decor & small ground pebble/moss subtrees.
+  // 1) Explicitly culled CD_*/Detail_*/W2_* micro-details, indoor props, rugs, small fixtures & pebbles take top priority.
   for (const name of ancestors) {
     if (NON_SHADOW_CASTING_NODE_NAMES.has(name)) {
       return false;
@@ -685,52 +669,34 @@ function shouldMeshCastDirectionalShadow(
     }
   }
 
-  // 3) Merged static primitives inside `Cabin_Static_Static_Merged` (material + world-bounds guard
-  //    so exterior shell always remains safe even if materials are deduplicated in optimize-glb.mjs).
-  const worldBox = computeMeshWorldBounds(mesh, scratchBox);
-  if (matNames.length > 0) {
-    if (matNames.every((n) => PLANTER_SOIL_NO_SHADOW_MATERIALS.has(n))) {
-      return false;
-    }
-    if (
-      matNames.every((n) => FLAT_GROUND_NO_SHADOW_MATERIALS.has(n)) &&
-      worldBox &&
-      worldBox.max.y <= 0.30
-    ) {
-      return false;
-    }
-    if (
-      matNames.every((n) => n === 'Mat_Yard_Moss') &&
-      worldBox &&
-      worldBox.max.y <= 0.85
-    ) {
-      return false;
-    }
-    if (
-      matNames.every((n) => TINY_ACCENT_NO_SHADOW_MATERIALS.has(n)) &&
-      (!worldBox || worldBox.max.y <= 4.65)
-    ) {
-      return false;
-    }
-    if (matNames.some((n) => OUTDOOR_FURNITURE_INT_MATERIALS.has(n))) {
+  // 2) Explicit moving-opening & architectural silhouette rules (front/patio doors, chimney stack, Hinoki tub drum).
+  for (const name of ancestors) {
+    if (ALWAYS_SHADOW_CASTING_NODE_NAMES.has(name)) {
       return true;
     }
-    if (
-      matNames.every((n) => n.startsWith('Mat_Int_')) &&
-      worldBox &&
-      isInsideCabinInteriorEnvelope(worldBox)
-    ) {
+    if (ALWAYS_SHADOW_CASTING_PREFIXES.some((prefix) => name.startsWith(prefix))) {
+      return true;
+    }
+    if (name === 'Prop_Terrace_Tub') {
+      return matNames.some((n) => TERRACE_TUB_BARREL_MATERIALS.has(n));
+    }
+  }
+
+  // 3) Merged static primitives inside `Cabin_Static_Static_Merged`:
+  //    Only primary architectural shell, deck & large yard boulders cast shadows; all Mat_Int_*
+  //    furniture/rugs/small props, stacked firewood, plinth, floors & flat yard gravel do not.
+  if (matNames.length > 0) {
+    if (matNames.every((n) => NO_SHADOW_CABIN_STATIC_MATERIALS.has(n) || n.startsWith('Mat_Int_'))) {
       return false;
     }
-    // Safety net for any interior-only merged primitive whose material was deduplicated.
-    if (
-      matNames.every((n) => !EXTERIOR_SHELL_MATERIALS.has(n)) &&
-      worldBox &&
-      worldBox.min.y >= 0.27 &&
-      isInsideCabinInteriorEnvelope(worldBox)
-    ) {
-      return false;
+    if (matNames.some((n) => EXTERIOR_SHELL_MATERIALS.has(n))) {
+      return true;
     }
+  }
+
+  const worldBox = computeMeshWorldBounds(mesh, scratchBox);
+  if (worldBox && isInsideCabinInteriorEnvelope(worldBox)) {
+    return false;
   }
 
   return true;
@@ -1195,7 +1161,7 @@ export async function loadCabinAssets(
           pairs.length,
         );
         blindInstancedMesh.name = 'Loft_Blinds_Slats_Instanced';
-        blindInstancedMesh.castShadow = true;
+        blindInstancedMesh.castShadow = false;
         blindInstancedMesh.receiveShadow = true;
         blindInstancedMesh.frustumCulled = false;
         blindsRoot.add(blindInstancedMesh);
@@ -1209,7 +1175,6 @@ export async function loadCabinAssets(
           mesh.castShadow = false;
           mesh.receiveShadow = false;
         }
-        shadowCasterCount += 1;
 
         blindBindings = pairs;
         blindLastRotX = new Float32Array(pairs.length);
@@ -1288,19 +1253,57 @@ export async function loadCabinAssets(
     blindInstancedMesh?.computeBoundingSphere();
   }
 
-  // Exterior Far-View Interior Micro-Prop LOD Culling (zero per-frame heap allocations, hysteresis [10.4, 11.2]).
-  const microInteriorRoots: THREE.Object3D[] = [];
-  const microInteriorRootSet = new Set<THREE.Object3D>();
-  let microInteriorMeshCount = 0;
+  // Exterior Far-View Micro-Prop & Standalone CD_*/Glass/Mirror LOD Culling
+  // (zero per-frame heap allocations, hysteresis: hide > 11.5m, restore < 10.6m).
+  const candidateLodRoots: THREE.Object3D[] = [];
+  const candidateLodSet = new Set<THREE.Object3D>();
+  const pushLodCandidate = (obj: THREE.Object3D | null | undefined): void => {
+    if (!obj || candidateLodSet.has(obj) || obj === root) return;
+    candidateLodSet.add(obj);
+    candidateLodRoots.push(obj);
+  };
 
   for (let i = 0; i < MICRO_INTERIOR_LOD_NODE_NAMES.length; i += 1) {
     const nodeName = MICRO_INTERIOR_LOD_NODE_NAMES[i]!;
     const found =
       (props as Record<string, THREE.Object3D | undefined>)[nodeName] ??
       root.getObjectByName(nodeName);
-    if (!found || microInteriorRootSet.has(found)) continue;
-    microInteriorRootSet.add(found);
-    microInteriorRoots.push(found);
+    pushLodCandidate(found);
+  }
+
+  // Also include all standalone CD_* micro-detail nodes, reflective mirrors & small prop glassware
+  // (whether individual CD_*_Glass / Deck_Lantern_Glass or merged Mat_Int_Glass_Carafe).
+  for (let i = 0; i < mirrorMeshes.length; i += 1) {
+    pushLodCandidate(mirrorMeshes[i]);
+  }
+  root.traverse((obj) => {
+    const objName = obj.name || '';
+    if (objName.startsWith('CD_')) {
+      pushLodCandidate(obj);
+      return;
+    }
+    if (obj instanceof THREE.Mesh && isCleanPropGlassMesh(obj)) {
+      pushLodCandidate(obj);
+    }
+  });
+
+  // Deduplicate so descendants of an already-registered LOD root are not toggled twice.
+  const hasRegisteredLodAncestor = (node: THREE.Object3D): boolean => {
+    let cur = node.parent;
+    while (cur && cur !== root) {
+      if (candidateLodSet.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const microInteriorRoots: THREE.Object3D[] = [];
+  let microInteriorMeshCount = 0;
+  for (let i = 0; i < candidateLodRoots.length; i += 1) {
+    const candidate = candidateLodRoots[i]!;
+    if (!hasRegisteredLodAncestor(candidate)) {
+      microInteriorRoots.push(candidate);
+    }
   }
 
   const countedLodMeshes = new Set<THREE.Mesh>();

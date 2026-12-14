@@ -179,6 +179,16 @@ void main() {
   float aerialDip = clamp((cameraPosition.y - 3.5) * 0.014, 0.0, 0.165);
   float elev = rd.y + aerialDip;
 
+  // Fast-path early exit for below-horizon lower hemisphere (skips all 4-octave ridgeFbm,
+  // cloudFbm, starfield, and moon ALU across the lower screen before terrain depth draws).
+  if (elev < -0.06) {
+    vec3 nadirFast = clamp(uNadirColor, vec3(0.0), vec3(mix(0.84, 0.94, uDayFactor)));
+    gl_FragColor = vec4(nadirFast, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
+
   vec2 horiz = rd.xz;
   float hLen = length(horiz);
   vec2 horizDir = hLen > 1e-4 ? horiz / hLen : vec2(0.0, -1.0);
@@ -321,10 +331,10 @@ void main() {
     }
   }
 
-  // --- 5. Ground Hemisphere Below Horizon (velvety seamless valley floor mist) ---
-  float belowMask = smoothstep(0.006, -0.24, elev);
+  // --- 5. Ground Hemisphere Below Horizon (velvety seamless transition into uNadirColor by -0.06) ---
+  float belowMask = smoothstep(0.006, -0.058, elev);
   if (belowMask > 0.001) {
-    vec3 valleyFloor = mix(valleyMistCol * mix(0.74, 0.88, uDayFactor), uNadirColor, smoothstep(-0.02, -0.34, elev));
+    vec3 valleyFloor = mix(valleyMistCol * mix(0.74, 0.88, uDayFactor), uNadirColor, smoothstep(-0.004, -0.058, elev));
     col = mix(col, valleyFloor, belowMask);
   }
 
@@ -2116,7 +2126,7 @@ export function createLightingRig(
   const sceneFog = new THREE.FogExp2(0x1f2b40, 0.0050);
   scene.fog = sceneFog;
 
-  // --- 2. True 3D World-Space Kyoto Twilight Sky Dome (`SphereGeometry(185, 36, 20), THREE.BackSide`) ---
+  // --- 2. True 3D World-Space Kyoto Twilight Sky Dome (`SphereGeometry(185, 24, 14), THREE.BackSide`) ---
   const skySunDirNight = new THREE.Vector3(-0.74, 0.068, -0.669).normalize();
   const skySunDirDay = new THREE.Vector3(-0.66, 0.24, -0.712).normalize();
   const skyMoonDir = new THREE.Vector3(0.46, 0.27, -0.846).normalize();
@@ -2140,7 +2150,7 @@ export function createLightingRig(
     uTime: { value: 0.0 },
   };
 
-  const backdropGeo = new THREE.SphereGeometry(185, 36, 20);
+  const backdropGeo = new THREE.SphereGeometry(185, 24, 14);
   const backdropMat = new THREE.ShaderMaterial({
     name: 'Mat_Backdrop_Void',
     vertexShader: SKY_DOME_VERTEX_SHADER,
@@ -2497,9 +2507,8 @@ export function createLightingRig(
   let wellnessHaloFactor = 1.0;
   let wellnessHaloCoolMix = 0.0;
 
-  // Smart on-demand / throttled shadow map state (zero wasted 60Hz 2K shadow passes)
-  let shadowBootFramesRemaining = 2;
-  let shadowThrottleAccum = 0;
+  // Smart on-demand shadow map state (zero periodic steady-state shadow spikes)
+  let shadowBootFramesRemaining = 1;
   let lastShadowEnabled = renderer.shadowMap.enabled;
   let lastCanvasWidth = renderer.domElement.width;
   let lastCanvasHeight = renderer.domElement.height;
@@ -2615,7 +2624,7 @@ export function createLightingRig(
     keyLight.shadow.bias = useCompactShadow ? -0.00145 : -0.00075;
     keyLight.shadow.normalBias = useCompactShadow ? 0.090 : 0.052;
     keyLight.shadow.radius = useCompactShadow ? 2.2 : 2.6;
-    shadowBootFramesRemaining = Math.max(shadowBootFramesRemaining, 2);
+    shadowBootFramesRemaining = Math.max(shadowBootFramesRemaining, 1);
     if (renderer.shadowMap.enabled) {
       renderer.shadowMap.needsUpdate = true;
     }
@@ -2971,16 +2980,18 @@ export function createLightingRig(
       day,
     );
 
-    // --- C2. Smart On-Demand / Throttled Shadow Map Scheduler ---
-    // Keeps renderer.shadowMap.autoUpdate = false so 2K shadow rendering skips ~85-95% of frames
-    // while still updating immediately on boot/resize/quality, sun/season/day/cutaway/door/blinds
-    // movement, and gently pulsing foliage leaf shadows (~10Hz day, ~4Hz night, 0Hz reducedMotion).
+    // --- C2. Smart On-Demand Shadow Map Scheduler (Zero Periodic Steady-State Redraw Spikes!) ---
+    // Keeps renderer.shadowMap.autoUpdate = false so directional shadows render ONLY when sun/moon
+    // direction or architectural shadow casters actually change: boot first frame, canvas resize,
+    // quality/tier switch, requestShadowUpdate() (e.g. async Japan Sanctuary mount), dayFactor delta
+    // > 0.008, seasonValue delta > 0.008, or cutaway/door/roof/blinds motion. Eliminates periodic
+    // +60-70 shadow-pass draw-call spikes across Eco, Mobile, Balanced & Desktop Ultra steady flight.
     const curCanvasW = renderer.domElement.width;
     const curCanvasH = renderer.domElement.height;
     if (curCanvasW !== lastCanvasWidth || curCanvasH !== lastCanvasHeight) {
       lastCanvasWidth = curCanvasW;
       lastCanvasHeight = curCanvasH;
-      shadowBootFramesRemaining = Math.max(shadowBootFramesRemaining, 2);
+      shadowBootFramesRemaining = Math.max(shadowBootFramesRemaining, 1);
     }
 
     const shadowEnabledNow = renderer.shadowMap.enabled;
@@ -3001,47 +3012,34 @@ export function createLightingRig(
         loadedCabin.syncBlindSlats();
       }
 
+      let seasonDelta = 0;
+      if (!Number.isNaN(lastShadowSeason)) {
+        const rawSeasonDiff = Math.abs(params.seasonValue - lastShadowSeason);
+        const modSeasonDiff = rawSeasonDiff % 4;
+        seasonDelta = modSeasonDiff > 2 ? 4 - modSeasonDiff : modSeasonDiff;
+      }
+
       const shadowStateChanged =
         shadowBootFramesRemaining > 0 ||
         shadowReEnabled ||
         keyLight.shadow.map === null ||
         Number.isNaN(lastShadowKeyPos.x) ||
-        keyLight.position.distanceToSquared(lastShadowKeyPos) > 1e-8 ||
-        Math.abs(params.seasonValue - lastShadowSeason) > 1e-4 ||
-        Math.abs(day - lastShadowDay) > 1e-4 ||
-        Math.abs(cutaway - lastShadowCutaway) > 1e-4 ||
-        Math.abs(blinds - lastShadowBlinds) > 1e-4 ||
+        Number.isNaN(lastShadowSeason) ||
+        Number.isNaN(lastShadowDay) ||
+        seasonDelta > 0.008 ||
+        Math.abs(day - lastShadowDay) > 0.008 ||
+        Math.abs(cutaway - lastShadowCutaway) > 0.008 ||
+        Math.abs(blinds - lastShadowBlinds) > 0.008 ||
         (params.frontDoorOpen !== undefined && params.frontDoorOpen !== lastFrontDoorOpen) ||
         (params.patioDoorOpen !== undefined && params.patioDoorOpen !== lastPatioDoorOpen) ||
-        Math.abs(frontDoorRotY - lastFrontDoorRotY) > 1e-4 ||
-        Math.abs(patioDoorPosX - lastPatioDoorPosX) > 1e-4 ||
-        Math.abs(roofPosY - lastRoofPosY) > 1e-4 ||
+        Math.abs(frontDoorRotY - lastFrontDoorRotY) > 1e-3 ||
+        Math.abs(patioDoorPosX - lastPatioDoorPosX) > 1e-3 ||
+        Math.abs(roofPosY - lastRoofPosY) > 1e-3 ||
         roofVisible !== lastRoofVisible ||
-        Math.abs(blindSlatRotX - lastBlindSlatRotX) > 1e-4;
+        Math.abs(blindSlatRotX - lastBlindSlatRotX) > 1e-3;
 
-      let shouldUpdateShadow = shadowStateChanged;
-      if (!shouldUpdateShadow && !reducedMotion) {
-        shadowThrottleAccum += dt;
-        const cadenceSec =
-          day > 0.08
-            ? currentPerfTier === 'low'
-              ? 0.2
-              : currentIsMobile
-                ? 0.14
-                : 0.1
-            : currentPerfTier === 'low'
-              ? 0.5
-              : currentIsMobile
-                ? 0.4
-                : 0.25;
-        if (shadowThrottleAccum >= cadenceSec) {
-          shouldUpdateShadow = true;
-        }
-      }
-
-      if (shouldUpdateShadow) {
+      if (shadowStateChanged) {
         renderer.shadowMap.needsUpdate = true;
-        shadowThrottleAccum = 0;
         if (shadowBootFramesRemaining > 0) {
           shadowBootFramesRemaining -= 1;
         }
