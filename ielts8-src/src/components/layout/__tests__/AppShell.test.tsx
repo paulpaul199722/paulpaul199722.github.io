@@ -243,43 +243,57 @@ describe('AppShell', () => {
     expect(headerInner.className).toContain('mx-auto');
     expect(headerInner.className).toContain('max-w-5xl');
     expect(headerInner.className).toContain('lg:px-8');
+    expect(headerInner.className).not.toContain('flex-wrap');
 
     const brandBtn = screen.getByRole('button', { name: /IELTS 8\.0/ });
     expect(brandBtn.className).toContain('min-h-11');
     expect(brandBtn.className).toContain('md:shrink-0');
     expect(brandBtn.parentElement?.className).toContain('md:shrink-0');
+    expect(brandBtn.parentElement?.className).toContain('md:flex-1');
     expect(brandBtn.textContent).toContain('每日 10 分鐘');
 
     const syncBtn = screen.getByRole('button', { name: /雲端同步與設定/ });
     expect(syncBtn.className).toContain('min-h-11');
+    expect(syncBtn.className).toContain('max-w-[7.75rem]');
     expect(syncBtn.className).toContain('rounded-full');
     expect(syncBtn.className).toContain('bg-paper-surface');
     expect(syncBtn.className).not.toContain('bg-pine-tint');
     expect(syncBtn.className).not.toMatch(/\bhover:/);
     expect(syncBtn.querySelector('.pointer-fine\\:hidden')).toBeNull();
     expect(syncBtn.parentElement?.className).toContain('shrink-0');
+    expect(syncBtn.parentElement?.className).toContain('md:flex-1');
 
     const syncIndicator = syncBtn.querySelector('[data-sync-indicator="syncing"]');
     expect(syncIndicator).not.toBeNull();
-    const spinnerSvg = syncBtn.querySelector('svg');
-    expect(spinnerSvg?.getAttribute('class') ?? '').toContain('animate-spin');
-    expect(spinnerSvg?.getAttribute('class') ?? '').toContain('motion-reduce:animate-none');
-    expect(syncBtn.querySelectorAll('svg').length).toBeGreaterThanOrEqual(2);
+    const svgs = syncBtn.querySelectorAll('svg');
+    expect(svgs.length).toBeGreaterThanOrEqual(2);
+    expect(svgs[0]?.getAttribute('class') ?? '').toContain('animate-spin');
+    expect(svgs[0]?.getAttribute('class') ?? '').toContain('motion-reduce:animate-none');
+    // B-05: trailing Settings2 icon is hidden on <sm mobile viewports
+    const settingsSvgClass = svgs[svgs.length - 1]?.getAttribute('class') ?? '';
+    expect(settingsSvgClass).toContain('hidden');
+    expect(settingsSvgClass).toContain('sm:block');
 
     fireEvent.click(syncBtn);
     expect(onOpenSyncModal).toHaveBeenCalledTimes(1);
 
+    // B-06: Single-row header navigation starting directly at md: (768px+), never wrapping onto 2 rows
     const desktopNav = screen.getByRole('navigation', { name: '主要導覽' });
-    expect(desktopNav.className).toContain('order-3');
-    expect(desktopNav.className).toContain('w-full');
-    expect(desktopNav.className).toContain('flex-wrap');
-    expect(desktopNav.className).toContain('@min-[54em]:order-2');
-    expect(desktopNav.className).toContain('@min-[54em]:w-auto');
+    expect(desktopNav.className).toContain('hidden');
+    expect(desktopNav.className).toContain('md:flex');
+    expect(desktopNav.className).toContain('md:w-auto');
+    expect(desktopNav.className).toContain('md:shrink-0');
+    expect(desktopNav.className).not.toContain('w-full');
+    expect(desktopNav.className).not.toContain('flex-wrap');
+    expect(desktopNav.className).not.toContain('border-t');
+    expect(desktopNav.className).not.toContain('@min-[54em]');
 
     const navButtons = desktopNav.querySelectorAll('button');
     expect(navButtons.length).toBe(4);
     navButtons.forEach((btn) => {
       expect(btn.className).toContain('min-h-11');
+      expect(btn.className).toContain('px-3');
+      expect(btn.className).toContain('lg:px-4');
       expect(btn.className).toContain('font-medium');
       expect(btn.className).not.toContain('font-semibold');
       expect(btn.className).not.toContain('font-bold');
@@ -1060,5 +1074,93 @@ describe('AppShell', () => {
 
     expect(container.querySelector('[data-aura-chapter="complete"]')?.className).toContain('opacity-0');
     expect(container.querySelector('[data-aura-chapter="sunday"]')?.className).toContain('opacity-100');
+  });
+
+  it('renders concise non-truncating mobile sync capsule labels across all 5 states with hidden mobile Settings2 icon', () => {
+    const cases: Array<{
+      syncStatus: { state: 'syncing' | 'synced' | 'offline' | 'error' | 'idle'; label: string; pendingCount: number };
+      expectedShortLabel: string;
+    }> = [
+      {
+        syncStatus: { state: 'syncing', label: '同步中…', pendingCount: 0 },
+        expectedShortLabel: '同步中…',
+      },
+      {
+        syncStatus: { state: 'synced', label: '已同步', pendingCount: 0 },
+        expectedShortLabel: '已同步',
+      },
+      {
+        syncStatus: { state: 'synced', label: '待同步 13 筆', pendingCount: 13 },
+        expectedShortLabel: '待同步 13',
+      },
+      {
+        syncStatus: { state: 'offline', label: '離線已存', pendingCount: 0 },
+        expectedShortLabel: '離線已存',
+      },
+      {
+        syncStatus: { state: 'offline', label: '離線待同步 13 筆', pendingCount: 13 },
+        expectedShortLabel: '離線 · 13',
+      },
+      {
+        syncStatus: { state: 'error', label: '同步受阻', pendingCount: 0 },
+        expectedShortLabel: '同步受阻',
+      },
+      {
+        syncStatus: { state: 'error', label: '同步受阻 · 待同步 13 筆', pendingCount: 13 },
+        expectedShortLabel: '受阻 · 13',
+      },
+      {
+        syncStatus: { state: 'idle', label: '本機已儲存', pendingCount: 0 },
+        expectedShortLabel: '本機已存',
+      },
+      {
+        syncStatus: { state: 'idle', label: '待同步 · 本機已儲存', pendingCount: 13 },
+        expectedShortLabel: '待同步 13',
+      },
+    ];
+
+    const { rerender } = render(
+      <AppShell
+        activeTab="today"
+        onTabChange={vi.fn()}
+        syncStatus={cases[0].syncStatus}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+      >
+        <div>Body</div>
+      </AppShell>
+    );
+
+    for (const testCase of cases) {
+      rerender(
+        <AppShell
+          activeTab="today"
+          onTabChange={vi.fn()}
+          syncStatus={testCase.syncStatus}
+          onOpenSyncModal={vi.fn()}
+          theme="light"
+          onThemeChange={vi.fn()}
+        >
+          <div>Body</div>
+        </AppShell>
+      );
+
+      const syncBtn = screen.getByRole('button', {
+        name: `雲端同步與設定（${testCase.syncStatus.label}）`,
+      });
+      expect(syncBtn.getAttribute('title')).toBe(testCase.syncStatus.label);
+      expect(syncBtn.className).toContain('min-w-[5.5rem]');
+      expect(syncBtn.className).toContain('max-w-[7.75rem]');
+      expect(syncBtn.className).toContain('sm:max-w-[11.5rem]');
+      expect(syncBtn.className).toContain('whitespace-nowrap');
+      expect(syncBtn.textContent).toBe(testCase.expectedShortLabel);
+      expect(syncBtn.querySelector(`[data-sync-indicator="${testCase.syncStatus.state}"]`)).not.toBeNull();
+
+      const svgs = syncBtn.querySelectorAll('svg');
+      const settingsSvg = svgs[svgs.length - 1];
+      expect(settingsSvg?.getAttribute('class') ?? '').toContain('hidden');
+      expect(settingsSvg?.getAttribute('class') ?? '').toContain('sm:block');
+    }
   });
 });

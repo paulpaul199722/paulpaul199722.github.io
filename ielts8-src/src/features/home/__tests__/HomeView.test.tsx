@@ -330,14 +330,30 @@ describe('HomeView', () => {
     const bonusMagnetic = container.querySelector('[data-magnetic-cta="true"]') as HTMLElement;
     expect(bonusMagnetic.querySelector('button')?.className).toContain('ui-btn-sheen');
 
-    fireEvent.click(screen.getByRole('button', { name: '加碼學 4 個新詞' }));
+    // B-03: Secondary bonus actions sit in a 2-column mobile grid with equal secondary weight
+    const secondaryGrid = container.querySelector('[data-bonus-secondary-actions="true"]') as HTMLElement;
+    expect(secondaryGrid).not.toBeNull();
+    expect(secondaryGrid.className).toContain('grid-cols-2');
+    expect(secondaryGrid.className).toContain('gap-2.5');
+    expect(secondaryGrid.className).toContain('sm:flex');
+
+    const bonusBtn = screen.getByRole('button', { name: '加碼學 4 個新詞' });
+    const quickReviewBtn = screen.getByRole('button', { name: '3 詞快速重溫' });
+    const dashboardBtn = screen.getByRole('button', { name: '查看儀表板' });
+    expect(quickReviewBtn.className).toContain('ui-btn-secondary');
+    expect(dashboardBtn.className).toContain('ui-btn-secondary');
+    expect(dashboardBtn.className).not.toContain('ui-btn-ghost');
+    expect(quickReviewBtn.className).toContain('min-h-12');
+    expect(dashboardBtn.className).toContain('min-h-12');
+
+    fireEvent.click(bonusBtn);
     expect(onStartStudy).toHaveBeenCalledWith('daily10', { allowExtraNew: true });
     expect(playTapMock).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '3 詞快速重溫' }));
+    fireEvent.click(quickReviewBtn);
     expect(onStartStudy).toHaveBeenCalledWith('floor2');
 
-    fireEvent.click(screen.getByRole('button', { name: '查看儀表板' }));
+    fireEvent.click(dashboardBtn);
     expect(onNavigateTab).toHaveBeenCalledWith('dashboard');
   });
 
@@ -773,5 +789,173 @@ describe('HomeView', () => {
     fireEvent.click(firstPreviewRowBtn);
     expect(firstPreviewRowBtn.getAttribute('aria-expanded')).toBe('false');
     expect(playTapMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps Hero ProgressRing pinned right with full-width description across all 4 states, enforces 2-line mobile preview rows, and rounds 7d accuracy to integer percent', async () => {
+    const assertUnifiedHeroGeometry = (container: HTMLElement) => {
+      const heroHeader = container.querySelector('[data-hero-header="unified"]') as HTMLElement;
+      expect(heroHeader).not.toBeNull();
+      const topRow = heroHeader.firstElementChild as HTMLElement;
+      expect(topRow.className).toContain('flex');
+      expect(topRow.className).toContain('items-start');
+      expect(topRow.className).toContain('justify-between');
+      expect(topRow.className).toContain('gap-3.5');
+
+      // Title + badge stay on the left, 56px ProgressRing stays pinned on the right
+      const [leftSlot, rightSlot] = Array.from(topRow.children) as HTMLElement[];
+      expect(leftSlot.querySelector('h2')).not.toBeNull();
+      expect(rightSlot.getAttribute('data-hero-ring-slot')).toBe('right');
+      const ring = rightSlot.querySelector('[data-progress-ring="true"]') as HTMLElement;
+      expect(ring).not.toBeNull();
+      expect(ring.style.width).toBe('56px');
+      expect(ring.style.height).toBe('56px');
+
+      // Description paragraph sits directly under topRow at full card width (not squeezed beside the ring)
+      const description = heroHeader.querySelector('[data-hero-description="true"]') as HTMLElement;
+      expect(description).not.toBeNull();
+      expect(description.parentElement).toBe(heroHeader);
+      expect(topRow.contains(description)).toBe(false);
+    };
+
+    // 1) Day 1 state + B-02 fixed 2-line mobile preview stack
+    const day1View = render(
+      <AppStoreProvider>
+        <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assertUnifiedHeroGeometry(day1View.container);
+
+    const previewStacks = day1View.container.querySelectorAll<HTMLElement>('[data-preview-row-stack="true"]');
+    expect(previewStacks.length).toBeGreaterThan(0);
+    previewStacks.forEach((stack) => {
+      expect(stack.className).toContain('flex-col');
+      expect(stack.className).toContain('items-start');
+      expect(stack.className).toContain('sm:flex-row');
+      const metaRow = stack.querySelector('[data-preview-row-meta="true"]') as HTMLElement;
+      expect(metaRow).not.toBeNull();
+      expect(metaRow.className).toContain('inline-flex');
+    });
+    day1View.unmount();
+
+    // 2) Returning state with fractional 7d accuracy (19 / 22 = 86.4% -> displays integer "86%")
+    const now = new Date();
+    const yesterdayStr = formatLocalDate(new Date(now.getTime() - 86_400_000));
+    const pastIso = new Date(now.getTime() - 86_400_000).toISOString();
+    const returningState = createDefaultAppState('default');
+    returningState.progress[VOCAB_LIST[0].id] = {
+      box: 2,
+      nextReviewAt: pastIso,
+      lastReviewedAt: pastIso,
+      attempts: 2,
+      correctCount: 2,
+      wrongCount: 0,
+      streak: 2,
+      learnedDate: yesterdayStr,
+      updatedAt: pastIso,
+    };
+    returningState.dailyLogs[yesterdayStr] = {
+      date: yesterdayStr,
+      mode: 'daily10',
+      cardsReviewed: 22,
+      newWordsLearned: 4,
+      correctCount: 19,
+      totalAttempts: 22,
+      durationSec: 420,
+      updatedAt: pastIso,
+    };
+    saveLocalState(returningState);
+
+    const returningView = render(
+      <AppStoreProvider>
+        <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assertUnifiedHeroGeometry(returningView.container);
+
+    // B-04: 7-day rolling accuracy rounds 86.4% -> 86% (no decimal digits)
+    const kpiNumbers = returningView.container.querySelectorAll(
+      'section[aria-label="學習指標"] [data-animated-number="true"]',
+    );
+    expect(kpiNumbers[3]?.textContent).toBe('86%');
+    returningView.unmount();
+
+    // 3) Backlog Paused state (>12 due words)
+    const backlogState = createDefaultAppState('default');
+    for (let i = 0; i < 14; i += 1) {
+      backlogState.progress[VOCAB_LIST[i].id] = {
+        box: 1,
+        nextReviewAt: pastIso,
+        lastReviewedAt: pastIso,
+        attempts: 1,
+        correctCount: 1,
+        wrongCount: 0,
+        streak: 1,
+        learnedDate: yesterdayStr,
+        updatedAt: pastIso,
+      };
+    }
+    saveLocalState(backlogState);
+
+    const backlogView = render(
+      <AppStoreProvider>
+        <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assertUnifiedHeroGeometry(backlogView.container);
+    expect(backlogView.container.querySelector('[data-progress-ring="true"]')?.getAttribute('data-tone')).toBe('warn');
+    backlogView.unmount();
+
+    // 4) Today Completed state: ProgressRing stays on right slot at 100% with seal + SparkleBurst
+    const todayStr = formatLocalDate(now);
+    const tomorrowIso = new Date(now.getTime() + 86_400_000).toISOString();
+    const nowIso = now.toISOString();
+    const completedState = createDefaultAppState('default');
+    for (let i = 0; i < 4; i += 1) {
+      completedState.progress[VOCAB_LIST[i].id] = {
+        box: 1,
+        nextReviewAt: tomorrowIso,
+        lastReviewedAt: nowIso,
+        attempts: 1,
+        correctCount: 1,
+        wrongCount: 0,
+        streak: 1,
+        learnedDate: todayStr,
+        updatedAt: nowIso,
+      };
+    }
+    completedState.dailyLogs[todayStr] = {
+      date: todayStr,
+      mode: 'daily10',
+      cardsReviewed: 4,
+      newWordsLearned: 4,
+      correctCount: 4,
+      totalAttempts: 4,
+      durationSec: 210,
+      updatedAt: nowIso,
+    };
+    saveLocalState(completedState);
+
+    const completedView = render(
+      <AppStoreProvider>
+        <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assertUnifiedHeroGeometry(completedView.container);
+    const completedRightSlot = completedView.container.querySelector('[data-hero-ring-slot="right"]') as HTMLElement;
+    expect(completedRightSlot.querySelector('[data-motion-seal="completed"]')).not.toBeNull();
+    expect(completedRightSlot.querySelector('[data-sparkle-burst="true"]')).not.toBeNull();
+    expect(completedRightSlot.querySelector('[data-progress-ring="true"]')?.getAttribute('data-progress')).toBe('100');
   });
 });

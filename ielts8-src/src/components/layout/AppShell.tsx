@@ -240,7 +240,7 @@ function getCompactSyncDisplay(syncStatus: SyncStatus): CompactSyncDisplay {
       };
     case 'error':
       return {
-        shortLabel: pending > 0 ? `同步受阻 · ${pending}` : '同步受阻',
+        shortLabel: pending > 0 ? `受阻 · ${pending}` : '同步受阻',
         toneClass:
           'text-status-warn-text border-status-warn-border bg-status-warn-bg',
         Icon: AlertCircle,
@@ -460,9 +460,9 @@ export function AppShell({
       reducedMotion={reducedMotion}
       navDrawerTransition={navDrawerTransition}
     >
-      <div className="mx-auto flex min-h-14 sm:min-h-16 py-1.5 flex-wrap w-full max-w-5xl items-center justify-between gap-x-1.5 sm:gap-x-4 gap-y-1.5 px-3.5 sm:px-6 lg:px-8">
+      <div className="mx-auto flex min-h-14 sm:min-h-16 w-full max-w-5xl items-center justify-between gap-x-1.5 sm:gap-x-3 lg:gap-x-4 px-3.5 py-1.5 sm:px-6 lg:px-8">
         {/* Left: Quiet /home/ portal backlink + Oxford Pine folio colophon & IELTS 8.0 wordmark */}
-        <div className="order-1 flex items-center gap-0.5 sm:gap-2 min-w-0 max-w-full md:shrink-0 @min-[54em]:flex-1">
+        <div className="flex items-center gap-0.5 sm:gap-2 min-w-0 md:flex-1 md:shrink-0">
           <a
             href="/home/"
             aria-label="返回 Paul 首頁"
@@ -500,10 +500,10 @@ export function AppShell({
           </button>
         </div>
 
-        {/* Center: Desktop horizontal capsule navigation (spring layoutId pill, zero font-weight shift) */}
+        {/* Center: Desktop/Tablet horizontal capsule navigation (single-row from md: 768px+, zero font-weight shift) */}
         <nav
           aria-label="主要導覽"
-          className="order-3 hidden md:flex w-full flex-wrap items-center justify-center gap-1 border-t border-hairline-subtle pt-1.5 @min-[54em]:order-2 @min-[54em]:w-auto @min-[54em]:shrink-0 @min-[54em]:border-t-0 @min-[54em]:pt-0"
+          className="hidden md:flex md:w-auto md:shrink-0 items-center justify-center gap-1"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
@@ -515,7 +515,7 @@ export function AppShell({
                 onClick={() => handleNavSelect(item.id)}
                 className={[
                   'relative inline-flex min-h-11 items-center justify-center rounded-full border border-transparent',
-                  'px-4 py-2 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable',
+                  'px-3 lg:px-4 py-2 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable',
                   isActive
                     ? 'text-pine-ink'
                     : 'bg-transparent text-ink-secondary ui-btn-ghost',
@@ -538,15 +538,15 @@ export function AppShell({
         </nav>
 
         {/* Right: Calm rounded sync capsule + tactile SFX toggle + compact ThemeToggle */}
-        <div className="order-2 ml-auto flex items-center justify-end gap-0.5 sm:gap-1.5 shrink-0 max-w-full @min-[54em]:order-3 @min-[54em]:ml-0 @min-[54em]:flex-1">
+        <div className="flex items-center justify-end gap-0.5 sm:gap-1 lg:gap-1.5 shrink-0 md:flex-1">
           <button
             type="button"
             onClick={handleOpenSync}
             aria-label={`雲端同步與設定（${syncStatus.label}）`}
             title={syncStatus.label}
             className={[
-              'relative inline-flex min-h-11 max-w-[6.75rem] sm:max-w-[11.5rem] items-center gap-1 sm:gap-2 rounded-full border',
-              'px-2 sm:px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
+              'relative inline-flex min-h-11 min-w-[5.5rem] max-w-[7.75rem] sm:min-w-0 sm:max-w-[11.5rem] items-center justify-center gap-1.5 lg:gap-2 rounded-full border',
+              'px-2.5 lg:px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
               syncDisplay.toneClass,
             ].join(' ')}
           >
@@ -564,7 +564,7 @@ export function AppShell({
               {syncDisplay.shortLabel}
             </span>
             <Settings2
-              className="size-3.5 shrink-0 text-ink-tertiary"
+              className="hidden sm:block size-3.5 shrink-0 text-ink-tertiary"
               aria-hidden="true"
             />
           </button>
