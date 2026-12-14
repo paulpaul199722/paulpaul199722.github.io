@@ -708,11 +708,11 @@ export function StudyCardPrompt({
   };
 
   const handleRevealMoreLetter = useCallback(() => {
-    if (!isPresentRef.current) return;
+    if (!isPresentRef.current || showAnswerPanel) return;
     playTap();
     setRevealedLetters((prev) => Math.min(cleanAnswerLetterCount, prev + 1));
     refocusInputOnDesktop();
-  }, [cleanAnswerLetterCount, refocusInputOnDesktop]);
+  }, [cleanAnswerLetterCount, refocusInputOnDesktop, showAnswerPanel]);
 
   // Keyboard shortcuts (including Alt+R, Alt+H, and Escape while focused in Cloze inputs)
   useEffect(() => {
@@ -1178,13 +1178,21 @@ export function StudyCardPrompt({
           </div>
 
           <div className="flex flex-nowrap items-center gap-1 shrink-0">
-            {stage === 'learn_mcq' && learnPhase === 'mcq' && !showAnswerPanel && (
+            {stage === 'learn_mcq' && learnPhase === 'mcq' && (
               <Button
                 variant="ghost"
                 size="sm"
                 leftIcon={<RotateCcw className="size-3.5" strokeWidth={1.75} />}
                 onClick={() => switchLearnPhase('learn')}
-                className="shrink-0"
+                disabled={showAnswerPanel}
+                aria-hidden={showAnswerPanel || undefined}
+                tabIndex={showAnswerPanel ? -1 : undefined}
+                className={[
+                  'shrink-0',
+                  showAnswerPanel ? 'invisible pointer-events-none' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
                 重睇
               </Button>
@@ -1239,15 +1247,15 @@ export function StudyCardPrompt({
 
         {/* STAGE 2: Box 1-2 Guided Cloze */}
         {stage === 'cloze_guided' && (
-          <div className="pt-5 space-y-5">
+          <div className="pt-5">
             <ClozeSentenceText
               sentence={entry.clozeSentence}
               filledWord={blankWord}
               state={blankState}
             />
 
-            {!showAnswerPanel && (
-              <>
+            <MotionCollapse open={!showAnswerPanel} className="-mx-1">
+              <div className="px-1 pt-5 pb-1 space-y-5">
                 <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-4 space-y-2.5">
                   <div className="space-y-1">
                     <p className="text-base font-medium text-ink-primary leading-relaxed">
@@ -1342,139 +1350,143 @@ export function StudyCardPrompt({
                     Enter 檢查 · Alt+H 提示 · Esc 離開輸入
                   </p>
                 </form>
-              </>
-            )}
+              </div>
+            </MotionCollapse>
           </div>
         )}
 
         {/* STAGE 3: Box 3-5 Audio + Active Typing Cloze (audio bar stays mounted after reveal -> 0px sentence jump) */}
         {stage === 'cloze_audio_type' && (
-          <div className="pt-5 space-y-5">
-            <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3">
-              {speech.isSupported ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 min-h-11">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="pine"
-                      size="md"
-                      aria-label="播放例句語音"
-                      data-playing={isSpeakingCloze ? 'true' : undefined}
-                      leftIcon={<AudioSpeakerIcon active={isSpeakingCloze} />}
-                      onClick={() => {
-                        speakForTarget('cloze', resolvedClozeSentence);
-                        if (!showAnswerPanel) refocusInputOnDesktop();
+          <div className="pt-5">
+            <div className="space-y-5">
+              <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3">
+                {speech.isSupported ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-h-11">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="pine"
+                        size="md"
+                        aria-label="播放例句語音"
+                        data-playing={isSpeakingCloze ? 'true' : undefined}
+                        leftIcon={<AudioSpeakerIcon active={isSpeakingCloze} />}
+                        onClick={() => {
+                          speakForTarget('cloze', resolvedClozeSentence);
+                          if (!showAnswerPanel) refocusInputOnDesktop();
+                        }}
+                        className="min-h-12 rounded-full px-5"
+                      >
+                        {isSpeakingCloze ? '播放中…' : '播放語音'}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label="0.85x 慢速重播"
+                        onClick={() => {
+                          speakForTarget('cloze', resolvedClozeSentence, { rate: 0.85 });
+                          if (!showAnswerPanel) refocusInputOnDesktop();
+                        }}
+                        className="min-h-11 pointer-fine:min-h-10 rounded-full font-ipa tabular-nums-data"
+                      >
+                        0.85x
+                      </Button>
+                    </div>
+
+                    {!showAnswerPanel && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          playTap();
+                          setShowAudioZhHint((v) => !v);
+                          refocusInputOnDesktop();
+                        }}
+                        className="shrink-0"
+                      >
+                        {showAudioZhHint ? '隱藏' : '提示'}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-base text-ink-primary font-medium leading-relaxed">
+                    {entry.zhMeaning}
+                  </p>
+                )}
+
+                <MotionCollapse open={showAudioZhHint && speech.isSupported}>
+                  <div className="pt-2.5">
+                    <p className="text-base font-medium text-ink-primary pt-2.5 border-t border-hairline-subtle leading-relaxed">
+                      {entry.zhMeaning}
+                    </p>
+                  </div>
+                </MotionCollapse>
+              </div>
+
+              <ClozeSentenceText
+                sentence={entry.clozeSentence}
+                filledWord={blankWord}
+                state={blankState}
+              />
+            </div>
+
+            <MotionCollapse open={!showAnswerPanel} className="-mx-1">
+              <div className="px-1 pt-5 pb-1">
+                <form onSubmit={handleSubmitCloze} className="space-y-3.5">
+                  <div>
+                    <label htmlFor="audio-cloze-input" className="sr-only">
+                      主動串字輸入
+                    </label>
+                    <input
+                      ref={inputRef}
+                      id="audio-cloze-input"
+                      name="audioClozeAnswer"
+                      type="text"
+                      lang="en"
+                      value={typedAnswer}
+                      onChange={(e) => setTypedAnswer(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          lastInputEnterEventRef.current = e.nativeEvent;
+                        }
                       }}
-                      className="min-h-12 rounded-full px-5"
+                      spellCheck={false}
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      enterKeyHint="done"
+                      placeholder="聽音輸入完整拼寫…"
+                      className={CLOZE_INPUT_CLASS}
+                    />
+                  </div>
+
+                  {/* Duolingo Web split footer: secondary reveal left, primary check right */}
+                  <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      leftIcon={<Eye className="size-4" strokeWidth={1.75} />}
+                      onClick={handleRevealGiveUp}
+                      className="min-h-12 sm:min-w-36"
                     >
-                      {isSpeakingCloze ? '播放中…' : '播放語音'}
+                      顯示答案
                     </Button>
                     <Button
-                      variant="secondary"
-                      size="sm"
-                      aria-label="0.85x 慢速重播"
-                      onClick={() => {
-                        speakForTarget('cloze', resolvedClozeSentence, { rate: 0.85 });
-                        if (!showAnswerPanel) refocusInputOnDesktop();
-                      }}
-                      className="min-h-11 pointer-fine:min-h-10 rounded-full font-ipa tabular-nums-data"
+                      type="submit"
+                      variant="primary"
+                      size="md"
+                      disabled={!typedAnswer.trim()}
+                      className="min-h-12 sm:min-w-44 text-base"
                     >
-                      0.85x
+                      檢查
                     </Button>
                   </div>
 
-                  {!showAnswerPanel && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        playTap();
-                        setShowAudioZhHint((v) => !v);
-                        refocusInputOnDesktop();
-                      }}
-                      className="shrink-0"
-                    >
-                      {showAudioZhHint ? '隱藏' : '提示'}
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <p className="text-base text-ink-primary font-medium leading-relaxed">
-                  {entry.zhMeaning}
-                </p>
-              )}
-
-              <MotionCollapse open={showAudioZhHint && speech.isSupported}>
-                <div className="pt-2.5">
-                  <p className="text-base font-medium text-ink-primary pt-2.5 border-t border-hairline-subtle leading-relaxed">
-                    {entry.zhMeaning}
+                  <p className="hidden sm:block text-center font-ipa text-xs text-ink-muted">
+                    Enter 檢查 · Alt+R 重播 · Esc 離開輸入
                   </p>
-                </div>
-              </MotionCollapse>
-            </div>
-
-            <ClozeSentenceText
-              sentence={entry.clozeSentence}
-              filledWord={blankWord}
-              state={blankState}
-            />
-
-            {!showAnswerPanel && (
-              <form onSubmit={handleSubmitCloze} className="space-y-3.5">
-                <div>
-                  <label htmlFor="audio-cloze-input" className="sr-only">
-                    主動串字輸入
-                  </label>
-                  <input
-                    ref={inputRef}
-                    id="audio-cloze-input"
-                    name="audioClozeAnswer"
-                    type="text"
-                    lang="en"
-                    value={typedAnswer}
-                    onChange={(e) => setTypedAnswer(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        lastInputEnterEventRef.current = e.nativeEvent;
-                      }
-                    }}
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    enterKeyHint="done"
-                    placeholder="聽音輸入完整拼寫…"
-                    className={CLOZE_INPUT_CLASS}
-                  />
-                </div>
-
-                {/* Duolingo Web split footer: secondary reveal left, primary check right */}
-                <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="md"
-                    leftIcon={<Eye className="size-4" strokeWidth={1.75} />}
-                    onClick={handleRevealGiveUp}
-                    className="min-h-12 sm:min-w-36"
-                  >
-                    顯示答案
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="md"
-                    disabled={!typedAnswer.trim()}
-                    className="min-h-12 sm:min-w-44 text-base"
-                  >
-                    檢查
-                  </Button>
-                </div>
-
-                <p className="hidden sm:block text-center font-ipa text-xs text-ink-muted">
-                  Enter 檢查 · Alt+R 重播 · Esc 離開輸入
-                </p>
-              </form>
-            )}
+                </form>
+              </div>
+            </MotionCollapse>
           </div>
         )}
       </div>
@@ -1489,12 +1501,12 @@ export function StudyCardPrompt({
               bannerToneClass[feedbackTone],
             ].join(' ')}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-col items-stretch gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div
                 ref={statusRef}
                 tabIndex={-1}
                 role="status"
-                className="flex-1 min-w-0 flex items-start gap-2 text-sm sm:text-base font-medium focus:outline-none"
+                className="min-w-0 sm:flex-1 flex items-start gap-2 text-sm sm:text-base font-medium focus:outline-none"
               >
                 <span
                   className={[
@@ -1547,13 +1559,13 @@ export function StudyCardPrompt({
               </div>
 
               {/* Compact Speech & Wrong-Answer Gemini Handoff Strip */}
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                 <button
                   type="button"
                   data-playing={isSpeakingWord ? 'true' : undefined}
                   onClick={() => speakForTarget('word', entry.word)}
                   disabled={!speech.isSupported}
-                  className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface px-3 py-1.5 text-sm font-medium text-ink-primary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-ink-primary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <AudioSpeakerIcon active={isSpeakingWord} />
                   <span>{isSpeakingWord ? '播放中…' : '單字'}</span>
@@ -1563,7 +1575,7 @@ export function StudyCardPrompt({
                   data-playing={isSpeakingExample ? 'true' : undefined}
                   onClick={() => speakForTarget('example', entry.exampleSentence)}
                   disabled={!speech.isSupported}
-                  className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface/80 px-3 py-1.5 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface/80 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-ink-secondary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <AudioSpeakerIcon active={isSpeakingExample} />
                   <span>{isSpeakingExample ? '播放中…' : '例句'}</span>
@@ -1571,16 +1583,18 @@ export function StudyCardPrompt({
                 {isWrongAnswerRevealed && (
                   <button
                     type="button"
+                    aria-label="問 Gemini 點解錯"
+                    title="問 Gemini 點解錯"
                     onClick={() => void handleAskGeminiWrong()}
                     disabled={geminiStatus === 'copying'}
-                    className="inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface px-3 py-1.5 text-sm font-medium text-ink-primary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-ink-primary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <ArrowUpRight
                       className="size-4 shrink-0 text-pine-ink"
                       strokeWidth={1.75}
                       aria-hidden="true"
                     />
-                    <span>問 Gemini 點解錯</span>
+                    <span>問 Gemini</span>
                   </button>
                 )}
               </div>

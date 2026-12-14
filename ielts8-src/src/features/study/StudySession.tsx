@@ -537,7 +537,7 @@ export function StudySession({
       <h1 className="sr-only">詞彙學習訓練</h1>
 
       {/* Distraction-Free Sticky Top Focus Rail (Babbel & Duolingo Web cadence) */}
-      <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2.5 pb-3 safe-top bg-paper-canvas border-b border-hairline-subtle">
+      <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3.5 bg-paper-canvas/94 backdrop-blur-md border-b border-hairline-default">
         <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-2.5 sm:gap-3">
           {/* Left: Exit / Back with guard */}
           <div className="order-1 -ml-2 shrink-0">
