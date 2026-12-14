@@ -21,6 +21,7 @@ import {
   animate,
   m,
   useDragControls,
+  useIsPresent,
   useMotionValue,
   useReducedMotion,
   type PanInfo,
@@ -106,6 +107,45 @@ function useIsMobileSheet(): boolean {
   }, []);
 
   return isMobile;
+}
+
+interface ModalBackdropFrameProps {
+  reducedMotion: boolean | null;
+  onBackdropClose: () => void;
+  children: ReactNode;
+}
+
+function ModalBackdropFrame({
+  reducedMotion,
+  onBackdropClose,
+  children,
+}: ModalBackdropFrameProps) {
+  const isPresent = useIsPresent();
+
+  return (
+    <m.div
+      initial={IS_TEST_ENV ? false : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{
+        opacity: 0,
+        transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+      }}
+      transition={reducedMotion ? TRANSITION_REDUCED : { duration: DUR_BASE, ease: EASE_OUT_EXPO }}
+      className={[
+        'fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4',
+        isPresent ? '' : 'pointer-events-none',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      onMouseDown={(event) => {
+        if (isPresent && event.target === event.currentTarget) {
+          onBackdropClose();
+        }
+      }}
+    >
+      {children}
+    </m.div>
+  );
 }
 
 export function Modal({
@@ -270,22 +310,10 @@ export function Modal({
         };
 
   const modalContent = open ? (
-    <m.div
+    <ModalBackdropFrame
       key="ielts8-modal-backdrop"
-      initial={IS_TEST_ENV ? false : { opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{
-        opacity: 0,
-        pointerEvents: 'none',
-        transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
-      }}
-      transition={reducedMotion ? TRANSITION_REDUCED : { duration: DUR_BASE, ease: EASE_OUT_EXPO }}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onCloseRef.current();
-        }
-      }}
+      reducedMotion={reducedMotion}
+      onBackdropClose={() => onCloseRef.current()}
     >
       <m.div
         aria-hidden="true"
@@ -375,7 +403,7 @@ export function Modal({
           </footer>
         )}
       </m.div>
-    </m.div>
+    </ModalBackdropFrame>
   ) : null;
 
   return createPortal(
