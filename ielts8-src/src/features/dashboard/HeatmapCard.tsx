@@ -2,6 +2,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -11,13 +12,17 @@ import {
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   AnimatePresence,
+  AnimatedNumber,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
+  LayoutGroup,
+  SPRING_SNAPPY,
   TRANSITION_REDUCED,
   m,
   useIsPresent,
   useReducedMotion,
 } from '../../lib/motion';
+import { playSwitch, playTap } from '../../lib/soundFx';
 import {
   buildHeatmapGrid,
   type HeatmapDayCell,
@@ -87,8 +92,10 @@ export function HeatmapCard({
   className = '',
 }: HeatmapCardProps) {
   const reducedMotion = useReducedMotion();
+  const monthlyFocusGroupId = useId();
   const [pinnedDate, setPinnedDate] = useState<string | null>(null);
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const [stepDirection, setStepDirection] = useState<-1 | 0 | 1>(0);
 
   const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
   const [heatmapCanScrollRight, setHeatmapCanScrollRight] = useState(false);
@@ -245,6 +252,8 @@ export function HeatmapCard({
       if (activeDayIndex < 0) return;
       const nextCell = heatmapGrid.days[activeDayIndex + delta];
       if (!nextCell) return;
+      playTap();
+      setStepDirection(delta);
       setPinnedDate(nextCell.date);
       setHoveredDate(null);
       const nextBtn = cellRefs.current[nextCell.date];
@@ -302,6 +311,8 @@ export function HeatmapCard({
 
       if (!nextCell || nextCell.date === cell.date) return;
       event.preventDefault();
+      playTap();
+      setStepDirection(nextCell.date > cell.date ? 1 : -1);
       setPinnedDate(nextCell.date);
       setHoveredDate(null);
       cellRefs.current[nextCell.date]?.focus();
@@ -354,6 +365,8 @@ export function HeatmapCard({
 
       if (!nextCell || nextCell.date === cell.date) return;
       event.preventDefault();
+      playTap();
+      setStepDirection(nextCell.date > cell.date ? 1 : -1);
       setPinnedDate(nextCell.date);
       setHoveredDate(null);
       cellRefs.current[nextCell.date]?.focus();
@@ -389,7 +402,11 @@ export function HeatmapCard({
           items={HEATMAP_TABS}
           value={heatmapView}
           onChange={(next) => {
+            if (next !== heatmapView) {
+              playSwitch();
+            }
             onHeatmapViewChange(next);
+            setStepDirection(0);
             setPinnedDate(null);
             setHoveredDate(null);
           }}
@@ -411,7 +428,10 @@ export function HeatmapCard({
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
             <span translate="no" className="type-kpi text-ink-primary">
-              {numberFormatter.format(goalCheckedIn)}
+              <AnimatedNumber
+                value={goalCheckedIn}
+                format={(n) => numberFormatter.format(n)}
+              />
             </span>
             <span className="text-sm text-ink-tertiary tabular-nums-data">
               / {numberFormatter.format(goalTarget)} 日
@@ -429,12 +449,20 @@ export function HeatmapCard({
           <p className="type-label truncate text-ink-tertiary">最長連續</p>
           <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
             <span translate="no" className="type-kpi text-ink-primary">
-              {numberFormatter.format(kpi.longestStreak)}
+              <AnimatedNumber
+                value={kpi.longestStreak}
+                format={(n) => numberFormatter.format(n)}
+              />
             </span>
             <span className="text-sm text-ink-tertiary">日</span>
           </div>
           <p className="mt-1.5 type-caption tabular-nums-data">
-            本檢視活躍 {numberFormatter.format(heatmapGrid.activeDays)} 日
+            本檢視活躍{' '}
+            <AnimatedNumber
+              value={heatmapGrid.activeDays}
+              format={(n) => numberFormatter.format(n)}
+            />{' '}
+            日
           </p>
         </div>
       </div>
@@ -467,79 +495,101 @@ export function HeatmapCard({
                   </div>
 
                   {/* Compact 7-Column Calendar Tiles */}
-                  <div
-                    role="region"
-                    aria-label="2026-12 每日溫習打卡熱力圖"
-                    className="grid grid-cols-7 gap-1.5 sm:gap-2"
-                  >
-                    {heatmapGrid.weeks.map((week, wIdx) =>
-                      week.map((cell, dIdx) => {
-                        if (!cell) {
-                          return (
-                            <span
-                              key={`empty-${wIdx}-${dIdx}`}
-                              className="min-h-11 rounded-[var(--radius-control)]"
-                              aria-hidden="true"
-                            />
-                          );
-                        }
-                        const isSelected = activeDetailCell?.date === cell.date;
-                        const isRovingFocus = rovingDate === cell.date;
-                        const tileTone =
-                          cell.level === 2
-                            ? 'bg-[var(--heatmap-daily10)] text-[var(--on-accent)] border-transparent font-semibold'
-                            : cell.level === 1
-                              ? 'bg-[var(--heatmap-floor2)] text-ink-primary border-transparent font-medium'
-                              : 'bg-[var(--heatmap-empty)] text-ink-secondary border-hairline-subtle';
-
-                        return (
-                          <button
-                            key={cell.date}
-                            ref={(el) => {
-                              cellRefs.current[cell.date] = el;
-                            }}
-                            type="button"
-                            tabIndex={isRovingFocus ? 0 : -1}
-                            aria-label={getHeatmapCellAriaLabel(cell)}
-                            aria-pressed={isSelected}
-                            onClick={() => {
-                              setPinnedDate(cell.date);
-                              setHoveredDate(null);
-                            }}
-                            onMouseEnter={() => setHoveredDate(cell.date)}
-                            onFocus={() => setHoveredDate(cell.date)}
-                            onKeyDown={(e) => handleMonthlyKeyDown(e, cell)}
-                            className={[
-                              'relative flex min-h-11 flex-col items-center justify-center rounded-[var(--radius-control)] border text-sm tabular-nums-data cursor-pointer ui-pressable motion-reduce:transition-none',
-                              tileTone,
-                              cell.isFuture && cell.level === 0 ? 'opacity-60' : '',
-                              cell.isToday && !isSelected
-                                ? 'ring-2 ring-[var(--heatmap-today-ring)] ring-offset-2 ring-offset-paper-surface'
-                                : '',
-                              isSelected
-                                ? 'ring-2 ring-[var(--focus-ring)] ring-offset-2 ring-offset-paper-surface'
-                                : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' ')}
-                          >
-                            <span>{cell.dayOfMonth}</span>
-                            {cell.isToday && (
+                  <LayoutGroup id={monthlyFocusGroupId}>
+                    <div
+                      role="region"
+                      aria-label="2026-12 每日溫習打卡熱力圖"
+                      className="grid grid-cols-7 gap-1.5 p-1 sm:gap-2"
+                    >
+                      {heatmapGrid.weeks.map((week, wIdx) =>
+                        week.map((cell, dIdx) => {
+                          if (!cell) {
+                            return (
                               <span
+                                key={`empty-${wIdx}-${dIdx}`}
+                                className="min-h-11 rounded-[var(--radius-control)]"
                                 aria-hidden="true"
-                                className={[
-                                  'mt-0.5 size-1 rounded-full',
-                                  cell.level === 2
-                                    ? 'bg-[var(--on-accent)]'
-                                    : 'bg-[var(--heatmap-today-ring)]',
-                                ].join(' ')}
                               />
-                            )}
-                          </button>
-                        );
-                      }),
-                    )}
-                  </div>
+                            );
+                          }
+                          const isSelected = activeDetailCell?.date === cell.date;
+                          const isRovingFocus = rovingDate === cell.date;
+                          const tileTone =
+                            cell.level === 2
+                              ? 'bg-[var(--heatmap-daily10)] text-[var(--on-accent)] border-transparent font-semibold'
+                              : cell.level === 1
+                                ? 'bg-[var(--heatmap-floor2)] text-ink-primary border-transparent font-medium'
+                                : 'bg-[var(--heatmap-empty)] text-ink-secondary border-hairline-subtle';
+
+                          return (
+                            <button
+                              key={cell.date}
+                              ref={(el) => {
+                                cellRefs.current[cell.date] = el;
+                              }}
+                              type="button"
+                              tabIndex={isRovingFocus ? 0 : -1}
+                              aria-label={getHeatmapCellAriaLabel(cell)}
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                playTap();
+                                setStepDirection(0);
+                                setPinnedDate(cell.date);
+                                setHoveredDate(null);
+                              }}
+                              onMouseEnter={() => {
+                                setStepDirection(0);
+                                setHoveredDate(cell.date);
+                              }}
+                              onFocus={() => setHoveredDate(cell.date)}
+                              onKeyDown={(e) => handleMonthlyKeyDown(e, cell)}
+                              className={[
+                                'relative flex min-h-11 flex-col items-center justify-center rounded-[var(--radius-control)] border text-sm tabular-nums-data cursor-pointer ui-pressable motion-reduce:transition-none',
+                                tileTone,
+                                cell.isFuture && cell.level === 0 ? 'opacity-60' : '',
+                                cell.isToday && !isSelected
+                                  ? 'ring-2 ring-[var(--heatmap-today-ring)] ring-offset-2 ring-offset-paper-surface'
+                                  : '',
+                                isSelected ? 'z-10' : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
+                            >
+                              {isSelected && (
+                                <m.span
+                                  layoutId={
+                                    IS_TEST_ENV || reducedMotion
+                                      ? undefined
+                                      : 'heatmap-monthly-focus-ring'
+                                  }
+                                  aria-hidden="true"
+                                  data-heatmap-focus-ring="true"
+                                  transition={
+                                    reducedMotion
+                                      ? TRANSITION_REDUCED
+                                      : SPRING_SNAPPY
+                                  }
+                                  className="pointer-events-none absolute -inset-[3px] rounded-[calc(var(--radius-control)+2px)] border-2 border-pine-solid dark:border-pine-ink"
+                                />
+                              )}
+                              <span>{cell.dayOfMonth}</span>
+                              {cell.isToday && (
+                                <span
+                                  aria-hidden="true"
+                                  className={[
+                                    'mt-0.5 size-1 rounded-full',
+                                    cell.level === 2
+                                      ? 'bg-[var(--on-accent)]'
+                                      : 'bg-[var(--heatmap-today-ring)]',
+                                  ].join(' ')}
+                                />
+                              )}
+                            </button>
+                          );
+                        }),
+                      )}
+                    </div>
+                  </LayoutGroup>
                 </div>
               ) : (
                 <div className="relative rounded-[var(--radius-inner)] bg-paper-canvas/60 border border-hairline-subtle p-3 sm:p-4">
@@ -632,27 +682,49 @@ export function HeatmapCard({
                                     aria-label={getHeatmapCellAriaLabel(cell)}
                                     aria-pressed={isSelected}
                                     onClick={() => {
+                                      playTap();
+                                      setStepDirection(0);
                                       setPinnedDate(cell.date);
                                       setHoveredDate(null);
                                     }}
-                                    onMouseEnter={() => setHoveredDate(cell.date)}
+                                    onMouseEnter={() => {
+                                      setStepDirection(0);
+                                      setHoveredDate(cell.date);
+                                    }}
                                     onFocus={() => setHoveredDate(cell.date)}
                                     onKeyDown={(e) => handleYearlyKeyDown(e, cell)}
                                     className={[
-                                      'size-[14px] rounded-[3px] cursor-pointer motion-reduce:transition-none',
+                                      'relative size-[14px] rounded-[3px] cursor-pointer motion-reduce:transition-none',
                                       'border border-hairline-subtle',
                                       levelColor,
                                       cell.isFuture && cell.level === 0 ? 'opacity-65' : '',
-                                      cell.isToday
+                                      cell.isToday && !isSelected
                                         ? 'ring-1 ring-[var(--heatmap-today-ring)] ring-offset-1 ring-offset-paper-surface'
                                         : '',
-                                      isSelected
-                                        ? 'ring-2 ring-[var(--focus-ring)] ring-offset-1 ring-offset-paper-surface'
-                                        : '',
+                                      isSelected ? 'z-10' : '',
                                     ]
                                       .filter(Boolean)
                                       .join(' ')}
-                                  />
+                                  >
+                                    {isSelected && (
+                                      <m.span
+                                        aria-hidden="true"
+                                        data-heatmap-focus-ring="true"
+                                        initial={
+                                          IS_TEST_ENV || reducedMotion
+                                            ? false
+                                            : { scale: 0.9, opacity: 0 }
+                                        }
+                                        animate={{ scale: 1, opacity: 1 }}
+                                        transition={
+                                          reducedMotion
+                                            ? TRANSITION_REDUCED
+                                            : SPRING_SNAPPY
+                                        }
+                                        className="pointer-events-none absolute -inset-[2.5px] rounded-[5px] border-2 border-pine-solid dark:border-pine-ink"
+                                      />
+                                    )}
+                                  </button>
                                 );
                               })}
                             </div>
@@ -730,13 +802,15 @@ export function HeatmapCard({
                     ? false
                     : reducedMotion
                       ? { opacity: 0.7 }
-                      : { opacity: 0, y: 4 }
+                      : stepDirection !== 0
+                        ? { opacity: 0, x: stepDirection * 8 }
+                        : { opacity: 0, y: 4 }
                 }
-                animate={{ opacity: 1, y: 0 }}
+                animate={{ opacity: 1, x: 0, y: 0 }}
                 transition={
                   reducedMotion
                     ? TRANSITION_REDUCED
-                    : { duration: 0.15, ease: EASE_OUT_EXPO }
+                    : { duration: 0.16, ease: EASE_OUT_EXPO }
                 }
                 className="flex max-w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1"
               >
@@ -751,9 +825,12 @@ export function HeatmapCard({
                     >
                       {activeDetailCell.log.mode === 'daily10' ? '10 分鐘' : '2 分鐘'}
                     </Badge>
-                    <span className="text-ink-secondary tabular-nums-data">
-                      {activeDetailCell.log.cardsReviewed} 詞
-                    </span>
+                    <AnimatedNumber
+                      value={activeDetailCell.log.cardsReviewed}
+                      format={(n) => `${n} 詞`}
+                      duration={0.28}
+                      className="text-ink-secondary tabular-nums-data"
+                    />
                     <span className="text-ink-tertiary tabular-nums-data">
                       {activeDetailCell.log.totalAttempts > 0
                         ? `${Math.round(

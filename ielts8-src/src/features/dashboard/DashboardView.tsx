@@ -4,6 +4,7 @@ import { useAppStore } from '../../context/AppStore';
 import { VOCAB_LIST } from '../../data/vocab';
 import {
   AnimatePresence,
+  AnimatedNumber,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   TRANSITION_REDUCED,
@@ -11,6 +12,7 @@ import {
   useIsPresent,
   useReducedMotion,
 } from '../../lib/motion';
+import { playSwitch } from '../../lib/soundFx';
 import {
   computeKpiMetrics,
   formatLocalDate,
@@ -197,11 +199,14 @@ export function DashboardView({
         aria-label="核心學習指標總覽"
         className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
       >
-        <Card as="div" elevation="raised" padding="sm" className="min-w-0 flex flex-col justify-between">
+        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col justify-between">
           <p className="type-label truncate text-ink-tertiary">連續天數</p>
           <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5">
             <span translate="no" className="type-kpi text-ink-primary">
-              {numberFormatter.format(kpi.currentStreak)}
+              <AnimatedNumber
+                value={kpi.currentStreak}
+                format={(n) => numberFormatter.format(n)}
+              />
             </span>
             <span className="text-sm text-ink-tertiary">日</span>
           </div>
@@ -210,11 +215,14 @@ export function DashboardView({
           </p>
         </Card>
 
-        <Card as="div" elevation="raised" padding="sm" className="min-w-0 flex flex-col justify-between">
+        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col justify-between">
           <p className="type-label truncate text-ink-tertiary">Box 5 熟字</p>
           <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5">
             <span translate="no" className="type-kpi text-ink-primary">
-              {numberFormatter.format(kpi.matureCount)}
+              <AnimatedNumber
+                value={kpi.matureCount}
+                format={(n) => numberFormatter.format(n)}
+              />
             </span>
             <span className="text-sm text-ink-tertiary tabular-nums-data">
               / {numberFormatter.format(kpi.totalVocabCount)}
@@ -233,11 +241,14 @@ export function DashboardView({
           </div>
         </Card>
 
-        <Card as="div" elevation="raised" padding="sm" className="min-w-0 flex flex-col justify-between">
+        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col justify-between">
           <p className="type-label truncate text-ink-tertiary">累積活躍</p>
           <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5">
             <span translate="no" className="type-kpi text-ink-primary">
-              {numberFormatter.format(kpi.checkedInDaysTotal)}
+              <AnimatedNumber
+                value={kpi.checkedInDaysTotal}
+                format={(n) => numberFormatter.format(n)}
+              />
             </span>
             <span className="text-sm text-ink-tertiary">日</span>
           </div>
@@ -248,14 +259,17 @@ export function DashboardView({
           </p>
         </Card>
 
-        <Card as="div" elevation="raised" padding="sm" className="min-w-0 flex flex-col justify-between">
+        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <p className="type-label truncate text-ink-tertiary">7 日正確率</p>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {kpi.rolling7dAccuracyPercent !== null ? (
               <span translate="no" className="type-kpi text-ink-primary">
-                {kpi.rolling7dAccuracyPercent}%
+                <AnimatedNumber
+                  value={kpi.rolling7dAccuracyPercent}
+                  format={(n) => `${n}%`}
+                />
               </span>
             ) : (
               <span className="type-kpi text-ink-muted">—</span>
@@ -275,7 +289,12 @@ export function DashboardView({
         <Tabs
           items={DASHBOARD_SECTION_TABS}
           value={sectionFilter}
-          onChange={setSectionFilter}
+          onChange={(next) => {
+            if (next !== sectionFilter) {
+              playSwitch();
+              setSectionFilter(next);
+            }
+          }}
           ariaLabel="儀表板分區檢視"
           variant="segmented"
           fullWidth

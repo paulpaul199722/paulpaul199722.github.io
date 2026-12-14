@@ -1,16 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 import { Check, Edit3 } from 'lucide-react';
 import {
+  AnimatedNumber,
   IS_TEST_ENV,
   LayoutGroup,
   MotionCollapse,
   MotionPop,
-  SPRING_DELIGHT,
   SPRING_PILL,
+  SparkleBurst,
   TRANSITION_REDUCED,
   m,
   useReducedMotion,
 } from '../../lib/motion';
+import { playSparkle, playSwitch } from '../../lib/soundFx';
 import type { QuarterId, QuarterlyCheckin } from '../../types/ielts';
 import { Badge, Button, Card } from '../../components/ui';
 import {
@@ -46,7 +48,6 @@ export function QuarterlyCheckinsCard({
 }: QuarterlyCheckinsCardProps) {
   const reducedMotion = useReducedMotion();
   const quarterGroupId = useId();
-  const didMountStampRef = useRef(false);
   const [editingQuarter, setEditingQuarter] = useState<QuarterId | null>(null);
   const [confirmClearQuarter, setConfirmClearQuarter] =
     useState<QuarterId | null>(null);
@@ -54,12 +55,9 @@ export function QuarterlyCheckinsCard({
   const [checkinError, setCheckinError] = useState<string | null>(null);
   const [savedQuarterNotice, setSavedQuarterNotice] =
     useState<QuarterId | null>(null);
+  const [saveSparkleKey, setSaveSparkleKey] = useState(0);
   const [spotlightOverride, setSpotlightOverride] =
     useState<QuarterId | null>(null);
-
-  useEffect(() => {
-    didMountStampRef.current = true;
-  }, []);
 
   const defaultSpotlightQuarter = useMemo<QuarterId>(() => {
     for (let i = QUARTERS.length - 1; i >= 0; i -= 1) {
@@ -140,12 +138,17 @@ export function QuarterlyCheckinsCard({
       ...(sRes.value !== undefined ? { speaking: sRes.value } : {}),
     };
 
+    const hasSavedContent = hasCheckinContent(nextCheckin);
     saveCheckin(nextCheckin);
     setSpotlightOverride(quarter);
     setCheckinError(null);
     setConfirmClearQuarter(null);
     setEditingQuarter(null);
-    setSavedQuarterNotice(hasCheckinContent(nextCheckin) ? quarter : null);
+    setSavedQuarterNotice(hasSavedContent ? quarter : null);
+    if (hasSavedContent) {
+      playSparkle();
+      setSaveSparkleKey((prev) => prev + 1);
+    }
   };
 
   const { draftOverall, filledSkillsCount } = useMemo(() => {
@@ -201,7 +204,12 @@ export function QuarterlyCheckinsCard({
                   key={q.id}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => setSpotlightOverride(q.id)}
+                  onClick={() => {
+                    if (q.id !== activeSpotlightQuarter) {
+                      playSwitch();
+                    }
+                    setSpotlightOverride(q.id);
+                  }}
                   className={[
                     'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium cursor-pointer ui-pressable transition-colors duration-150 motion-reduce:transition-none',
                     selected
@@ -255,20 +263,8 @@ export function QuarterlyCheckinsCard({
                 {spotlightReachedTarget ? '已達 Band 8.0 目標' : '模考估計總分'}
               </p>
             </div>
-            <m.div
-              key={`${activeSpotlightQuarter}-${spotlightOverall ?? 'empty'}`}
+            <div
               data-band-stamp="true"
-              initial={
-                IS_TEST_ENV || !didMountStampRef.current
-                  ? false
-                  : reducedMotion
-                    ? { opacity: 0.65 }
-                    : { opacity: 0, scale: 0.9, y: 4 }
-              }
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={
-                reducedMotion ? TRANSITION_REDUCED : SPRING_DELIGHT
-              }
               className="shrink-0 text-right"
             >
               <span className="block text-[11px] font-medium text-ink-tertiary">
@@ -281,27 +277,42 @@ export function QuarterlyCheckinsCard({
                   spotlightReachedTarget ? 'text-status-ok-text' : 'text-ink-primary',
                 ].join(' ')}
               >
-                {formatBand(spotlightOverall)}
+                {spotlightOverall !== null ? (
+                  <AnimatedNumber value={spotlightOverall} decimals={1} />
+                ) : (
+                  formatBand(spotlightOverall)
+                )}
               </span>
-            </m.div>
+            </div>
           </div>
 
           {/* 4-Skill Band Cards + Vocab Estimate */}
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {SKILL_FIELDS.map(([field, label]) => (
-                <div
-                  key={field}
-                  className="min-w-0 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-subtle px-3 py-2 text-center"
-                >
-                  <span className="block text-xs font-medium text-ink-tertiary">
-                    {label}
-                  </span>
-                  <span className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data">
-                    {formatBand(spotlightRecord?.[field])}
-                  </span>
-                </div>
-              ))}
+              {SKILL_FIELDS.map(([field, label]) => {
+                const skillScore = spotlightRecord?.[field];
+                return (
+                  <div
+                    key={field}
+                    className="min-w-0 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-subtle px-3 py-2 text-center"
+                  >
+                    <span className="block text-xs font-medium text-ink-tertiary">
+                      {label}
+                    </span>
+                    <span className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data">
+                      {skillScore !== undefined ? (
+                        <AnimatedNumber
+                          value={skillScore}
+                          decimals={1}
+                          duration={0.36}
+                        />
+                      ) : (
+                        formatBand(skillScore)
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary tabular-nums-data">
               <span>
@@ -356,10 +367,16 @@ export function QuarterlyCheckinsCard({
                         delight
                         y={4}
                         initialScale={0.92}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-status-ok-text"
+                        className="relative inline-flex items-center gap-1 text-xs font-medium text-status-ok-text"
                       >
                         <Check className="size-3.5" aria-hidden="true" />
-                        已儲存
+                        <span>已儲存</span>
+                        <SparkleBurst
+                          burstKey={saveSparkleKey}
+                          tone="gold"
+                          size={44}
+                          className="z-20"
+                        />
                       </MotionPop>
                     )}
                   </div>
