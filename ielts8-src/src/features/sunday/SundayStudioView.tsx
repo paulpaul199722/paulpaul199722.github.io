@@ -3,13 +3,8 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
-  ClipboardPaste,
-  Copy,
-  KeyRound,
   RotateCcw,
-  Settings2,
   Shuffle,
-  Sparkles,
   Volume2,
   X,
 } from 'lucide-react';
@@ -20,7 +15,6 @@ import { useSpeech, type SpeechAudioKey } from '../../hooks/useSpeech';
 import {
   buildIeltsExaminerPrompt,
   requestByokAiReview,
-  type AiReviewErrorCode,
 } from '../../lib/aiReview';
 import {
   handoffToGemini,
@@ -35,17 +29,18 @@ import type { TopicId, WritingEntry } from '../../types/ielts';
 import {
   Badge,
   Button,
-  MarkdownView,
+  Card,
   POS_LABELS,
   ProgressBar,
   Tabs,
 } from '../../components/ui';
-import { SpeakingPracticeSection } from './SpeakingPracticeSection';
 import {
-  GeminiBandScoreBar,
-  SundayHistoryList,
-  formatBandScore,
-} from './SundayHistoryList';
+  ExaminerReviewPanel,
+  type AiErrorState,
+  type StudioNotice,
+} from './ExaminerReviewPanel';
+import { SpeakingPracticeSection } from './SpeakingPracticeSection';
+import { SundayHistoryList, formatBandScore } from './SundayHistoryList';
 import {
   SPEAKING_TITLE_PREFIX,
   WRITING_WORD_GOAL,
@@ -75,17 +70,6 @@ type PendingConfirmAction =
   | { type: 'reset_words' }
   | { type: 'new_draft' }
   | { type: 'load_entry'; entry: WritingEntry };
-
-interface StudioNotice {
-  tone: 'ok' | 'pine' | 'warn';
-  message: string;
-}
-
-interface AiErrorState {
-  message: string;
-  code?: AiReviewErrorCode;
-  missingKey?: boolean;
-}
 
 export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const { state, saveWriting, deleteWriting } = useAppStore();
@@ -873,6 +857,22 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     setSpeakingSavedNotice('已記錄');
   };
 
+  const handleCopyAiFeedback = () => {
+    if (!aiFeedback) return;
+    void copyTextSafely(aiFeedback).then((ok) => {
+      if (ok) {
+        setCopiedAiFeedback(true);
+        if (copiedFeedbackTimerRef.current !== null) {
+          window.clearTimeout(copiedFeedbackTimerRef.current);
+        }
+        copiedFeedbackTimerRef.current = window.setTimeout(() => {
+          setCopiedAiFeedback(false);
+          copiedFeedbackTimerRef.current = null;
+        }, 2000);
+      }
+    });
+  };
+
   const hasLocalAiKey = state.settings.aiApiKeyLocalOnly.trim().length > 0;
   const providerLabel = state.settings.aiProvider === 'gemini' ? 'Gemini' : 'OpenAI';
   const parsedFeedbackScores = useMemo(
@@ -884,206 +884,236 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     [aiFeedback],
   );
 
-  return (
-    <div className="max-w-4xl space-y-6 pb-10 sm:pb-6">
-      {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="type-title">週日產出</h1>
-      </header>
-
-      {/* Topic, Re-roll & Prompt Controls */}
-      <section className="arch-section space-y-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-          <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[14rem] sm:max-w-xs">
-            <label htmlFor="sunday-topic-select" className="block type-label mb-1.5">
-              主題
-            </label>
-            <div className="relative">
-              <select
-                id="sunday-topic-select"
-                value={selectedTopic}
-                onChange={(e) =>
-                  requestGuardedAction({
-                    type: 'topic',
-                    topic: e.target.value as TopicId,
-                  })
-                }
-                className="w-full min-h-11 appearance-none rounded-[2px] bg-paper-surface border border-hairline-strong focus:border-ink-primary pl-3 pr-9 py-2 text-base text-ink-primary cursor-pointer"
-              >
-                {TOPIC_LIST.map((topic) => (
-                  <option key={topic.id} value={topic.id}>
-                    {topic.label}（{topic.enLabel}）
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 size-4 text-ink-tertiary"
-                aria-hidden="true"
-              />
-            </div>
+  // Shared top topic & prompt header inside both Writing Card and Speaking Top Card
+  const promptHeaderContent = (
+    <>
+      {/* Compact Topic Selector & Low-Key Word Batch Swap */}
+      <div className="flex flex-col gap-3 border-b border-hairline-subtle px-4 py-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:max-w-xs">
+          <label htmlFor="sunday-topic-select" className="type-label shrink-0">
+            主題
+          </label>
+          <div className="relative min-w-0 flex-1">
+            <select
+              id="sunday-topic-select"
+              value={selectedTopic}
+              onChange={(e) =>
+                requestGuardedAction({
+                  type: 'topic',
+                  topic: e.target.value as TopicId,
+                })
+              }
+              className="w-full min-h-11 appearance-none rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-default focus:border-pine-solid pl-3.5 pr-9 py-2 text-base text-ink-primary cursor-pointer"
+            >
+              {TOPIC_LIST.map((topic) => (
+                <option key={topic.id} value={topic.id}>
+                  {topic.label}（{topic.enLabel}）
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 size-4 text-ink-tertiary"
+              aria-hidden="true"
+            />
           </div>
+        </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<Shuffle className="size-3.5" />}
+            onClick={() => requestGuardedAction({ type: 'reroll' })}
+          >
+            換一組
+          </Button>
+
+          {wordBatch.isCustomLoaded ? (
+            <Badge tone="pine" size="sm">
+              原詞組
+            </Badge>
+          ) : wordBatch.totalBatches > 1 ? (
+            <span className="font-sans text-xs font-medium text-ink-tertiary tabular-nums-data px-1">
+              {wordBatch.batchIndex} / {wordBatch.totalBatches} 組
+            </span>
+          ) : null}
+
+          {(wordBatch.isRerolled || wordBatch.isCustomLoaded) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<RotateCcw className="size-3.5" />}
+              onClick={() => requestGuardedAction({ type: 'reset_words' })}
+            >
+              重設
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Dirty-Draft Protection Bar */}
+      {pendingAction && (
+        <div
+          ref={confirmBarRef}
+          role="alertdialog"
+          aria-label="草稿尚未保存確認"
+          className="mx-4 mt-3.5 sm:mx-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text"
+        >
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              {pendingAction.type === 'new_draft'
+                ? '草稿未保存，確定開新草稿？'
+                : '草稿未保存，確定切換？'}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              variant="secondary"
-              size="md"
-              leftIcon={<Shuffle className="size-4" />}
-              onClick={() => requestGuardedAction({ type: 'reroll' })}
+              variant="ghost"
+              size="sm"
+              onClick={() => setPendingAction(null)}
             >
-              換一組
+              繼續編輯
             </Button>
-
-            {wordBatch.isCustomLoaded ? (
-              <Badge tone="pine" size="md">
-                原詞組
-              </Badge>
-            ) : wordBatch.totalBatches > 1 ? (
-              <span className="font-sans text-xs font-medium text-ink-tertiary tabular-nums-data px-1">
-                {wordBatch.batchIndex} / {wordBatch.totalBatches} 組
-              </span>
-            ) : null}
-
-            {(wordBatch.isRerolled || wordBatch.isCustomLoaded) && (
+            {content.trim() && pendingAction.type !== 'new_draft' && (
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
-                leftIcon={<RotateCcw className="size-3.5" />}
-                onClick={() => requestGuardedAction({ type: 'reset_words' })}
+                onClick={() => {
+                  persistWritingEntry();
+                  executeAction(pendingAction);
+                }}
               >
-                重設
+                先保存
               </Button>
             )}
-          </div>
-        </div>
-
-        {/* Inline Dirty-Draft Protection Bar */}
-        {pendingAction && (
-          <div
-            ref={confirmBarRef}
-            role="alertdialog"
-            aria-label="草稿尚未保存確認"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text"
-          >
-            <div className="flex items-start gap-2 min-w-0 flex-1">
-              <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                {pendingAction.type === 'new_draft'
-                  ? '草稿未保存，確定開新草稿？'
-                  : '草稿未保存，確定切換？'}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setPendingAction(null)}
-              >
-                繼續編輯
-              </Button>
-              {content.trim() && pendingAction.type !== 'new_draft' && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    persistWritingEntry();
-                    executeAction(pendingAction);
-                  }}
-                >
-                  先保存
-                </Button>
-              )}
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => executeAction(pendingAction)}
-              >
-                捨棄
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Mini IELTS Task 2 Prompt (single clean 1/2/3 switcher + collapsible hint) */}
-        <div className="border-y border-hairline-default bg-paper-surface px-4 py-4 sm:px-5 sm:py-5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <Badge tone="pine" size="sm">
-                {topicMeta.label}
-              </Badge>
-              <h2 className="type-section">{activePrompt.title}</h2>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 max-w-full min-w-0" role="group" aria-label="切換題目">
-              {prompts.map((p, idx) => {
-                const selected = idx === promptIdx % prompts.length;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() =>
-                      requestGuardedAction({ type: 'prompt', promptIdx: idx })
-                    }
-                    aria-label={`題目 ${idx + 1}：${p.title}`}
-                    aria-pressed={selected}
-                    className={[
-                      'min-h-11 min-w-11 rounded-[2px] border px-2.5 text-sm font-medium cursor-pointer ui-pressable font-ipa tabular-nums-data',
-                      selected
-                        ? 'bg-ink-primary text-on-accent border-ink-primary'
-                        : 'bg-paper-canvas text-ink-secondary border-hairline-default hover:border-ink-primary hover:text-ink-primary',
-                    ].join(' ')}
-                  >
-                    {idx + 1}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <p className="mt-3 type-body font-medium text-ink-primary max-w-[68ch]">
-            {activePrompt.question}
-          </p>
-
-          <div className="mt-2">
-            <button
-              type="button"
-              aria-expanded={showAngleHint}
-              onClick={() => setShowAngleHint((prev) => !prev)}
-              className="inline-flex min-h-11 min-w-11 items-center gap-1 text-xs font-medium text-ink-tertiary hover:text-ink-primary cursor-pointer"
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => executeAction(pendingAction)}
             >
-              <span>思路</span>
-              <ChevronDown
-                className={[
-                  'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
-                  showAngleHint ? 'rotate-180' : '',
-                ].join(' ')}
-                aria-hidden="true"
-              />
-            </button>
-            {showAngleHint && (
-              <p className="mt-1 text-sm leading-relaxed text-ink-secondary max-w-[68ch]">
-                {activePrompt.angleHint}
-              </p>
-            )}
+              捨棄
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* IELTS Prompt Band (Topic Badge + Title + 1/2/3 Switcher + Collapsible Angle Hint) */}
+      <div className="border-b last:border-b-0 border-hairline-subtle bg-paper-canvas/45 px-4 py-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Badge tone="pine" size="sm">
+              {topicMeta.label}
+            </Badge>
+            <h2 className="type-section">{activePrompt.title}</h2>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center gap-1.5 max-w-full min-w-0"
+            role="group"
+            aria-label="切換題目"
+          >
+            {prompts.map((p, idx) => {
+              const selected = idx === promptIdx % prompts.length;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() =>
+                    requestGuardedAction({ type: 'prompt', promptIdx: idx })
+                  }
+                  aria-label={`題目 ${idx + 1}：${p.title}`}
+                  aria-pressed={selected}
+                  className={[
+                    'min-h-11 min-w-11 pointer-fine:min-h-9 pointer-fine:min-w-9 rounded-[var(--radius-control)] border px-2.5 text-sm font-medium cursor-pointer ui-pressable font-sans tabular-nums-data',
+                    selected
+                      ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
+                      : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
+                  ].join(' ')}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Mode Toggle */}
+        <p className="mt-2.5 type-body font-medium text-ink-primary max-w-[68ch]">
+          {activePrompt.question}
+        </p>
+
+        <div className="mt-1.5">
+          <button
+            type="button"
+            aria-expanded={showAngleHint}
+            onClick={() => setShowAngleHint((prev) => !prev)}
+            className="inline-flex min-h-11 min-w-11 items-center gap-1 rounded-[var(--radius-control)] px-2 -ml-2 text-xs font-medium text-ink-tertiary ui-hover-surface cursor-pointer transition-colors duration-150 motion-reduce:transition-none"
+          >
+            <span>思路</span>
+            <ChevronDown
+              className={[
+                'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
+                showAngleHint ? 'rotate-180' : '',
+              ].join(' ')}
+              aria-hidden="true"
+            />
+          </button>
+          {showAngleHint && (
+            <p className="mt-1 rounded-[var(--radius-inner)] bg-paper-recessed/70 px-3.5 py-2.5 text-sm leading-relaxed text-ink-secondary max-w-[68ch]">
+              {activePrompt.angleHint}
+            </p>
+          )}
+        </div>
+      </div>
+    </>
+  );
+
+  const wordsRemaining = Math.max(0, WRITING_WORD_GOAL - wordCount);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6 pb-10 sm:pb-6">
+      {/* Single-Row Top Header + Capsule Mode Switcher */}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="type-title">週日產出</h1>
+        </div>
+
         <Tabs
           items={STUDIO_MODE_TABS}
           value={mode}
           onChange={handleModeChange}
           ariaLabel="選擇練習模式"
-          variant="underline"
+          variant="segmented"
           fullWidth
+          className="w-full sm:w-auto sm:min-w-[17rem]"
         />
+      </header>
 
-        {mode === 'writing' ? (
-          <div className="space-y-5">
-            {/* 5 Live Inflection Target Word Chips */}
-            <div>
+      {mode === 'writing' ? (
+        /* Desktop Two-Pane Writing Studio (7/12 Paper Editor + 5/12 AI Examiner Rail) */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Main Column: Warm Paper Writing Studio Card */}
+          <Card
+            as="section"
+            elevation="raised"
+            padding="none"
+            className="lg:col-span-7 overflow-hidden"
+          >
+            {promptHeaderContent}
+
+            {/* 5 Live Inflection Target Word Capsules */}
+            <div className="border-b border-hairline-subtle px-4 py-4 sm:px-6">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                 <span className="type-label">目標詞彙</span>
-                <span className="font-sans text-xs text-ink-tertiary tabular-nums-data">
+                <span
+                  className={[
+                    'font-sans text-xs font-medium tabular-nums-data',
+                    matchAnalysis.usedWordIds.length >= targetWords.length &&
+                    targetWords.length > 0
+                      ? 'text-status-ok-text'
+                      : 'text-ink-tertiary',
+                  ].join(' ')}
+                >
                   已用 {matchAnalysis.usedWordIds.length} / {targetWords.length}
                 </span>
               </div>
@@ -1102,44 +1132,49 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                         setExpandedChipId((prev) => (prev === entry.id ? null : entry.id))
                       }
                       className={[
-                        'inline-flex min-h-11 max-w-full min-w-0 items-center gap-2 rounded-[2px] border px-3.5 py-2 text-sm font-medium cursor-pointer ui-pressable',
+                        'inline-flex min-h-11 max-w-full min-w-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium cursor-pointer ui-pressable',
                         isUsed
                           ? 'bg-status-ok-bg text-status-ok-text border-status-ok-border'
                           : isExpanded
-                            ? 'bg-paper-recessed text-ink-primary border-ink-primary'
-                            : 'bg-paper-surface text-ink-primary border-hairline-strong hover:bg-paper-hover',
+                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
+                            : 'bg-paper-recessed text-ink-primary border-hairline-default ui-hover-control',
                         isExpanded
                           ? isUsed
-                            ? 'ring-1 ring-status-ok-text'
-                            : 'ring-1 ring-ink-primary'
+                            ? 'ring-2 ring-status-ok-text/40'
+                            : 'ring-2 ring-pine-solid/40'
                           : '',
                       ]
                         .filter(Boolean)
                         .join(' ')}
                     >
                       {isUsed && <Check className="size-4 shrink-0" aria-hidden="true" />}
-                      <span lang="en" className="font-sans text-base font-medium break-words">
+                      <span lang="en" className="font-sans text-sm sm:text-base font-medium break-words">
                         {entry.word}
                       </span>
                       {isRecent && !isUsed && (
-                        <span className="text-xs text-ink-tertiary">新</span>
+                        <span className="rounded-full bg-paper-surface px-1.5 py-0.5 text-xs leading-none text-pine-ink">
+                          新
+                        </span>
                       )}
                     </button>
                   );
                 })}
               </div>
 
-              {/* Expanded Chip Detail inline right below chips (above textarea) so it is always visible */}
+              {/* Expanded Chip Detail inline right below chips (BEFORE textarea) */}
               {expandedWord && (
                 <div
                   ref={expandedWordRef}
                   aria-label={`${expandedWord.word} 詞彙詳情`}
-                  className="mt-3 rounded-[2px] bg-paper-surface border border-hairline-strong p-4 sm:p-5"
+                  className="mt-3 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-default p-4 sm:p-5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                        <span lang="en" className="type-ledger-word text-xl text-ink-primary break-words">
+                        <span
+                          lang="en"
+                          className="type-ledger-word text-xl text-ink-primary break-words"
+                        >
                           {expandedWord.word}
                         </span>
                         <span className="font-ipa text-xs text-ink-tertiary">
@@ -1156,7 +1191,11 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                       <Button
-                        variant="secondary"
+                        variant={
+                          isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
+                            ? 'pine'
+                            : 'secondary'
+                        }
                         size="sm"
                         disabled={!speechSupported}
                         leftIcon={<Volume2 className="size-4" />}
@@ -1171,11 +1210,6 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                             expandedWord.word,
                             { wordId: expandedWord.id, kind: 'word' },
                           )
-                        }
-                        className={
-                          isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
-                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                            : ''
                         }
                       >
                         {isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
@@ -1197,7 +1231,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     {expandedWord.zhMeaning}
                   </p>
 
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="mt-3 flex flex-wrap gap-1.5">
                     {expandedWord.collocations.map((col, idx) => {
                       const colId = `col:${expandedWord.id}:${idx}`;
                       const colActive = isSpeaking && speakingTargetId === colId;
@@ -1209,20 +1243,20 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                           aria-label={`朗讀搭配 ${col}`}
                           onClick={() => handleSpeakText(colId, col)}
                           className={[
-                            'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-sm text-left whitespace-normal break-words cursor-pointer ui-pressable',
+                            'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm text-left whitespace-normal break-words cursor-pointer ui-pressable',
                             colActive
                               ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                              : 'bg-paper-canvas text-ink-secondary border-hairline-default hover:bg-paper-hover hover:text-ink-primary',
+                              : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
                           ].join(' ')}
                         >
-                          <Volume2 className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                          <Volume2 className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
                           <span>{col}</span>
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-default pt-2.5">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-subtle pt-2.5">
                     <p className="font-ipa type-caption break-words">
                       {expandedWord.acceptedForms.join(' / ')}
                     </p>
@@ -1234,14 +1268,18 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
               )}
             </div>
 
-            {/* Essay Editor */}
-            <div ref={editorSectionRef} className="scroll-mt-24">
+            {/* Distraction-Free 80-Word Essay Paper */}
+            <div ref={editorSectionRef} className="scroll-mt-24 px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label htmlFor="sunday-essay-textarea" className="type-label">
                   短文
                 </label>
-                <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
-                  {wordCount} / {WRITING_WORD_GOAL} 字
+                <span className="type-caption">
+                  {isDirty
+                    ? '草稿自動暫存中'
+                    : activeEntryId
+                      ? '已同步至紀錄'
+                      : '單段聚焦論述'}
                 </span>
               </div>
 
@@ -1251,7 +1289,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                 name="sundayEssay"
                 data-editor-focused="true"
                 autoComplete="off"
-                rows={8}
+                rows={9}
                 value={content}
                 onChange={(e) => {
                   setContent(e.target.value);
@@ -1259,319 +1297,122 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                   setPendingAction(null);
                 }}
                 placeholder="用以上 5 個詞寫約 80 字段落…"
-                className="w-full min-h-[210px] resize-none sm:resize-y rounded-[2px] bg-paper-surface border border-hairline-strong focus:border-ink-primary p-4 sm:p-5 text-base leading-[1.75] text-ink-primary"
-              />
-
-              <ProgressBar
-                value={wordCount}
-                max={WRITING_WORD_GOAL}
-                tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
-                size="sm"
-                className="mt-2.5"
+                className="w-full min-h-[240px] sm:min-h-[280px] resize-none sm:resize-y rounded-[var(--radius-inner)] bg-paper-canvas/60 border border-hairline-default focus:border-pine-solid p-4 sm:p-5 text-base leading-[1.8] text-ink-primary"
               />
             </div>
 
-            {/* Draft Save Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline-default pt-4">
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+            {/* Integrated Word-Count Progress & Single Primary Save Action */}
+            <div className="border-t border-hairline-subtle bg-paper-canvas/40 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
+                    {wordCount} / {WRITING_WORD_GOAL} 字
+                  </span>
+                  <span
+                    className={[
+                      'font-sans text-xs font-medium tabular-nums-data',
+                      wordCount >= WRITING_WORD_GOAL
+                        ? 'text-status-ok-text'
+                        : 'text-ink-tertiary',
+                    ].join(' ')}
+                  >
+                    {wordCount >= WRITING_WORD_GOAL
+                      ? '已達 80 字目標'
+                      : `尚差 ${wordsRemaining} 字`}
+                  </span>
+                </div>
+                <ProgressBar
+                  value={wordCount}
+                  max={WRITING_WORD_GOAL}
+                  tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
+                  size="sm"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
+                  {(content.trim() || activeEntryId) ? (
+                    <Button
+                      variant="ghost"
+                      size="md"
+                      onClick={() => requestGuardedAction({ type: 'new_draft' })}
+                    >
+                      新草稿
+                    </Button>
+                  ) : (
+                    <span className="type-caption">離開分頁會自動暫存本機草稿</span>
+                  )}
+                  {!isDirty && activeEntryId && (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-status-ok-text">
+                      <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                      已保存至紀錄
+                    </span>
+                  )}
+                </div>
+
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   size="md"
                   disabled={!content.trim()}
                   onClick={handleSaveWriting}
                 >
                   保存
                 </Button>
-                {(content.trim() || activeEntryId) && (
-                  <Button
-                    variant="ghost"
-                    size="md"
-                    onClick={() => requestGuardedAction({ type: 'new_draft' })}
-                  >
-                    新草稿
-                  </Button>
-                )}
               </div>
-
-              <Button
-                variant="ghost"
-                size="sm"
-                leftIcon={<Settings2 className="size-3.5" />}
-                onClick={() => onOpenSyncModal('ai')}
-              >
-                Gemini 技能設定
-              </Button>
             </div>
+          </Card>
 
-            {/* Primary Hero Review Flow: Gemini Free Handoff + Paste & Auto-Score */}
-            <div className="border border-hairline-default bg-paper-surface rounded-none p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="type-label text-ink-primary">Gemini 考官批改</h3>
-                <span className="font-ipa text-xs text-ink-tertiary">
-                  /{resolvedSkillName}
-                </span>
-              </div>
+          {/* Right Examiner Rail: AI Examiner Review Desk */}
+          <aside
+            aria-label="AI 考官批改室"
+            className="lg:col-span-5 lg:sticky lg:top-20"
+          >
+            <ExaminerReviewPanel
+              resolvedSkillName={resolvedSkillName}
+              hasLocalAiKey={hasLocalAiKey}
+              providerLabel={providerLabel}
+              aiModel={state.settings.aiModel}
+              aiCustomBaseUrl={state.settings.aiCustomBaseUrl}
+              wordCount={wordCount}
+              wordGoal={WRITING_WORD_GOAL}
+              usedWordCount={matchAnalysis.usedWordIds.length}
+              targetWordCount={targetWords.length}
+              copyJustSucceeded={copyJustSucceeded}
+              pastePanelOpen={pastePanelOpen}
+              pasteDraft={pasteDraft}
+              pasteTextareaRef={pasteTextareaRef}
+              studioNotice={studioNotice}
+              aiLoading={aiLoading}
+              aiError={aiError}
+              aiFeedback={aiFeedback}
+              parsedFeedbackScores={parsedFeedbackScores}
+              renderedFeedbackContent={renderedFeedbackContent}
+              copiedAiFeedback={copiedAiFeedback}
+              aiFeedbackRef={aiFeedbackRef}
+              onOpenSyncModal={onOpenSyncModal}
+              onCopyPrompt={() => void handleCopyPrompt()}
+              onPasteGeminiFeedback={() => void handlePasteGeminiFeedback()}
+              onTogglePastePanel={() => {
+                if (pastePanelOpen) {
+                  setPastePanelOpen(false);
+                } else {
+                  openManualPastePanel();
+                }
+              }}
+              onPasteDraftChange={setPasteDraft}
+              onApplyGeminiFeedback={applyGeminiFeedback}
+              onByokReview={() => void handleByokReview()}
+              onCopyAiFeedback={handleCopyAiFeedback}
+            />
+          </aside>
+        </div>
+      ) : (
+        /* Centered 1-Minute Speaking Studio Flow */
+        <div className="mx-auto max-w-3xl space-y-5">
+          <Card as="section" elevation="raised" padding="none" className="overflow-hidden">
+            {promptHeaderContent}
+          </Card>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <Button
-                  variant="primary"
-                  size="md"
-                  multiline
-                  className="w-full sm:w-auto rounded-none text-left"
-                  leftIcon={
-                    copyJustSucceeded ? (
-                      <Check className="size-4" />
-                    ) : (
-                      <Copy className="size-4" />
-                    )
-                  }
-                  onClick={() => void handleCopyPrompt()}
-                >
-                  複製 Prompt 去 Gemini 批改
-                </Button>
-
-                <Button
-                  variant="secondary"
-                  size="md"
-                  multiline
-                  className="w-full sm:w-auto rounded-none border-hairline-strong text-left"
-                  leftIcon={<ClipboardPaste className="size-4" />}
-                  onClick={() => void handlePasteGeminiFeedback()}
-                >
-                  貼上 Gemini 評語並自動記分
-                </Button>
-
-                <Button
-                  variant="ghost"
-                  size="md"
-                  aria-expanded={pastePanelOpen}
-                  aria-controls="gemini-feedback-paste-panel"
-                  onClick={() => {
-                    if (pastePanelOpen) {
-                      setPastePanelOpen(false);
-                    } else {
-                      openManualPastePanel();
-                    }
-                  }}
-                >
-                  {pastePanelOpen ? '收合貼上欄' : '手動貼上'}
-                </Button>
-              </div>
-
-              {pastePanelOpen && (
-                <div
-                  id="gemini-feedback-paste-panel"
-                  data-editor-focused="true"
-                  className="border-t border-hairline-default pt-4 pb-2 space-y-3 scroll-mb-24"
-                >
-                  <label
-                    htmlFor="gemini-feedback-paste-textarea"
-                    className="block type-label text-ink-primary"
-                  >
-                    貼上 Gemini 完整評語
-                  </label>
-                  <textarea
-                    ref={pasteTextareaRef}
-                    id="gemini-feedback-paste-textarea"
-                    name="geminiFeedbackPaste"
-                    data-editor-focused="true"
-                    autoComplete="off"
-                    rows={6}
-                    value={pasteDraft}
-                    onChange={(e) => setPasteDraft(e.target.value)}
-                    placeholder="將 Gemini 回覆整段貼上（含文末 ielts8-score 或四項分數 JSON）…"
-                    className="w-full min-h-[144px] resize-y rounded-[2px] bg-paper-canvas border border-hairline-strong focus:border-ink-primary p-3.5 text-base leading-relaxed text-ink-primary scroll-mb-24"
-                  />
-                  <div className="flex flex-wrap items-center gap-2 pb-1">
-                    <Button
-                      variant="primary"
-                      size="md"
-                      className="rounded-none"
-                      disabled={!pasteDraft.trim()}
-                      onClick={() => applyGeminiFeedback(pasteDraft)}
-                    >
-                      套用評語並記分
-                    </Button>
-                    {pasteDraft.trim() && (
-                      <Button
-                        variant="ghost"
-                        size="md"
-                        onClick={() => setPasteDraft('')}
-                      >
-                        清除
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Unified Transient Status Notice (never stacks save + copy alerts) */}
-            {studioNotice && (
-              <p
-                role={studioNotice.tone === 'warn' ? 'alert' : 'status'}
-                aria-live="polite"
-                className={[
-                  'rounded-none border px-3.5 py-2.5 text-sm',
-                  studioNotice.tone === 'ok'
-                    ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
-                    : studioNotice.tone === 'pine'
-                      ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
-                      : 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
-                ].join(' ')}
-              >
-                {studioNotice.message}
-              </p>
-            )}
-
-            {/* Secondary Folded Option: BYOK Direct API Review */}
-            <details className="group border border-hairline-default bg-paper-surface rounded-none">
-              <summary className="ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium text-ink-secondary hover:bg-paper-hover hover:text-ink-primary">
-                <span>進階：自備 API Key 直接批改</span>
-                <ChevronDown
-                  className="size-4 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
-                  aria-hidden="true"
-                />
-              </summary>
-
-              <div className="space-y-3 border-t border-hairline-default px-4 py-4">
-                <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    loading={aiLoading}
-                    leftIcon={<Sparkles className="size-4" />}
-                    onClick={() => void handleByokReview()}
-                  >
-                    {aiLoading ? '批改中…' : 'AI 批改'}
-                  </Button>
-
-                  {hasLocalAiKey ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      leftIcon={<Settings2 className="size-3.5" />}
-                      onClick={() => onOpenSyncModal('ai')}
-                    >
-                      AI 設定（{providerLabel} · {state.settings.aiModel}）
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      leftIcon={<KeyRound className="size-3.5" />}
-                      onClick={() => onOpenSyncModal('ai')}
-                      className="text-pine-ink"
-                    >
-                      設定本機 AI Key
-                    </Button>
-                  )}
-                </div>
-
-                {state.settings.aiCustomBaseUrl?.trim() && (
-                  <p className="font-ipa type-caption break-all">
-                    自訂端點：{state.settings.aiCustomBaseUrl.trim()}
-                  </p>
-                )}
-
-                {aiError && (
-                  <div
-                    role="alert"
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-none bg-status-warn-bg border border-status-warn-border px-3.5 py-3 text-sm text-status-warn-text"
-                  >
-                    <div className="flex items-start gap-2 min-w-0 flex-1">
-                      <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
-                      <span>{aiError.message}</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-                      {(aiError.code === 'rate_limit' ||
-                        aiError.code === 'network' ||
-                        aiError.code === 'timeout' ||
-                        aiError.code === 'empty_response') && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          leftIcon={<Copy className="size-3.5" />}
-                          onClick={() => void handleCopyPrompt()}
-                        >
-                          複製 Prompt 去 Gemini 批改
-                        </Button>
-                      )}
-                      {(aiError.missingKey || aiError.code === 'api_error') && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          leftIcon={<KeyRound className="size-4" />}
-                          onClick={() => onOpenSyncModal('ai')}
-                        >
-                          前往 AI 設定
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </details>
-
-            {aiFeedback && (
-              <div
-                ref={aiFeedbackRef}
-                className="scroll-mt-20 min-w-0 border-t border-ink-primary border-x border-b border-x-hairline-default border-b-hairline-default bg-paper-surface rounded-none p-4 sm:p-5 space-y-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline-default pb-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="ok" size="sm">
-                      AI 評語
-                    </Badge>
-                    {parsedFeedbackScores && (
-                      <span
-                        translate="no"
-                        className="inline-flex items-center rounded-none border border-ink-primary bg-paper-canvas px-2 py-0.5 font-ipa text-xs font-medium text-ink-primary tabular-nums-data"
-                      >
-                        Band {formatBandScore(parsedFeedbackScores.overall)}
-                      </span>
-                    )}
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leftIcon={
-                      copiedAiFeedback ? (
-                        <Check className="size-3.5" />
-                      ) : (
-                        <Copy className="size-3.5" />
-                      )
-                    }
-                    onClick={() => {
-                      void copyTextSafely(aiFeedback).then((ok) => {
-                        if (ok) {
-                          setCopiedAiFeedback(true);
-                          if (copiedFeedbackTimerRef.current !== null) {
-                            window.clearTimeout(copiedFeedbackTimerRef.current);
-                          }
-                          copiedFeedbackTimerRef.current = window.setTimeout(() => {
-                            setCopiedAiFeedback(false);
-                            copiedFeedbackTimerRef.current = null;
-                          }, 2000);
-                        }
-                      });
-                    }}
-                  >
-                    {copiedAiFeedback ? '已複製' : '複製'}
-                  </Button>
-                </div>
-
-                {parsedFeedbackScores && (
-                  <GeminiBandScoreBar scores={parsedFeedbackScores} />
-                )}
-
-                {renderedFeedbackContent.trim() && (
-                  <MarkdownView content={renderedFeedbackContent} />
-                )}
-              </div>
-            )}
-          </div>
-        ) : (
           <SpeakingPracticeSection
             topic={selectedTopic}
             topicLabel={`${topicMeta.label} (${topicMeta.enLabel})`}
@@ -1629,10 +1470,10 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             speakingSavedNotice={speakingSavedNotice}
             onClearSpeakingSavedNotice={() => setSpeakingSavedNotice(null)}
           />
-        )}
-      </section>
+        </div>
+      )}
 
-      {/* Saved Output History */}
+      {/* Saved Output History Library */}
       <SundayHistoryList
         writings={state.writings}
         confirmDeleteId={confirmDeleteId}
