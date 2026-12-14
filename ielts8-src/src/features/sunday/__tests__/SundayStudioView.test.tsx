@@ -895,4 +895,157 @@ describe('SundayStudioView', () => {
       URL.revokeObjectURL = origRevokeObjectURL;
     }
   });
+
+  it('triggers target-word hit celebration strictly on live unused->used transitions and swaps chip detail A->B->Escape cleanly', async () => {
+    render(
+      <AppStoreProvider>
+        <SundayStudioView onOpenSyncModal={vi.fn()} />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByLabelText('主題'), { target: { value: 'argument' } });
+
+    const mitigateChip = screen.getByRole('button', { name: /mitigate/i });
+    const exacerbateChip = screen.getByRole('button', { name: /exacerbate/i });
+    expect(mitigateChip.getAttribute('data-word-used')).toBe('false');
+    expect(mitigateChip.getAttribute('data-hit-count')).toBe('0');
+
+    // Live inflected match (mitigated) -> celebrates once
+    const textarea = screen.getByLabelText('短文');
+    fireEvent.change(textarea, {
+      target: { value: 'Targeted grants have mitigated urban inequality.' },
+    });
+    expect(mitigateChip.getAttribute('data-word-used')).toBe('true');
+    expect(mitigateChip.getAttribute('data-hit-count')).toBe('1');
+
+    // Un-matching does NOT re-trigger celebration
+    fireEvent.change(textarea, {
+      target: { value: 'Targeted grants have reduced urban inequality.' },
+    });
+    expect(mitigateChip.getAttribute('data-word-used')).toBe('false');
+    expect(mitigateChip.getAttribute('data-hit-count')).toBe('1');
+
+    // Re-matching increments hit count again
+    fireEvent.change(textarea, {
+      target: { value: 'Targeted grants mitigate urban inequality.' },
+    });
+    expect(mitigateChip.getAttribute('data-word-used')).toBe('true');
+    expect(mitigateChip.getAttribute('data-hit-count')).toBe('2');
+
+    // Save, clear, and reload from history -> must NOT spuriously fire celebration
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    fireEvent.click(screen.getByRole('button', { name: '新草稿' }));
+    expect(screen.getByRole('button', { name: /mitigate/i }).getAttribute('data-hit-count')).toBe('2');
+
+    fireEvent.click(screen.getByRole('button', { name: '載入修改' }));
+    expect(screen.getByRole('button', { name: /mitigate/i }).getAttribute('data-word-used')).toBe('true');
+    expect(screen.getByRole('button', { name: /mitigate/i }).getAttribute('data-hit-count')).toBe('2');
+
+    // Rapid A -> B -> Escape detail swap keeps focus on chip B and closes cleanly on Escape
+    fireEvent.click(mitigateChip);
+    expect(screen.getByLabelText('mitigate 詞彙詳情')).toBeTruthy();
+
+    exacerbateChip.focus();
+    fireEvent.click(exacerbateChip);
+    expect(screen.getByLabelText('exacerbate 詞彙詳情')).toBeTruthy();
+    expect(document.activeElement).toBe(exacerbateChip);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByLabelText('exacerbate 詞彙詳情')).toBeNull();
+  });
+
+  it('renders dual-layer motion-reduce-safe GPU pulse rings while recording and tears them down immediately on stop or mode switch', async () => {
+    const trackStop = vi.fn();
+    const mockStream = {
+      getTracks: () => [{ stop: trackStop }],
+    } as unknown as MediaStream;
+
+    class MockMediaRecorder {
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      static isTypeSupported = () => true;
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['audio'], { type: 'audio/webm' }) });
+        this.onstop?.();
+      }
+    }
+
+    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(async () => mockStream) },
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-pulse-audio');
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const { container } = render(
+        <AppStoreProvider>
+          <SundayStudioView onOpenSyncModal={vi.fn()} />
+        </AppStoreProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
+
+      // Idle: zero pulse rings and zero harsh animate-ping
+      const recordBtn = screen.getByRole('button', { name: '開始錄音' });
+      expect(recordBtn.getAttribute('data-recorder-state')).toBe('idle');
+      expect(container.querySelectorAll('[data-recording-pulse]')).toHaveLength(0);
+      expect(container.querySelector('.animate-ping')).toBeNull();
+
+      // Recording: dual soft GPU ripple rings with motion-reduce:animate-none
+      await act(async () => {
+        fireEvent.click(recordBtn);
+        await Promise.resolve();
+      });
+
+      const stopBtn = screen.getByRole('button', { name: '停止' });
+      expect(stopBtn.getAttribute('data-recorder-state')).toBe('recording');
+      const pulseRings = container.querySelectorAll('[data-recording-pulse]');
+      expect(pulseRings).toHaveLength(2);
+      pulseRings.forEach((ring) => {
+        expect(ring.className).toContain('ui-audio-ripple');
+        expect(ring.className).toContain('motion-reduce:animate-none');
+      });
+      expect(container.querySelector('.animate-ping')).toBeNull();
+
+      // Stopping removes both pulse rings on the exact stop frame
+      fireEvent.click(stopBtn);
+      expect(container.querySelectorAll('[data-recording-pulse]')).toHaveLength(0);
+      expect(screen.getByRole('button', { name: '重錄' }).getAttribute('data-recorder-state')).toBe('recorded');
+
+      // Restart recording and immediately switch back to Writing -> mic stops and pulse rings vanish
+      fireEvent.click(screen.getByRole('button', { name: '重錄' }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '開始錄音' }));
+        await Promise.resolve();
+      });
+      expect(container.querySelectorAll('[data-recording-pulse]')).toHaveLength(2);
+
+      fireEvent.click(screen.getByRole('tab', { name: '寫作 (80 字)' }));
+      expect(trackStop).toHaveBeenCalled();
+      expect(container.querySelectorAll('[data-recording-pulse]')).toHaveLength(0);
+      cleanup();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
 });

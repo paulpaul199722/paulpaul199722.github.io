@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   AlertCircle,
   Check,
@@ -23,9 +31,26 @@ import {
   parseGeminiFeedbackScores,
   stripTrailingScoreBlock,
 } from '../../lib/geminiHandoff';
+import {
+  AnimatePresence,
+  DUR_FAST,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  MOTION_INTERACTION_TAP,
+  MotionCollapse,
+  SPRING_DELIGHT,
+  SPRING_SNAPPY,
+  TRANSITION_FAST,
+  TRANSITION_REDUCED,
+  getViewSwapVariants,
+  m,
+  useIsPresent,
+  useReducedMotion,
+  type ViewDirection,
+} from '../../lib/motion';
 import { formatLocalDate, pickSundayWords } from '../../lib/srs';
 import { analyzeUsedTargetWords, countEnglishWords } from '../../lib/textMatch';
-import type { TopicId, WritingEntry } from '../../types/ielts';
+import type { TopicId, VocabEntry, WritingEntry } from '../../types/ielts';
 import {
   Badge,
   Button,
@@ -71,7 +96,178 @@ type PendingConfirmAction =
   | { type: 'new_draft' }
   | { type: 'load_entry'; entry: WritingEntry };
 
+interface StudioModePaneProps {
+  direction: ViewDirection;
+  children: ReactNode;
+}
+
+const StudioModePane = forwardRef<HTMLDivElement, StudioModePaneProps>(
+  function StudioModePane({ direction, children }, ref) {
+    const isPresent = useIsPresent();
+    const reducedMotion = useReducedMotion();
+
+    return (
+      <m.div
+        ref={ref}
+        custom={direction}
+        variants={getViewSwapVariants(reducedMotion)}
+        initial="initial"
+        animate="animate"
+        exit="exit"
+        aria-hidden={!isPresent || undefined}
+        className={isPresent ? 'w-full' : 'w-full pointer-events-none'}
+      >
+        {children}
+      </m.div>
+    );
+  },
+);
+
+interface TargetWordChipProps {
+  entry: VocabEntry;
+  isUsed: boolean;
+  isExpanded: boolean;
+  isRecent: boolean;
+  celebrateSeq: number;
+  buttonRef?: (el: HTMLButtonElement | null) => void;
+  onToggle: () => void;
+}
+
+function TargetWordChip({
+  entry,
+  isUsed,
+  isExpanded,
+  isRecent,
+  celebrateSeq,
+  buttonRef,
+  onToggle,
+}: TargetWordChipProps) {
+  const reducedMotion = useReducedMotion();
+  const [isPeaking, setIsPeaking] = useState(false);
+  const lastCelebratedSeqRef = useRef(celebrateSeq);
+  const peakTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (peakTimerRef.current !== null) {
+        window.clearTimeout(peakTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isUsed) {
+      if (peakTimerRef.current !== null) {
+        window.clearTimeout(peakTimerRef.current);
+        peakTimerRef.current = null;
+      }
+      setIsPeaking(false);
+      lastCelebratedSeqRef.current = celebrateSeq;
+      return;
+    }
+
+    if (celebrateSeq > lastCelebratedSeqRef.current) {
+      lastCelebratedSeqRef.current = celebrateSeq;
+      if (IS_TEST_ENV || reducedMotion) return;
+
+      if (peakTimerRef.current !== null) {
+        window.clearTimeout(peakTimerRef.current);
+      }
+      setIsPeaking(true);
+      peakTimerRef.current = window.setTimeout(() => {
+        setIsPeaking(false);
+        peakTimerRef.current = null;
+      }, 90);
+    }
+  }, [celebrateSeq, isUsed, reducedMotion]);
+
+  return (
+    <m.button
+      ref={buttonRef}
+      type="button"
+      aria-expanded={isExpanded}
+      data-word-used={isUsed ? 'true' : 'false'}
+      data-hit-count={celebrateSeq}
+      onClick={onToggle}
+      whileTap={
+        IS_TEST_ENV || reducedMotion ? undefined : MOTION_INTERACTION_TAP
+      }
+      animate={
+        IS_TEST_ENV || reducedMotion
+          ? undefined
+          : { scale: isPeaking ? 1.09 : 1 }
+      }
+      transition={
+        reducedMotion
+          ? TRANSITION_REDUCED
+          : isPeaking
+            ? { duration: 0.085, ease: EASE_OUT_EXPO }
+            : isUsed
+              ? SPRING_DELIGHT
+              : TRANSITION_FAST
+      }
+      className={[
+        'inline-flex min-h-11 max-w-full min-w-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium cursor-pointer',
+        'transition-[background-color,border-color,color,box-shadow] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
+        isUsed
+          ? 'bg-status-ok-bg text-status-ok-text border-status-ok-border'
+          : isExpanded
+            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
+            : 'bg-paper-recessed text-ink-primary border-hairline-default ui-hover-control',
+        isExpanded
+          ? isUsed
+            ? 'ring-2 ring-status-ok-text/40'
+            : 'ring-2 ring-pine-solid/40'
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {IS_TEST_ENV ? (
+        isUsed && <Check className="size-4 shrink-0" aria-hidden="true" />
+      ) : (
+        <AnimatePresence mode="popLayout" initial={false}>
+          {isUsed && (
+            <m.span
+              key="target-word-check"
+              aria-hidden="true"
+              className="inline-flex items-center justify-center shrink-0"
+              initial={
+                reducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.85 }
+              }
+              animate={{ opacity: 1, scale: 1 }}
+              exit={
+                reducedMotion
+                  ? { opacity: 0 }
+                  : {
+                      opacity: 0,
+                      scale: 0.85,
+                      transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+                    }
+              }
+              transition={reducedMotion ? TRANSITION_REDUCED : SPRING_DELIGHT}
+            >
+              <Check className="size-4" />
+            </m.span>
+          )}
+        </AnimatePresence>
+      )}
+      <span lang="en" className="font-sans text-sm sm:text-base font-medium break-words">
+        {entry.word}
+      </span>
+      {isRecent && !isUsed && (
+        <span className="rounded-full bg-paper-surface px-1.5 py-0.5 text-xs leading-none text-pine-ink">
+          新
+        </span>
+      )}
+    </m.button>
+  );
+}
+
 export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
+  const reducedMotion = useReducedMotion();
   const { state, saveWriting, deleteWriting } = useAppStore();
   const {
     isSupported: speechSupported,
@@ -96,6 +292,9 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const [rerollCount, setRerollCount] = useState(() => initialDraft?.rerollCount ?? 0);
   const [promptIdx, setPromptIdx] = useState(() => initialDraft?.promptIdx ?? 0);
   const [mode, setMode] = useState<StudioMode>(() => initialDraft?.mode ?? 'writing');
+  const [modeDirection, setModeDirection] = useState<ViewDirection>(0);
+  const [hitCelebrateSeq, setHitCelebrateSeq] = useState<Record<string, number>>({});
+  const [celebrateResetNonce, setCelebrateResetNonce] = useState(0);
 
   const [expandedChipId, setExpandedChipId] = useState<string | null>(null);
   const [showAngleHint, setShowAngleHint] = useState(false);
@@ -148,10 +347,13 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const profileRef = useRef(state.settings.profileId);
   const editorSectionRef = useRef<HTMLDivElement | null>(null);
   const expandedWordRef = useRef<HTMLDivElement | null>(null);
+  const chipButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pasteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const aiFeedbackRef = useRef<HTMLDivElement | null>(null);
   const confirmBarRef = useRef<HTMLDivElement | null>(null);
+  const lastPendingActionRef = useRef<PendingConfirmAction | null>(null);
+  const lastExpandedWordRef = useRef<VocabEntry | null>(null);
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
 
@@ -213,6 +415,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   // Dismiss expanded chip panel with Escape key and keep it gently scrolled into view
   useEffect(() => {
     if (!expandedChipId) return;
+    const activeId = expandedChipId;
     const frameId = requestAnimationFrame(() => {
       expandedWordRef.current?.scrollIntoView?.({
         behavior: 'smooth',
@@ -221,7 +424,13 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        const focusWasInsideDetail = Boolean(
+          expandedWordRef.current?.contains(document.activeElement),
+        );
         setExpandedChipId(null);
+        if (focusWasInsideDetail) {
+          chipButtonRefs.current[activeId]?.focus?.();
+        }
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -251,6 +460,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     const nextDraft = loadSundayDraft(state.settings.profileId);
 
     stopActiveMicAndTimer();
+    setCelebrateResetNonce((n) => n + 1);
+    setModeDirection(0);
     setPendingAction(null);
     setConfirmDeleteId(null);
     setExpandedChipId(null);
@@ -401,10 +612,61 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   );
   const wordCount = useMemo(() => countEnglishWords(content), [content]);
 
+  const targetBatchKey = useMemo(
+    () => targetWords.map((w) => w.id).join(','),
+    [targetWords],
+  );
+  const prevTargetBatchKeyRef = useRef(targetBatchKey);
+  const prevCelebrateResetNonceRef = useRef(celebrateResetNonce);
+  const prevUsedWordIdsRef = useRef<Set<string>>(
+    new Set(matchAnalysis.usedWordIds),
+  );
+
+  // Trigger SPRING_DELIGHT micro-pop strictly on live unused -> used transitions within the active batch
+  useEffect(() => {
+    const nextUsedSet = new Set(matchAnalysis.usedWordIds);
+    if (
+      prevTargetBatchKeyRef.current !== targetBatchKey ||
+      prevCelebrateResetNonceRef.current !== celebrateResetNonce
+    ) {
+      prevTargetBatchKeyRef.current = targetBatchKey;
+      prevCelebrateResetNonceRef.current = celebrateResetNonce;
+      prevUsedWordIdsRef.current = nextUsedSet;
+      return;
+    }
+
+    const newlyHitIds: string[] = [];
+    for (const id of nextUsedSet) {
+      if (!prevUsedWordIdsRef.current.has(id)) {
+        newlyHitIds.push(id);
+      }
+    }
+    prevUsedWordIdsRef.current = nextUsedSet;
+
+    if (newlyHitIds.length > 0) {
+      setHitCelebrateSeq((prev) => {
+        const next = { ...prev };
+        for (const id of newlyHitIds) {
+          next[id] = (next[id] ?? 0) + 1;
+        }
+        return next;
+      });
+    }
+  }, [celebrateResetNonce, matchAnalysis.usedWordIds, targetBatchKey]);
+
   const expandedWord = useMemo(
     () => targetWords.find((w) => w.id === expandedChipId) ?? null,
     [expandedChipId, targetWords],
   );
+  if (expandedWord) {
+    lastExpandedWordRef.current = expandedWord;
+  }
+  const displayedExpandedWord = expandedWord ?? lastExpandedWordRef.current;
+
+  if (pendingAction) {
+    lastPendingActionRef.current = pendingAction;
+  }
+  const displayedPendingAction = pendingAction ?? lastPendingActionRef.current;
 
   const showTimedNotice = useCallback((notice: StudioNotice, durationMs?: number) => {
     if (noticeTimerRef.current !== null) {
@@ -469,6 +731,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
   const executeAction = useCallback(
     (action: PendingConfirmAction) => {
+      setCelebrateResetNonce((n) => n + 1);
       setPendingAction(null);
       setExpandedChipId(null);
       setShowAngleHint(false);
@@ -518,6 +781,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             message: '已載入草稿',
           });
         }
+        setModeDirection((prevDir) => (mode === 'speaking' ? -1 : prevDir));
         setMode('writing');
         setScrollToEditorSeq((n) => n + 1);
         return;
@@ -555,7 +819,13 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           break;
       }
     },
-    [loadedTargetWordIds, showTimedNotice, state.settings.profileId, stopActiveMicAndTimer],
+    [
+      loadedTargetWordIds,
+      mode,
+      showTimedNotice,
+      state.settings.profileId,
+      stopActiveMicAndTimer,
+    ],
   );
 
   const requestGuardedAction = useCallback(
@@ -579,12 +849,14 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   );
 
   const handleModeChange = (nextMode: StudioMode) => {
+    if (nextMode === mode) return;
     if (nextMode !== 'speaking') {
       stopActiveMicAndTimer();
     }
     stopSpeech();
     setSpeakingTargetId(null);
     setPendingAction(null);
+    setModeDirection(nextMode === 'speaking' ? 1 : -1);
     setMode(nextMode);
   };
 
@@ -952,51 +1224,64 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
       </div>
 
       {/* Inline Dirty-Draft Protection Bar */}
-      {pendingAction && (
-        <div
-          ref={confirmBarRef}
-          role="alertdialog"
-          aria-label="草稿尚未保存確認"
-          className="mx-4 mt-3.5 sm:mx-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text"
-        >
-          <div className="flex items-start gap-2 min-w-0 flex-1">
-            <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>
-              {pendingAction.type === 'new_draft'
-                ? '草稿未保存，確定開新草稿？'
-                : '草稿未保存，確定切換？'}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setPendingAction(null)}
+      <MotionCollapse open={Boolean(pendingAction)}>
+        {displayedPendingAction && (
+          <div className="px-4 pt-3.5 sm:px-6">
+            <div
+              ref={confirmBarRef}
+              role={pendingAction ? 'alertdialog' : undefined}
+              aria-label={pendingAction ? '草稿尚未保存確認' : undefined}
+              className={[
+                'flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text',
+                pendingAction ? '' : 'pointer-events-none',
+              ]
+                .filter(Boolean)
+                .join(' ')}
             >
-              繼續編輯
-            </Button>
-            {content.trim() && pendingAction.type !== 'new_draft' && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  persistWritingEntry();
-                  executeAction(pendingAction);
-                }}
-              >
-                先保存
-              </Button>
-            )}
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => executeAction(pendingAction)}
-            >
-              捨棄
-            </Button>
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  {displayedPendingAction.type === 'new_draft'
+                    ? '草稿未保存，確定開新草稿？'
+                    : '草稿未保存，確定切換？'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setPendingAction(null)}
+                >
+                  繼續編輯
+                </Button>
+                {content.trim() && displayedPendingAction.type !== 'new_draft' && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      if (!pendingAction) return;
+                      persistWritingEntry();
+                      executeAction(pendingAction);
+                    }}
+                  >
+                    先保存
+                  </Button>
+                )}
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    if (!pendingAction) return;
+                    executeAction(pendingAction);
+                  }}
+                >
+                  捨棄
+                </Button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </MotionCollapse>
 
       {/* IELTS Prompt Band (Topic Badge + Title + 1/2/3 Switcher + Collapsible Angle Hint) */}
       <div className="border-b last:border-b-0 border-hairline-subtle bg-paper-canvas/45 px-4 py-4 sm:px-6">
@@ -1050,25 +1335,420 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
             className="inline-flex min-h-11 min-w-11 items-center gap-1 rounded-[var(--radius-control)] px-2 -ml-2 text-xs font-medium text-ink-tertiary ui-hover-surface cursor-pointer transition-colors duration-150 motion-reduce:transition-none"
           >
             <span>思路</span>
-            <ChevronDown
-              className={[
-                'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
-                showAngleHint ? 'rotate-180' : '',
-              ].join(' ')}
+            <m.span
               aria-hidden="true"
-            />
+              className="inline-flex items-center justify-center"
+              animate={{ rotate: showAngleHint ? 180 : 0 }}
+              transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+            >
+              <ChevronDown className="size-3.5" />
+            </m.span>
           </button>
-          {showAngleHint && (
-            <p className="mt-1 rounded-[var(--radius-inner)] bg-paper-recessed/70 px-3.5 py-2.5 text-sm leading-relaxed text-ink-secondary max-w-[68ch]">
-              {activePrompt.angleHint}
-            </p>
-          )}
+          <MotionCollapse open={showAngleHint}>
+            <div className="pt-1">
+              <p className="rounded-[var(--radius-inner)] bg-paper-recessed/70 px-3.5 py-2.5 text-sm leading-relaxed text-ink-secondary max-w-[68ch]">
+                {activePrompt.angleHint}
+              </p>
+            </div>
+          </MotionCollapse>
         </div>
       </div>
     </>
   );
 
   const wordsRemaining = Math.max(0, WRITING_WORD_GOAL - wordCount);
+
+  const writingWorkspace = (
+    /* Desktop Two-Pane Writing Studio (7/12 Paper Editor + 5/12 AI Examiner Rail) */
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Left Main Column: Warm Paper Writing Studio Card */}
+      <Card
+        as="section"
+        elevation="raised"
+        padding="none"
+        className="lg:col-span-7 overflow-hidden"
+      >
+        {promptHeaderContent}
+
+        {/* 5 Live Inflection Target Word Capsules */}
+        <div className="border-b border-hairline-subtle px-4 py-4 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <span className="type-label">目標詞彙</span>
+            <span
+              className={[
+                'font-sans text-xs font-medium tabular-nums-data',
+                matchAnalysis.usedWordIds.length >= targetWords.length &&
+                targetWords.length > 0
+                  ? 'text-status-ok-text'
+                  : 'text-ink-tertiary',
+              ].join(' ')}
+            >
+              已用 {matchAnalysis.usedWordIds.length} / {targetWords.length}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {targetWords.map((entry) => (
+              <TargetWordChip
+                key={entry.id}
+                entry={entry}
+                isUsed={usedWordSet.has(entry.id)}
+                isExpanded={expandedChipId === entry.id}
+                isRecent={recentSet.has(entry.id)}
+                celebrateSeq={hitCelebrateSeq[entry.id] ?? 0}
+                buttonRef={(el) => {
+                  chipButtonRefs.current[entry.id] = el;
+                }}
+                onToggle={() =>
+                  setExpandedChipId((prev) => (prev === entry.id ? null : entry.id))
+                }
+              />
+            ))}
+          </div>
+
+          {/* Expanded Chip Detail inline right below chips (BEFORE textarea) */}
+          <MotionCollapse open={Boolean(expandedWord)}>
+            {displayedExpandedWord && (
+              <div className="pt-3">
+                <div
+                  ref={expandedWordRef}
+                  aria-label={
+                    expandedWord
+                      ? `${displayedExpandedWord.word} 詞彙詳情`
+                      : undefined
+                  }
+                  className={[
+                    'rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-default p-4 sm:p-5',
+                    expandedWord ? '' : 'pointer-events-none',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <m.div
+                    key={displayedExpandedWord.id}
+                    initial={IS_TEST_ENV ? false : { opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={
+                      reducedMotion
+                        ? TRANSITION_REDUCED
+                        : { duration: 0.14, ease: EASE_OUT_EXPO }
+                    }
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                          <span
+                            lang="en"
+                            className="type-ledger-word text-xl text-ink-primary break-words"
+                          >
+                            {displayedExpandedWord.word}
+                          </span>
+                          <span className="font-ipa text-xs text-ink-tertiary">
+                            {displayedExpandedWord.ipa}
+                          </span>
+                          <Badge tone="neutral" size="sm">
+                            {POS_LABELS[displayedExpandedWord.pos]}
+                          </Badge>
+                          <Badge tone="pine" size="sm">
+                            Band {displayedExpandedWord.band}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+                        <Button
+                          variant={
+                            isSpeaking &&
+                            speakingTargetId === `chip:${displayedExpandedWord.id}`
+                              ? 'pine'
+                              : 'secondary'
+                          }
+                          size="sm"
+                          disabled={!speechSupported}
+                          leftIcon={<Volume2 className="size-4" />}
+                          aria-label={
+                            isSpeaking &&
+                            speakingTargetId === `chip:${displayedExpandedWord.id}`
+                              ? `停止朗讀 ${displayedExpandedWord.word}`
+                              : `朗讀 ${displayedExpandedWord.word}`
+                          }
+                          onClick={() =>
+                            handleSpeakText(
+                              `chip:${displayedExpandedWord.id}`,
+                              displayedExpandedWord.word,
+                              { wordId: displayedExpandedWord.id, kind: 'word' },
+                            )
+                          }
+                        >
+                          {isSpeaking &&
+                          speakingTargetId === `chip:${displayedExpandedWord.id}`
+                            ? '播放中'
+                            : '朗讀'}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="關閉詞彙詳情"
+                          onClick={() => setExpandedChipId(null)}
+                        >
+                          <X className="size-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <p className="mt-2 type-body text-ink-primary">
+                      {displayedExpandedWord.zhMeaning}
+                    </p>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {displayedExpandedWord.collocations.map((col, idx) => {
+                        const colId = `col:${displayedExpandedWord.id}:${idx}`;
+                        const colActive = isSpeaking && speakingTargetId === colId;
+                        return (
+                          <button
+                            key={col}
+                            type="button"
+                            disabled={!speechSupported}
+                            aria-label={`朗讀搭配 ${col}`}
+                            onClick={() => handleSpeakText(colId, col)}
+                            className={[
+                              'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm text-left whitespace-normal break-words cursor-pointer ui-pressable',
+                              colActive
+                                ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
+                                : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
+                            ].join(' ')}
+                          >
+                            <Volume2
+                              className="size-3.5 shrink-0 opacity-75"
+                              aria-hidden="true"
+                            />
+                            <span>{col}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-subtle pt-2.5">
+                      <p className="font-ipa type-caption break-words">
+                        {displayedExpandedWord.acceptedForms.join(' / ')}
+                      </p>
+                      {!speechSupported && (
+                        <span className="type-caption">不支援語音</span>
+                      )}
+                    </div>
+                  </m.div>
+                </div>
+              </div>
+            )}
+          </MotionCollapse>
+        </div>
+
+        {/* Distraction-Free 80-Word Essay Paper */}
+        <div ref={editorSectionRef} className="scroll-mt-24 px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <label htmlFor="sunday-essay-textarea" className="type-label">
+              短文
+            </label>
+            <span className="type-caption">
+              {isDirty
+                ? '草稿自動暫存中'
+                : activeEntryId
+                  ? '已同步至紀錄'
+                  : '單段聚焦論述'}
+            </span>
+          </div>
+
+          <textarea
+            ref={textareaRef}
+            id="sunday-essay-textarea"
+            name="sundayEssay"
+            data-editor-focused="true"
+            autoComplete="off"
+            rows={9}
+            value={content}
+            onChange={(e) => {
+              setContent(e.target.value);
+              setStudioNotice(null);
+              setPendingAction(null);
+            }}
+            placeholder="用以上 5 個詞寫約 80 字段落…"
+            className="w-full min-h-[240px] sm:min-h-[280px] resize-none sm:resize-y rounded-[var(--radius-inner)] bg-paper-canvas/60 border border-hairline-default focus:border-pine-solid p-4 sm:p-5 text-base leading-[1.8] text-ink-primary"
+          />
+        </div>
+
+        {/* Integrated Word-Count Progress & Single Primary Save Action */}
+        <div className="border-t border-hairline-subtle bg-paper-canvas/40 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
+                {wordCount} / {WRITING_WORD_GOAL} 字
+              </span>
+              <span
+                className={[
+                  'font-sans text-xs font-medium tabular-nums-data',
+                  wordCount >= WRITING_WORD_GOAL
+                    ? 'text-status-ok-text'
+                    : 'text-ink-tertiary',
+                ].join(' ')}
+              >
+                {wordCount >= WRITING_WORD_GOAL
+                  ? '已達 80 字目標'
+                  : `尚差 ${wordsRemaining} 字`}
+              </span>
+            </div>
+            <ProgressBar
+              value={wordCount}
+              max={WRITING_WORD_GOAL}
+              tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
+              size="sm"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
+              {(content.trim() || activeEntryId) ? (
+                <Button
+                  variant="ghost"
+                  size="md"
+                  onClick={() => requestGuardedAction({ type: 'new_draft' })}
+                >
+                  新草稿
+                </Button>
+              ) : (
+                <span className="type-caption">離開分頁會自動暫存本機草稿</span>
+              )}
+              {!isDirty && activeEntryId && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-status-ok-text">
+                  <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                  已保存至紀錄
+                </span>
+              )}
+            </div>
+
+            <Button
+              variant="primary"
+              size="md"
+              disabled={!content.trim()}
+              onClick={handleSaveWriting}
+            >
+              保存
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      {/* Right Examiner Rail: AI Examiner Review Desk */}
+      <aside
+        aria-label="AI 考官批改室"
+        className="lg:col-span-5 lg:sticky lg:top-20"
+      >
+        <ExaminerReviewPanel
+          resolvedSkillName={resolvedSkillName}
+          hasLocalAiKey={hasLocalAiKey}
+          providerLabel={providerLabel}
+          aiModel={state.settings.aiModel}
+          aiCustomBaseUrl={state.settings.aiCustomBaseUrl}
+          wordCount={wordCount}
+          wordGoal={WRITING_WORD_GOAL}
+          usedWordCount={matchAnalysis.usedWordIds.length}
+          targetWordCount={targetWords.length}
+          copyJustSucceeded={copyJustSucceeded}
+          pastePanelOpen={pastePanelOpen}
+          pasteDraft={pasteDraft}
+          pasteTextareaRef={pasteTextareaRef}
+          studioNotice={studioNotice}
+          aiLoading={aiLoading}
+          aiError={aiError}
+          aiFeedback={aiFeedback}
+          parsedFeedbackScores={parsedFeedbackScores}
+          renderedFeedbackContent={renderedFeedbackContent}
+          copiedAiFeedback={copiedAiFeedback}
+          aiFeedbackRef={aiFeedbackRef}
+          onOpenSyncModal={onOpenSyncModal}
+          onCopyPrompt={() => void handleCopyPrompt()}
+          onPasteGeminiFeedback={() => void handlePasteGeminiFeedback()}
+          onTogglePastePanel={() => {
+            if (pastePanelOpen) {
+              setPastePanelOpen(false);
+            } else {
+              openManualPastePanel();
+            }
+          }}
+          onPasteDraftChange={setPasteDraft}
+          onApplyGeminiFeedback={applyGeminiFeedback}
+          onByokReview={() => void handleByokReview()}
+          onCopyAiFeedback={handleCopyAiFeedback}
+        />
+      </aside>
+    </div>
+  );
+
+  const speakingWorkspace = (
+    /* Centered 1-Minute Speaking Studio Flow */
+    <div className="mx-auto max-w-3xl space-y-5">
+      <Card as="section" elevation="raised" padding="none" className="overflow-hidden">
+        {promptHeaderContent}
+      </Card>
+
+      <SpeakingPracticeSection
+        topic={selectedTopic}
+        topicLabel={`${topicMeta.label} (${topicMeta.enLabel})`}
+        promptTitle={activePrompt.title}
+        promptQuestion={activePrompt.question}
+        geminiSkillName={state.settings.geminiSkillName}
+        userNotes={content.trim() || undefined}
+        accent={state.settings.accent}
+        speechRate={state.settings.speechRate}
+        targetWords={targetWords}
+        spokenCueIds={spokenCueIds}
+        onToggleCueWord={(wordId) => {
+          setSpeakingSavedNotice(null);
+          setSpokenCueIds((prev) =>
+            prev.includes(wordId)
+              ? prev.filter((id) => id !== wordId)
+              : [...prev, wordId],
+          );
+        }}
+        recorder={recorder}
+        fallbackRunning={fallbackRunning}
+        fallbackRemaining={fallbackRemaining}
+        fallbackCompleted={fallbackCompleted}
+        dismissedRecorderError={dismissedRecorderError}
+        onStartRecording={() => {
+          setDismissedRecorderError(false);
+          setFallbackRunning(false);
+          setFallbackRemaining(60);
+          setFallbackCompleted(false);
+          setSpeakingSavedNotice(null);
+          void recorder.startRecording();
+        }}
+        onStopRecording={recorder.stopRecording}
+        onResetRecording={() => {
+          setSpeakingSavedNotice(null);
+          recorder.resetRecording();
+        }}
+        onToggleFallbackTimer={() => {
+          setSpeakingSavedNotice(null);
+          if (fallbackRunning) {
+            setFallbackRunning(false);
+          } else {
+            setDismissedRecorderError(true);
+            setFallbackCompleted(false);
+            if (fallbackRemaining === 0) setFallbackRemaining(60);
+            setFallbackRunning(true);
+          }
+        }}
+        onResetFallbackTimer={() => {
+          setFallbackRemaining(60);
+          setFallbackCompleted(false);
+          setSpeakingSavedNotice(null);
+        }}
+        onSaveSpeakingLog={handleSaveSpeakingLog}
+        speakingSavedNotice={speakingSavedNotice}
+        onClearSpeakingSavedNotice={() => setSpeakingSavedNotice(null)}
+      />
+    </div>
+  );
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 pb-10 sm:pb-6">
@@ -1089,389 +1769,21 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
         />
       </header>
 
-      {mode === 'writing' ? (
-        /* Desktop Two-Pane Writing Studio (7/12 Paper Editor + 5/12 AI Examiner Rail) */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Main Column: Warm Paper Writing Studio Card */}
-          <Card
-            as="section"
-            elevation="raised"
-            padding="none"
-            className="lg:col-span-7 overflow-hidden"
+      <div className="relative overflow-x-clip">
+        {IS_TEST_ENV ? (
+          mode === 'writing' ? writingWorkspace : speakingWorkspace
+        ) : (
+          <AnimatePresence
+            mode="popLayout"
+            initial={false}
+            custom={modeDirection}
           >
-            {promptHeaderContent}
-
-            {/* 5 Live Inflection Target Word Capsules */}
-            <div className="border-b border-hairline-subtle px-4 py-4 sm:px-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                <span className="type-label">目標詞彙</span>
-                <span
-                  className={[
-                    'font-sans text-xs font-medium tabular-nums-data',
-                    matchAnalysis.usedWordIds.length >= targetWords.length &&
-                    targetWords.length > 0
-                      ? 'text-status-ok-text'
-                      : 'text-ink-tertiary',
-                  ].join(' ')}
-                >
-                  已用 {matchAnalysis.usedWordIds.length} / {targetWords.length}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {targetWords.map((entry) => {
-                  const isUsed = usedWordSet.has(entry.id);
-                  const isExpanded = expandedChipId === entry.id;
-                  const isRecent = recentSet.has(entry.id);
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      aria-expanded={isExpanded}
-                      onClick={() =>
-                        setExpandedChipId((prev) => (prev === entry.id ? null : entry.id))
-                      }
-                      className={[
-                        'inline-flex min-h-11 max-w-full min-w-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium cursor-pointer ui-pressable',
-                        isUsed
-                          ? 'bg-status-ok-bg text-status-ok-text border-status-ok-border'
-                          : isExpanded
-                            ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                            : 'bg-paper-recessed text-ink-primary border-hairline-default ui-hover-control',
-                        isExpanded
-                          ? isUsed
-                            ? 'ring-2 ring-status-ok-text/40'
-                            : 'ring-2 ring-pine-solid/40'
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    >
-                      {isUsed && <Check className="size-4 shrink-0" aria-hidden="true" />}
-                      <span lang="en" className="font-sans text-sm sm:text-base font-medium break-words">
-                        {entry.word}
-                      </span>
-                      {isRecent && !isUsed && (
-                        <span className="rounded-full bg-paper-surface px-1.5 py-0.5 text-xs leading-none text-pine-ink">
-                          新
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Expanded Chip Detail inline right below chips (BEFORE textarea) */}
-              {expandedWord && (
-                <div
-                  ref={expandedWordRef}
-                  aria-label={`${expandedWord.word} 詞彙詳情`}
-                  className="mt-3 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-default p-4 sm:p-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                        <span
-                          lang="en"
-                          className="type-ledger-word text-xl text-ink-primary break-words"
-                        >
-                          {expandedWord.word}
-                        </span>
-                        <span className="font-ipa text-xs text-ink-tertiary">
-                          {expandedWord.ipa}
-                        </span>
-                        <Badge tone="neutral" size="sm">
-                          {POS_LABELS[expandedWord.pos]}
-                        </Badge>
-                        <Badge tone="pine" size="sm">
-                          Band {expandedWord.band}
-                        </Badge>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
-                      <Button
-                        variant={
-                          isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
-                            ? 'pine'
-                            : 'secondary'
-                        }
-                        size="sm"
-                        disabled={!speechSupported}
-                        leftIcon={<Volume2 className="size-4" />}
-                        aria-label={
-                          isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
-                            ? `停止朗讀 ${expandedWord.word}`
-                            : `朗讀 ${expandedWord.word}`
-                        }
-                        onClick={() =>
-                          handleSpeakText(
-                            `chip:${expandedWord.id}`,
-                            expandedWord.word,
-                            { wordId: expandedWord.id, kind: 'word' },
-                          )
-                        }
-                      >
-                        {isSpeaking && speakingTargetId === `chip:${expandedWord.id}`
-                          ? '播放中'
-                          : '朗讀'}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="關閉詞彙詳情"
-                        onClick={() => setExpandedChipId(null)}
-                      >
-                        <X className="size-4" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  <p className="mt-2 type-body text-ink-primary">
-                    {expandedWord.zhMeaning}
-                  </p>
-
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {expandedWord.collocations.map((col, idx) => {
-                      const colId = `col:${expandedWord.id}:${idx}`;
-                      const colActive = isSpeaking && speakingTargetId === colId;
-                      return (
-                        <button
-                          key={col}
-                          type="button"
-                          disabled={!speechSupported}
-                          aria-label={`朗讀搭配 ${col}`}
-                          onClick={() => handleSpeakText(colId, col)}
-                          className={[
-                            'inline-flex min-h-11 max-w-full min-w-0 pointer-fine:min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm text-left whitespace-normal break-words cursor-pointer ui-pressable',
-                            colActive
-                              ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
-                              : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
-                          ].join(' ')}
-                        >
-                          <Volume2 className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
-                          <span>{col}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-subtle pt-2.5">
-                    <p className="font-ipa type-caption break-words">
-                      {expandedWord.acceptedForms.join(' / ')}
-                    </p>
-                    {!speechSupported && (
-                      <span className="type-caption">不支援語音</span>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Distraction-Free 80-Word Essay Paper */}
-            <div ref={editorSectionRef} className="scroll-mt-24 px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <label htmlFor="sunday-essay-textarea" className="type-label">
-                  短文
-                </label>
-                <span className="type-caption">
-                  {isDirty
-                    ? '草稿自動暫存中'
-                    : activeEntryId
-                      ? '已同步至紀錄'
-                      : '單段聚焦論述'}
-                </span>
-              </div>
-
-              <textarea
-                ref={textareaRef}
-                id="sunday-essay-textarea"
-                name="sundayEssay"
-                data-editor-focused="true"
-                autoComplete="off"
-                rows={9}
-                value={content}
-                onChange={(e) => {
-                  setContent(e.target.value);
-                  setStudioNotice(null);
-                  setPendingAction(null);
-                }}
-                placeholder="用以上 5 個詞寫約 80 字段落…"
-                className="w-full min-h-[240px] sm:min-h-[280px] resize-none sm:resize-y rounded-[var(--radius-inner)] bg-paper-canvas/60 border border-hairline-default focus:border-pine-solid p-4 sm:p-5 text-base leading-[1.8] text-ink-primary"
-              />
-            </div>
-
-            {/* Integrated Word-Count Progress & Single Primary Save Action */}
-            <div className="border-t border-hairline-subtle bg-paper-canvas/40 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3">
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
-                    {wordCount} / {WRITING_WORD_GOAL} 字
-                  </span>
-                  <span
-                    className={[
-                      'font-sans text-xs font-medium tabular-nums-data',
-                      wordCount >= WRITING_WORD_GOAL
-                        ? 'text-status-ok-text'
-                        : 'text-ink-tertiary',
-                    ].join(' ')}
-                  >
-                    {wordCount >= WRITING_WORD_GOAL
-                      ? '已達 80 字目標'
-                      : `尚差 ${wordsRemaining} 字`}
-                  </span>
-                </div>
-                <ProgressBar
-                  value={wordCount}
-                  max={WRITING_WORD_GOAL}
-                  tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
-                  size="sm"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
-                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
-                  {(content.trim() || activeEntryId) ? (
-                    <Button
-                      variant="ghost"
-                      size="md"
-                      onClick={() => requestGuardedAction({ type: 'new_draft' })}
-                    >
-                      新草稿
-                    </Button>
-                  ) : (
-                    <span className="type-caption">離開分頁會自動暫存本機草稿</span>
-                  )}
-                  {!isDirty && activeEntryId && (
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-status-ok-text">
-                      <Check className="size-3.5 shrink-0" aria-hidden="true" />
-                      已保存至紀錄
-                    </span>
-                  )}
-                </div>
-
-                <Button
-                  variant="primary"
-                  size="md"
-                  disabled={!content.trim()}
-                  onClick={handleSaveWriting}
-                >
-                  保存
-                </Button>
-              </div>
-            </div>
-          </Card>
-
-          {/* Right Examiner Rail: AI Examiner Review Desk */}
-          <aside
-            aria-label="AI 考官批改室"
-            className="lg:col-span-5 lg:sticky lg:top-20"
-          >
-            <ExaminerReviewPanel
-              resolvedSkillName={resolvedSkillName}
-              hasLocalAiKey={hasLocalAiKey}
-              providerLabel={providerLabel}
-              aiModel={state.settings.aiModel}
-              aiCustomBaseUrl={state.settings.aiCustomBaseUrl}
-              wordCount={wordCount}
-              wordGoal={WRITING_WORD_GOAL}
-              usedWordCount={matchAnalysis.usedWordIds.length}
-              targetWordCount={targetWords.length}
-              copyJustSucceeded={copyJustSucceeded}
-              pastePanelOpen={pastePanelOpen}
-              pasteDraft={pasteDraft}
-              pasteTextareaRef={pasteTextareaRef}
-              studioNotice={studioNotice}
-              aiLoading={aiLoading}
-              aiError={aiError}
-              aiFeedback={aiFeedback}
-              parsedFeedbackScores={parsedFeedbackScores}
-              renderedFeedbackContent={renderedFeedbackContent}
-              copiedAiFeedback={copiedAiFeedback}
-              aiFeedbackRef={aiFeedbackRef}
-              onOpenSyncModal={onOpenSyncModal}
-              onCopyPrompt={() => void handleCopyPrompt()}
-              onPasteGeminiFeedback={() => void handlePasteGeminiFeedback()}
-              onTogglePastePanel={() => {
-                if (pastePanelOpen) {
-                  setPastePanelOpen(false);
-                } else {
-                  openManualPastePanel();
-                }
-              }}
-              onPasteDraftChange={setPasteDraft}
-              onApplyGeminiFeedback={applyGeminiFeedback}
-              onByokReview={() => void handleByokReview()}
-              onCopyAiFeedback={handleCopyAiFeedback}
-            />
-          </aside>
-        </div>
-      ) : (
-        /* Centered 1-Minute Speaking Studio Flow */
-        <div className="mx-auto max-w-3xl space-y-5">
-          <Card as="section" elevation="raised" padding="none" className="overflow-hidden">
-            {promptHeaderContent}
-          </Card>
-
-          <SpeakingPracticeSection
-            topic={selectedTopic}
-            topicLabel={`${topicMeta.label} (${topicMeta.enLabel})`}
-            promptTitle={activePrompt.title}
-            promptQuestion={activePrompt.question}
-            geminiSkillName={state.settings.geminiSkillName}
-            userNotes={content.trim() || undefined}
-            accent={state.settings.accent}
-            speechRate={state.settings.speechRate}
-            targetWords={targetWords}
-            spokenCueIds={spokenCueIds}
-            onToggleCueWord={(wordId) => {
-              setSpeakingSavedNotice(null);
-              setSpokenCueIds((prev) =>
-                prev.includes(wordId)
-                  ? prev.filter((id) => id !== wordId)
-                  : [...prev, wordId],
-              );
-            }}
-            recorder={recorder}
-            fallbackRunning={fallbackRunning}
-            fallbackRemaining={fallbackRemaining}
-            fallbackCompleted={fallbackCompleted}
-            dismissedRecorderError={dismissedRecorderError}
-            onStartRecording={() => {
-              setDismissedRecorderError(false);
-              setFallbackRunning(false);
-              setFallbackRemaining(60);
-              setFallbackCompleted(false);
-              setSpeakingSavedNotice(null);
-              void recorder.startRecording();
-            }}
-            onStopRecording={recorder.stopRecording}
-            onResetRecording={() => {
-              setSpeakingSavedNotice(null);
-              recorder.resetRecording();
-            }}
-            onToggleFallbackTimer={() => {
-              setSpeakingSavedNotice(null);
-              if (fallbackRunning) {
-                setFallbackRunning(false);
-              } else {
-                setDismissedRecorderError(true);
-                setFallbackCompleted(false);
-                if (fallbackRemaining === 0) setFallbackRemaining(60);
-                setFallbackRunning(true);
-              }
-            }}
-            onResetFallbackTimer={() => {
-              setFallbackRemaining(60);
-              setFallbackCompleted(false);
-              setSpeakingSavedNotice(null);
-            }}
-            onSaveSpeakingLog={handleSaveSpeakingLog}
-            speakingSavedNotice={speakingSavedNotice}
-            onClearSpeakingSavedNotice={() => setSpeakingSavedNotice(null)}
-          />
-        </div>
-      )}
+            <StudioModePane key={mode} direction={modeDirection}>
+              {mode === 'writing' ? writingWorkspace : speakingWorkspace}
+            </StudioModePane>
+          </AnimatePresence>
+        )}
+      </div>
 
       {/* Saved Output History Library */}
       <SundayHistoryList

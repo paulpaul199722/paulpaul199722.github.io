@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
-  Copy,
   Download,
   Mic,
   Pause,
@@ -18,12 +17,25 @@ import {
   handoffToGemini,
   normalizeGeminiSkillName,
 } from '../../lib/geminiHandoff';
+import {
+  AnimatePresence,
+  DUR_FAST,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  MotionCollapse,
+  SPRING_SNAPPY,
+  TRANSITION_REDUCED,
+  m,
+  useIsPresent,
+  useReducedMotion,
+} from '../../lib/motion';
 import type {
   AccentLocale,
   SpeechRate,
   TopicId,
   VocabEntry,
 } from '../../types/ielts';
+import { CopyFeedbackIcon } from './ExaminerReviewPanel';
 import { formatTimerClock } from './sundayHelpers';
 
 export interface SpeakingPracticeSectionProps {
@@ -110,10 +122,18 @@ export function SpeakingPracticeSection({
     rate: speechRate,
   });
 
+  const isPresent = useIsPresent();
+  const reducedMotion = useReducedMotion();
+
   const [liveHandoffCopied, setLiveHandoffCopied] = useState(false);
   const [liveHandoffNotice, setLiveHandoffNotice] =
     useState<LiveHandoffNotice | null>(null);
   const liveCopyTimerRef = useRef<number | null>(null);
+  const lastRecorderNoticeRef = useRef<string>('不支援錄音，請用「純計時」。');
+  const lastStatusNoticeRef = useRef<{
+    tone: 'ok' | 'pine' | 'warn';
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (speakingSavedNotice) {
@@ -223,6 +243,78 @@ export function SpeakingPracticeSection({
     ? { tone: 'ok' as const, message: speakingSavedNotice }
     : liveHandoffNotice;
 
+  if (showRecorderNotice) {
+    lastRecorderNoticeRef.current =
+      recorder.errorMessage ?? '不支援錄音，請用「純計時」。';
+  }
+  if (activeStatusNotice) {
+    lastStatusNoticeRef.current = activeStatusNotice;
+  }
+  const displayedStatusNotice = activeStatusNotice ?? lastStatusNoticeRef.current;
+
+  const showRecordingPulse = isRecording && isPresent;
+
+  const consoleState = isRecording
+    ? 'recording'
+    : isRecorded
+      ? 'recorded'
+      : isUnsupported
+        ? fallbackRunning
+          ? 'fallback-running'
+          : 'fallback-idle'
+        : 'idle';
+
+  const consoleActionConfig =
+    consoleState === 'recording'
+      ? {
+          ariaLabel: '停止',
+          caption: '錄音中 · 點擊停止',
+          captionClass: 'text-status-err-text',
+          onClick: onStopRecording,
+          buttonClass:
+            'bg-[var(--status-err-solid)] text-[#FFFEFB] dark:text-[#0B1A14] ring-4 ring-status-err-border',
+          icon: <Square className="size-7 fill-current" aria-hidden="true" />,
+        }
+      : consoleState === 'recorded'
+        ? {
+            ariaLabel: '重錄',
+            caption: '重新錄音',
+            captionClass: 'text-ink-secondary',
+            onClick: onResetRecording,
+            buttonClass:
+              'border border-hairline-strong bg-paper-recessed text-ink-primary ui-hover-control',
+            icon: <RotateCcw className="size-7" aria-hidden="true" />,
+          }
+        : consoleState === 'fallback-running'
+          ? {
+              ariaLabel: fallbackButtonLabel,
+              caption: `${fallbackButtonLabel}（靜音倒數）`,
+              captionClass: 'text-ink-secondary',
+              onClick: onToggleFallbackTimer,
+              buttonClass:
+                'bg-pine-tint text-pine-ink border border-pine-tint-border ui-btn-pine',
+              icon: <Pause className="size-8" aria-hidden="true" />,
+            }
+          : consoleState === 'fallback-idle'
+            ? {
+                ariaLabel: fallbackButtonLabel,
+                caption: `${fallbackButtonLabel}（靜音倒數）`,
+                captionClass: 'text-ink-secondary',
+                onClick: onToggleFallbackTimer,
+                buttonClass:
+                  'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-[var(--shadow-card)] dark:shadow-none ui-btn-primary',
+                icon: <Play className="size-8 translate-x-0.5" aria-hidden="true" />,
+              }
+            : {
+                ariaLabel: '開始錄音',
+                caption: '點擊開始錄音',
+                captionClass: 'text-ink-secondary',
+                onClick: onStartRecording,
+                buttonClass:
+                  'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-[var(--shadow-card)] dark:shadow-none ui-btn-primary',
+                icon: <Mic className="size-8" aria-hidden="true" />,
+              };
+
   const saveButtonVariant =
     isRecorded || fallbackCompleted
       ? 'primary'
@@ -307,8 +399,43 @@ export function SpeakingPracticeSection({
                           : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
                       ].join(' ')}
                     >
-                      {isSpoken && (
-                        <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                      {IS_TEST_ENV ? (
+                        isSpoken && (
+                          <Check className="size-3.5 shrink-0" aria-hidden="true" />
+                        )
+                      ) : (
+                        <AnimatePresence mode="popLayout" initial={false}>
+                          {isSpoken && (
+                            <m.span
+                              key="spoken-check"
+                              aria-hidden="true"
+                              className="inline-flex items-center justify-center shrink-0"
+                              initial={
+                                reducedMotion
+                                  ? { opacity: 0 }
+                                  : { opacity: 0, scale: 0.85 }
+                              }
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={
+                                reducedMotion
+                                  ? { opacity: 0 }
+                                  : {
+                                      opacity: 0,
+                                      scale: 0.85,
+                                      transition: {
+                                        duration: DUR_FAST,
+                                        ease: EASE_OUT_EXPO,
+                                      },
+                                    }
+                              }
+                              transition={
+                                reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY
+                              }
+                            >
+                              <Check className="size-3.5" />
+                            </m.span>
+                          )}
+                        </AnimatePresence>
                       )}
                       <span>{isSpoken ? '已用' : '標記'}</span>
                     </button>
@@ -331,6 +458,12 @@ export function SpeakingPracticeSection({
                         .filter(Boolean)
                         .join(' ')}
                     >
+                      {isSpeakingThis && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/45 ui-audio-ripple motion-reduce:animate-none"
+                        />
+                      )}
                       <Volume2 className="size-4" aria-hidden="true" />
                     </Button>
                   </div>
@@ -394,86 +527,82 @@ export function SpeakingPracticeSection({
             className="max-w-sm"
           />
 
-          {/* Centered Large Tactile Circular Action Button */}
+          {/* Centered Large Tactile Circular Action Button (88x88px) */}
           <div className="pt-2 flex flex-col items-center gap-2.5">
-            {(recorder.status === 'idle' || recorder.status === 'denied') && (
-              <>
-                <button
-                  type="button"
-                  aria-label="開始錄音"
-                  onClick={onStartRecording}
-                  className="relative inline-flex size-[5.5rem] items-center justify-center rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-[var(--shadow-card)] dark:shadow-none ui-btn-primary ui-pressable cursor-pointer"
-                >
-                  <Mic className="size-8" aria-hidden="true" />
-                </button>
-                <span aria-hidden="true" className="text-sm font-medium text-ink-secondary">
-                  點擊開始錄音
-                </span>
-              </>
-            )}
-
-            {isRecording && (
-              <>
-                <div className="relative inline-flex items-center justify-center">
+            <div className="relative inline-flex items-center justify-center">
+              {showRecordingPulse && (
+                <>
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-full bg-[var(--status-err-solid)] opacity-25 animate-ping motion-reduce:animate-none"
+                    data-recording-pulse="primary"
+                    className="pointer-events-none absolute inset-0 rounded-full opacity-0 border-2 border-[var(--status-err-solid)]/55 bg-[var(--status-err-solid)]/12 ui-audio-ripple motion-reduce:animate-none"
+                    style={{ animationDuration: '1.8s' }}
                   />
-                  <button
-                    type="button"
-                    aria-label="停止"
-                    onClick={onStopRecording}
-                    className="relative inline-flex size-[5.5rem] items-center justify-center rounded-full bg-[var(--status-err-solid)] text-[#FFFEFB] dark:text-[#0B1A14] ring-4 ring-status-err-border ui-pressable cursor-pointer"
-                  >
-                    <Square className="size-7 fill-current" aria-hidden="true" />
-                  </button>
-                </div>
-                <span aria-hidden="true" className="text-sm font-medium text-status-err-text">
-                  錄音中 · 點擊停止
-                </span>
-              </>
-            )}
+                  <span
+                    aria-hidden="true"
+                    data-recording-pulse="secondary"
+                    className="pointer-events-none absolute inset-0 rounded-full opacity-0 border border-[var(--status-err-solid)]/40 ui-audio-ripple motion-reduce:animate-none"
+                    style={{ animationDuration: '1.8s', animationDelay: '0.9s' }}
+                  />
+                </>
+              )}
 
-            {isRecorded && (
-              <>
-                <button
-                  type="button"
-                  aria-label="重錄"
-                  onClick={onResetRecording}
-                  className="inline-flex size-[5rem] items-center justify-center rounded-full border border-hairline-strong bg-paper-recessed text-ink-primary ui-hover-control ui-pressable cursor-pointer"
-                >
-                  <RotateCcw className="size-7" aria-hidden="true" />
-                </button>
-                <span aria-hidden="true" className="text-sm font-medium text-ink-secondary">
-                  重新錄音
-                </span>
-              </>
-            )}
-
-            {isUnsupported && (
-              <>
-                <button
-                  type="button"
-                  aria-label={fallbackButtonLabel}
-                  onClick={onToggleFallbackTimer}
-                  className={[
-                    'inline-flex size-[5.5rem] items-center justify-center rounded-full ui-pressable cursor-pointer',
-                    fallbackRunning
-                      ? 'bg-pine-tint text-pine-ink border border-pine-tint-border ui-btn-pine'
-                      : 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-[var(--shadow-card)] dark:shadow-none ui-btn-primary',
-                  ].join(' ')}
-                >
-                  {fallbackRunning ? (
-                    <Pause className="size-8" aria-hidden="true" />
-                  ) : (
-                    <Play className="size-8 translate-x-0.5" aria-hidden="true" />
-                  )}
-                </button>
-                <span aria-hidden="true" className="text-sm font-medium text-ink-secondary">
-                  {fallbackButtonLabel}（靜音倒數）
-                </span>
-              </>
-            )}
+              <m.button
+                type="button"
+                aria-label={consoleActionConfig.ariaLabel}
+                data-recorder-state={consoleState}
+                onClick={consoleActionConfig.onClick}
+                whileTap={
+                  IS_TEST_ENV || reducedMotion ? undefined : { scale: 0.94 }
+                }
+                animate={
+                  IS_TEST_ENV || reducedMotion
+                    ? undefined
+                    : { scale: isRecording ? 1.03 : 1 }
+                }
+                transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+                className={[
+                  'relative inline-grid size-[5.5rem] place-items-center rounded-full cursor-pointer',
+                  'transition-[background-color,border-color,color,box-shadow] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
+                  consoleActionConfig.buttonClass,
+                ].join(' ')}
+              >
+                {IS_TEST_ENV ? (
+                  consoleActionConfig.icon
+                ) : (
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <m.span
+                      key={consoleState}
+                      className="col-start-1 row-start-1 inline-flex items-center justify-center"
+                      initial={
+                        reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, scale: 0.85 }
+                      }
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={
+                        reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, scale: 0.85 }
+                      }
+                      transition={
+                        reducedMotion
+                          ? TRANSITION_REDUCED
+                          : { duration: DUR_FAST, ease: EASE_OUT_EXPO }
+                      }
+                    >
+                      {consoleActionConfig.icon}
+                    </m.span>
+                  </AnimatePresence>
+                )}
+              </m.button>
+            </div>
+            <span
+              aria-hidden="true"
+              className={['text-sm font-medium', consoleActionConfig.captionClass].join(' ')}
+            >
+              {consoleActionConfig.caption}
+            </span>
           </div>
 
           {/* Secondary Action Strip */}
@@ -511,51 +640,61 @@ export function SpeakingPracticeSection({
         </div>
 
         {/* Recorded Audio Playback & Local Download */}
-        {isRecorded && recorder.audioUrl && (
-          <div className="rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed/75 p-4 space-y-3">
-            <audio controls src={recorder.audioUrl} className="w-full" />
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <p className="type-caption">僅暫存於本機記憶體，關閉分頁即釋放。</p>
-              <a
-                href={recorder.audioUrl}
-                download={downloadFilename}
-                className="inline-flex min-h-11 pointer-fine:min-h-9 items-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-strong bg-paper-surface px-3.5 py-1.5 text-sm font-medium text-ink-primary ui-hover-control ui-pressable"
-              >
-                <Download className="size-4 shrink-0" aria-hidden="true" />
-                <span>下載錄音</span>
-              </a>
+        <MotionCollapse open={Boolean(isRecorded && recorder.audioUrl)}>
+          {isRecorded && recorder.audioUrl && (
+            <div className="rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed/75 p-4 space-y-3">
+              <audio controls src={recorder.audioUrl} className="w-full" />
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <p className="type-caption">僅暫存於本機記憶體，關閉分頁即釋放。</p>
+                <a
+                  href={recorder.audioUrl}
+                  download={downloadFilename}
+                  className="inline-flex min-h-11 pointer-fine:min-h-9 items-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-strong bg-paper-surface px-3.5 py-1.5 text-sm font-medium text-ink-primary ui-hover-control ui-pressable"
+                >
+                  <Download className="size-4 shrink-0" aria-hidden="true" />
+                  <span>下載錄音</span>
+                </a>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </MotionCollapse>
 
         {/* Microphone Permission / Unsupported Notice */}
-        {showRecorderNotice && (
+        <MotionCollapse open={showRecorderNotice}>
           <div
-            role="status"
+            role={showRecorderNotice ? 'status' : undefined}
             aria-live="polite"
             className="rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text"
           >
-            {recorder.errorMessage ?? '不支援錄音，請用「純計時」。'}
+            {lastRecorderNoticeRef.current}
           </div>
-        )}
+        </MotionCollapse>
 
         {/* Unified Transient Status Notice (never stacks save + live handoff banners) */}
-        {activeStatusNotice && (
-          <p
-            role={activeStatusNotice.tone === 'warn' ? 'alert' : 'status'}
-            aria-live="polite"
-            className={[
-              'rounded-[var(--radius-inner)] border px-4 py-2.5 text-sm',
-              activeStatusNotice.tone === 'ok'
-                ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
-                : activeStatusNotice.tone === 'pine'
-                  ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
-                  : 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
-            ].join(' ')}
-          >
-            {activeStatusNotice.message}
-          </p>
-        )}
+        <MotionCollapse open={Boolean(activeStatusNotice)}>
+          {displayedStatusNotice && (
+            <p
+              role={
+                activeStatusNotice
+                  ? activeStatusNotice.tone === 'warn'
+                    ? 'alert'
+                    : 'status'
+                  : undefined
+              }
+              aria-live="polite"
+              className={[
+                'rounded-[var(--radius-inner)] border px-4 py-2.5 text-sm',
+                displayedStatusNotice.tone === 'ok'
+                  ? 'bg-status-ok-bg border-status-ok-border text-status-ok-text'
+                  : displayedStatusNotice.tone === 'pine'
+                    ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
+                    : 'bg-status-warn-bg border-status-warn-border text-status-warn-text',
+              ].join(' ')}
+            >
+              {displayedStatusNotice.message}
+            </p>
+          )}
+        </MotionCollapse>
 
         {/* Gemini Live Speaking Handoff Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-hairline-subtle pt-4">
@@ -565,11 +704,7 @@ export function SpeakingPracticeSection({
             multiline
             className="text-left"
             leftIcon={
-              liveHandoffCopied ? (
-                <Check className="size-4" />
-              ) : (
-                <Copy className="size-4" />
-              )
+              <CopyFeedbackIcon copied={liveHandoffCopied} sizeClass="size-4" />
             }
             onClick={() => void handleCopyGeminiLivePrompt()}
           >
