@@ -11,9 +11,20 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
 import { VOCAB_LIST } from '../../../data/vocab';
+import * as soundFx from '../../../lib/soundFx';
 import { createDefaultAppState, saveLocalState } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { DashboardView } from '../DashboardView';
+
+vi.mock('../../../lib/soundFx', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/soundFx')>();
+  return {
+    ...actual,
+    playTap: vi.fn(actual.playTap),
+    playSwitch: vi.fn(actual.playSwitch),
+    playSparkle: vi.fn(actual.playSparkle),
+  };
+});
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -84,6 +95,7 @@ function toYmd(d: Date): string {
 
 describe('DashboardView', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     vi.stubGlobal('localStorage', createMemoryStorage());
     setSupabaseClientOverride(createOfflineSupabaseMock());
   });
@@ -1179,6 +1191,240 @@ describe('DashboardView', () => {
       await waitFor(() => {
         expect(radioSection.querySelector('[data-radio-icon="check"]')).toBeTruthy();
       });
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, 'clipboard', origClipboard);
+      } else {
+        delete (navigator as { clipboard?: Clipboard }).clipboard;
+      }
+      window.open = origOpen;
+    }
+  });
+
+  it('delivers v2 living analytics: rolling KPIs with vellum sheen, Q1 ProgressRing, heatmap focus ring + SFX, trend halo, and copy/checkin SparkleBursts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 11, 14, 10, 0, 0));
+
+    const state = createDefaultAppState('default');
+    const nowIso = new Date().toISOString();
+
+    state.dailyLogs['2026-12-13'] = {
+      date: '2026-12-13',
+      mode: 'floor2',
+      cardsReviewed: 6,
+      newWordsLearned: 1,
+      correctCount: 5,
+      totalAttempts: 6,
+      durationSec: 120,
+      updatedAt: nowIso,
+    };
+    state.dailyLogs['2026-12-14'] = {
+      date: '2026-12-14',
+      mode: 'daily10',
+      cardsReviewed: 18,
+      newWordsLearned: 4,
+      correctCount: 16,
+      totalAttempts: 18,
+      durationSec: 580,
+      updatedAt: nowIso,
+    };
+
+    // 50 mature Box 5 words -> 20% of Q1 250 target, plus 5 Box 2 words
+    for (let i = 0; i < 50; i += 1) {
+      state.progress[VOCAB_LIST[i].id] = {
+        box: 5,
+        nextReviewAt: '2099-01-01T00:00:00.000Z',
+        lastReviewedAt: nowIso,
+        attempts: 6,
+        correctCount: 6,
+        wrongCount: 0,
+        streak: 6,
+        learnedDate: '2026-12-01',
+        updatedAt: nowIso,
+      };
+    }
+    for (let i = 50; i < 55; i += 1) {
+      state.progress[VOCAB_LIST[i].id] = {
+        box: 2,
+        nextReviewAt: nowIso,
+        lastReviewedAt: nowIso,
+        attempts: 3,
+        correctCount: 1,
+        wrongCount: 2,
+        streak: 0,
+        learnedDate: '2026-12-10',
+        updatedAt: nowIso,
+      };
+    }
+
+    state.writings = [
+      {
+        id: 'w-v2-1',
+        date: '2026-12-07',
+        topic: 'environment',
+        promptTitle: 'Urban Forestry',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay A',
+        wordCount: 260,
+        aiFeedback:
+          '```ielts8-score\n{"tr":7.0,"cc":7.0,"lr":7.5,"gra":7.0,"overall":7.0,"topFix":"Expand policy tradeoffs"}\n```',
+        createdAt: '2026-12-07T09:00:00.000Z',
+        updatedAt: '2026-12-07T09:00:00.000Z',
+      },
+      {
+        id: 'w-v2-2',
+        date: '2026-12-14',
+        topic: 'technology',
+        promptTitle: 'AI Governance',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay B',
+        wordCount: 280,
+        aiFeedback:
+          '```ielts8-score\n{"tr":7.5,"cc":8.0,"lr":7.5,"gra":8.0,"overall":8.0,"topFix":"Refine conclusion scope"}\n```',
+        createdAt: '2026-12-14T09:00:00.000Z',
+        updatedAt: '2026-12-14T09:00:00.000Z',
+      },
+    ];
+
+    state.checkins['2027-Q1'] = {
+      quarter: '2027-Q1',
+      listening: 7.5,
+      reading: 8.0,
+      writing: 7.5,
+      speaking: 7.5,
+      notes: 'Baseline Q1',
+      updatedAt: nowIso,
+    };
+
+    saveLocalState(state);
+
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origOpen = window.open;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    window.open = vi.fn().mockReturnValue({});
+
+    try {
+      const { container } = render(
+        <AppStoreProvider>
+          <DashboardView />
+        </AppStoreProvider>,
+      );
+
+      await flushStoreSync();
+
+      // 1. All 4 top KPI cards have .ui-vellum-sheen and rolling AnimatedNumber values
+      const kpiRegion = screen.getByRole('region', { name: '核心學習指標總覽' });
+      const sheenCards = kpiRegion.querySelectorAll('.ui-vellum-sheen');
+      expect(sheenCards).toHaveLength(4);
+      const kpiAnimatedNums = kpiRegion.querySelectorAll('[data-animated-number="true"]');
+      expect(kpiAnimatedNums.length).toBeGreaterThanOrEqual(4);
+      expect(within(kpiRegion).getByText('50')).toBeTruthy();
+      expect(within(kpiRegion).getByText('87.5%')).toBeTruthy();
+
+      // Section tab switch triggers playSwitch() only when switching to a different tab
+      const switchSpy = vi.mocked(soundFx.playSwitch);
+      const tapSpy = vi.mocked(soundFx.playTap);
+      const sparkleSpy = vi.mocked(soundFx.playSparkle);
+
+      fireEvent.click(screen.getByRole('tab', { name: '總覽' }));
+      expect(switchSpy).toHaveBeenCalledTimes(0);
+      fireEvent.click(screen.getByRole('tab', { name: '進度' }));
+      expect(switchSpy).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('tab', { name: '總覽' }));
+      expect(switchSpy).toHaveBeenCalledTimes(2);
+
+      // 2. RetentionCard renders Q1 ProgressRing (20%) + shimmering Box scaleX bars + AnimatedNumber box counts
+      const q1Ring = screen.getByRole('progressbar', { name: 'Q1 目標 250 進度' });
+      expect(q1Ring.getAttribute('data-progress-ring')).toBe('true');
+      expect(q1Ring.getAttribute('data-progress')).toBe('20');
+      expect(within(q1Ring).getByText('20%')).toBeTruthy();
+      expect(q1Ring.querySelector('[data-animated-number="true"]')).toBeTruthy();
+      expect(container.querySelector('[data-box-shimmer="5"]')).toBeTruthy();
+      expect(container.querySelector('[data-box-shimmer="2"]')).toBeTruthy();
+
+      // 3. HeatmapCard: 1 pine spring focus ring, playTap on cell click/keyboard/step, playSwitch on year toggle
+      expect(container.querySelectorAll('[data-heatmap-focus-ring="true"]')).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: /2026-12-13：2 分鐘保底/ }));
+      expect(tapSpy).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(screen.getByRole('button', { name: /^2026-12-13：/ }), {
+        key: 'ArrowRight',
+      });
+      expect(tapSpy).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole('button', { name: '上一日' }));
+      expect(tapSpy).toHaveBeenCalledTimes(3);
+
+      fireEvent.click(screen.getByRole('tab', { name: '2027 全年' }));
+      expect(switchSpy).toHaveBeenCalledTimes(3);
+      const yearRegion = screen.getByRole('region', { name: '2027 每日溫習打卡熱力圖' });
+      expect(yearRegion.querySelectorAll('button')).toHaveLength(365);
+      expect(yearRegion.querySelectorAll('[data-heatmap-focus-ring="true"]')).toHaveLength(1);
+
+      // 4. WritingTrendCard: pulsing halo with motion-reduce:animate-none, playTap + rolling AnimatedNumber on point switch
+      const trendSection = screen.getByRole('region', { name: '寫作 Band 趨勢' });
+      const trendHalos = trendSection.querySelectorAll('[data-trend-halo="true"]');
+      expect(trendHalos).toHaveLength(1);
+      expect(trendHalos[0].getAttribute('class')).toContain('motion-reduce:animate-none');
+      expect(trendSection.querySelector('path[data-trend-path="true"]')).toBeTruthy();
+      expect(trendSection.querySelectorAll('[data-animated-number="true"]').length).toBeGreaterThanOrEqual(5);
+
+      const tapCountBeforeTrend = tapSpy.mock.calls.length;
+      fireEvent.click(within(trendSection).getByRole('button', { name: /2026-12-07 Overall 7\.0/ }));
+      expect(tapSpy).toHaveBeenCalledTimes(tapCountBeforeTrend + 1);
+      expect(trendSection.querySelectorAll('[data-trend-halo="true"]')).toHaveLength(1);
+      expect(within(trendSection).getByText('Expand policy tradeoffs')).toBeTruthy();
+      fireEvent.click(within(trendSection).getByRole('button', { name: '回到最新' }));
+      expect(tapSpy).toHaveBeenCalledTimes(tapCountBeforeTrend + 2);
+
+      // 5. WeakWordsRadioCard: copy success fires playSparkle() + pine SparkleBurst
+      const radioSection = screen.getByRole('region', {
+        name: '本週弱詞 3 分鐘英式電台獨白',
+      });
+      expect(radioSection.querySelector('[data-sparkle-burst="true"]')).toBeNull();
+      fireEvent.click(
+        within(radioSection).getByRole('button', {
+          name: '複製電台獨白 Prompt 去 Gemini',
+        }),
+      );
+      await waitFor(() => {
+        expect(sparkleSpy).toHaveBeenCalledTimes(1);
+      });
+      const pineBurst = radioSection.querySelector('[data-sparkle-burst="true"]');
+      expect(pineBurst).toBeTruthy();
+      expect(pineBurst!.getAttribute('data-tone')).toBe('pine');
+
+      // 6. QuarterlyCheckinsCard: quarter pill triggers playSwitch(), Overall Band stamp uses AnimatedNumber, valid save fires gold SparkleBurst + playSparkle()
+      const spotlightGroup = screen.getByRole('group', { name: '快速切換焦點季度' });
+      const stampEl = container.querySelector('[data-band-stamp="true"]') as HTMLElement;
+      expect(stampEl).toBeTruthy();
+      expect(stampEl.querySelector('[data-animated-number="true"]')?.textContent).toBe('7.5');
+
+      const switchCountBeforePill = switchSpy.mock.calls.length;
+      fireEvent.click(within(spotlightGroup).getByRole('button', { name: '2027 Q2' }));
+      expect(switchSpy).toHaveBeenCalledTimes(switchCountBeforePill + 1);
+
+      // Open 2026-12 form, test invalid input does NOT trigger sparkle, then valid save triggers gold SparkleBurst + playSparkle()
+      fireEvent.click(screen.getAllByRole('button', { name: '記錄' })[0]);
+      const form = screen.getByRole('button', { name: '儲存' }).closest('form')!;
+      fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '9.5' } });
+      fireEvent.submit(form);
+      expect(sparkleSpy).toHaveBeenCalledTimes(1);
+
+      fireEvent.change(screen.getByLabelText('Listening'), { target: { value: '8.0' } });
+      fireEvent.change(screen.getByLabelText('Reading'), { target: { value: '8.5' } });
+      fireEvent.change(screen.getByLabelText('Writing'), { target: { value: '7.5' } });
+      fireEvent.change(screen.getByLabelText('Speaking'), { target: { value: '8.0' } });
+      fireEvent.submit(form);
+
+      expect(sparkleSpy).toHaveBeenCalledTimes(2);
+      const goldBurst = container.querySelector('[data-sparkle-burst="true"][data-tone="gold"]');
+      expect(goldBurst).toBeTruthy();
+      expect(stampEl.querySelector('[data-animated-number="true"]')?.textContent).toBe('8.0');
     } finally {
       if (origClipboard) {
         Object.defineProperty(navigator, 'clipboard', origClipboard);

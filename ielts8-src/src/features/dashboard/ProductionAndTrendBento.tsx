@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { parseGeminiFeedbackScores } from '../../lib/geminiHandoff';
 import {
+  AnimatedNumber,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   SPRING_SNAPPY,
@@ -9,6 +10,7 @@ import {
   m,
   useReducedMotion,
 } from '../../lib/motion';
+import { playTap } from '../../lib/soundFx';
 import type { KpiMetrics } from '../../lib/srs';
 import type { WritingEntry } from '../../types/ielts';
 import { Badge, Button, Card, ProgressBar } from '../../components/ui';
@@ -69,7 +71,7 @@ export function ActiveProductionCard({
             <p className="type-label truncate text-ink-tertiary">本週活用</p>
             <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
               <span translate="no" className="type-kpi text-ink-primary">
-                {kpi.weeklyUsedWordsCount}
+                <AnimatedNumber value={kpi.weeklyUsedWordsCount} />
               </span>
               <span className="text-sm text-ink-tertiary tabular-nums-data">
                 / {kpi.weeklyUsedWordsGoal} 詞
@@ -92,7 +94,10 @@ export function ActiveProductionCard({
             <p className="type-label truncate text-ink-tertiary">全年累計</p>
             <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
               <span translate="no" className="type-kpi text-ink-primary">
-                {numberFormatter.format(kpi.yearlyUsedWordsCount)}
+                <AnimatedNumber
+                  value={kpi.yearlyUsedWordsCount}
+                  format={(n) => numberFormatter.format(n)}
+                />
               </span>
               <span className="text-sm text-ink-tertiary tabular-nums-data">
                 / {numberFormatter.format(kpi.yearlyUsedWordsGoal)} 詞
@@ -279,7 +284,10 @@ export function WritingTrendCard({
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => setSelectedWritingId(null)}
+                    onClick={() => {
+                      playTap();
+                      setSelectedWritingId(null);
+                    }}
                   >
                     回到最新
                   </Button>
@@ -287,7 +295,11 @@ export function WritingTrendCard({
               </div>
               <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                 <span translate="no" className="type-kpi text-ink-primary">
-                  {inspectedScored.scores.overall.toFixed(1)}
+                  <AnimatedNumber
+                    value={inspectedScored.scores.overall}
+                    decimals={1}
+                    duration={0.38}
+                  />
                 </span>
                 <span className="font-ipa text-xs text-ink-tertiary tabular-nums-data">
                   / 9.0
@@ -318,9 +330,12 @@ export function WritingTrendCard({
                   <span className="block font-ipa text-xs font-medium text-ink-tertiary">
                     {item.label}
                   </span>
-                  <span className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data">
-                    {inspectedScored.scores[item.key].toFixed(1)}
-                  </span>
+                  <AnimatedNumber
+                    value={inspectedScored.scores[item.key]}
+                    decimals={1}
+                    duration={0.34}
+                    className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data"
+                  />
                 </div>
               ))}
             </div>
@@ -514,19 +529,25 @@ export function WritingTrendCard({
                     tabIndex={0}
                     aria-label={`${pt.date} Overall ${pt.scores.overall.toFixed(1)}（TR ${pt.scores.tr.toFixed(1)}、CC ${pt.scores.cc.toFixed(1)}、LR ${pt.scores.lr.toFixed(1)}、GRA ${pt.scores.gra.toFixed(1)}）`}
                     aria-pressed={isSelected}
-                    onClick={() => setSelectedWritingId(pt.id)}
+                    onClick={() => {
+                      playTap();
+                      setSelectedWritingId(pt.id);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
+                        playTap();
                         setSelectedWritingId(pt.id);
                       } else if (e.key === 'ArrowLeft' && idx > 0) {
                         e.preventDefault();
+                        playTap();
                         setSelectedWritingId(trendChart.points[idx - 1].id);
                       } else if (
                         e.key === 'ArrowRight' &&
                         idx < trendChart.points.length - 1
                       ) {
                         e.preventDefault();
+                        playTap();
                         setSelectedWritingId(trendChart.points[idx + 1].id);
                       }
                     }}
@@ -538,6 +559,26 @@ export function WritingTrendCard({
                     <circle cx={pt.x} cy={pt.y} r={22} fill="transparent" />
                     {isSelected ? (
                       <>
+                        <circle
+                          data-trend-halo="true"
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={10.5}
+                          fill="var(--pine-solid)"
+                          fillOpacity={0.14}
+                          stroke="var(--pine-ink)"
+                          strokeOpacity={0.45}
+                          strokeWidth={1.25}
+                          style={{
+                            transformBox: 'fill-box',
+                            transformOrigin: 'center',
+                            animationDuration: '2s',
+                          }}
+                          className={[
+                            'pointer-events-none motion-reduce:animate-none',
+                            reducedMotion ? 'opacity-30' : 'ui-audio-ripple',
+                          ].join(' ')}
+                        />
                         <m.circle
                           cx={pt.x}
                           cy={pt.y}

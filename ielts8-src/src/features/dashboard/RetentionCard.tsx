@@ -1,6 +1,8 @@
 import { ArrowRight } from 'lucide-react';
 import {
+  AnimatedNumber,
   IS_TEST_ENV,
+  ProgressRing,
   SPRING_SNAPPY,
   TRANSITION_REDUCED,
   m,
@@ -33,6 +35,12 @@ export function RetentionCard({
 }: RetentionCardProps) {
   const reducedMotion = useReducedMotion();
   const startedCount = totalVocabCount - unseenCount;
+  const q1Ratio =
+    Q1_MATURE_TARGET > 0
+      ? Math.min(1, Math.max(0, kpi.matureCount / Q1_MATURE_TARGET))
+      : 0;
+  const q1Percent = Math.round(q1Ratio * 100);
+  const q1Remaining = Math.max(0, Q1_MATURE_TARGET - kpi.matureCount);
   const maxBoxCount = Math.max(
     10,
     boxCounts[5],
@@ -59,28 +67,56 @@ export function RetentionCard({
           <p className="mt-0.5 type-caption">Leitner Box 0–5 熟練度階梯</p>
         </div>
         <span className="type-caption tabular-nums-data">
-          已開始 {startedCount} / {totalVocabCount}
+          已開始 <AnimatedNumber value={startedCount} /> / {totalVocabCount}
         </span>
       </div>
 
-      {/* Q1 Target & Full Corpus Progress */}
-      <div className="mt-4 space-y-3 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5">
-        <ProgressBar
-          value={kpi.matureCount}
-          max={Q1_MATURE_TARGET}
-          label="Q1 目標 250"
-          showPercent
-          size="sm"
+      {/* Q1 Target ProgressRing & Full Corpus Progress */}
+      <div className="mt-4 flex items-center gap-4 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5">
+        <ProgressRing
+          progress={q1Ratio}
+          size={68}
+          strokeWidth={5}
           tone={kpi.matureCount >= 200 ? 'ok' : 'pine'}
-        />
-        <ProgressBar
-          value={kpi.matureCount}
-          max={totalVocabCount}
-          label="詞庫 300"
-          showPercent
-          size="sm"
-          tone={kpi.matureCount >= totalVocabCount ? 'ok' : 'pine'}
-        />
+          ariaLabel="Q1 目標 250 進度"
+        >
+          <span className="flex flex-col items-center leading-none">
+            <AnimatedNumber
+              value={q1Percent}
+              format={(n) => `${n}%`}
+              className="font-ipa text-sm font-semibold text-ink-primary"
+            />
+            <span className="mt-0.5 text-[10px] font-medium text-ink-tertiary">
+              Q1
+            </span>
+          </span>
+        </ProgressRing>
+
+        <div className="min-w-0 flex-1 space-y-2.5">
+          <div className="min-w-0">
+            <div className="flex items-baseline justify-between gap-2 text-xs font-medium">
+              <span className="truncate text-ink-secondary">Q1 目標 250</span>
+              <span className="font-ipa shrink-0 text-ink-primary tabular-nums-data">
+                <AnimatedNumber value={kpi.matureCount} /> / {Q1_MATURE_TARGET}
+              </span>
+            </div>
+            <p className="mt-0.5 type-caption truncate tabular-nums-data">
+              {q1Remaining === 0
+                ? '已達標 Q1 熟字里程碑'
+                : `尚餘 ${q1Remaining} 詞進入 Box 5`}
+            </p>
+          </div>
+          <div className="border-t border-hairline-subtle pt-2.5">
+            <ProgressBar
+              value={kpi.matureCount}
+              max={totalVocabCount}
+              label="詞庫 300"
+              showPercent
+              size="sm"
+              tone={kpi.matureCount >= totalVocabCount ? 'ok' : 'pine'}
+            />
+          </div>
+        </div>
       </div>
 
       {/* Stacked Corpus Proportion Overview Bar (GPU single scaleX container unfold) */}
@@ -161,14 +197,22 @@ export function RetentionCard({
                         ? { transform: `scaleX(${targetScale})` }
                         : undefined
                     }
-                    className={`h-full w-full origin-left rounded-full ${tier.barCls} motion-reduce:transition-none`}
-                  />
+                    className={`relative h-full w-full origin-left overflow-hidden rounded-full ${tier.barCls} motion-reduce:transition-none`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      data-box-shimmer={tier.box}
+                      style={{ animationDelay: `${idx * 180}ms` }}
+                      className="ui-progress-shimmer pointer-events-none absolute inset-0 rounded-full motion-reduce:animate-none"
+                    />
+                  </m.div>
                 )}
               </div>
 
-              <span className="text-right font-ipa text-xs font-medium text-ink-primary tabular-nums-data">
-                {count}
-              </span>
+              <AnimatedNumber
+                value={count}
+                className="text-right font-ipa text-xs font-medium text-ink-primary tabular-nums-data"
+              />
             </div>
           );
         })}

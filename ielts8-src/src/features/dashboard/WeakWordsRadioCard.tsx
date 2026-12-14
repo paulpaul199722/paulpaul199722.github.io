@@ -10,13 +10,16 @@ import {
 } from '../../lib/geminiHandoff';
 import {
   AnimatePresence,
+  AnimatedNumber,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   MotionCollapse,
+  SparkleBurst,
   TRANSITION_REDUCED,
   m,
   useReducedMotion,
 } from '../../lib/motion';
+import { playSparkle } from '../../lib/soundFx';
 import type { WordProgress } from '../../types/ielts';
 import { Badge, Button, Card } from '../../components/ui';
 import {
@@ -42,6 +45,7 @@ export function WeakWordsRadioCard({
   const [radioNotice, setRadioNotice] = useState<RadioNotice | null>(null);
   const [radioAction, setRadioAction] = useState<'copy' | 'share' | null>(null);
   const [radioCopied, setRadioCopied] = useState(false);
+  const [copySparkleKey, setCopySparkleKey] = useState(0);
   const radioAttemptRef = useRef(0);
   const radioCopyTimerRef = useRef<number | null>(null);
 
@@ -89,6 +93,8 @@ export function WeakWordsRadioCard({
           });
         } else if (result.copied && result.opened) {
           setRadioCopied(true);
+          playSparkle();
+          setCopySparkleKey((prev) => prev + 1);
           if (radioCopyTimerRef.current !== null) {
             window.clearTimeout(radioCopyTimerRef.current);
           }
@@ -102,6 +108,8 @@ export function WeakWordsRadioCard({
           });
         } else if (result.copied) {
           setRadioCopied(true);
+          playSparkle();
+          setCopySparkleKey((prev) => prev + 1);
           if (radioCopyTimerRef.current !== null) {
             window.clearTimeout(radioCopyTimerRef.current);
           }
@@ -167,7 +175,10 @@ export function WeakWordsRadioCard({
           <p className="type-label text-ink-tertiary">待鞏固弱詞</p>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
             <span translate="no" className="type-kpi text-ink-primary">
-              {numberFormatter.format(radioSelection.weakLearnedCount)}
+              <AnimatedNumber
+                value={radioSelection.weakLearnedCount}
+                format={(n) => numberFormatter.format(n)}
+              />
             </span>
             <span className="text-sm text-ink-tertiary">詞</span>
           </div>
@@ -214,56 +225,64 @@ export function WeakWordsRadioCard({
 
       {/* Action Rail */}
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <Button
-          variant="pine"
-          size="md"
-          multiline
-          loading={radioAction === 'copy'}
-          disabled={radioSelection.words.length === 0}
-          leftIcon={
-            <span className="relative inline-flex size-4 items-center justify-center">
-              {IS_TEST_ENV ? (
-                radioCopied ? (
-                  <Check className="size-4" data-radio-icon="check" />
+        <span className="relative inline-flex max-w-full">
+          <Button
+            variant="pine"
+            size="md"
+            multiline
+            loading={radioAction === 'copy'}
+            disabled={radioSelection.words.length === 0}
+            leftIcon={
+              <span className="relative inline-flex size-4 items-center justify-center">
+                {IS_TEST_ENV ? (
+                  radioCopied ? (
+                    <Check className="size-4" data-radio-icon="check" />
+                  ) : (
+                    <Copy className="size-4" data-radio-icon="copy" />
+                  )
                 ) : (
-                  <Copy className="size-4" data-radio-icon="copy" />
-                )
-              ) : (
-                <AnimatePresence mode="popLayout" initial={false}>
-                  <m.span
-                    key={radioCopied ? 'check' : 'copy'}
-                    initial={
-                      reducedMotion
-                        ? { opacity: 0 }
-                        : { opacity: 0, scale: 0.85 }
-                    }
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={
-                      reducedMotion
-                        ? { opacity: 0 }
-                        : { opacity: 0, scale: 0.85 }
-                    }
-                    transition={
-                      reducedMotion
-                        ? TRANSITION_REDUCED
-                        : { duration: 0.15, ease: EASE_OUT_EXPO }
-                    }
-                    className="pointer-events-none inline-flex items-center justify-center"
-                  >
-                    {radioCopied ? (
-                      <Check className="size-4" data-radio-icon="check" />
-                    ) : (
-                      <Copy className="size-4" data-radio-icon="copy" />
-                    )}
-                  </m.span>
-                </AnimatePresence>
-              )}
-            </span>
-          }
-          onClick={() => void handleRadioHandoff(false)}
-        >
-          複製電台獨白 Prompt 去 Gemini
-        </Button>
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <m.span
+                      key={radioCopied ? 'check' : 'copy'}
+                      initial={
+                        reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, scale: 0.85 }
+                      }
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={
+                        reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, scale: 0.85 }
+                      }
+                      transition={
+                        reducedMotion
+                          ? TRANSITION_REDUCED
+                          : { duration: 0.15, ease: EASE_OUT_EXPO }
+                      }
+                      className="pointer-events-none inline-flex items-center justify-center"
+                    >
+                      {radioCopied ? (
+                        <Check className="size-4" data-radio-icon="check" />
+                      ) : (
+                        <Copy className="size-4" data-radio-icon="copy" />
+                      )}
+                    </m.span>
+                  </AnimatePresence>
+                )}
+              </span>
+            }
+            onClick={() => void handleRadioHandoff(false)}
+          >
+            複製電台獨白 Prompt 去 Gemini
+          </Button>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-[22px] top-1/2 z-20 size-0"
+          >
+            <SparkleBurst burstKey={copySparkleKey} tone="pine" size={38} />
+          </span>
+        </span>
         {canShowNativeShare && (
           <Button
             variant="secondary"
