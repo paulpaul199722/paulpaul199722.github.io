@@ -34,6 +34,7 @@ export function Badge({
     <span
       className={[
         'inline-flex max-w-full min-w-0 items-center gap-1 rounded-full font-medium leading-tight whitespace-normal break-words text-left tabular-nums-data',
+        'transition-[background-color,border-color,color] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
         TONE_CLASSES[tone],
         SIZE_CLASSES[size],
         className,

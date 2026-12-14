@@ -1,4 +1,11 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useId, useRef, type KeyboardEvent } from 'react';
+import {
+  IS_TEST_ENV,
+  SPRING_PILL,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
 
 export interface TabItem<T extends string = string> {
   id: T;
@@ -28,6 +35,10 @@ export function Tabs<T extends string = string>({
   className = '',
 }: TabsProps<T>) {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const instanceId = useId();
+  const indicatorLayoutId = `tabs-indicator-${instanceId}`;
+  const reducedMotion = useReducedMotion();
+  const indicatorTransition = reducedMotion ? TRANSITION_REDUCED : SPRING_PILL;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const enabledIndices = items
@@ -57,7 +68,8 @@ export function Tabs<T extends string = string>({
 
   if (variant === 'underline') {
     return (
-      <div
+      <m.div
+        layoutScroll
         role="tablist"
         aria-label={ariaLabel}
         className={[
@@ -85,30 +97,44 @@ export function Tabs<T extends string = string>({
               onKeyDown={(e) => handleKeyDown(e, idx)}
               className={[
                 'relative inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 py-2 rounded-t-[8px]',
-                'text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer ui-pressable',
-                'border-b-2 -mb-px transition-colors duration-150 motion-reduce:transition-none',
+                'text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer',
+                'transition-colors duration-150 motion-reduce:transition-none',
                 selected
-                  ? 'border-pine-solid text-pine-ink'
-                  : 'border-transparent text-ink-tertiary ui-tab-inactive',
+                  ? 'text-pine-ink'
+                  : 'text-ink-tertiary ui-tab-inactive',
                 fullWidth ? 'flex-1' : '',
                 'disabled:opacity-45 disabled:cursor-not-allowed',
               ]
                 .filter(Boolean)
                 .join(' ')}
             >
-              <span>{item.label}</span>
-              {item.badge !== undefined && (
-                <span className="font-ipa tabular-nums-data text-xs text-ink-tertiary">{item.badge}</span>
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                <span>{item.label}</span>
+                {item.badge !== undefined && (
+                  <span className="font-ipa tabular-nums-data text-xs text-ink-tertiary">
+                    {item.badge}
+                  </span>
+                )}
+              </span>
+              {selected && (
+                <m.span
+                  layoutId={IS_TEST_ENV ? undefined : indicatorLayoutId}
+                  aria-hidden="true"
+                  data-tab-indicator="underline"
+                  className="pointer-events-none absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-pine-solid"
+                  transition={indicatorTransition}
+                />
               )}
             </button>
           );
         })}
-      </div>
+      </m.div>
     );
   }
 
   return (
-    <div
+    <m.div
+      layoutScroll
       role="tablist"
       aria-label={ariaLabel}
       className={[
@@ -138,30 +164,40 @@ export function Tabs<T extends string = string>({
             onKeyDown={(e) => handleKeyDown(e, idx)}
             className={[
               'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 px-3.5 py-1.5',
-              'rounded-[calc(var(--radius-inner)-4px)] border text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer ui-pressable motion-reduce:transition-none',
-              selected
-                ? 'bg-paper-surface text-ink-primary border-transparent shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none'
-                : 'border-transparent text-ink-secondary ui-tab-inactive',
+              'rounded-[calc(var(--radius-inner)-4px)] border border-transparent text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer',
+              'transition-colors duration-150 motion-reduce:transition-none',
+              selected ? 'text-ink-primary' : 'text-ink-secondary ui-tab-inactive',
               fullWidth ? 'flex-1' : '',
               'disabled:opacity-45 disabled:cursor-not-allowed',
             ]
               .filter(Boolean)
               .join(' ')}
           >
-            <span>{item.label}</span>
-            {item.badge !== undefined && (
-              <span
-                className={[
-                  'font-ipa tabular-nums-data rounded-full px-1.5 py-0.5 text-xs leading-none',
-                  selected ? 'bg-pine-tint text-pine-ink' : 'bg-paper-surface/70 text-ink-tertiary',
-                ].join(' ')}
-              >
-                {item.badge}
-              </span>
+            {selected && (
+              <m.span
+                layoutId={IS_TEST_ENV ? undefined : indicatorLayoutId}
+                aria-hidden="true"
+                data-tab-indicator="segmented"
+                className="pointer-events-none absolute inset-0 rounded-[calc(var(--radius-inner)-4px)] bg-paper-surface border border-transparent shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none"
+                transition={indicatorTransition}
+              />
             )}
+            <span className="relative z-10 inline-flex items-center gap-1.5">
+              <span>{item.label}</span>
+              {item.badge !== undefined && (
+                <span
+                  className={[
+                    'font-ipa tabular-nums-data rounded-full px-1.5 py-0.5 text-xs leading-none',
+                    selected ? 'bg-pine-tint text-pine-ink' : 'bg-paper-surface/70 text-ink-tertiary',
+                  ].join(' ')}
+                >
+                  {item.badge}
+                </span>
+              )}
+            </span>
           </button>
         );
       })}
-    </div>
+    </m.div>
   );
 }

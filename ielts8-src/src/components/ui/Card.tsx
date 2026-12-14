@@ -42,7 +42,7 @@ export function Card({
         ELEVATION_CLASSES[elevation],
         PADDING_CLASSES[padding],
         interactive
-          ? 'ui-card-interactive transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none'
+          ? 'ui-card-interactive motion-reduce:transition-none'
           : '',
         className,
       ]

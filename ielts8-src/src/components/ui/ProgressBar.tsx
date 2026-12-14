@@ -1,3 +1,11 @@
+import {
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  SPRING_SNAPPY,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
+
 export type ProgressTone = 'pine' | 'ok' | 'warn';
 export type ProgressSize = 'sm' | 'md';
 
@@ -31,6 +39,7 @@ export function ProgressBar({
   showPercent = false,
   className = '',
 }: ProgressBarProps) {
+  const reducedMotion = useReducedMotion();
   const safeMax = max > 0 ? max : 100;
   const clamped = Math.min(Math.max(value, 0), safeMax);
   const ratio = clamped / safeMax;
@@ -55,13 +64,20 @@ export function ProgressBar({
           SIZE_HEIGHT[size],
         ].join(' ')}
       >
-        <div
+        <m.div
+          initial={false}
+          animate={{ scaleX: ratio }}
+          transition={
+            reducedMotion
+              ? { duration: 0.12, ease: EASE_OUT_EXPO }
+              : SPRING_SNAPPY
+          }
+          style={IS_TEST_ENV ? { transform: `scaleX(${ratio})` } : undefined}
           className={[
             'h-full w-full origin-left rounded-full',
-            'transition-transform duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
+            'motion-reduce:transition-none',
             TONE_FILL[tone],
           ].join(' ')}
-          style={{ transform: `scaleX(${ratio})` }}
         />
       </div>
     </div>

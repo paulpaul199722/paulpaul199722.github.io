@@ -1,6 +1,15 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import type { ThemePreference } from '../../types/ielts';
+import {
+  AnimatePresence,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  SPRING_PILL,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
 
 const LIGHT_CHROME_HEX = '#FAF7F3';
 const DARK_CHROME_HEX = '#0F1513';
@@ -20,6 +29,11 @@ const THEME_LABELS: Record<ThemePreference, string> = {
 };
 
 const RADIO_OPTIONS: readonly ThemePreference[] = ['light', 'dark', 'system'];
+
+const ICON_MORPH_TRANSITION = {
+  duration: 0.18,
+  ease: EASE_OUT_EXPO,
+} as const;
 
 export function resolveTheme(pref: ThemePreference): 'light' | 'dark' {
   if (pref === 'light' || pref === 'dark') return pref;
@@ -87,6 +101,8 @@ export function ThemeToggle({
   className = '',
 }: ThemeToggleProps) {
   const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pillLayoutId = `theme-pill-${useId()}`;
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -121,6 +137,13 @@ export function ThemeToggle({
           ? 'dark'
           : 'light';
 
+    const compactIcon =
+      resolved === 'dark' ? (
+        <Sun className="size-[18px]" strokeWidth={1.65} aria-hidden="true" />
+      ) : (
+        <Moon className="size-[18px]" strokeWidth={1.65} aria-hidden="true" />
+      );
+
     return (
       <button
         type="button"
@@ -137,35 +160,33 @@ export function ThemeToggle({
           .join(' ')}
       >
         <span className="theme-toggle__icons" aria-hidden="true">
-          <svg
-            className="theme-toggle__icon theme-toggle__icon--moon"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />
-          </svg>
-          <svg
-            className="theme-toggle__icon theme-toggle__icon--sun"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="4" />
-            <path d="M12 2.5v2M12 19.5v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2.5 12h2M19.5 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-          </svg>
+          {IS_TEST_ENV ? (
+            <span className="theme-toggle__icon" data-theme-icon={resolved}>
+              {compactIcon}
+            </span>
+          ) : (
+            <AnimatePresence mode="wait" initial={false}>
+              <m.span
+                key={resolved}
+                className="theme-toggle__icon"
+                data-theme-icon={resolved}
+                initial={
+                  reducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, scale: 0.85, rotate: -25 }
+                }
+                animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                exit={
+                  reducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, scale: 0.85, rotate: 25 }
+                }
+                transition={reducedMotion ? TRANSITION_REDUCED : ICON_MORPH_TRANSITION}
+              >
+                {compactIcon}
+              </m.span>
+            </AnimatePresence>
+          )}
         </span>
       </button>
     );
@@ -218,14 +239,35 @@ export function ThemeToggle({
             onKeyDown={(e) => handleRadioKeyDown(e, idx)}
             className={[
               'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 px-3 py-1.5',
-              'rounded-[calc(var(--radius-inner)-4px)] border text-sm font-medium cursor-pointer ui-pressable motion-reduce:transition-none',
-              selected
-                ? 'bg-paper-surface text-ink-primary border-transparent shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none'
-                : 'border-transparent text-ink-secondary ui-tab-inactive',
+              'rounded-[calc(var(--radius-inner)-4px)] border border-transparent text-sm font-medium cursor-pointer',
+              'transition-colors duration-150 motion-reduce:transition-none',
+              selected ? 'text-ink-primary' : 'text-ink-secondary ui-tab-inactive',
             ].join(' ')}
           >
-            <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>{THEME_LABELS[option]}</span>
+            {selected && (
+              <m.span
+                layoutId={IS_TEST_ENV ? undefined : pillLayoutId}
+                aria-hidden="true"
+                data-theme-pill="active"
+                className="pointer-events-none absolute inset-0 rounded-[calc(var(--radius-inner)-4px)] bg-paper-surface border border-transparent shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none"
+                transition={reducedMotion ? TRANSITION_REDUCED : SPRING_PILL}
+              />
+            )}
+            <m.span
+              key={selected ? `${option}-on` : `${option}-off`}
+              className="theme-toggle__icon relative z-10 inline-flex items-center justify-center shrink-0"
+              initial={
+                IS_TEST_ENV || !selected || reducedMotion
+                  ? false
+                  : { opacity: 0.5, scale: 0.85, rotate: -25 }
+              }
+              animate={{ opacity: 1, scale: 1, rotate: 0 }}
+              transition={reducedMotion ? TRANSITION_REDUCED : ICON_MORPH_TRANSITION}
+              aria-hidden="true"
+            >
+              <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+            </m.span>
+            <span className="relative z-10">{THEME_LABELS[option]}</span>
           </button>
         );
       })}

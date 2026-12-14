@@ -184,7 +184,7 @@
   }
 
   /* Suppress multi-element transition flash while switching theme */
-  [data-theme-switching] *:not(.theme-toggle__icon),
+  [data-theme-switching] *:not(.theme-toggle__icon):not(.theme-toggle__icon *),
   [data-theme-switching] *::before,
   [data-theme-switching] *::after {
     transition: none !important;
@@ -590,7 +590,7 @@
     }
   }
 
-  /* Compact Moon/Sun Theme Toggle Crossfade */
+  /* Compact Moon/Sun Theme Toggle Icon Slot (180ms rotate + scale morph) */
   .theme-toggle__icons {
     display: grid;
     place-items: center;
@@ -598,55 +598,50 @@
 
   .theme-toggle__icon {
     grid-area: 1 / 1;
-    display: block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .theme-toggle__icon--moon {
     opacity: 1;
-    transform: scale(1);
-    filter: blur(0px);
+    transform: scale(1) rotate(0deg);
   }
 
   .theme-toggle__icon--sun {
     opacity: 0;
-    transform: scale(0.25);
-    filter: blur(4px);
+    transform: scale(0.85) rotate(-25deg);
   }
 
   :root[data-theme="dark"] .theme-toggle__icon--moon,
   :root.dark .theme-toggle__icon--moon {
     opacity: 0;
-    transform: scale(0.25);
-    filter: blur(4px);
+    transform: scale(0.85) rotate(25deg);
   }
 
   :root[data-theme="dark"] .theme-toggle__icon--sun,
   :root.dark .theme-toggle__icon--sun {
     opacity: 1;
-    transform: scale(1);
-    filter: blur(0px);
+    transform: scale(1) rotate(0deg);
   }
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) .theme-toggle__icon--moon {
       opacity: 0;
-      transform: scale(0.25);
-      filter: blur(4px);
+      transform: scale(0.85) rotate(25deg);
     }
 
     :root:not([data-theme="light"]) .theme-toggle__icon--sun {
       opacity: 1;
-      transform: scale(1);
-      filter: blur(0px);
+      transform: scale(1) rotate(0deg);
     }
   }
 
   @media (prefers-reduced-motion: no-preference) {
     :root[data-theme-ready="true"] .theme-toggle__icon {
       transition:
-        opacity 260ms var(--ease-icon),
-        transform 260ms var(--ease-icon),
-        filter 260ms var(--ease-icon);
+        opacity 180ms var(--ease-out),
+        transform 180ms var(--ease-out);
     }
   }
 
@@ -706,10 +701,10 @@
     overscroll-behavior: contain;
   }
 
-  /* Interactive Tactile Motion Primitives */
+  /* Interactive Tactile Motion Primitives (fast pointer-down press + CSS linear() spring release) */
   .ui-pressable {
     transition:
-      transform var(--dur-press) var(--ease-press),
+      transform var(--dur-release) var(--ease-release),
       background-color var(--dur-fast) var(--ease-out),
       border-color var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out),
@@ -717,7 +712,9 @@
   }
 
   .ui-pressable:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.97);
+    transition-duration: var(--dur-press), var(--dur-fast), var(--dur-fast), var(--dur-fast), var(--dur-fast);
+    transition-timing-function: var(--ease-out), var(--ease-out), var(--ease-out), var(--ease-out), var(--ease-out);
   }
 
   /* Immediate active tint feedback for primary Oxford Pine CTA */
@@ -725,12 +722,25 @@
     background-color: var(--pine-active);
   }
 
+  .ui-card-interactive {
+    transition:
+      transform var(--dur-release) var(--ease-release),
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+
+  .ui-card-interactive:active {
+    transform: scale(0.992);
+    transition-duration: var(--dur-press), var(--dur-fast), var(--dur-fast);
+    transition-timing-function: var(--ease-out), var(--ease-out), var(--ease-out);
+  }
+
   .ui-modal-backdrop {
     animation: ui-backdrop-enter var(--dur-base) var(--ease-out) both;
   }
 
   .ui-modal-panel {
-    animation: ui-sheet-enter var(--dur-base) var(--ease-out) both;
+    animation: ui-sheet-enter var(--dur-sheet) var(--ease-drawer) both;
   }
 
   @media (min-width: 40rem) {
@@ -745,6 +755,26 @@
 
   .ui-answer-reveal {
     animation: ui-answer-enter 180ms var(--ease-out) both;
+  }
+
+  /* Tactile audio ripple ring & equalizer bars (compositor-only transform + opacity) */
+  .ui-audio-ripple {
+    animation: ui-audio-ripple 1.35s var(--ease-out) infinite;
+  }
+
+  .ui-audio-bar {
+    transform-origin: bottom center;
+    animation: ui-audio-bar 680ms var(--ease-in-out) infinite;
+  }
+
+  /* Wrong-answer horizontal micro-shake (GPU transform only) */
+  .ui-wrong-shake {
+    animation: ui-wrong-shake 320ms var(--ease-out) both;
+  }
+
+  /* Delight pop entrance (rare completion / target hit / star celebration) */
+  .ui-delight-pop {
+    animation: ui-delight-pop var(--dur-delight) var(--ease-delight) both;
   }
 }
 
@@ -792,6 +822,7 @@
   .ui-card-interactive:hover {
     background-color: var(--paper-hover);
     border-color: var(--hairline-strong);
+    transform: translateY(-1px);
   }
 }
 
@@ -848,8 +879,60 @@
   }
 }
 
+@keyframes ui-audio-ripple {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
+}
+
+@keyframes ui-audio-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes ui-wrong-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-5px);
+  }
+  38% {
+    transform: translateX(5px);
+  }
+  58% {
+    transform: translateX(-3px);
+  }
+  78% {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes ui-delight-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ui-pressable {
+  .ui-pressable,
+  .ui-card-interactive {
     transition:
       background-color 120ms ease,
       border-color 120ms ease,
@@ -857,19 +940,26 @@
       opacity 120ms ease;
   }
 
-  .ui-pressable:active:not(:disabled) {
+  .ui-pressable:active:not(:disabled),
+  .ui-card-interactive:hover,
+  .ui-card-interactive:active {
     transform: none;
   }
 
-  .ui-modal-backdrop {
+  .ui-modal-backdrop,
+  .ui-audio-ripple,
+  .ui-audio-bar,
+  .ui-wrong-shake {
     animation: none;
   }
 
   .ui-modal-panel,
   .ui-toast-item,
-  .ui-answer-reveal {
+  .ui-answer-reveal,
+  .ui-delight-pop {
     animation-name: ui-backdrop-enter;
     animation-duration: 120ms;
+    animation-timing-function: ease;
   }
 }
 

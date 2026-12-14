@@ -1,6 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
+  EASE_DRAWER,
+  EASE_IN_OUT,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  LazyMotion,
+  MOTION_INTERACTION_TAP,
+  MotionCollapse,
+  MotionConfig,
+  MotionPop,
+  SPRING_DELIGHT,
+  SPRING_PILL,
+  SPRING_SHEET,
+  SPRING_SNAPPY,
+  VIEW_SWAP_VARIANTS,
+  domAnimation,
+  domMax,
+  getStaggerDelay,
+  getViewSwapVariants,
+} from '../../../lib/motion';
+import {
   Badge,
   Button,
   Card,
@@ -337,10 +357,14 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
     expect(tabA.getAttribute('aria-controls')).toBe('panel-a');
     expect(tabA.className).toContain('font-medium');
     expect(tabB.className).toContain('font-medium');
-    expect(tabA.className).toContain('bg-paper-surface');
-    expect(tabA.className).toContain('shadow-[var(--shadow-card)]');
-    expect(tabA.className).toContain('dark:border-hairline-default');
-    expect(tabA.className).toContain('dark:shadow-none');
+
+    const activePill = tabA.querySelector('[data-tab-indicator="segmented"]') as HTMLElement;
+    expect(activePill).not.toBeNull();
+    expect(activePill.className).toContain('bg-paper-surface');
+    expect(activePill.className).toContain('shadow-[var(--shadow-card)]');
+    expect(activePill.className).toContain('dark:border-hairline-default');
+    expect(activePill.className).toContain('dark:shadow-none');
+    expect(tabB.querySelector('[data-tab-indicator="segmented"]')).toBeNull();
     expect(tabB.className).not.toMatch(/\bhover:/);
 
     fireEvent.keyDown(tabA, { key: 'ArrowRight' });
@@ -352,5 +376,115 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
     expect(progressFill.className).toContain('rounded-full');
     expect(progressFill.className).toContain('bg-pine-solid');
     expect(progressFill.className).toContain('motion-reduce:transition-none');
+    expect(progressFill.style.transform).toBe('scaleX(0.4)');
+  });
+
+  it('Tabs underline variant moves active indicator and Modal unmounts synchronously on close in test env', () => {
+    const onTabChange = vi.fn();
+    const { rerender } = render(
+      <Tabs
+        variant="underline"
+        ariaLabel="分類"
+        value="first"
+        onChange={onTabChange}
+        items={[
+          { id: 'first', label: '第一項' },
+          { id: 'second', label: '第二項' },
+        ]}
+      />
+    );
+
+    const firstTab = screen.getByRole('tab', { name: '第一項' });
+    const secondTab = screen.getByRole('tab', { name: '第二項' });
+    expect(firstTab.querySelector('[data-tab-indicator="underline"]')).not.toBeNull();
+    expect(secondTab.querySelector('[data-tab-indicator="underline"]')).toBeNull();
+
+    rerender(
+      <Tabs
+        variant="underline"
+        ariaLabel="分類"
+        value="second"
+        onChange={onTabChange}
+        items={[
+          { id: 'first', label: '第一項' },
+          { id: 'second', label: '第二項' },
+        ]}
+      />
+    );
+
+    expect(firstTab.querySelector('[data-tab-indicator="underline"]')).toBeNull();
+    expect(secondTab.querySelector('[data-tab-indicator="underline"]')).not.toBeNull();
+
+    cleanup();
+
+    const onClose = vi.fn();
+    const modalRender = render(
+      <Modal open onClose={onClose} title="詞彙詳情">
+        <p>內容</p>
+      </Modal>
+    );
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('[data-sheet-drag-handle="true"]')).not.toBeNull();
+
+    modalRender.rerender(
+      <Modal open={false} onClose={onClose} title="詞彙詳情">
+        <p>內容</p>
+      </Modal>
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('exports shared motion foundation constants, directional variants, and primitives cleanly', () => {
+    expect(IS_TEST_ENV).toBe(true);
+    expect(EASE_OUT_EXPO).toEqual([0.23, 1, 0.32, 1]);
+    expect(EASE_IN_OUT).toEqual([0.77, 0, 0.175, 1]);
+    expect(EASE_DRAWER).toEqual([0.32, 0.72, 0, 1]);
+    expect(SPRING_SNAPPY).toMatchObject({ type: 'spring' });
+    expect(SPRING_PILL).toMatchObject({ type: 'spring' });
+    expect(SPRING_SHEET).toMatchObject({ type: 'spring' });
+    expect(SPRING_DELIGHT).toMatchObject({ type: 'spring' });
+    expect(MOTION_INTERACTION_TAP).toEqual({ scale: 0.97 });
+    expect(domAnimation).toBeTruthy();
+    expect(domMax).toBeTruthy();
+
+    const forwardInitial = VIEW_SWAP_VARIANTS.initial as (dir: number) => { x: number; opacity: number };
+    const forwardExit = VIEW_SWAP_VARIANTS.exit as (dir: number) => { x: number; opacity: number };
+    expect(forwardInitial(1)).toEqual({ opacity: 0, x: 16 });
+    expect(forwardInitial(-1)).toEqual({ opacity: 0, x: -16 });
+    expect(forwardInitial(0)).toEqual({ opacity: 0, x: 0 });
+    expect(forwardExit(1)).toEqual({ opacity: 0, x: -12, transition: expect.any(Object) });
+    expect(forwardExit(-1)).toEqual({ opacity: 0, x: 12, transition: expect.any(Object) });
+    expect(getViewSwapVariants(true).initial).toEqual({ opacity: 0, x: 0 });
+    expect(getStaggerDelay(0)).toBe(0);
+    expect(getStaggerDelay(2)).toBeCloseTo(0.08);
+    expect(getStaggerDelay(20)).toBeLessThanOrEqual(0.24);
+
+    const { rerender } = render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <MotionCollapse open={false}>
+            <span>折疊內容</span>
+          </MotionCollapse>
+          <MotionPop data-testid="motion-pop-box">彈現內容</MotionPop>
+        </MotionConfig>
+      </LazyMotion>
+    );
+
+    expect(screen.queryByText('折疊內容')).toBeNull();
+    expect(screen.getByTestId('motion-pop-box').textContent).toBe('彈現內容');
+
+    rerender(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <MotionCollapse open>
+            <span>折疊內容</span>
+          </MotionCollapse>
+          <MotionPop data-testid="motion-pop-box">彈現內容</MotionPop>
+        </MotionConfig>
+      </LazyMotion>
+    );
+
+    expect(screen.getByText('折疊內容')).toBeTruthy();
   });
 });

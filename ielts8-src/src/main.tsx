@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { LazyMotion, MotionConfig, domMax } from './lib/motion';
 import { AppStoreProvider } from './context/AppStore';
 import App from './App';
 import './index.css';
@@ -16,8 +17,12 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AppStoreProvider>
-      <App />
-    </AppStoreProvider>
+    <LazyMotion features={domMax}>
+      <MotionConfig reducedMotion="user">
+        <AppStoreProvider>
+          <App />
+        </AppStoreProvider>
+      </MotionConfig>
+    </LazyMotion>
   </StrictMode>
 );

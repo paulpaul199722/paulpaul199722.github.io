@@ -1,6 +1,30 @@
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import {
+  AnimatePresence,
+  DUR_BASE,
+  DUR_FAST,
+  EASE_DRAWER,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  SPRING_SHEET,
+  TRANSITION_REDUCED,
+  animate,
+  m,
+  useDragControls,
+  useMotionValue,
+  useReducedMotion,
+  type PanInfo,
+} from '../../lib/motion';
 import { Button } from './Button';
 
 export type ModalSize = 'md' | 'lg';
@@ -22,6 +46,9 @@ const SIZE_CLASSES: Record<ModalSize, string> = {
   lg: 'sm:max-w-2xl',
 };
 
+const SHEET_DISMISS_OFFSET_PX = 90;
+const SHEET_DISMISS_VELOCITY_PX = 450;
+
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not(:disabled)',
@@ -32,6 +59,9 @@ const FOCUSABLE_SELECTOR = [
   '[contenteditable]:not([contenteditable="false"])',
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
+
+const INTERACTIVE_DRAG_IGNORE_SELECTOR =
+  'button, a, input, select, textarea, [role="button"], [data-drag-ignore]';
 
 function isVisibleFocusable(el: HTMLElement): boolean {
   if (el.tabIndex < 0) return false;
@@ -52,6 +82,32 @@ function getVisibleFocusables(container: HTMLElement | null): HTMLElement[] {
   );
 }
 
+function readIsMobileSheetViewport(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  const result = window.matchMedia('(max-width: 639px)');
+  return Boolean(result?.matches);
+}
+
+function useIsMobileSheet(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(readIsMobileSheetViewport);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const media = window.matchMedia('(max-width: 639px)');
+    if (!media) return;
+    setIsMobile(Boolean(media.matches));
+    const onChange = (event: MediaQueryListEvent) => setIsMobile(event.matches);
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, []);
+
+  return isMobile;
+}
+
 export function Modal({
   open,
   onClose,
@@ -70,8 +126,15 @@ export function Modal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  const isMobileSheet = useIsMobileSheet();
+  const reducedMotion = useReducedMotion();
+  const dragControls = useDragControls();
+  const dragBackdropOpacity = useMotionValue(1);
+
   useEffect(() => {
     if (!open) return;
+
+    dragBackdropOpacity.set(1);
 
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -144,28 +207,115 @@ export function Modal({
         prev.focus();
       }
     };
-  }, [open, initialFocusRef]);
+  }, [open, initialFocusRef, dragBackdropOpacity]);
 
-  if (!open || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
+  if (IS_TEST_ENV && !open) return null;
 
-  return createPortal(
-    <div
-      className="ui-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-[var(--paper-backdrop)] backdrop-blur-[2px]"
+  const handleSheetPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!isMobileSheet || IS_TEST_ENV) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(INTERACTIVE_DRAG_IGNORE_SELECTOR)) return;
+    dragControls.start(event);
+  };
+
+  const handleSheetDrag = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (!isMobileSheet) return;
+    const dy = Math.max(0, info.offset.y);
+    dragBackdropOpacity.set(Math.max(0.18, 1 - dy / 280));
+  };
+
+  const handleSheetDragEnd = (
+    _event: MouseEvent | TouchEvent | PointerEvent,
+    info: PanInfo
+  ) => {
+    if (!isMobileSheet) return;
+    const shouldDismiss =
+      info.offset.y > SHEET_DISMISS_OFFSET_PX || info.velocity.y > SHEET_DISMISS_VELOCITY_PX;
+
+    if (shouldDismiss) {
+      onCloseRef.current();
+    } else {
+      animate(
+        dragBackdropOpacity,
+        1,
+        reducedMotion
+          ? TRANSITION_REDUCED
+          : { duration: 0.2, ease: EASE_OUT_EXPO }
+      );
+    }
+  };
+
+  const panelInitial = reducedMotion
+    ? { opacity: 0 }
+    : isMobileSheet
+      ? { y: '100%' }
+      : { opacity: 0, scale: 0.96, y: 8 };
+
+  const panelAnimate = reducedMotion
+    ? { opacity: 1 }
+    : isMobileSheet
+      ? { y: 0 }
+      : { opacity: 1, scale: 1, y: 0 };
+
+  const panelExit = reducedMotion
+    ? { opacity: 0, transition: { duration: 0.12, ease: EASE_OUT_EXPO } }
+    : isMobileSheet
+      ? { y: '100%', transition: { duration: 0.24, ease: EASE_DRAWER } }
+      : {
+          opacity: 0,
+          scale: 0.97,
+          y: 4,
+          transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+        };
+
+  const modalContent = open ? (
+    <m.div
+      key="ielts8-modal-backdrop"
+      initial={IS_TEST_ENV ? false : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{
+        opacity: 0,
+        pointerEvents: 'none',
+        transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+      }}
+      transition={reducedMotion ? TRANSITION_REDUCED : { duration: DUR_BASE, ease: EASE_OUT_EXPO }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onCloseRef.current();
         }
       }}
     >
-      <div
+      <m.div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-[var(--paper-backdrop)] backdrop-blur-[2px]"
+        style={isMobileSheet && !IS_TEST_ENV ? { opacity: dragBackdropOpacity } : undefined}
+      />
+
+      <m.div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
+        initial={IS_TEST_ENV ? false : panelInitial}
+        animate={panelAnimate}
+        exit={panelExit}
+        transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SHEET}
+        drag={!IS_TEST_ENV && isMobileSheet ? 'y' : false}
+        dragControls={dragControls}
+        dragListener={false}
+        dragConstraints={{ top: 0 }}
+        dragElastic={{ top: 0.16, bottom: 0 }}
+        dragMomentum={false}
+        dragSnapToOrigin
+        dragTransition={{ bounceStiffness: 420, bounceDamping: 32 }}
+        onDrag={handleSheetDrag}
+        onDragEnd={handleSheetDragEnd}
         className={[
-          'ui-modal-panel relative flex flex-col w-full max-h-[90dvh] overflow-hidden',
+          'relative z-10 flex flex-col w-full max-h-[90dvh] overflow-hidden',
           'bg-paper-surface text-ink-primary',
           'border-t border-x border-b-0 sm:border border-hairline-default',
           'rounded-t-[var(--radius-sheet)] rounded-b-none sm:rounded-[var(--radius-card)]',
@@ -174,13 +324,20 @@ export function Modal({
         ].join(' ')}
       >
         <div
-          className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0"
+          data-sheet-drag-handle="true"
+          onPointerDown={handleSheetPointerDown}
+          style={{ touchAction: isMobileSheet ? 'none' : undefined }}
+          className="sm:hidden flex justify-center pt-2.5 pb-1.5 shrink-0 cursor-grab active:cursor-grabbing"
           aria-hidden="true"
         >
           <span className="h-1 w-9 rounded-full bg-hairline-strong" />
         </div>
 
-        <header className="flex items-start justify-between gap-3 px-5 pt-2 sm:pt-4 pb-3 border-b border-hairline-subtle shrink-0">
+        <header
+          onPointerDown={handleSheetPointerDown}
+          style={{ touchAction: isMobileSheet ? 'pan-x' : undefined }}
+          className="flex items-start justify-between gap-3 px-5 pt-2 sm:pt-4 pb-3 border-b border-hairline-subtle shrink-0"
+        >
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="type-section truncate">
               {title}
@@ -217,8 +374,12 @@ export function Modal({
             {footer}
           </footer>
         )}
-      </div>
-    </div>,
+      </m.div>
+    </m.div>
+  ) : null;
+
+  return createPortal(
+    IS_TEST_ENV ? modalContent : <AnimatePresence>{modalContent}</AnimatePresence>,
     document.body
   );
 }
