@@ -33,13 +33,16 @@ import {
 } from '../../lib/geminiHandoff';
 import {
   AnimatePresence,
+  AudioWaveform,
   DUR_FAST,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   MOTION_INTERACTION_TAP,
   MotionCollapse,
+  ProgressRing,
   SPRING_DELIGHT,
   SPRING_SNAPPY,
+  SparkleBurst,
   TRANSITION_FAST,
   TRANSITION_REDUCED,
   getViewSwapVariants,
@@ -48,6 +51,12 @@ import {
   useReducedMotion,
   type ViewDirection,
 } from '../../lib/motion';
+import {
+  playComplete,
+  playSparkle,
+  playSwitch,
+  playTap,
+} from '../../lib/soundFx';
 import { formatLocalDate, pickSundayWords } from '../../lib/srs';
 import { analyzeUsedTargetWords, countEnglishWords } from '../../lib/textMatch';
 import type { TopicId, VocabEntry, WritingEntry } from '../../types/ielts';
@@ -144,6 +153,7 @@ function TargetWordChip({
 }: TargetWordChipProps) {
   const reducedMotion = useReducedMotion();
   const [isPeaking, setIsPeaking] = useState(false);
+  const [sparkleKey, setSparkleKey] = useState(0);
   const lastCelebratedSeqRef = useRef(celebrateSeq);
   const peakTimerRef = useRef<number | null>(null);
 
@@ -162,12 +172,14 @@ function TargetWordChip({
         peakTimerRef.current = null;
       }
       setIsPeaking(false);
+      setSparkleKey(0);
       lastCelebratedSeqRef.current = celebrateSeq;
       return;
     }
 
     if (celebrateSeq > lastCelebratedSeqRef.current) {
       lastCelebratedSeqRef.current = celebrateSeq;
+      setSparkleKey(celebrateSeq);
       if (IS_TEST_ENV || reducedMotion) return;
 
       if (peakTimerRef.current !== null) {
@@ -207,7 +219,7 @@ function TargetWordChip({
               : TRANSITION_FAST
       }
       className={[
-        'inline-flex min-h-11 max-w-full min-w-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium cursor-pointer',
+        'relative inline-flex min-h-11 max-w-full min-w-0 items-center gap-1.5 overflow-visible rounded-full border px-3.5 py-2 text-sm font-medium cursor-pointer',
         'transition-[background-color,border-color,color,box-shadow] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
         isUsed
           ? 'bg-status-ok-bg text-status-ok-text border-status-ok-border'
@@ -223,6 +235,7 @@ function TargetWordChip({
         .filter(Boolean)
         .join(' ')}
     >
+      <SparkleBurst burstKey={sparkleKey} tone="pine" size={44} />
       {IS_TEST_ENV ? (
         isUsed && <Check className="size-4 shrink-0" aria-hidden="true" />
       ) : (
@@ -295,6 +308,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const [modeDirection, setModeDirection] = useState<ViewDirection>(0);
   const [hitCelebrateSeq, setHitCelebrateSeq] = useState<Record<string, number>>({});
   const [celebrateResetNonce, setCelebrateResetNonce] = useState(0);
+  const [wordGoalBurstKey, setWordGoalBurstKey] = useState(0);
+  const [reviewBurstKey, setReviewBurstKey] = useState(0);
 
   const [expandedChipId, setExpandedChipId] = useState<string | null>(null);
   const [showAngleHint, setShowAngleHint] = useState(false);
@@ -461,6 +476,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
     stopActiveMicAndTimer();
     setCelebrateResetNonce((n) => n + 1);
+    setReviewBurstKey(0);
     setModeDirection(0);
     setPendingAction(null);
     setConfirmDeleteId(null);
@@ -651,8 +667,37 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
         }
         return next;
       });
+      playSparkle();
     }
   }, [celebrateResetNonce, matchAnalysis.usedWordIds, targetBatchKey]);
+
+  const prevWordGoalResetNonceRef = useRef(celebrateResetNonce);
+  const prevWordCountRef = useRef(wordCount);
+  const wordGoalCelebratedRef = useRef(wordCount >= WRITING_WORD_GOAL);
+
+  // Celebrate the first time an active draft crosses the 80-word goal threshold
+  useEffect(() => {
+    if (prevWordGoalResetNonceRef.current !== celebrateResetNonce) {
+      prevWordGoalResetNonceRef.current = celebrateResetNonce;
+      prevWordCountRef.current = wordCount;
+      wordGoalCelebratedRef.current = wordCount >= WRITING_WORD_GOAL;
+      setWordGoalBurstKey(0);
+      return;
+    }
+
+    const crossedThreshold =
+      !wordGoalCelebratedRef.current &&
+      prevWordCountRef.current < WRITING_WORD_GOAL &&
+      wordCount >= WRITING_WORD_GOAL;
+
+    prevWordCountRef.current = wordCount;
+
+    if (crossedThreshold) {
+      wordGoalCelebratedRef.current = true;
+      setWordGoalBurstKey((k) => k + 1);
+      playSparkle();
+    }
+  }, [celebrateResetNonce, wordCount]);
 
   const expandedWord = useMemo(
     () => targetWords.find((w) => w.id === expandedChipId) ?? null,
@@ -732,6 +777,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const executeAction = useCallback(
     (action: PendingConfirmAction) => {
       setCelebrateResetNonce((n) => n + 1);
+      setReviewBurstKey(0);
       setPendingAction(null);
       setExpandedChipId(null);
       setShowAngleHint(false);
@@ -850,6 +896,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
   const handleModeChange = (nextMode: StudioMode) => {
     if (nextMode === mode) return;
+    playSwitch();
     if (nextMode !== 'speaking') {
       stopActiveMicAndTimer();
     }
@@ -878,6 +925,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
   const handleSaveWriting = () => {
     if (!content.trim()) return;
     persistWritingEntry();
+    playSparkle();
     showTimedNotice({
       tone: 'ok',
       message: '已保存',
@@ -916,6 +964,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
       preferShare: false,
     });
     if (result.copied || result.shared) {
+      playTap();
       setCopyJustSucceeded(true);
       showTimedNotice(
         {
@@ -985,6 +1034,12 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
       setPastePanelOpen(false);
 
       const parsed = parseGeminiFeedbackScores(trimmedRaw);
+      if (parsed) {
+        setReviewBurstKey((k) => k + 1);
+        playComplete();
+      } else {
+        playSparkle();
+      }
       showTimedNotice({
         tone: 'ok',
         message: parsed
@@ -1071,6 +1126,8 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
 
     setAiFeedback(result.feedback);
     persistWritingEntry(result.feedback);
+    setReviewBurstKey((k) => k + 1);
+    playComplete();
     showTimedNotice({
       tone: 'ok',
       message: '批改完成，已保存',
@@ -1118,6 +1175,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     };
 
     saveWriting(entry);
+    playSparkle();
     setFallbackRunning(false);
     setFallbackRemaining(60);
     setFallbackCompleted(false);
@@ -1133,6 +1191,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
     if (!aiFeedback) return;
     void copyTextSafely(aiFeedback).then((ok) => {
       if (ok) {
+        playTap();
         setCopiedAiFeedback(true);
         if (copiedFeedbackTimerRef.current !== null) {
           window.clearTimeout(copiedFeedbackTimerRef.current);
@@ -1261,6 +1320,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                     onClick={() => {
                       if (!pendingAction) return;
                       persistWritingEntry();
+                      playSparkle();
                       executeAction(pendingAction);
                     }}
                   >
@@ -1465,7 +1525,14 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                           }
                           size="sm"
                           disabled={!speechSupported}
-                          leftIcon={<Volume2 className="size-4" />}
+                          leftIcon={
+                            isSpeaking &&
+                            speakingTargetId === `chip:${displayedExpandedWord.id}` ? (
+                              <AudioWaveform active bars={3} className="h-3.5" />
+                            ) : (
+                              <Volume2 className="size-4" />
+                            )
+                          }
                           aria-label={
                             isSpeaking &&
                             speakingTargetId === `chip:${displayedExpandedWord.id}`
@@ -1518,10 +1585,18 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
                                 : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-control',
                             ].join(' ')}
                           >
-                            <Volume2
-                              className="size-3.5 shrink-0 opacity-75"
-                              aria-hidden="true"
-                            />
+                            {colActive ? (
+                              <AudioWaveform
+                                active
+                                bars={3}
+                                className="h-3.5 shrink-0"
+                              />
+                            ) : (
+                              <Volume2
+                                className="size-3.5 shrink-0 opacity-75"
+                                aria-hidden="true"
+                              />
+                            )}
                             <span>{col}</span>
                           </button>
                         );
@@ -1579,10 +1654,42 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
         {/* Integrated Word-Count Progress & Single Primary Save Action */}
         <div className="border-t border-hairline-subtle bg-paper-canvas/40 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3">
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
-                {wordCount} / {WRITING_WORD_GOAL} 字
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span
+                  data-word-goal-ring-wrap="true"
+                  className="relative inline-flex items-center justify-center shrink-0"
+                >
+                  <ProgressRing
+                    size={32}
+                    strokeWidth={3}
+                    progress={Math.min(1, wordCount / WRITING_WORD_GOAL)}
+                    tone={wordCount >= WRITING_WORD_GOAL ? 'ok' : 'pine'}
+                    ariaLabel={`寫作字數目標進度 ${Math.min(wordCount, WRITING_WORD_GOAL)} / ${WRITING_WORD_GOAL} 字`}
+                  >
+                    {wordCount >= WRITING_WORD_GOAL ? (
+                      <m.span
+                        initial={
+                          IS_TEST_ENV || reducedMotion
+                            ? false
+                            : { opacity: 0, scale: 0.78 }
+                        }
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={
+                          reducedMotion ? TRANSITION_REDUCED : SPRING_DELIGHT
+                        }
+                        className="inline-flex items-center justify-center text-status-ok-text"
+                      >
+                        <Check className="size-3.5" aria-hidden="true" />
+                      </m.span>
+                    ) : null}
+                  </ProgressRing>
+                  <SparkleBurst burstKey={wordGoalBurstKey} tone="gold" size={44} />
+                </span>
+                <span className="font-sans text-sm font-medium text-ink-secondary tabular-nums-data">
+                  {wordCount} / {WRITING_WORD_GOAL} 字
+                </span>
+              </div>
               <span
                 className={[
                   'font-sans text-xs font-medium tabular-nums-data',
@@ -1661,6 +1768,7 @@ export function SundayStudioView({ onOpenSyncModal }: SundayStudioViewProps) {
           aiError={aiError}
           aiFeedback={aiFeedback}
           parsedFeedbackScores={parsedFeedbackScores}
+          reviewBurstKey={reviewBurstKey}
           renderedFeedbackContent={renderedFeedbackContent}
           copiedAiFeedback={copiedAiFeedback}
           aiFeedbackRef={aiFeedbackRef}

@@ -9,7 +9,7 @@ import {
   Square,
   Volume2,
 } from 'lucide-react';
-import { Badge, Button, Card, POS_LABELS, ProgressBar } from '../../components/ui';
+import { Badge, Button, Card, POS_LABELS } from '../../components/ui';
 import type { UseRecorderReturn } from '../../hooks/useRecorder';
 import { useSpeech } from '../../hooks/useSpeech';
 import {
@@ -19,16 +19,19 @@ import {
 } from '../../lib/geminiHandoff';
 import {
   AnimatePresence,
+  AudioWaveform,
   DUR_FAST,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   MotionCollapse,
+  ProgressRing,
   SPRING_SNAPPY,
   TRANSITION_REDUCED,
   m,
   useIsPresent,
   useReducedMotion,
 } from '../../lib/motion';
+import { playTap } from '../../lib/soundFx';
 import type {
   AccentLocale,
   SpeechRate,
@@ -165,6 +168,9 @@ export function SpeakingPracticeSection({
 
   const progressValue =
     isRecording || isRecorded ? recorder.elapsedSec : 60 - fallbackRemaining;
+  const speakingRingProgress = Math.min(1, Math.max(0, progressValue / 60));
+  const speakingRingTone = isRecorded || fallbackCompleted ? 'ok' : 'pine';
+  const isTimerOrMicActive = isRecording || fallbackRunning;
 
   const fallbackButtonLabel = fallbackRunning
     ? '暫停'
@@ -215,6 +221,7 @@ export function SpeakingPracticeSection({
     });
 
     if (result.copied || result.shared) {
+      playTap();
       onClearSpeakingSavedNotice?.();
       setLiveHandoffCopied(true);
       setLiveHandoffNotice({
@@ -391,7 +398,10 @@ export function SpeakingPracticeSection({
                     <button
                       type="button"
                       aria-pressed={isSpoken}
-                      onClick={() => onToggleCueWord(entry.id)}
+                      onClick={() => {
+                        playTap();
+                        onToggleCueWord(entry.id);
+                      }}
                       className={[
                         'inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer ui-pressable',
                         isSpoken
@@ -464,7 +474,11 @@ export function SpeakingPracticeSection({
                           className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/45 ui-audio-ripple motion-reduce:animate-none"
                         />
                       )}
-                      <Volume2 className="size-4" aria-hidden="true" />
+                      {isSpeakingThis ? (
+                        <AudioWaveform active bars={3} className="h-3.5" />
+                      ) : (
+                        <Volume2 className="size-4" aria-hidden="true" />
+                      )}
                     </Button>
                   </div>
                 </div>
@@ -519,29 +533,51 @@ export function SpeakingPracticeSection({
             {clockDisplay}
           </p>
 
-          <ProgressBar
-            value={progressValue}
-            max={60}
-            tone={isRecorded || fallbackCompleted ? 'ok' : 'pine'}
-            size="sm"
-            className="max-w-sm"
-          />
+          {/* Live 5-bar GPU audio waveform while recording or silent timer is active */}
+          <div
+            data-speaking-waveform-slot="true"
+            className="min-h-5 flex items-center justify-center"
+          >
+            {isTimerOrMicActive && (
+              <AudioWaveform
+                active
+                bars={5}
+                className={[
+                  'h-5',
+                  isRecording ? 'text-status-err-text' : 'text-pine-ink',
+                ].join(' ')}
+              />
+            )}
+          </div>
 
-          {/* Centered Large Tactile Circular Action Button (88x88px) */}
-          <div className="pt-2 flex flex-col items-center gap-2.5">
-            <div className="relative inline-flex items-center justify-center">
+          {/* Centered Large Tactile Circular Action Button (88x88px) surrounded by 116px 60s ProgressRing */}
+          <div className="pt-1 flex flex-col items-center gap-2.5">
+            <div
+              data-speaking-ring-wrap="true"
+              className="relative inline-flex size-[116px] items-center justify-center"
+            >
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <ProgressRing
+                  size={116}
+                  strokeWidth={4}
+                  progress={speakingRingProgress}
+                  tone={speakingRingTone}
+                  ariaLabel={`口說 60 秒計時進度 ${Math.min(60, Math.max(0, progressValue))} / 60 秒`}
+                />
+              </div>
+
               {showRecordingPulse && (
                 <>
                   <span
                     aria-hidden="true"
                     data-recording-pulse="primary"
-                    className="pointer-events-none absolute inset-0 rounded-full opacity-0 border-2 border-[var(--status-err-solid)]/55 bg-[var(--status-err-solid)]/12 ui-audio-ripple motion-reduce:animate-none"
+                    className="pointer-events-none absolute size-[5.5rem] rounded-full opacity-0 border-2 border-[var(--status-err-solid)]/55 bg-[var(--status-err-solid)]/12 ui-audio-ripple motion-reduce:animate-none"
                     style={{ animationDuration: '1.8s' }}
                   />
                   <span
                     aria-hidden="true"
                     data-recording-pulse="secondary"
-                    className="pointer-events-none absolute inset-0 rounded-full opacity-0 border border-[var(--status-err-solid)]/40 ui-audio-ripple motion-reduce:animate-none"
+                    className="pointer-events-none absolute size-[5.5rem] rounded-full opacity-0 border border-[var(--status-err-solid)]/40 ui-audio-ripple motion-reduce:animate-none"
                     style={{ animationDuration: '1.8s', animationDelay: '0.9s' }}
                   />
                 </>
@@ -551,7 +587,10 @@ export function SpeakingPracticeSection({
                 type="button"
                 aria-label={consoleActionConfig.ariaLabel}
                 data-recorder-state={consoleState}
-                onClick={consoleActionConfig.onClick}
+                onClick={() => {
+                  playTap();
+                  consoleActionConfig.onClick();
+                }}
                 whileTap={
                   IS_TEST_ENV || reducedMotion ? undefined : { scale: 0.94 }
                 }
@@ -562,7 +601,7 @@ export function SpeakingPracticeSection({
                 }
                 transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
                 className={[
-                  'relative inline-grid size-[5.5rem] place-items-center rounded-full cursor-pointer',
+                  'relative z-10 inline-grid size-[5.5rem] place-items-center rounded-full cursor-pointer',
                   'transition-[background-color,border-color,color,box-shadow] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
                   consoleActionConfig.buttonClass,
                 ].join(' ')}
@@ -613,7 +652,10 @@ export function SpeakingPracticeSection({
                 size="md"
                 multiline
                 className="max-w-full text-left"
-                onClick={onToggleFallbackTimer}
+                onClick={() => {
+                  playTap();
+                  onToggleFallbackTimer();
+                }}
               >
                 {fallbackButtonLabel}
               </Button>
