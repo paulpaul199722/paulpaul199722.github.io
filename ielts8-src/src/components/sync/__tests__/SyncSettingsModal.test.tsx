@@ -811,4 +811,84 @@ describe('SyncSettingsModal', () => {
         ?.querySelector('[data-sparkle-burst="true"]'),
     ).toBeNull();
   });
+
+  it('flattens all 3 tabs to 2 layers, aligns mobile action buttons & profile grid, and unifies dark segmented pills', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <SyncSettingsModal open onClose={vi.fn()} initialSection="sync" />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // SH-2 / E-06: Settings Tabs active pill uses dark:bg-paper-hover + dark:border-hairline-default
+    const syncTab = screen.getByRole('tab', { name: '雲端同步' });
+    const tabPill = syncTab.querySelector('[data-tab-indicator="segmented"]') as HTMLElement;
+    expect(tabPill.className).toContain('dark:bg-paper-hover');
+    expect(tabPill.className).toContain('dark:border-hairline-default');
+
+    // E-02: Sync tab removes legacy recessed outer card shell and stacks single-layer cards with space-y-3.5
+    const syncPanel = document.querySelector('[data-settings-panel="sync"]') as HTMLElement;
+    const syncRoot = syncPanel.firstElementChild as HTMLElement;
+    expect(syncRoot.className).toContain('space-y-3.5');
+    expect(syncRoot.className).not.toContain('bg-paper-recessed');
+
+    // E-05: Sync now button is full-width on mobile; Profile input row uses grid + full-width switch button
+    const syncNowBtn = screen.getByRole('button', { name: '立即同步' });
+    expect(syncNowBtn.className).toContain('w-full');
+    expect(syncNowBtn.className).toContain('sm:w-auto');
+
+    const profileRow = syncPanel.querySelector('[data-profile-input-row="true"]') as HTMLElement;
+    expect(profileRow.className).toContain('grid-cols-[minmax(0,1fr)_auto]');
+    expect(profileRow.className).toContain('sm:flex');
+    const switchProfileBtn = screen.getByRole('button', { name: '切換 Profile' });
+    expect(switchProfileBtn.className).toContain('col-span-2');
+    expect(switchProfileBtn.className).toContain('w-full');
+    expect(switchProfileBtn.className).toContain('sm:w-auto');
+
+    // E-05 + SH-2: Non-compact ThemeToggle spans 3 equal columns on mobile with whitespace-nowrap & dark:bg-paper-hover pill
+    const themeGroup = screen.getByRole('radiogroup', { name: '外觀模式' });
+    expect(themeGroup.className).toContain('grid-cols-3');
+    expect(themeGroup.className).toContain('w-full');
+    expect(themeGroup.className).toContain('sm:inline-flex');
+    expect(themeGroup.className).toContain('sm:w-auto');
+    for (const radio of themeGroup.querySelectorAll('[role="radio"]')) {
+      expect(radio.className).toContain('whitespace-nowrap');
+    }
+    const themePill = themeGroup.querySelector('[data-theme-pill="active"]') as HTMLElement;
+    expect(themePill.className).toContain('dark:bg-paper-hover');
+    expect(themePill.className).toContain('dark:border-hairline-default');
+
+    // E-02: AI tab removes outer recessed wrapper and integrates MCP guide with border-t instead of a 4th nested box
+    fireEvent.click(screen.getByRole('tab', { name: '發音與 AI' }));
+    const aiForm = document.getElementById('sync-ai-settings-form') as HTMLElement;
+    expect(aiForm.className).toContain('space-y-3.5');
+    expect(aiForm.className).not.toContain('bg-paper-recessed');
+
+    const mcpHeading = screen.getByText('MCP 遠端直連說明');
+    const mcpSection = mcpHeading.parentElement as HTMLElement;
+    expect(mcpSection.className).toContain('border-t');
+    expect(mcpSection.className).toContain('border-hairline-subtle');
+    expect(mcpSection.className).not.toContain('bg-paper-recessed');
+
+    // E-02 + E-05: Data tab removes outer recessed wrapper and uses full-width mobile export/import controls
+    fireEvent.click(screen.getByRole('tab', { name: '備份與重設' }));
+    const dataPanel = document.querySelector('[data-settings-panel="data"]') as HTMLElement;
+    const dataRoot = dataPanel.firstElementChild as HTMLElement;
+    expect(dataRoot.className).toContain('space-y-3.5');
+    expect(dataRoot.className).not.toContain('bg-paper-recessed');
+
+    const exportBtn = screen.getByRole('button', { name: '下載 JSON 備份' });
+    expect(exportBtn.className).toContain('w-full');
+    expect(exportBtn.className).toContain('sm:w-auto');
+
+    const importLabel = screen.getByText('選擇 JSON 備份檔').closest('label') as HTMLElement;
+    expect(importLabel.className).toContain('w-full');
+    expect(importLabel.className).toContain('sm:w-auto');
+  });
 });

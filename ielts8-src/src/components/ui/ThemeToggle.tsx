@@ -216,7 +216,7 @@ export function ThemeToggle({
       role="radiogroup"
       aria-label="外觀模式"
       className={[
-        'inline-flex items-center gap-1 p-1 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle',
+        'grid w-full grid-cols-3 sm:inline-flex sm:w-auto items-center gap-1 p-1 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle',
         className,
       ]
         .filter(Boolean)
@@ -238,8 +238,8 @@ export function ThemeToggle({
             onClick={() => handleSelect(option)}
             onKeyDown={(e) => handleRadioKeyDown(e, idx)}
             className={[
-              'relative inline-flex min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 px-3 py-1.5',
-              'rounded-[calc(var(--radius-inner)-4px)] border border-transparent text-sm font-medium cursor-pointer',
+              'relative inline-flex min-w-0 min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5',
+              'rounded-[calc(var(--radius-inner)-4px)] border border-transparent text-sm font-medium whitespace-nowrap cursor-pointer',
               'transition-colors duration-150 motion-reduce:transition-none',
               selected ? 'text-ink-primary' : 'text-ink-secondary ui-tab-inactive',
             ].join(' ')}
@@ -249,7 +249,7 @@ export function ThemeToggle({
                 layoutId={IS_TEST_ENV ? undefined : pillLayoutId}
                 aria-hidden="true"
                 data-theme-pill="active"
-                className="pointer-events-none absolute inset-0 rounded-[calc(var(--radius-inner)-4px)] bg-paper-surface border border-transparent shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none"
+                className="pointer-events-none absolute inset-0 rounded-[calc(var(--radius-inner)-4px)] bg-paper-surface border border-transparent shadow-[var(--shadow-card)] dark:bg-paper-hover dark:border-hairline-default dark:shadow-none"
                 transition={reducedMotion ? TRANSITION_REDUCED : SPRING_PILL}
               />
             )}

@@ -341,7 +341,21 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
 
     const onChangeRadio = vi.fn();
     render(<ThemeToggle value="light" onChange={onChangeRadio} compact={false} />);
+    const themeGroup = screen.getByRole('radiogroup', { name: '外觀模式' });
+    expect(themeGroup.className).toContain('w-full');
+    expect(themeGroup.className).toContain('sm:w-auto');
+    expect(themeGroup.className).toContain('grid-cols-3');
+    expect(themeGroup.className).toContain('sm:inline-flex');
+
     const radios = screen.getAllByRole('radio');
+    for (const radio of radios) {
+      expect(radio.className).toContain('whitespace-nowrap');
+    }
+    const activeThemePill = radios[0].querySelector('[data-theme-pill="active"]') as HTMLElement;
+    expect(activeThemePill).not.toBeNull();
+    expect(activeThemePill.className).toContain('dark:bg-paper-hover');
+    expect(activeThemePill.className).toContain('dark:border-hairline-default');
+
     expect(radios[0].tabIndex).toBe(0);
     expect(radios[1].tabIndex).toBe(-1);
     fireEvent.keyDown(radios[0], { key: 'ArrowRight' });
@@ -379,6 +393,7 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
     expect(activePill).not.toBeNull();
     expect(activePill.className).toContain('bg-paper-surface');
     expect(activePill.className).toContain('shadow-[var(--shadow-card)]');
+    expect(activePill.className).toContain('dark:bg-paper-hover');
     expect(activePill.className).toContain('dark:border-hairline-default');
     expect(activePill.className).toContain('dark:shadow-none');
     expect(tabB.querySelector('[data-tab-indicator="segmented"]')).toBeNull();
