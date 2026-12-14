@@ -13,6 +13,7 @@ import type { TopicId, VocabEntry, WordProgress } from '../../types/ielts';
 import {
   Badge,
   Button,
+  Card,
   Modal,
   POS_LABELS,
   type BadgeTone,
@@ -195,6 +196,15 @@ export function VocabBankView() {
     [state.starredIds],
   );
 
+  const matureCount = useMemo(
+    () =>
+      VOCAB_LIST.reduce(
+        (acc, entry) => acc + (isMatureWord(state.progress[entry.id]) ? 1 : 0),
+        0,
+      ),
+    [state.progress],
+  );
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredEntries = useMemo(() => {
@@ -285,77 +295,98 @@ export function VocabBankView() {
   const isSelectedExampleNormalPlaying =
     isSelectedExampleAudioActive && !isSelectedExampleSlowPlaying;
 
-  const filterChipClassName = (active: boolean) =>
+  const topicChipClassName = (active: boolean) =>
     [
-      'min-h-11 shrink-0 rounded-[2px] border px-3 md:px-2.5 py-2 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable motion-reduce:transition-none',
+      'min-h-11 pointer-fine:min-h-9 shrink-0 rounded-full border px-3.5 md:px-2.5 py-1.5 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable motion-reduce:transition-none',
       active
-        ? 'bg-ink-primary text-on-accent border-ink-primary'
+        ? 'bg-pine-solid text-on-accent border-transparent shadow-[var(--shadow-card)] dark:shadow-none'
         : 'bg-paper-surface text-ink-secondary border-hairline-default ui-hover-surface',
     ].join(' ');
 
+  const masteryChipClassName = (active: boolean) =>
+    [
+      'min-h-11 pointer-fine:min-h-9 shrink-0 rounded-full border px-3 sm:px-3.5 py-1.5 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable motion-reduce:transition-none',
+      active
+        ? 'bg-paper-surface text-pine-ink border-pine-tint-border shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none'
+        : 'border-transparent bg-transparent text-ink-secondary ui-tab-inactive',
+    ].join(' ');
+
   return (
-    <div className="max-w-4xl space-y-4 sm:space-y-5">
-      {/* Crisp Architectural Header (zero subtitle) */}
-      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-hairline-strong pb-3.5">
+    <div className="mx-auto max-w-4xl space-y-5">
+      {/* Calm Centered Dictionary Header */}
+      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h1 className="type-title">詞庫</h1>
-        <p className="font-ipa text-sm text-ink-tertiary tabular-nums-data">
-          {filteredEntries.length} / {VOCAB_LIST.length}
+        <p className="type-caption tabular-nums-data">
+          熟字 {matureCount} · 收藏 {starredSet.size}
         </p>
       </header>
 
-      {/* Sticky Solid Architectural Search Bar */}
-      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 bg-paper-canvas border-b border-hairline-default py-2.5">
-        <div className="relative">
-          <label htmlFor="vocab-search-input" className="sr-only">
-            搜尋單字或釋義
-          </label>
-          <Search
-            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-tertiary"
-            aria-hidden="true"
-          />
-          <input
-            id="vocab-search-input"
-            name="vocabSearch"
-            type="search"
-            inputMode="search"
-            autoComplete="off"
-            spellCheck={false}
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setVisibleCount(BATCH_SIZE);
-            }}
-            placeholder="搜尋單字或釋義…"
-            className="w-full min-h-12 rounded-[2px] bg-paper-surface border border-hairline-strong pl-10 pr-12 py-2.5 text-base text-ink-primary"
-          />
-          {searchQuery && (
-            <div className="absolute right-1 top-1/2 -translate-y-1/2">
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="清除搜尋內容"
-                onClick={() => {
-                  setSearchQuery('');
-                  setVisibleCount(BATCH_SIZE);
-                }}
-                className="min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-[2px]"
-              >
-                <X className="size-4" aria-hidden="true" />
-              </Button>
-            </div>
-          )}
+      {/* Sticky Rounded Search Bar + Live Hit Counter */}
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 -mx-1 bg-paper-canvas px-1 py-2">
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <label htmlFor="vocab-search-input" className="sr-only">
+              搜尋單字或釋義
+            </label>
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-tertiary"
+              aria-hidden="true"
+            />
+            <input
+              id="vocab-search-input"
+              name="vocabSearch"
+              type="search"
+              inputMode="search"
+              autoComplete="off"
+              spellCheck={false}
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleCount(BATCH_SIZE);
+              }}
+              placeholder="搜尋單字或釋義…"
+              className={[
+                'w-full min-h-12 rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-default',
+                'shadow-[var(--shadow-card)] dark:shadow-none pl-10 py-2.5 text-base text-ink-primary',
+                searchQuery ? 'pr-12' : 'pr-4',
+              ].join(' ')}
+            />
+            {searchQuery && (
+              <div className="absolute right-1 top-1/2 -translate-y-1/2">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="清除搜尋內容"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setVisibleCount(BATCH_SIZE);
+                  }}
+                  className="rounded-full"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <span
+            aria-live="polite"
+            className="inline-flex min-h-12 shrink-0 items-center rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3 font-ipa text-xs text-ink-tertiary tabular-nums-data whitespace-nowrap"
+          >
+            {filteredEntries.length} / {VOCAB_LIST.length}
+          </span>
         </div>
       </div>
 
-      {/* Open Hairline Topic & Mastery Filter Rail */}
-      <section aria-label="詞庫篩選控制" className="space-y-2 border-b border-hairline-default pb-2.5">
+      {/* Two-Layer Soft Capsule Filter Section (Topic Scroll Rail + Mastery Segmented Control) */}
+      <section aria-label="詞庫篩選控制" className="space-y-2.5">
         <div className="relative">
           <div
             ref={topicRailRef}
             onScroll={updateTopicRailFade}
             role="group"
             aria-label="按主題篩選"
-            className="flex items-center gap-1.5 overflow-x-auto pb-1 pr-8 md:flex-wrap md:overflow-x-visible md:pb-0 md:pr-0"
+            className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-10 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:overflow-x-visible md:pb-0 md:pr-0"
           >
             {TOPIC_FILTER_OPTIONS.map((opt) => {
               const active = topicFilter === opt.id;
@@ -368,7 +399,7 @@ export function VocabBankView() {
                     setTopicFilter(opt.id);
                     setVisibleCount(BATCH_SIZE);
                   }}
-                  className={filterChipClassName(active)}
+                  className={topicChipClassName(active)}
                 >
                   {opt.label}
                 </button>
@@ -378,16 +409,16 @@ export function VocabBankView() {
           {topicRailCanScrollRight && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--bg)] to-transparent md:hidden"
+              className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--paper-canvas)] to-transparent md:hidden"
             />
           )}
         </div>
 
-        <div className="flex flex-col gap-2 border-t border-hairline-default pt-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div
-            className="flex items-center gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-x-visible"
             role="group"
             aria-label="按掌握程度篩選"
+            className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-paper-recessed border border-hairline-subtle p-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {MASTERY_OPTIONS.map((opt) => {
               const active = masteryFilter === opt.id;
@@ -400,7 +431,7 @@ export function VocabBankView() {
                     setMasteryFilter(opt.id);
                     setVisibleCount(BATCH_SIZE);
                   }}
-                  className={filterChipClassName(active)}
+                  className={masteryChipClassName(active)}
                 >
                   {opt.label}
                 </button>
@@ -409,39 +440,48 @@ export function VocabBankView() {
           </div>
 
           {hasActiveFilter && (
-            <div className="flex min-w-0 shrink-0 items-center justify-end">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={resetFilters}
-                className="min-h-11 pointer-fine:min-h-11 rounded-[2px]"
-              >
-                重設
-              </Button>
-            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={resetFilters}
+              className="rounded-full"
+            >
+              重設
+            </Button>
           )}
         </div>
       </section>
 
-      {/* Architectural Lexicon Ledger or Concise Empty State */}
+      {/* Bilingual Dictionary Cards Grid or Calm Empty State */}
       {filteredEntries.length === 0 ? (
-        <section className="arch-sheet bg-paper-surface border border-hairline-default rounded-none px-5 py-8 text-center space-y-3">
-          <h2 className="type-section">無符合詞條</h2>
-          <div>
-            <Button
-              variant="secondary"
-              size="md"
-              onClick={resetFilters}
-              className="min-h-11 rounded-[2px] border-hairline-strong"
-            >
-              重設
+        <Card
+          as="section"
+          elevation="flat"
+          padding="lg"
+          className="py-10 text-center space-y-3"
+        >
+          <div
+            aria-hidden="true"
+            className="mx-auto flex size-11 items-center justify-center rounded-full bg-paper-recessed text-ink-tertiary"
+          >
+            <Search className="size-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="type-section">無符合詞條</h2>
+            <p className="text-sm text-ink-secondary">
+              試試調整關鍵字、主題或熟練度條件。
+            </p>
+          </div>
+          <div className="pt-1">
+            <Button variant="secondary" size="md" onClick={resetFilters}>
+              清除篩選
             </Button>
           </div>
-        </section>
+        </Card>
       ) : (
-        <section aria-label="詞彙目錄">
-          <ul className="arch-ledger divide-y divide-hairline-default border-y border-hairline-default bg-paper-surface">
-            {visibleEntries.map((entry, idx) => {
+        <section aria-label="詞彙目錄" className="space-y-4">
+          <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:gap-3.5">
+            {visibleEntries.map((entry) => {
               const progress = state.progress[entry.id];
               const progressMeta = getProgressBadge(progress);
               const isStarred = starredSet.has(entry.id);
@@ -454,82 +494,100 @@ export function VocabBankView() {
               return (
                 <li
                   key={entry.id}
-                  className="flex flex-wrap sm:flex-nowrap items-stretch justify-between gap-x-1 gap-y-0"
+                  className="group relative flex flex-col rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none ui-card-interactive transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedWord(entry)}
-                    className="min-w-0 basis-[10rem] flex-1 px-3.5 sm:px-5 py-3.5 text-left cursor-pointer ui-hover-surface transition-colors duration-150 motion-reduce:transition-none"
-                  >
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                      <span
-                        aria-hidden="true"
-                        className="font-ipa text-xs text-ink-tertiary tabular-nums-data"
+                  {/* Top Row: Serif Headword + Soft IPA Audio Capsule | Box Badge + >=44px Star */}
+                  <div className="flex items-start justify-between gap-2 px-4 pt-3.5 sm:px-5 sm:pt-4">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedWord(entry)}
+                        className="min-w-0 text-left cursor-pointer rounded-[6px] after:absolute after:inset-0 after:rounded-[var(--radius-card)] after:content-['']"
                       >
-                        {String(idx + 1).padStart(3, '0')}
+                        <span
+                          lang="en"
+                          translate="no"
+                          className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
+                        >
+                          {entry.word}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label={`朗讀 ${entry.word}`}
+                        data-playing={isRowWordPlaying ? 'true' : undefined}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePlayAudio(entry.word, {
+                            wordId: entry.id,
+                            kind: 'word',
+                          });
+                        }}
+                        className={[
+                          'relative z-10 inline-flex max-w-full min-h-11 pointer-fine:min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1',
+                          'font-ipa text-xs cursor-pointer ui-pressable motion-reduce:transition-none',
+                          isRowWordPlaying
+                            ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
+                            : 'bg-paper-recessed border-hairline-subtle text-ink-tertiary ui-hover-control',
+                        ].join(' ')}
+                      >
+                        <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{entry.ipa}</span>
+                      </button>
+                    </div>
+
+                    <div className="relative z-10 flex shrink-0 items-center gap-1 -mt-1 -mr-1.5">
+                      <Badge tone={progressMeta.tone} size="sm">
+                        {progressMeta.label}
+                      </Badge>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={
+                          isStarred ? `取消收藏 ${entry.word}` : `收藏 ${entry.word}`
+                        }
+                        aria-pressed={isStarred}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleStarred(entry.id);
+                        }}
+                        className={[
+                          'min-h-11 min-w-11 rounded-full',
+                          isStarred ? 'text-status-warn-text' : 'text-ink-tertiary',
+                        ].join(' ')}
+                      >
+                        <Star
+                          aria-hidden="true"
+                          fill={isStarred ? 'currentColor' : 'none'}
+                          className="size-4"
+                        />
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Card Reading Body: POS · Band · Topic, Cantonese/HK Meaning & Upgrade Cue */}
+                  <div className="flex flex-1 flex-col justify-between gap-2.5 px-4 pb-4 pt-2 sm:px-5 sm:pb-4.5">
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-ink-tertiary tabular-nums-data">
+                        {POS_LABELS[entry.pos]} · Band {entry.band} · {topicMeta.label}
+                      </p>
+                      <p className="text-base text-ink-primary leading-relaxed line-clamp-2">
+                        {entry.zhMeaning}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 border-t border-hairline-subtle pt-2.5">
+                      <span className="shrink-0 rounded-full bg-pine-tint px-2 py-0.5 text-xs font-medium text-pine-ink">
+                        升級
                       </span>
                       <span
                         lang="en"
-                        translate="no"
-                        className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
+                        className="min-w-0 truncate text-sm text-ink-secondary"
                       >
-                        {entry.word}
-                      </span>
-                      <span className="font-ipa text-xs text-ink-tertiary break-all">
-                        {entry.ipa}
-                      </span>
-                      <Badge
-                        tone={progressMeta.tone}
-                        size="sm"
-                        className="rounded-[2px]"
-                      >
-                        {progressMeta.label}
-                      </Badge>
-                      <span className="text-xs text-ink-tertiary">
-                        {POS_LABELS[entry.pos]} · Band {entry.band} ·{' '}
-                        {topicMeta.label}
+                        {entry.upgradeFrom}
                       </span>
                     </div>
-                    <p className="mt-1 text-sm sm:text-base text-ink-secondary leading-relaxed line-clamp-2">
-                      {entry.zhMeaning}
-                    </p>
-                  </button>
-
-                  <div className="ml-auto flex shrink-0 items-center gap-1.5 pr-1.5 sm:pr-3 pb-1.5 sm:pb-0">
-                    <Button
-                      variant={isRowWordPlaying ? 'secondary' : 'ghost'}
-                      size="icon"
-                      aria-label={`朗讀 ${entry.word}`}
-                      data-playing={isRowWordPlaying ? 'true' : undefined}
-                      onClick={() =>
-                        handlePlayAudio(entry.word, {
-                          wordId: entry.id,
-                          kind: 'word',
-                        })
-                      }
-                      className="min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-[2px]"
-                    >
-                      <Volume2 className="size-4" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={
-                        isStarred ? `取消收藏 ${entry.word}` : `收藏 ${entry.word}`
-                      }
-                      aria-pressed={isStarred}
-                      onClick={() => toggleStarred(entry.id)}
-                      className={[
-                        'min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-[2px]',
-                        isStarred ? 'text-status-warn-text' : 'text-ink-tertiary',
-                      ].join(' ')}
-                    >
-                      <Star
-                        aria-hidden="true"
-                        fill={isStarred ? 'currentColor' : 'none'}
-                        className="size-4"
-                      />
-                    </Button>
                   </div>
                 </li>
               );
@@ -537,12 +595,11 @@ export function VocabBankView() {
           </ul>
 
           {remainingCount > 0 && (
-            <div className="pt-4 text-center">
+            <div className="pt-2 text-center">
               <Button
                 variant="secondary"
                 size="md"
                 onClick={() => setVisibleCount((c) => c + BATCH_SIZE)}
-                className="min-h-11 rounded-[2px] border-hairline-strong"
               >
                 載入更多 ({remainingCount})
               </Button>
@@ -551,7 +608,7 @@ export function VocabBankView() {
         </section>
       )}
 
-      {/* Concise Architectural Word Detail Modal */}
+      {/* Oxford Dictionary Detail Drawer (Desktop Dialog <-> Mobile Bottom Sheet) */}
       <Modal
         open={selectedWord !== null}
         onClose={() => {
@@ -567,26 +624,8 @@ export function VocabBankView() {
         footer={
           selectedWord ? (
             <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={
-                  <Star
-                    fill={selectedWordStarred ? 'currentColor' : 'none'}
-                    className={[
-                      'size-4',
-                      selectedWordStarred ? 'text-status-warn-text' : '',
-                    ].join(' ')}
-                  />
-                }
-                onClick={() => toggleStarred(selectedWord.id)}
-                className="min-h-11 pointer-fine:min-h-11 rounded-[2px] border-hairline-strong"
-              >
-                {selectedWordStarred ? '已收藏' : '收藏'}
-              </Button>
-
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                {canResetSelectedWord && (
+              <div className="flex min-w-0 items-center gap-2">
+                {canResetSelectedWord ? (
                   <Button
                     variant="secondary"
                     size="sm"
@@ -597,12 +636,18 @@ export function VocabBankView() {
                         buildManualResetBox0Progress(selectedWordProgress),
                       )
                     }
-                    className="min-h-11 pointer-fine:min-h-11 rounded-[2px] border-hairline-strong"
                   >
                     重設 Box 0
                   </Button>
+                ) : (
+                  <span className="type-caption">
+                    熟練狀態：{getProgressBadge(selectedWordProgress).label}
+                  </span>
                 )}
-                {!selectedWordMature && (
+              </div>
+
+              <div className="flex min-w-0 items-center gap-2">
+                {!selectedWordMature ? (
                   <Button
                     variant="primary"
                     size="sm"
@@ -613,10 +658,14 @@ export function VocabBankView() {
                         buildManualMasteredProgress(selectedWordProgress),
                       )
                     }
-                    className="min-h-11 pointer-fine:min-h-11 rounded-[2px] bg-ink-primary text-on-accent border border-ink-primary"
                   >
                     標記 Box 5
                   </Button>
+                ) : (
+                  <Badge tone="ok" size="md">
+                    <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>已達 Box 5 熟字</span>
+                  </Badge>
                 )}
               </div>
             </div>
@@ -625,9 +674,9 @@ export function VocabBankView() {
       >
         {selectedWord && (
           <div className="ui-answer-reveal min-w-0">
-            {/* Monumental Headword Specimen Hero (shown once, never duplicated in modal header) */}
-            <div className="flex flex-wrap items-end justify-between gap-3 pb-3.5">
-              <div className="min-w-0 max-w-full space-y-1.5">
+            {/* Editorial Headword Hero + Dual Speed Audio + Star */}
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
+              <div className="min-w-0 flex-1 space-y-2">
                 <h3
                   lang="en"
                   translate="no"
@@ -635,18 +684,14 @@ export function VocabBankView() {
                 >
                   {selectedWord.word}
                 </h3>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-ipa text-sm text-ink-tertiary break-all">
                     {selectedWord.ipa}
                   </span>
-                  <Badge
-                    tone={getProgressBadge(selectedWordProgress).tone}
-                    size="sm"
-                    className="rounded-[2px]"
-                  >
+                  <Badge tone={getProgressBadge(selectedWordProgress).tone} size="sm">
                     {getProgressBadge(selectedWordProgress).label}
                   </Badge>
-                  <Badge tone="neutral" size="sm" className="rounded-[2px]">
+                  <Badge tone="neutral" size="sm">
                     {POS_LABELS[selectedWord.pos]}
                   </Badge>
                 </div>
@@ -654,7 +699,7 @@ export function VocabBankView() {
 
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <Button
-                  variant={isSelectedWordNormalPlaying ? 'primary' : 'secondary'}
+                  variant={isSelectedWordNormalPlaying ? 'pine' : 'secondary'}
                   size="sm"
                   leftIcon={<Volume2 className="size-4" />}
                   data-playing={isSelectedWordNormalPlaying ? 'true' : undefined}
@@ -664,12 +709,11 @@ export function VocabBankView() {
                       kind: 'word',
                     })
                   }
-                  className="min-h-11 pointer-fine:min-h-11 rounded-[2px]"
                 >
                   發音
                 </Button>
                 <Button
-                  variant={isSelectedWordSlowPlaying ? 'secondary' : 'ghost'}
+                  variant={isSelectedWordSlowPlaying ? 'pine' : 'secondary'}
                   size="sm"
                   aria-label="0.85x 慢速發音"
                   data-playing={isSelectedWordSlowPlaying ? 'true' : undefined}
@@ -683,41 +727,95 @@ export function VocabBankView() {
                       0.85,
                     )
                   }
-                  className="min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-[2px] font-ipa text-xs tabular-nums-data"
+                  className="font-ipa text-xs tabular-nums-data"
                 >
                   0.85x
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={
+                    selectedWordStarred
+                      ? `取消收藏 ${selectedWord.word}`
+                      : `收藏 ${selectedWord.word}`
+                  }
+                  aria-pressed={selectedWordStarred}
+                  onClick={() => toggleStarred(selectedWord.id)}
+                  className={[
+                    'rounded-full border',
+                    selectedWordStarred
+                      ? 'bg-status-warn-bg border-status-warn-border text-status-warn-text'
+                      : 'border-hairline-default text-ink-tertiary',
+                  ].join(' ')}
+                >
+                  <Star
+                    aria-hidden="true"
+                    fill={selectedWordStarred ? 'currentColor' : 'none'}
+                    className="size-4"
+                  />
                 </Button>
               </div>
             </div>
 
-            <div className="divide-y divide-hairline-default border-t border-hairline-default">
-              <div className="py-3">
+            {/* Oxford Dictionary Structured Entries (Hairline-Divided, Zero Card-in-Card Shadows) */}
+            <div className="divide-y divide-hairline-subtle border-t border-hairline-subtle">
+              <div className="py-3.5">
                 <h4 className="type-label text-ink-tertiary">釋義</h4>
-                <p className="mt-1 type-body font-medium text-ink-primary">
+                <p className="mt-1.5 type-body font-medium text-ink-primary">
                   {selectedWord.zhMeaning}
                 </p>
               </div>
 
-              <div className="py-3">
+              <div className="py-3.5">
                 <h4 lang="en" className="type-label text-ink-tertiary">
                   Band 8
                 </h4>
                 <p
                   lang="en"
-                  className="mt-1 border-l-2 border-pine-solid pl-3 text-base font-medium text-pine-ink"
+                  className="mt-1.5 rounded-[var(--radius-inner)] bg-pine-tint border border-pine-tint-border px-3.5 py-2.5 text-base font-medium text-pine-ink"
                 >
                   {selectedWord.upgradeFrom}
                 </p>
               </div>
 
-              <div className="py-3">
+              {WORD_FAMILY_LABELS.some(({ key }) =>
+                Boolean(selectedWord.wordFamily[key]),
+              ) && (
+                <div className="py-3.5">
+                  <h4 className="type-label text-ink-tertiary">詞族</h4>
+                  <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {WORD_FAMILY_LABELS.map(({ key, label }) => {
+                      const val = selectedWord.wordFamily[key];
+                      if (!val) return null;
+                      return (
+                        <div
+                          key={key}
+                          className="rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-subtle px-3 py-2"
+                        >
+                          <dt lang="en" className="font-ipa text-xs text-ink-tertiary">
+                            {label}
+                          </dt>
+                          <dd
+                            lang="en"
+                            className="mt-0.5 text-sm font-medium text-ink-primary break-words"
+                          >
+                            {val}
+                          </dd>
+                        </div>
+                      );
+                    })}
+                  </dl>
+                </div>
+              )}
+
+              <div className="py-3.5">
                 <h4 className="type-label text-ink-tertiary">搭配</h4>
-                <ul className="mt-1.5 flex flex-wrap gap-2">
+                <ul className="mt-2 flex flex-wrap gap-2">
                   {selectedWord.collocations.map((col) => (
                     <li
                       key={col}
                       lang="en"
-                      className="rounded-[2px] border border-hairline-default px-2.5 py-1 text-sm font-medium text-ink-primary"
+                      className="rounded-full bg-paper-recessed border border-hairline-subtle px-3 py-1 text-sm font-medium text-ink-primary"
                     >
                       {col}
                     </li>
@@ -725,9 +823,9 @@ export function VocabBankView() {
                 </ul>
               </div>
 
-              <div className="py-3">
+              <div className="py-3.5">
                 <h4 className="type-label text-ink-tertiary">同義</h4>
-                <ul className="mt-1 space-y-1 text-base text-ink-secondary">
+                <ul className="mt-1.5 space-y-1.5 text-base text-ink-secondary">
                   {selectedWord.paraphrases.map((para) => (
                     <li key={para} lang="en" className="flex items-baseline gap-2">
                       <span aria-hidden="true" className="text-ink-tertiary">
@@ -739,42 +837,12 @@ export function VocabBankView() {
                 </ul>
               </div>
 
-              {WORD_FAMILY_LABELS.some(({ key }) =>
-                Boolean(selectedWord.wordFamily[key]),
-              ) && (
-                <div className="py-3">
-                  <h4 className="type-label text-ink-tertiary">詞族</h4>
-                  <dl className="mt-1.5 grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-4">
-                    {WORD_FAMILY_LABELS.map(({ key, label }) => {
-                      const val = selectedWord.wordFamily[key];
-                      if (!val) return null;
-                      return (
-                        <div
-                          key={key}
-                          className="border-l border-hairline-default pl-3"
-                        >
-                          <dt lang="en" className="font-ipa text-xs text-ink-tertiary">
-                            {label}
-                          </dt>
-                          <dd
-                            lang="en"
-                            className="mt-0.5 text-sm font-medium text-ink-primary"
-                          >
-                            {val}
-                          </dd>
-                        </div>
-                      );
-                    })}
-                  </dl>
-                </div>
-              )}
-
-              <div className="py-3">
+              <div className="py-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="type-label text-ink-tertiary">例句</h4>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
-                      variant={isSelectedExampleNormalPlaying ? 'secondary' : 'ghost'}
+                      variant={isSelectedExampleNormalPlaying ? 'pine' : 'secondary'}
                       size="sm"
                       leftIcon={<Volume2 className="size-4" />}
                       data-playing={isSelectedExampleNormalPlaying ? 'true' : undefined}
@@ -784,12 +852,11 @@ export function VocabBankView() {
                           kind: 'example',
                         })
                       }
-                      className="min-h-11 pointer-fine:min-h-11 rounded-[2px]"
                     >
                       朗讀
                     </Button>
                     <Button
-                      variant={isSelectedExampleSlowPlaying ? 'secondary' : 'ghost'}
+                      variant={isSelectedExampleSlowPlaying ? 'pine' : 'ghost'}
                       size="sm"
                       aria-label="0.85x 慢速朗讀例句"
                       data-playing={isSelectedExampleSlowPlaying ? 'true' : undefined}
@@ -803,7 +870,7 @@ export function VocabBankView() {
                           0.85,
                         )
                       }
-                      className="min-h-11 min-w-11 pointer-fine:min-h-11 pointer-fine:min-w-11 rounded-[2px] font-ipa text-xs tabular-nums-data"
+                      className="font-ipa text-xs tabular-nums-data"
                     >
                       0.85x
                     </Button>
@@ -811,15 +878,15 @@ export function VocabBankView() {
                 </div>
                 <p
                   lang="en"
-                  className="mt-1 border-l-2 border-hairline-strong pl-3.5 text-base sm:text-[1.0625rem] leading-[1.75] text-ink-primary max-w-[65ch]"
+                  className="mt-2 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-3 text-base sm:text-[1.0625rem] leading-[1.75] text-ink-primary max-w-[65ch]"
                 >
                   {selectedWord.exampleSentence}
                 </p>
               </div>
 
-              <div className="pt-3">
+              <div className="pt-3.5">
                 <h4 className="type-label text-ink-tertiary">用法</h4>
-                <p className="mt-1 type-body text-ink-secondary max-w-[65ch]">
+                <p className="mt-1.5 type-body text-ink-secondary max-w-[65ch]">
                   {selectedWord.ieltsTip}
                 </p>
               </div>

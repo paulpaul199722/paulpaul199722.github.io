@@ -189,11 +189,50 @@ describe('VocabBankView & 300-word bank regressions', () => {
     expect(topicChips).toHaveLength(10);
     expect(topicChips[0].className).toContain('md:px-2.5');
 
-    // Empty state + reset
+    // Empty state + one-click clear filters button
     fireEvent.change(searchInput, { target: { value: 'nonexistentxyzword' } });
     expect(screen.getByText('無符合詞條')).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: '重設' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: '清除篩選' }));
     expect(screen.getByText('300 / 300')).toBeTruthy();
+  });
+
+  it('renders centered dictionary cards with inline IPA audio capsule (no accidental modal open), upgrade hint, and detail hero star toggle', async () => {
+    const { container } = render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Root container is centered with balanced max-w-4xl width
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).toContain('mx-auto');
+    expect(root.className).toContain('max-w-4xl');
+
+    // Filter to mitigate and verify card shows Upgrade From cue + inline IPA inside audio capsule
+    const searchInput = screen.getByLabelText('搜尋單字或釋義');
+    fireEvent.change(searchInput, { target: { value: 'mitigate' } });
+
+    expect(screen.getByText('reduce / lessen → mitigate')).toBeTruthy();
+    const ipaPlayBtn = screen.getByRole('button', { name: '朗讀 mitigate' });
+    expect(ipaPlayBtn.textContent).toContain('/ˈmɪt.ɪ.ɡeɪt/');
+
+    // Clicking the IPA audio capsule plays audio without triggering the detail modal
+    fireEvent.click(ipaPlayBtn);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Clicking the headword opens Oxford detail sheet with star toggle in top hero
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+    const modalStarBtn = within(dialog).getByRole('button', { name: '收藏 mitigate' });
+    expect(modalStarBtn.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(modalStarBtn);
+    expect(
+      within(dialog).getByRole('button', { name: '取消收藏 mitigate' }).getAttribute('aria-pressed'),
+    ).toBe('true');
   });
 
   it('searches acceptedForms inflections, US spellings, wordFamily derivatives, and hyphen-free queries', async () => {
@@ -417,7 +456,9 @@ describe('VocabBankView & 300-word bank regressions', () => {
     expect(audio.playbackRate).toBe(1);
     expect(audio.preservesPitch).toBe(true);
     expect(rowPlayMitigateBtn.getAttribute('data-playing')).toBe('true');
-    expect(rowPlayMitigateBtn.className).toContain('border-hairline-strong');
+    expect(rowPlayMitigateBtn.className).toContain('bg-pine-tint');
+    expect(rowPlayMitigateBtn.className).toContain('border-pine-tint-border');
+    expect(screen.queryByRole('dialog')).toBeNull();
 
     // Natural end clears calm active hairline indicator
     act(() => {

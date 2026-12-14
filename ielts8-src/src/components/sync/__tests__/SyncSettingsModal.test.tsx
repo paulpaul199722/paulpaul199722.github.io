@@ -473,4 +473,37 @@ describe('SyncSettingsModal', () => {
       expect(imported.state.settings.aiApiKeyLocalOnly).toBe('');
     }
   });
+
+  it('uses soft capsule segmented tabs, hosts the 3-state ThemeToggle in Sync tab, and isolates Danger Zone reset in a high-alert card', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    render(
+      <AppStoreProvider>
+        <SyncSettingsModal open onClose={vi.fn()} initialSection="sync" />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Segmented capsule tab track (not legacy underline border-b track)
+    const tablist = screen.getByRole('tablist', { name: '設定分頁' });
+    expect(tablist.className).toContain('bg-paper-recessed');
+    expect(tablist.className).toContain('rounded-[var(--radius-inner)]');
+
+    // Sync tab contains the 3-state appearance theme switcher and updates persisted theme
+    const themeGroup = screen.getByRole('radiogroup', { name: '外觀模式' });
+    expect(themeGroup).toBeTruthy();
+    const darkRadio = screen.getByRole('radio', { name: '深色' });
+    fireEvent.click(darkRadio);
+    expect(darkRadio.getAttribute('aria-checked')).toBe('true');
+    expect(loadLocalState('default').settings.theme).toBe('dark');
+
+    // Data tab highlights 清空全部資料 inside an independent error-bordered card
+    fireEvent.click(screen.getByRole('tab', { name: '備份與重設' }));
+    const dangerHeading = screen.getByText('清空全部資料');
+    expect(dangerHeading.closest('div.border-status-err-border')).toBeTruthy();
+  });
 });
