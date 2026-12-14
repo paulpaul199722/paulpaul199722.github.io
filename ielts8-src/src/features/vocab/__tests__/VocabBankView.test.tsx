@@ -11,6 +11,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
 import { VOCAB_BY_ID, VOCAB_LIST } from '../../../data/vocab';
 import * as useSpeechModule from '../../../hooks/useSpeech';
+import * as soundFx from '../../../lib/soundFx';
 import {
   createDefaultAppState,
   stateStorageKey,
@@ -756,5 +757,164 @@ describe('VocabBankView & 300-word bank regressions', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('renders rolling AnimatedNumber hit counter, vellum sheen without grid stagger, filter/star/Box 5 soundFx & SparkleBurst, and 3-bar AudioWaveform across all audio controls', async () => {
+    vi.stubEnv('BASE_URL', '/ielts8/');
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+
+    const tapSpy = vi.spyOn(soundFx, 'playTap').mockImplementation(() => {});
+    const switchSpy = vi.spyOn(soundFx, 'playSwitch').mockImplementation(() => {});
+    const sparkleSpy = vi.spyOn(soundFx, 'playSparkle').mockImplementation(() => {});
+
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 1. Live hit counter uses AnimatedNumber with tabular-nums
+    const hitCounter = screen.getByText('300 / 300');
+    expect(hitCounter.getAttribute('data-animated-number')).toBe('true');
+    expect(hitCounter.className).toContain('tabular-nums');
+
+    // 2. Dictionary cards carry desktop fine-pointer .ui-vellum-sheen and ZERO grid stagger delays
+    const catalogSection = screen.getByRole('region', { name: '詞彙目錄' });
+    const cardItems = within(catalogSection).getAllByRole('listitem');
+    expect(cardItems.length).toBeGreaterThan(0);
+    for (const item of cardItems) {
+      expect(item.className).toContain('ui-vellum-sheen');
+      expect(item.className).toContain('ui-card-interactive');
+      expect(item.style.animationDelay).toBe('');
+      expect(item.style.transitionDelay).toBe('');
+    }
+
+    // 3. Topic chips play playTap() and mastery segmented pills play playSwitch() on real transitions
+    const topicGroup = screen.getByRole('group', { name: '按主題篩選' });
+    const urbanBtn = within(topicGroup).getByRole('button', { name: '城市規劃' });
+    fireEvent.click(urbanBtn);
+    expect(tapSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('17 / 300').getAttribute('data-animated-number')).toBe('true');
+    // Re-clicking active topic does not fire duplicate tap sound
+    fireEvent.click(urbanBtn);
+    expect(tapSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(topicGroup).getByRole('button', { name: '全部主題' }));
+    expect(tapSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('300 / 300').getAttribute('data-animated-number')).toBe('true');
+
+    const masteryGroup = screen.getByRole('group', { name: '按掌握程度篩選' });
+    const starredTab = within(masteryGroup).getByRole('button', { name: '收藏' });
+    const allMasteryTab = within(masteryGroup).getByRole('button', { name: '全部' });
+    fireEvent.click(starredTab);
+    expect(switchSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(starredTab);
+    expect(switchSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(allMasteryTab);
+    expect(switchSpy).toHaveBeenCalledTimes(2);
+
+    // 4. Starring triggers gold SparkleBurst + playSparkle(); unstarring clears burst and plays playTap()
+    const listStarBtn = screen.getByRole('button', { name: '收藏 mitigate' });
+    expect(listStarBtn.querySelector('[data-sparkle-burst="true"]')).toBeNull();
+    fireEvent.click(listStarBtn);
+    expect(sparkleSpy).toHaveBeenCalledTimes(1);
+    const listUnstarBtn = screen.getByRole('button', { name: '取消收藏 mitigate' });
+    const listGoldBurst = listUnstarBtn.querySelector(
+      '[data-sparkle-burst="true"][data-tone="gold"]',
+    );
+    expect(listGoldBurst).not.toBeNull();
+    expect(listGoldBurst?.querySelectorAll('[data-sparkle-ray]')).toHaveLength(6);
+
+    const tapCountBeforeUnstar = tapSpy.mock.calls.length;
+    fireEvent.click(listUnstarBtn);
+    expect(sparkleSpy).toHaveBeenCalledTimes(1);
+    expect(tapSpy).toHaveBeenCalledTimes(tapCountBeforeUnstar + 1);
+    expect(
+      screen
+        .getByRole('button', { name: '收藏 mitigate' })
+        .querySelector('[data-sparkle-burst="true"]'),
+    ).toBeNull();
+
+    // 5. Catalog IPA audio button renders 3-bar AudioWaveform + .ui-audio-ripple while speaking
+    const rowPlayBtn = screen.getByRole('button', { name: '朗讀 mitigate' });
+    expect(rowPlayBtn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+    await act(async () => {
+      fireEvent.click(rowPlayBtn);
+      await Promise.resolve();
+    });
+    const rowWave = rowPlayBtn.querySelector(
+      '[data-audio-waveform="true"][data-active="true"]',
+    );
+    expect(rowWave).not.toBeNull();
+    expect(rowWave?.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
+    expect(rowPlayBtn.querySelector('.ui-audio-ripple')).not.toBeNull();
+
+    act(() => {
+      FakeAudio.instances[0].dispatchEvent(new Event('ended'));
+    });
+    expect(rowPlayBtn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+
+    // 6. Detail drawer: all 4 audio buttons display 3-bar AudioWaveform + .ui-audio-ripple while active
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+
+    const modalAudioButtons = [
+      within(dialog).getByRole('button', { name: '發音' }),
+      within(dialog).getByRole('button', { name: '0.85x 慢速發音' }),
+      within(dialog).getByRole('button', { name: '朗讀' }),
+      within(dialog).getByRole('button', { name: '0.85x 慢速朗讀例句' }),
+    ];
+
+    for (const btn of modalAudioButtons) {
+      await act(async () => {
+        fireEvent.click(btn);
+        await Promise.resolve();
+      });
+      const wave = btn.querySelector(
+        '[data-audio-waveform="true"][data-active="true"]',
+      );
+      expect(wave).not.toBeNull();
+      expect(wave?.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
+      expect(btn.parentElement?.querySelector('.ui-audio-ripple')).not.toBeNull();
+    }
+
+    // 7. Detail drawer star button triggers gold SparkleBurst + playSparkle()
+    const modalStarBtn = within(dialog).getByRole('button', { name: '收藏 mitigate' });
+    fireEvent.click(modalStarBtn);
+    expect(sparkleSpy).toHaveBeenCalledTimes(2);
+    const modalUnstarBtn = within(dialog).getByRole('button', {
+      name: '取消收藏 mitigate',
+    });
+    expect(
+      modalUnstarBtn.querySelector('[data-sparkle-burst="true"][data-tone="gold"]'),
+    ).not.toBeNull();
+
+    // 8. Manual Box 5 mastery triggers pine SparkleBurst + playSparkle(); reopening mastered word stays silent
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '標記 Box 5' }));
+      await Promise.resolve();
+    });
+    expect(sparkleSpy).toHaveBeenCalledTimes(3);
+    const box5Container = dialog.querySelector('[data-box5-delight="true"]');
+    const pineBurst = box5Container?.querySelector(
+      '[data-sparkle-burst="true"][data-tone="pine"]',
+    );
+    expect(pineBurst).not.toBeNull();
+    expect(pineBurst?.querySelectorAll('[data-sparkle-ray]')).toHaveLength(6);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const reopenedDialog = screen.getByRole('dialog');
+    expect(sparkleSpy).toHaveBeenCalledTimes(3);
+    expect(
+      reopenedDialog
+        .querySelector('[data-box5-delight="true"]')
+        ?.querySelector('[data-sparkle-burst="true"]'),
+    ).toBeNull();
   });
 });
