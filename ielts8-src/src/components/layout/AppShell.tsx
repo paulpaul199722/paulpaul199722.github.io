@@ -9,12 +9,15 @@ import {
   PenLine,
   RefreshCw,
   Settings2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { SyncStatus, ThemePreference } from '../../types/ielts';
 import {
   AnimatePresence,
   DUR_SWAP,
   EASE_DRAWER,
+  EASE_OUT_EXPO,
   IS_TEST_ENV,
   SPRING_PILL,
   SPRING_SNAPPY,
@@ -25,6 +28,7 @@ import {
   useReducedMotion,
   type Transition,
 } from '../../lib/motion';
+import { playSwitch, playTap, useSfxMuted } from '../../lib/soundFx';
 import { ThemeToggle, resolveTheme } from '../ui';
 import { GalleryBackdrop, type GalleryChapter } from './GalleryBackdrop';
 
@@ -57,19 +61,39 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
 ];
 
 const COMPACT_KEYBOARD_HEIGHT_PX = 520;
+const HEADER_SCROLL_THRESHOLD_PX = 8;
 
 const NAV_DRAWER_TRANSITION: Transition = {
   duration: DUR_SWAP,
   ease: EASE_DRAWER,
 };
 
+const SFX_ICON_MORPH_TRANSITION: Transition = {
+  duration: 0.18,
+  ease: EASE_OUT_EXPO,
+};
+
+const MOBILE_NAV_ICON_ACTIVE_SPRING: Transition = {
+  type: 'spring',
+  stiffness: 480,
+  damping: 24,
+  mass: 0.72,
+};
+
+function readIsHeaderScrolled(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (window.scrollY ?? window.pageYOffset ?? 0) > HEADER_SCROLL_THRESHOLD_PX;
+}
+
 interface AppShellHeaderProps {
+  scrolled: boolean;
   reducedMotion: boolean | null;
   navDrawerTransition: Transition;
   children: ReactNode;
 }
 
 function AppShellHeader({
+  scrolled,
   reducedMotion,
   navDrawerTransition,
   children,
@@ -96,10 +120,15 @@ function AppShellHeader({
             }
       }
       transition={navDrawerTransition}
+      data-scrolled={scrolled ? 'true' : 'false'}
       aria-hidden={!isPresent || undefined}
       className={[
         isPresent ? 'sticky top-0' : 'fixed inset-x-0 top-0 pointer-events-none',
-        'z-30 safe-top bg-paper-canvas/92 backdrop-blur-md border-b border-hairline-subtle @container',
+        'z-30 safe-top border-b @container',
+        'transition-[background-color,border-color,box-shadow,backdrop-filter] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
+        scrolled
+          ? 'bg-paper-surface/94 backdrop-blur-xl border-hairline-default shadow-[var(--shadow-popover)] dark:bg-paper-surface/92 dark:border-hairline-default dark:shadow-none'
+          : 'bg-paper-canvas/92 backdrop-blur-md border-hairline-subtle shadow-none',
       ].join(' ')}
     >
       {children}
@@ -242,9 +271,11 @@ export function AppShell({
 }: AppShellProps) {
   const [editorFocused, setEditorFocused] = useState(false);
   const [isCompactViewport, setIsCompactViewport] = useState(readIsCompactViewport);
+  const [isScrolled, setIsScrolled] = useState<boolean>(readIsHeaderScrolled);
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() =>
     resolveTheme(theme)
   );
+  const [sfxMuted, toggleSfxMuted] = useSfxMuted();
 
   useEffect(() => {
     setResolvedTheme(resolveTheme(theme));
@@ -256,6 +287,46 @@ export function AppShell({
     media.addEventListener?.('change', handleChange);
     return () => media.removeEventListener?.('change', handleChange);
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    let rafId: number | null = null;
+
+    const syncScrolled = () => {
+      rafId = null;
+      const next = readIsHeaderScrolled();
+      setIsScrolled((prev) => (prev === next ? prev : next));
+    };
+
+    const handleScroll = () => {
+      if (IS_TEST_ENV) {
+        syncScrolled();
+        return;
+      }
+      if (rafId !== null) return;
+      if (typeof window.requestAnimationFrame === 'function') {
+        rafId = window.requestAnimationFrame(syncScrolled);
+      } else {
+        syncScrolled();
+      }
+    };
+
+    syncScrolled();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const next = readIsHeaderScrolled();
+    setIsScrolled((prev) => (prev === next ? prev : next));
+  }, [hideNavigation]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -303,6 +374,39 @@ export function AppShell({
   const hideMobileBottomNav = hideNavigation || keyboardHidden;
   const resolvedChapter: GalleryChapter =
     chapter ?? (activeTab === 'today' ? 'home' : activeTab);
+
+  const handleNavSelect = (tab: AppTab) => {
+    playSwitch();
+    onTabChange(tab);
+  };
+
+  const handleBrandClick = () => {
+    if (activeTab !== 'today') {
+      playSwitch();
+    } else {
+      playTap();
+    }
+    onTabChange('today');
+  };
+
+  const handleOpenSync = () => {
+    playTap();
+    onOpenSyncModal();
+  };
+
+  const handleToggleSfx = () => {
+    const wasMuted = sfxMuted;
+    toggleSfxMuted();
+    if (wasMuted) {
+      playTap();
+    }
+  };
+
+  const sfxIcon = sfxMuted ? (
+    <VolumeX className="size-[18px]" strokeWidth={1.65} aria-hidden="true" />
+  ) : (
+    <Volume2 className="size-[18px]" strokeWidth={1.65} aria-hidden="true" />
+  );
 
   const syncIndicatorNode = (
     <m.span
@@ -352,17 +456,18 @@ export function AppShell({
   const headerElement = !hideNavigation ? (
     <AppShellHeader
       key="app-shell-header"
+      scrolled={isScrolled}
       reducedMotion={reducedMotion}
       navDrawerTransition={navDrawerTransition}
     >
-      <div className="mx-auto flex min-h-14 sm:min-h-16 py-1.5 flex-wrap w-full max-w-5xl items-center justify-between gap-x-2.5 sm:gap-x-4 gap-y-1.5 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex min-h-14 sm:min-h-16 py-1.5 flex-wrap w-full max-w-5xl items-center justify-between gap-x-1.5 sm:gap-x-4 gap-y-1.5 px-3.5 sm:px-6 lg:px-8">
         {/* Left: Quiet /home/ portal backlink + Oxford Pine folio colophon & IELTS 8.0 wordmark */}
-        <div className="order-1 flex items-center gap-1 sm:gap-2 min-w-0 max-w-full md:shrink-0 @min-[54em]:flex-1">
+        <div className="order-1 flex items-center gap-0.5 sm:gap-2 min-w-0 max-w-full md:shrink-0 @min-[54em]:flex-1">
           <a
             href="/home/"
             aria-label="返回 Paul 首頁"
             title="返回 Paul 首頁"
-            className="inline-flex size-11 -ml-2 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-ink-tertiary ui-pressable ui-hover-control"
+            className="inline-flex size-11 -ml-2.5 sm:-ml-2 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-ink-tertiary ui-pressable ui-hover-control"
           >
             <ArrowLeft
               className="size-4 shrink-0"
@@ -372,8 +477,8 @@ export function AppShell({
           </a>
           <button
             type="button"
-            onClick={() => onTabChange('today')}
-            className="relative inline-flex min-h-11 min-w-0 md:shrink-0 items-center gap-2.5 rounded-[var(--radius-control)] px-1.5 py-1 text-left cursor-pointer ui-pressable ui-hover-surface"
+            onClick={handleBrandClick}
+            className="relative inline-flex min-h-11 min-w-0 md:shrink-0 items-center gap-2 sm:gap-2.5 rounded-[var(--radius-control)] px-1 sm:px-1.5 py-1 text-left cursor-pointer ui-pressable ui-hover-surface"
           >
             <span
               aria-hidden="true"
@@ -407,7 +512,7 @@ export function AppShell({
                 key={item.id}
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => onTabChange(item.id)}
+                onClick={() => handleNavSelect(item.id)}
                 className={[
                   'relative inline-flex min-h-11 items-center justify-center rounded-full border border-transparent',
                   'px-4 py-2 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable',
@@ -422,7 +527,7 @@ export function AppShell({
                     aria-hidden="true"
                     data-nav-pill="desktop"
                     style={{ borderRadius: 9999 }}
-                    className="pointer-events-none absolute -inset-px rounded-full bg-pine-tint border border-pine-tint-border"
+                    className="pointer-events-none absolute -inset-px rounded-full bg-pine-tint border border-pine-tint-border shadow-[0_1px_10px_-2px_color-mix(in_oklch,var(--pine-solid)_24%,transparent),inset_0_1px_0_rgba(255,254,251,0.7)] dark:shadow-none dark:ring-1 dark:ring-inset dark:ring-pine-ink/20"
                     transition={navPillTransition}
                   />
                 )}
@@ -432,16 +537,16 @@ export function AppShell({
           })}
         </nav>
 
-        {/* Right: Calm rounded sync capsule + compact ThemeToggle */}
-        <div className="order-2 ml-auto flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 max-w-full @min-[54em]:order-3 @min-[54em]:ml-0 @min-[54em]:flex-1">
+        {/* Right: Calm rounded sync capsule + tactile SFX toggle + compact ThemeToggle */}
+        <div className="order-2 ml-auto flex items-center justify-end gap-0.5 sm:gap-1.5 shrink-0 max-w-full @min-[54em]:order-3 @min-[54em]:ml-0 @min-[54em]:flex-1">
           <button
             type="button"
-            onClick={onOpenSyncModal}
+            onClick={handleOpenSync}
             aria-label={`雲端同步與設定（${syncStatus.label}）`}
             title={syncStatus.label}
             className={[
-              'relative inline-flex min-h-11 max-w-[9.5rem] sm:max-w-[11.5rem] items-center gap-1.5 sm:gap-2 rounded-full border',
-              'px-2.5 sm:px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
+              'relative inline-flex min-h-11 max-w-[6.75rem] sm:max-w-[11.5rem] items-center gap-1 sm:gap-2 rounded-full border',
+              'px-2 sm:px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
               syncDisplay.toneClass,
             ].join(' ')}
           >
@@ -464,11 +569,70 @@ export function AppShell({
             />
           </button>
 
+          <button
+            type="button"
+            onClick={handleToggleSfx}
+            aria-pressed={!sfxMuted}
+            aria-label={
+              sfxMuted
+                ? '觸感微音效（目前靜音，點擊開啟）'
+                : '觸感微音效（目前開啟，點擊靜音）'
+            }
+            title={
+              sfxMuted
+                ? '觸感微音效：已靜音（點擊開啟）'
+                : '觸感微音效：已開啟（點擊靜音）'
+            }
+            data-sfx-toggle="true"
+            data-sfx-muted={sfxMuted ? 'true' : 'false'}
+            className={[
+              'relative inline-grid place-items-center shrink-0 min-h-11 min-w-11 size-11 p-0',
+              'rounded-[var(--radius-control)] border border-transparent bg-transparent',
+              sfxMuted ? 'text-ink-tertiary' : 'text-ink-primary',
+              'cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none',
+            ].join(' ')}
+          >
+            <span className="inline-grid size-5 place-items-center" aria-hidden="true">
+              {IS_TEST_ENV ? (
+                <span
+                  data-sfx-icon={sfxMuted ? 'muted' : 'active'}
+                  className="col-start-1 row-start-1 inline-flex items-center justify-center"
+                >
+                  {sfxIcon}
+                </span>
+              ) : (
+                <AnimatePresence initial={false}>
+                  <m.span
+                    key={sfxMuted ? 'muted' : 'active'}
+                    data-sfx-icon={sfxMuted ? 'muted' : 'active'}
+                    initial={
+                      reducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, scale: 0.82, rotate: -24 }
+                    }
+                    animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                    exit={
+                      reducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, scale: 0.82, rotate: 24 }
+                    }
+                    transition={
+                      reducedMotion ? TRANSITION_REDUCED : SFX_ICON_MORPH_TRANSITION
+                    }
+                    className="pointer-events-none col-start-1 row-start-1 inline-flex items-center justify-center"
+                  >
+                    {sfxIcon}
+                  </m.span>
+                </AnimatePresence>
+              )}
+            </span>
+          </button>
+
           <ThemeToggle
             value={theme}
             onChange={onThemeChange}
             compact
-            className="-mr-1.5"
+            className="-mr-2 sm:-mr-1.5"
           />
         </div>
       </div>
@@ -489,7 +653,7 @@ export function AppShell({
               key={id}
               type="button"
               aria-current={isActive ? 'page' : undefined}
-              onClick={() => onTabChange(id)}
+              onClick={() => handleNavSelect(id)}
               className={[
                 'relative flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-[var(--radius-inner)]',
                 'px-1 py-0.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
@@ -511,17 +675,25 @@ export function AppShell({
                     aria-hidden="true"
                     data-nav-pill="mobile"
                     style={{ borderRadius: 9999 }}
-                    className="pointer-events-none absolute inset-0 rounded-full bg-pine-tint"
+                    className="pointer-events-none absolute inset-0 rounded-full bg-pine-tint border border-pine-tint-border shadow-[0_1px_8px_-2px_color-mix(in_oklch,var(--pine-solid)_22%,transparent),inset_0_1px_0_rgba(255,254,251,0.65)] dark:shadow-none dark:ring-1 dark:ring-inset dark:ring-pine-ink/20"
                     transition={navPillTransition}
                   />
                 )}
                 <m.span
+                  data-nav-icon={id}
+                  data-nav-icon-active={isActive ? 'true' : 'false'}
                   className="relative z-10 inline-flex items-center justify-center"
                   initial={false}
                   animate={{
-                    scale: IS_TEST_ENV || reducedMotion ? 1 : isActive ? 1.08 : 1,
+                    scale: IS_TEST_ENV || reducedMotion ? 1 : isActive ? 1.12 : 1,
                   }}
-                  transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+                  transition={
+                    reducedMotion
+                      ? TRANSITION_REDUCED
+                      : isActive
+                        ? MOBILE_NAV_ICON_ACTIVE_SPRING
+                        : SPRING_SNAPPY
+                  }
                 >
                   <Icon
                     className="size-[19px] shrink-0"

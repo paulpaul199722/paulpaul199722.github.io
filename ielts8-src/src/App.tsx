@@ -11,11 +11,16 @@ import type { SessionMode, ThemePreference } from './types/ielts';
 import { useAppStore } from './context/AppStore';
 import {
   AnimatePresence,
+  DUR_BASE,
+  DUR_FAST,
+  EASE_OUT_EXPO,
   IS_TEST_ENV,
+  SPRING_SNAPPY,
   getViewSwapVariants,
   m,
   useIsPresent,
   useReducedMotion,
+  type Transition,
   type Variants,
   type ViewDirection,
 } from './lib/motion';
@@ -57,28 +62,76 @@ export function computeTabDirection(fromTab: AppTab, toTab: AppTab): ViewDirecti
   return 0;
 }
 
+export const DEPTH_RECESS_TRANSITION: Transition = {
+  duration: DUR_BASE,
+  ease: EASE_OUT_EXPO,
+};
+
+export function getDepthRecessState(
+  recessed: boolean,
+  reducedMotion: boolean | null
+): { scale: number; opacity: number } {
+  if (!recessed || reducedMotion) {
+    return { scale: 1, opacity: 1 };
+  }
+  return { scale: 0.988, opacity: 0.92 };
+}
+
 export function buildAppViewVariants(reducedMotion: boolean | null): Variants {
-  const base = getViewSwapVariants(reducedMotion);
   if (reducedMotion) {
-    return base;
+    return getViewSwapVariants(true);
   }
 
-  const baseInitial = base.initial as (direction?: ViewDirection) => Record<string, unknown>;
-  const baseExit = base.exit as (direction?: ViewDirection) => Record<string, unknown>;
-
   return {
-    initial: (direction: ViewDirection = 0) => ({
-      ...baseInitial(direction),
-      scale: direction === 0 ? 0.985 : 1,
-    }),
+    initial: (direction: ViewDirection = 0) =>
+      direction === 0
+        ? {
+            opacity: 0,
+            x: 0,
+            y: 12,
+            scale: 0.975,
+          }
+        : {
+            opacity: 0,
+            x: direction > 0 ? 26 : -26,
+            y: 0,
+            scale: 0.985,
+          },
     animate: {
-      ...(typeof base.animate === 'object' ? base.animate : {}),
+      opacity: 1,
+      x: 0,
+      y: 0,
       scale: 1,
+      transition: {
+        ...SPRING_SNAPPY,
+        opacity: {
+          duration: 0.18,
+          ease: EASE_OUT_EXPO,
+        },
+      },
     },
-    exit: (direction: ViewDirection = 0) => ({
-      ...baseExit(direction),
-      scale: direction === 0 ? 0.985 : 1,
-    }),
+    exit: (direction: ViewDirection = 0) =>
+      direction === 0
+        ? {
+            opacity: 0,
+            x: 0,
+            y: 12,
+            scale: 0.975,
+            transition: {
+              duration: DUR_FAST,
+              ease: EASE_OUT_EXPO,
+            },
+          }
+        : {
+            opacity: 0,
+            x: direction > 0 ? -18 : 18,
+            y: 0,
+            scale: 0.985,
+            transition: {
+              duration: DUR_FAST,
+              ease: EASE_OUT_EXPO,
+            },
+          },
   };
 }
 
@@ -192,10 +245,20 @@ export function App() {
   const [syncSection, setSyncSection] = useState<SyncModalSection>('sync');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const reducedMotion = useReducedMotion();
+  const reducedMotionHook = useReducedMotion();
+  const reducedMotion =
+    Boolean(reducedMotionHook) ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches));
   const viewVariants = useMemo(
     () => buildAppViewVariants(reducedMotion),
     [reducedMotion]
+  );
+  const isDepthRecessed = syncOpen && !reducedMotion;
+  const depthRecessTarget = useMemo(
+    () => getDepthRecessState(syncOpen, reducedMotion),
+    [syncOpen, reducedMotion]
   );
 
   const toastSeqRef = useRef(0);
@@ -429,27 +492,35 @@ export function App() {
         hideNavigation={activeSession !== null}
         chapter={resolvedChapter}
       >
-        {IS_TEST_ENV ? (
-          <div
-            key={viewKey}
-            data-view-key={viewKey}
-            data-view-direction={viewDirection}
-            className="w-full [&>*]:mx-auto"
-          >
-            {renderedView}
-          </div>
-        ) : (
-          <AnimatePresence mode="popLayout" initial={false} custom={viewDirection}>
-            <AppViewStage
+        <m.div
+          data-depth-recess={isDepthRecessed ? 'true' : 'false'}
+          initial={false}
+          animate={depthRecessTarget}
+          transition={reducedMotion ? { duration: 0 } : DEPTH_RECESS_TRANSITION}
+          className="w-full origin-top [&>*]:mx-auto"
+        >
+          {IS_TEST_ENV ? (
+            <div
               key={viewKey}
-              viewKey={viewKey}
-              direction={viewDirection}
-              variants={viewVariants}
+              data-view-key={viewKey}
+              data-view-direction={viewDirection}
+              className="w-full [&>*]:mx-auto"
             >
               {renderedView}
-            </AppViewStage>
-          </AnimatePresence>
-        )}
+            </div>
+          ) : (
+            <AnimatePresence mode="popLayout" initial={false} custom={viewDirection}>
+              <AppViewStage
+                key={viewKey}
+                viewKey={viewKey}
+                direction={viewDirection}
+                variants={viewVariants}
+              >
+                {renderedView}
+              </AppViewStage>
+            </AnimatePresence>
+          )}
+        </m.div>
       </AppShell>
 
       <SyncSettingsModal

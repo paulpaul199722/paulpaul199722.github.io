@@ -1,12 +1,177 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { App, AppViewStage, buildAppViewVariants, computeTabDirection } from '../../../App';
-import { AnimatePresence, LazyMotion, domMax } from '../../../lib/motion';
+import {
+  App,
+  AppViewStage,
+  DEPTH_RECESS_TRANSITION,
+  buildAppViewVariants,
+  computeTabDirection,
+  getDepthRecessState,
+} from '../../../App';
+import {
+  AnimatePresence,
+  DUR_BASE,
+  DUR_FAST,
+  EASE_OUT_EXPO,
+  LazyMotion,
+  SPRING_SNAPPY,
+  domMax,
+} from '../../../lib/motion';
+import {
+  SFX_MUTED_STORAGE_KEY,
+  isSfxMuted,
+  resetSoundFxForTest,
+  setSfxMuted,
+} from '../../../lib/soundFx';
 import { AppStoreProvider } from '../../../context/AppStore';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { ToastViewport } from '../../ui/Toast';
 import { AppShell } from '../AppShell';
+
+interface RecordedOscillator {
+  type: OscillatorType;
+  startFreq: number | null;
+  endFreq: number | null;
+}
+
+function installMockAudioContext() {
+  const oscillators: RecordedOscillator[] = [];
+  const origAudioContext = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
+
+  const createParam = (onSet?: (val: number) => void, onRamp?: (val: number) => void) => ({
+    value: 0,
+    setValueAtTime: vi.fn((val: number) => onSet?.(val)),
+    exponentialRampToValueAtTime: vi.fn((val: number) => onRamp?.(val)),
+  });
+
+  class TestAudioContext {
+    state: AudioContextState = 'running';
+    currentTime = 1;
+    sampleRate = 44100;
+    destination = {};
+    resume = vi.fn(() => Promise.resolve());
+    createOscillator = vi.fn(() => {
+      const rec: RecordedOscillator = { type: 'sine', startFreq: null, endFreq: null };
+      oscillators.push(rec);
+      return {
+        get type() {
+          return rec.type;
+        },
+        set type(next: OscillatorType) {
+          rec.type = next;
+        },
+        frequency: createParam(
+          (val) => {
+            rec.startFreq = val;
+          },
+          (val) => {
+            rec.endFreq = val;
+          }
+        ),
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+        onended: null,
+      };
+    });
+    createGain = vi.fn(() => ({
+      gain: createParam(),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    }));
+    createBiquadFilter = vi.fn(() => ({
+      type: 'lowpass',
+      frequency: createParam(),
+      Q: createParam(),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    }));
+    createBuffer = vi.fn((_channels: number, length: number) => ({
+      getChannelData: () => new Float32Array(length),
+    }));
+    createBufferSource = vi.fn(() => ({
+      buffer: null,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+      onended: null,
+    }));
+  }
+
+  (globalThis as { AudioContext?: unknown }).AudioContext = TestAudioContext;
+
+  return {
+    oscillators,
+    restore() {
+      if (origAudioContext === undefined) {
+        delete (globalThis as { AudioContext?: unknown }).AudioContext;
+      } else {
+        (globalThis as { AudioContext?: typeof AudioContext }).AudioContext = origAudioContext;
+      }
+    },
+  };
+}
+
+function installMemoryStorage() {
+  const store = new Map<string, string>();
+  const memoryStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+
+  const origGlobalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const origWindowDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: memoryStorage,
+  });
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: memoryStorage,
+  });
+
+  return {
+    storage: memoryStorage,
+    restore() {
+      if (origGlobalDescriptor) {
+        Object.defineProperty(globalThis, 'localStorage', origGlobalDescriptor);
+      }
+      if (origWindowDescriptor) {
+        Object.defineProperty(window, 'localStorage', origWindowDescriptor);
+      }
+    },
+  };
+}
+
+function setWindowScrollY(value: number): void {
+  Object.defineProperty(window, 'scrollY', {
+    configurable: true,
+    writable: true,
+    value,
+  });
+}
 
 function createOfflineSupabaseMock(): SupabaseClient {
   return {
@@ -46,6 +211,8 @@ describe('AppShell', () => {
     cleanup();
     setSupabaseClientOverride(null);
     window.history.replaceState(null, '', '/');
+    setWindowScrollY(0);
+    resetSoundFxForTest();
     vi.restoreAllMocks();
   });
 
@@ -265,13 +432,39 @@ describe('AppShell', () => {
     const normalVariants = buildAppViewVariants(false);
     const initialFn = normalVariants.initial as (dir: -1 | 0 | 1) => Record<string, unknown>;
     const exitFn = normalVariants.exit as (dir: -1 | 0 | 1) => Record<string, unknown>;
+    const animateObj = normalVariants.animate as Record<string, unknown>;
 
-    expect(initialFn(1)).toEqual({ opacity: 0, x: 16, scale: 1 });
-    expect(initialFn(-1)).toEqual({ opacity: 0, x: -16, scale: 1 });
-    expect(initialFn(0)).toEqual({ opacity: 0, x: 0, scale: 0.985 });
-    expect(exitFn(1)).toMatchObject({ opacity: 0, x: -12, scale: 1 });
-    expect(exitFn(-1)).toMatchObject({ opacity: 0, x: 12, scale: 1 });
-    expect(exitFn(0)).toMatchObject({ opacity: 0, x: 0, scale: 0.985 });
+    expect(initialFn(1)).toEqual({ opacity: 0, x: 26, y: 0, scale: 0.985 });
+    expect(initialFn(-1)).toEqual({ opacity: 0, x: -26, y: 0, scale: 0.985 });
+    expect(initialFn(0)).toEqual({ opacity: 0, x: 0, y: 12, scale: 0.975 });
+    expect(animateObj).toMatchObject({
+      opacity: 1,
+      x: 0,
+      y: 0,
+      scale: 1,
+      transition: SPRING_SNAPPY,
+    });
+    expect(exitFn(1)).toMatchObject({
+      opacity: 0,
+      x: -18,
+      y: 0,
+      scale: 0.985,
+      transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+    });
+    expect(exitFn(-1)).toMatchObject({
+      opacity: 0,
+      x: 18,
+      y: 0,
+      scale: 0.985,
+      transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+    });
+    expect(exitFn(0)).toMatchObject({
+      opacity: 0,
+      x: 0,
+      y: 12,
+      scale: 0.975,
+      transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+    });
     // Never write inline pointerEvents in exit variants (revived views must stay clickable via useIsPresent class)
     expect(exitFn(1)).not.toHaveProperty('pointerEvents');
     expect(exitFn(-1)).not.toHaveProperty('pointerEvents');
@@ -560,5 +753,312 @@ describe('AppShell', () => {
     expect(viewport.className).toContain('bottom-auto');
     expect(viewport.className).toContain('sm:top-auto');
     expect(viewport.className).toContain('sm:bottom-6');
+  });
+
+  it('transitions header from flat canvas surface to elevated frosted paper when scrolling past 8px via passive listener', () => {
+    const addListenerSpy = vi.spyOn(window, 'addEventListener');
+    setWindowScrollY(0);
+
+    render(
+      <AppShell
+        activeTab="today"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+      >
+        <div>Body</div>
+      </AppShell>
+    );
+
+    const scrollCall = addListenerSpy.mock.calls.find(([type]) => type === 'scroll');
+    expect(scrollCall).toBeDefined();
+    expect(scrollCall?.[2]).toEqual({ passive: true });
+
+    const header = screen.getByRole('banner');
+    expect(header.dataset.scrolled).toBe('false');
+    expect(header.className).toContain('bg-paper-canvas/92');
+    expect(header.className).toContain('backdrop-blur-md');
+    expect(header.className).toContain('border-hairline-subtle');
+
+    // Boundary check: 8px stays flat
+    setWindowScrollY(8);
+    fireEvent.scroll(window);
+    expect(header.dataset.scrolled).toBe('false');
+
+    // Past threshold (>8px): elevated frosted surface + crisp hairline + light-only soft shadow
+    setWindowScrollY(24);
+    fireEvent.scroll(window);
+    expect(header.dataset.scrolled).toBe('true');
+    expect(header.className).toContain('bg-paper-surface/94');
+    expect(header.className).toContain('backdrop-blur-xl');
+    expect(header.className).toContain('border-hairline-default');
+    expect(header.className).toContain('shadow-[var(--shadow-popover)]');
+    expect(header.className).toContain('dark:shadow-none');
+
+    // Scrolling back to top restores flat merged header
+    setWindowScrollY(0);
+    fireEvent.scroll(window);
+    expect(header.dataset.scrolled).toBe('false');
+    expect(header.className).toContain('bg-paper-canvas/92');
+  });
+
+  it('provides an accessible header SFX mute toggle that morphs icons, persists mute state, and plays a confirmation tap on unmute', () => {
+    const audioMock = installMockAudioContext();
+    const storageMock = installMemoryStorage();
+
+    try {
+      setSfxMuted(false);
+
+      render(
+        <AppShell
+          activeTab="today"
+          onTabChange={vi.fn()}
+          syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+          onOpenSyncModal={vi.fn()}
+          theme="light"
+          onThemeChange={vi.fn()}
+        >
+          <div>Body</div>
+        </AppShell>
+      );
+
+      const sfxBtn = screen.getByRole('button', { name: /觸感微音效/ });
+      expect(sfxBtn.dataset.sfxToggle).toBe('true');
+      expect(sfxBtn.dataset.sfxMuted).toBe('false');
+      expect(sfxBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(sfxBtn.className).toContain('min-h-11');
+      expect(sfxBtn.className).toContain('min-w-11');
+      expect(sfxBtn.className).not.toMatch(/\bhover:/);
+      expect(sfxBtn.querySelector('[data-sfx-icon="active"]')).not.toBeNull();
+
+      // Clicking while active mutes silently (no confirmation tap)
+      fireEvent.click(sfxBtn);
+      expect(sfxBtn.dataset.sfxMuted).toBe('true');
+      expect(sfxBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(sfxBtn.getAttribute('aria-label')).toContain('靜音');
+      expect(sfxBtn.querySelector('[data-sfx-icon="muted"]')).not.toBeNull();
+      expect(isSfxMuted()).toBe(true);
+      expect(storageMock.storage.getItem(SFX_MUTED_STORAGE_KEY)).toBe('1');
+      expect(audioMock.oscillators.length).toBe(0);
+
+      // Clicking while muted unmutes and plays a single tactile playTap() confirmation
+      fireEvent.click(sfxBtn);
+      expect(sfxBtn.dataset.sfxMuted).toBe('false');
+      expect(sfxBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(sfxBtn.getAttribute('aria-label')).toContain('開啟');
+      expect(sfxBtn.querySelector('[data-sfx-icon="active"]')).not.toBeNull();
+      expect(isSfxMuted()).toBe(false);
+      expect(storageMock.storage.getItem(SFX_MUTED_STORAGE_KEY)).toBeNull();
+      expect(audioMock.oscillators.length).toBe(1);
+      expect(audioMock.oscillators[0]).toMatchObject({
+        type: 'triangle',
+        startFreq: 320,
+        endFreq: 150,
+      });
+    } finally {
+      audioMock.restore();
+      storageMock.restore();
+    }
+  });
+
+  it('triggers playSwitch micro-SFX on desktop and mobile nav tab clicks and renders pine glow borders on both nav pills', () => {
+    const audioMock = installMockAudioContext();
+    const onTabChange = vi.fn();
+
+    try {
+      setSfxMuted(false);
+
+      render(
+        <AppShell
+          activeTab="today"
+          onTabChange={onTabChange}
+          syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+          onOpenSyncModal={vi.fn()}
+          theme="light"
+          onThemeChange={vi.fn()}
+        >
+          <div>Body</div>
+        </AppShell>
+      );
+
+      const desktopNav = screen.getByRole('navigation', { name: '主要導覽' });
+      const mobileNav = screen.getByRole('navigation', { name: '行動版底部導覽' });
+
+      const desktopPill = desktopNav.querySelector('[data-nav-pill="desktop"]') as HTMLElement;
+      const mobilePill = mobileNav.querySelector('[data-nav-pill="mobile"]') as HTMLElement;
+      expect(desktopPill.className).toContain('border-pine-tint-border');
+      expect(desktopPill.className).toContain('dark:shadow-none');
+      expect(mobilePill.className).toContain('border-pine-tint-border');
+      expect(mobilePill.className).toContain('dark:shadow-none');
+
+      expect(mobileNav.querySelector('[data-nav-icon="today"]')?.getAttribute('data-nav-icon-active')).toBe('true');
+      expect(mobileNav.querySelector('[data-nav-icon="vocab"]')?.getAttribute('data-nav-icon-active')).toBe('false');
+
+      // Desktop tab click plays sliding switch chime (420Hz -> 640Hz sine)
+      fireEvent.click(desktopNav.querySelectorAll('button')[1]);
+      expect(onTabChange).toHaveBeenCalledWith('dashboard');
+      expect(audioMock.oscillators.length).toBe(1);
+      expect(audioMock.oscillators[0]).toMatchObject({
+        type: 'sine',
+        startFreq: 420,
+        endFreq: 640,
+      });
+
+      // Mobile tab click plays sliding switch chime as well
+      fireEvent.click(mobileNav.querySelectorAll('button')[3]);
+      expect(onTabChange).toHaveBeenCalledWith('vocab');
+      expect(audioMock.oscillators.length).toBe(2);
+      expect(audioMock.oscillators[1]).toMatchObject({
+        type: 'sine',
+        startFreq: 420,
+        endFreq: 640,
+      });
+    } finally {
+      audioMock.restore();
+    }
+  });
+
+  it('recesses background main content depth when sync settings modal opens and stays still under reduced motion', async () => {
+    expect(DEPTH_RECESS_TRANSITION).toEqual({ duration: DUR_BASE, ease: EASE_OUT_EXPO });
+    expect(getDepthRecessState(false, false)).toEqual({ scale: 1, opacity: 1 });
+    expect(getDepthRecessState(true, false)).toEqual({ scale: 0.988, opacity: 0.92 });
+    expect(getDepthRecessState(true, true)).toEqual({ scale: 1, opacity: 1 });
+
+    setSupabaseClientOverride(createOfflineSupabaseMock());
+
+    const { unmount } = render(
+      <AppStoreProvider>
+        <App />
+      </AppStoreProvider>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const main = screen.getByRole('main');
+    const recessWrapper = main.querySelector('[data-depth-recess]') as HTMLElement;
+    expect(recessWrapper).not.toBeNull();
+    expect(recessWrapper.dataset.depthRecess).toBe('false');
+
+    // Open sync settings modal -> background main content recesses
+    fireEvent.click(screen.getByRole('button', { name: /雲端同步與設定/ }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(recessWrapper.dataset.depthRecess).toBe('true');
+
+    // Close modal -> background depth restores
+    fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(recessWrapper.dataset.depthRecess).toBe('false');
+
+    unmount();
+
+    // Under prefers-reduced-motion: reduce, opening sync modal keeps depth wrapper completely still
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(() => false),
+      })),
+    });
+
+    try {
+      render(
+        <AppStoreProvider>
+          <App />
+        </AppStoreProvider>
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const reducedRecessWrapper = screen
+        .getByRole('main')
+        .querySelector('[data-depth-recess]') as HTMLElement;
+      fireEvent.click(screen.getByRole('button', { name: /雲端同步與設定/ }));
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      expect(reducedRecessWrapper.dataset.depthRecess).toBe('false');
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
+
+  it('crossfades zero-GPU pure CSS daylight aura layers cleanly across chapters with transition-opacity duration-500', () => {
+    const { container, rerender } = render(
+      <AppShell
+        activeTab="today"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+        chapter="home"
+      >
+        <div>Home</div>
+      </AppShell>
+    );
+
+    expect(container.querySelector('canvas')).toBeNull();
+    const layers = Array.from(container.querySelectorAll<HTMLElement>('[data-aura-chapter]'));
+    expect(layers.length).toBe(6);
+    layers.forEach((layer) => {
+      expect(layer.className).toContain('transition-opacity');
+      expect(layer.className).toContain('duration-500');
+      expect(layer.className).toContain('motion-reduce:transition-none');
+    });
+
+    expect(container.querySelector('[data-aura-chapter="home"]')?.className).toContain('opacity-100');
+    expect(container.querySelector('[data-aura-chapter="complete"]')?.className).toContain('opacity-0');
+    expect(container.querySelector('[data-aura-chapter="sunday"]')?.className).toContain('opacity-0');
+
+    rerender(
+      <AppShell
+        activeTab="today"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+        onOpenSyncModal={vi.fn()}
+        theme="light"
+        onThemeChange={vi.fn()}
+        chapter="complete"
+      >
+        <div>Complete</div>
+      </AppShell>
+    );
+
+    expect(container.querySelector('[data-aura-chapter="home"]')?.className).toContain('opacity-0');
+    expect(container.querySelector('[data-aura-chapter="complete"]')?.className).toContain('opacity-100');
+    expect(container.querySelector('[data-aura-chapter="complete"]')?.getAttribute('data-aura-active')).toBe('true');
+
+    rerender(
+      <AppShell
+        activeTab="sunday"
+        onTabChange={vi.fn()}
+        syncStatus={{ state: 'synced', label: '已同步', pendingCount: 0 }}
+        onOpenSyncModal={vi.fn()}
+        theme="dark"
+        onThemeChange={vi.fn()}
+        chapter="sunday"
+      >
+        <div>Sunday</div>
+      </AppShell>
+    );
+
+    expect(container.querySelector('[data-aura-chapter="complete"]')?.className).toContain('opacity-0');
+    expect(container.querySelector('[data-aura-chapter="sunday"]')?.className).toContain('opacity-100');
   });
 });
