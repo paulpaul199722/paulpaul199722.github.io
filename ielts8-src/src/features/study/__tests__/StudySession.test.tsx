@@ -12,7 +12,9 @@ import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { VOCAB_BY_ID, VOCAB_LIST } from '../../../data/vocab';
 import type { UseSpeechReturn } from '../../../hooks/useSpeech';
 import { StudyCardPrompt } from '../StudyCardPrompt';
+import { StudyCompleteView } from '../StudyCompleteView';
 import { StudySession } from '../StudySession';
+import { LazyMotion, MotionConfig, domMax } from '../../../lib/motion';
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -1355,5 +1357,224 @@ describe('StudySession', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '查看儀表板' }));
     expect(onNavigateDashboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies tactile MCQ wrong-shake, Cloze reveal semantics, scoped audio ripples, and clean MotionCollapse disclosures', async () => {
+    const toggleStar = vi.fn();
+    const speakMock = vi.fn();
+    const speechPlayingStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: true,
+      activeAudioKey: { wordId: VOCAB_BY_ID['v001'].id, kind: 'word' },
+      speak: speakMock,
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+    const entry = VOCAB_BY_ID['v001'];
+
+    const { rerender } = render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <StudyCardPrompt
+            item={{
+              entry,
+              stage: 'learn_mcq',
+              isNew: true,
+              isDue: false,
+              overdueDays: 0,
+              attemptKey: 1,
+              requeuedThisSession: false,
+            }}
+            isStarred={false}
+            onToggleStar={toggleStar}
+            speech={speechPlayingStub}
+            onGrade={vi.fn()}
+          />
+        </MotionConfig>
+      </LazyMotion>
+    );
+
+    // Clicking word audio button activates scoped .ui-audio-ripple with motion-reduce guard ONLY on that button
+    const wordBtn = screen.getByRole('button', { name: `朗讀單字 ${entry.word}` });
+    const exampleBtn = screen.getByRole('button', { name: '朗讀例句' });
+    fireEvent.click(wordBtn);
+    expect(wordBtn.getAttribute('data-playing')).toBe('true');
+    const wordRipple = wordBtn.querySelector('.ui-audio-ripple');
+    expect(wordRipple).not.toBeNull();
+    expect(wordRipple?.className).toContain('motion-reduce:animate-none');
+    expect(exampleBtn.getAttribute('data-playing')).toBeNull();
+    expect(exampleBtn.querySelector('.ui-audio-ripple')).toBeNull();
+
+    // Star button toggle triggers callback and reflects aria-pressed cleanly
+    const starBtn = screen.getByRole('button', { name: `收藏 ${entry.word}` });
+    expect(starBtn.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(starBtn);
+    expect(toggleStar).toHaveBeenCalledWith(entry.id);
+
+    rerender(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <StudyCardPrompt
+            item={{
+              entry,
+              stage: 'learn_mcq',
+              isNew: true,
+              isDue: false,
+              overdueDays: 0,
+              attemptKey: 1,
+              requeuedThisSession: false,
+            }}
+            isStarred
+            onToggleStar={toggleStar}
+            speech={speechPlayingStub}
+            onGrade={vi.fn()}
+          />
+        </MotionConfig>
+      </LazyMotion>
+    );
+    expect(screen.getByRole('button', { name: `取消收藏 ${entry.word}` }).getAttribute('aria-pressed')).toBe('true');
+
+    // Switch to MCQ -> all 4 options have .ui-pressable before answering, no leftover Learn CTA
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    expect(screen.queryByRole('button', { name: '開始測試' })).toBeNull();
+    const mcqButtons = Array.from(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelectorAll('button')
+    );
+    expect(mcqButtons.every((b) => b.className.includes('ui-pressable'))).toBe(true);
+
+    // Pick wrong distractor -> wrong option & Cloze blank carry .ui-wrong-shake + motion-reduce:animate-none
+    const wrongOption = entry.distractors[0];
+    const wrongBtn = mcqButtons.find((b) => b.textContent?.includes(wrongOption))!;
+    fireEvent.click(wrongBtn);
+    expect(wrongBtn.getAttribute('data-mcq-state')).toBe('wrong');
+    expect(wrongBtn.className).toContain('ui-wrong-shake');
+    expect(wrongBtn.className).toContain('motion-reduce:animate-none');
+
+    const clozeBlank = document.querySelector('.cloze-blank') as HTMLElement;
+    expect(clozeBlank.getAttribute('data-state')).toBe('wrong');
+    expect(clozeBlank.className).toContain('ui-wrong-shake');
+    expect(clozeBlank.className).toContain('motion-reduce:animate-none');
+    expect(clozeBlank.textContent).toBe(entry.clozeAnswer);
+
+    // Details disclosure opens & closes cleanly without stale DOM
+    const detailsBtn = screen.getByRole('button', { name: /展開詳情/ });
+    fireEvent.click(detailsBtn);
+    expect(screen.getByText(entry.exampleSentence)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /收起詳情/ }));
+    expect(screen.queryByText(entry.exampleSentence)).toBeNull();
+  });
+
+  it('guards rapid keyboard 1/2/3 grading and rapid exit-confirm toggling without duplicate cards or skipped turns', async () => {
+    const onExit = vi.fn();
+    render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <AppStoreProvider>
+            <StudySession
+              mode="floor2"
+              onExit={onExit}
+              onNavigateDashboard={vi.fn()}
+            />
+          </AppStoreProvider>
+        </MotionConfig>
+      </LazyMotion>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Card 1: Learn -> MCQ -> select option
+    expect(screen.getByText('1 / 3')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    const card1Btn = screen
+      .getByRole('group', { name: '選擇填入空格嘅詞彙' })
+      .querySelector('button')!;
+    fireEvent.click(card1Btn);
+
+    // Rapidly press 3, 2, 1 in succession -> must advance strictly 1 card to 2 / 3 (Card 2 starts in Learn phase!)
+    fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '2' });
+    fireEvent.keyDown(window, { key: '1' });
+    expect(screen.getByText('2 / 3')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: '開始測試' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /識晒/ })).toBeNull();
+
+    // Rapidly toggle early exit confirmation bar open -> close -> open -> close
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.click(screen.getByRole('button', { name: '離開' }));
+      expect(screen.getAllByRole('region', { name: '確認離開訓練' })).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: '繼續' }));
+      expect(screen.queryByRole('region', { name: '確認離開訓練' })).toBeNull();
+    }
+    expect(onExit).not.toHaveBeenCalled();
+
+    // Finish cards 2 & 3 via keyboard shortcuts -> reaches ceremonial completion view cleanly
+    for (let i = 0; i < 2; i += 1) {
+      fireEvent.keyDown(window, { key: 'Enter' });
+      fireEvent.keyDown(window, { key: '1' });
+      fireEvent.keyDown(window, { key: '3' });
+    }
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('訓練完成')).toBeTruthy();
+    const sealSvg = document.querySelector('[data-motion-seal="true"]');
+    expect(sealSvg).not.toBeNull();
+    expect(sealSvg?.querySelector('circle')).not.toBeNull();
+    expect(sealSvg?.querySelector('path')).not.toBeNull();
+  });
+
+  it('renders StudyCompleteView SVG seal, Box 5 graduation callout, 4 metric tiles, and scoped recap audio ripple', () => {
+    const entry1 = VOCAB_BY_ID['v001'];
+    const entry2 = VOCAB_BY_ID['v002'];
+    const speechStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: true,
+      activeAudioKey: { wordId: entry1.id, kind: 'word' },
+      speak: vi.fn(),
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+
+    render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <StudyCompleteView
+            mode="daily10"
+            cardsReviewed={2}
+            newWordsLearned={1}
+            correctCount={2}
+            totalAttempts={2}
+            durationSec={132}
+            currentStreak={5}
+            reviewedEntries={[
+              { entry: entry1, wasCorrect: true, outcome: 'matured' },
+              { entry: entry2, wasCorrect: true, outcome: 'solid' },
+            ]}
+            tomorrowDueCount={4}
+            speech={speechStub}
+            onReturnHome={vi.fn()}
+            onNavigateDashboard={vi.fn()}
+          />
+        </MotionConfig>
+      </LazyMotion>
+    );
+
+    const sealSvg = document.querySelector('[data-motion-seal="true"]');
+    expect(sealSvg).not.toBeNull();
+    expect(sealSvg?.querySelector('path')?.getAttribute('d')).toBe('m9 12 2 2 4-4');
+    expect(screen.getByText('05')).toBeTruthy();
+    expect(screen.getByText(/晉升 Box 5 熟字（1）/)).toBeTruthy();
+    expect(screen.getByText('複習張數')).toBeTruthy();
+    expect(screen.getByText('明日待溫預告')).toBeTruthy();
+
+    // Only the actively speaking recap row shows .ui-audio-ripple
+    const btn1 = screen.getByRole('button', { name: `朗讀 ${entry1.word}` });
+    const btn2 = screen.getByRole('button', { name: `朗讀 ${entry2.word}` });
+    expect(btn1.getAttribute('data-playing')).toBe('true');
+    expect(btn1.querySelector('.ui-audio-ripple')).not.toBeNull();
+    expect(btn2.getAttribute('data-playing')).toBeNull();
+    expect(btn2.querySelector('.ui-audio-ripple')).toBeNull();
   });
 });

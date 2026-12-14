@@ -1,10 +1,12 @@
 import {
+  forwardRef,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from 'react';
 import {
   AlertCircle,
@@ -31,6 +33,23 @@ import {
   buildStudyWrongExplainPrompt,
   handoffToGemini,
 } from '../../lib/geminiHandoff';
+import {
+  AnimatePresence,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  MotionCollapse,
+  MotionPop,
+  SPRING_DELIGHT,
+  SPRING_SNAPPY,
+  TRANSITION_REDUCED,
+  animate,
+  getViewSwapVariants,
+  m,
+  useIsPresent,
+  useReducedMotion,
+  type Variants,
+  type ViewDirection,
+} from '../../lib/motion';
 import { gradeWord, type CardStage } from '../../lib/srs';
 import {
   buildGuidedMask,
@@ -153,6 +172,190 @@ function isFinePointer(): boolean {
   );
 }
 
+function AudioSpeakerIcon({ active }: { active: boolean }) {
+  return (
+    <span className="relative inline-flex items-center justify-center shrink-0">
+      {active && (
+        <span
+          className="pointer-events-none absolute -inset-1 rounded-full border border-current/55 ui-audio-ripple motion-reduce:animate-none"
+          aria-hidden="true"
+        />
+      )}
+      <Volume2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+    </span>
+  );
+}
+
+interface PhaseSwapSlotProps {
+  direction: ViewDirection;
+  variants: Variants;
+  children: ReactNode;
+}
+
+const PhaseSwapSlot = forwardRef<HTMLDivElement, PhaseSwapSlotProps>(
+  function PhaseSwapSlot({ direction, variants, children }, ref) {
+    const isPresent = useIsPresent();
+    return (
+      <m.div
+        ref={ref}
+        custom={direction}
+        variants={variants}
+        initial="initial"
+        animate="animate"
+        exit="exit"
+        aria-hidden={!isPresent || undefined}
+        className={isPresent ? 'w-full' : 'w-full pointer-events-none select-none'}
+      >
+        {children}
+      </m.div>
+    );
+  }
+);
+
+interface McqOptionButtonProps {
+  option: string;
+  index: number;
+  showAnswerPanel: boolean;
+  isCorrectOption: boolean;
+  isSelectedOption: boolean;
+  reducedMotion: boolean;
+  onSelect: (option: string) => void;
+}
+
+function McqOptionButton({
+  option,
+  index,
+  showAnswerPanel,
+  isCorrectOption,
+  isSelectedOption,
+  reducedMotion,
+  onSelect,
+}: McqOptionButtonProps) {
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const isCorrectRevealed = showAnswerPanel && isCorrectOption;
+  const isCorrectSelected = isCorrectRevealed && isSelectedOption;
+  const isWrongSelected = showAnswerPanel && isSelectedOption && !isCorrectOption;
+  const isUnpickedDistractor = showAnswerPanel && !isCorrectOption && !isSelectedOption;
+
+  useEffect(() => {
+    if (!isCorrectSelected || IS_TEST_ENV || reducedMotion || !buttonRef.current) {
+      return;
+    }
+    const target = buttonRef.current;
+    let cancelled = false;
+    let settleControls: { stop: () => void } | null = null;
+    const riseControls = animate(
+      target,
+      { scale: 1.02 },
+      { duration: 0.075, ease: EASE_OUT_EXPO }
+    );
+    void riseControls.finished.then(() => {
+      if (cancelled) return;
+      settleControls = animate(target, { scale: 1 }, SPRING_DELIGHT);
+    });
+
+    return () => {
+      cancelled = true;
+      riseControls.stop();
+      settleControls?.stop();
+    };
+  }, [isCorrectSelected, reducedMotion]);
+
+  const optionStateClass = !showAnswerPanel
+    ? 'border-hairline-default bg-paper-surface text-ink-primary shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-hover-control'
+    : isCorrectRevealed
+      ? 'border-status-ok-border bg-status-ok-bg text-status-ok-text cursor-default transition-[opacity,background-color,border-color,color] duration-150 ease-[var(--ease-out)]'
+      : isWrongSelected
+        ? 'border-status-err-border bg-status-err-bg text-status-err-text cursor-default transition-[opacity,background-color,border-color,color] duration-150 ease-[var(--ease-out)] ui-wrong-shake motion-reduce:animate-none'
+        : 'border-hairline-subtle bg-paper-recessed/50 text-ink-secondary opacity-45 cursor-default transition-[opacity,background-color,border-color,color] duration-150 ease-[var(--ease-out)]';
+
+  const keycapClass = !showAnswerPanel
+    ? 'border-hairline-default bg-paper-recessed text-ink-secondary'
+    : isCorrectRevealed
+      ? 'border-status-ok-border bg-paper-surface text-status-ok-text'
+      : isWrongSelected
+        ? 'border-status-err-border bg-paper-surface text-status-err-text'
+        : 'border-hairline-subtle bg-paper-surface text-ink-tertiary';
+
+  const mcqStateAttr = !showAnswerPanel
+    ? 'idle'
+    : isCorrectRevealed
+      ? 'correct'
+      : isWrongSelected
+        ? 'wrong'
+        : 'muted';
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      lang="en"
+      disabled={showAnswerPanel}
+      data-mcq-state={mcqStateAttr}
+      onClick={() => onSelect(option)}
+      className={[
+        'flex min-h-[52px] items-center gap-3 rounded-[var(--radius-inner)] border px-4 py-3 text-left text-base font-medium motion-reduce:transition-none',
+        optionStateClass,
+      ].join(' ')}
+    >
+      <span
+        className={[
+          'inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border font-ipa text-xs font-medium tabular-nums-data',
+          keycapClass,
+        ].join(' ')}
+      >
+        {index + 1}
+      </span>
+      <span className="min-w-0 flex-1 break-words">{option}</span>
+      {isCorrectRevealed && (
+        <m.span
+          initial={
+            IS_TEST_ENV
+              ? false
+              : reducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, scale: 0.9 }
+          }
+          animate={{ opacity: 1, scale: 1 }}
+          transition={
+            reducedMotion
+              ? TRANSITION_REDUCED
+              : isCorrectSelected
+                ? SPRING_DELIGHT
+                : SPRING_SNAPPY
+          }
+          className="inline-flex shrink-0"
+        >
+          <CheckCircle2
+            className="size-4 shrink-0 text-status-ok-text"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </m.span>
+      )}
+      {isWrongSelected && (
+        <m.span
+          initial={IS_TEST_ENV ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={
+            reducedMotion
+              ? TRANSITION_REDUCED
+              : { duration: 0.15, ease: EASE_OUT_EXPO }
+          }
+          className="inline-flex shrink-0"
+        >
+          <XCircle
+            className="size-4 shrink-0 text-status-err-text"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </m.span>
+      )}
+      {isUnpickedDistractor && <span className="sr-only">未選干擾項</span>}
+    </button>
+  );
+}
+
 export function StudyCardPrompt({
   item,
   isStarred,
@@ -164,8 +367,13 @@ export function StudyCardPrompt({
 }: StudyCardPromptProps) {
   const { entry, progress, stage, isNew, requeuedThisSession, attemptKey } = item;
   const currentBox: BoxLevel = progress?.box ?? 0;
+  const isPresent = useIsPresent();
+  const isPresentRef = useRef(isPresent);
+  isPresentRef.current = isPresent;
+  const reducedMotion = useReducedMotion();
 
   const [learnPhase, setLearnPhase] = useState<'learn' | 'mcq'>('learn');
+  const [learnPhaseDir, setLearnPhaseDir] = useState<ViewDirection>(1);
   const [selectedMcq, setSelectedMcq] = useState<string | null>(null);
   const [typedAnswer, setTypedAnswer] = useState('');
   const [revealedLetters, setRevealedLetters] = useState(1);
@@ -180,10 +388,65 @@ export function StudyCardPrompt({
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const statusRef = useRef<HTMLDivElement | null>(null);
+  const starIconRef = useRef<HTMLSpanElement | null>(null);
+  const prevStarStateRef = useRef<{ wordId: string; starred: boolean }>({
+    wordId: entry.id,
+    starred: isStarred,
+  });
   const lastInputEnterEventRef = useRef<KeyboardEvent | null>(null);
   const didMountPhaseRef = useRef(false);
   const mountedRef = useRef(true);
   const { stop: stopSpeech } = speech;
+
+  const handleSafeGrade = useCallback(
+    (rating: GradeRating, objectiveCorrect: boolean) => {
+      if (!isPresentRef.current) return;
+      onGrade(rating, objectiveCorrect);
+    },
+    [onGrade]
+  );
+
+  // Delight bounce strictly on starring (false -> true on same word); unstarring settles cleanly with no bounce
+  useEffect(() => {
+    const prev = prevStarStateRef.current;
+    prevStarStateRef.current = { wordId: entry.id, starred: isStarred };
+
+    if (prev.wordId !== entry.id || IS_TEST_ENV || !starIconRef.current) {
+      return;
+    }
+
+    const iconEl = starIconRef.current;
+    if (!prev.starred && isStarred) {
+      if (reducedMotion) return;
+      let cancelled = false;
+      let settleControls: { stop: () => void } | null = null;
+      const riseControls = animate(
+        iconEl,
+        { scale: 1.24 },
+        { duration: 0.085, ease: EASE_OUT_EXPO }
+      );
+      void riseControls.finished.then(() => {
+        if (cancelled) return;
+        settleControls = animate(iconEl, { scale: 1 }, SPRING_DELIGHT);
+      });
+      return () => {
+        cancelled = true;
+        riseControls.stop();
+        settleControls?.stop();
+      };
+    }
+
+    if (prev.starred && !isStarred) {
+      const resetControls = animate(
+        iconEl,
+        { scale: 1 },
+        { duration: 0.14, ease: EASE_OUT_EXPO }
+      );
+      return () => {
+        resetControls.stop();
+      };
+    }
+  }, [entry.id, isStarred, reducedMotion]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -237,8 +500,10 @@ export function StudyCardPrompt({
 
   const switchLearnPhase = useCallback(
     (nextPhase: 'learn' | 'mcq') => {
+      if (!isPresentRef.current) return;
       stopSpeech();
       setSpeakingTarget(null);
+      setLearnPhaseDir(nextPhase === 'mcq' ? 1 : -1);
       setLearnPhase(nextPhase);
     },
     [stopSpeech]
@@ -377,31 +642,34 @@ export function StudyCardPrompt({
   }, [clozeEval?.status, usedHeavyHints, wasObjectiveCorrect]);
 
   const handleSelectMcq = (option: string) => {
-    if (selectedMcq !== null) return;
+    if (!isPresentRef.current || selectedMcq !== null) return;
     setSelectedMcq(option);
   };
 
   const handleSubmitCloze = (event: FormEvent) => {
     event.preventDefault();
-    if (showAnswerPanel) return;
+    if (!isPresentRef.current || showAnswerPanel) return;
     const evaluation = evaluateClozeAnswer(typedAnswer, entry);
     setClozeEval(evaluation);
   };
 
   const handleRevealGiveUp = () => {
-    if (showAnswerPanel) return;
+    if (!isPresentRef.current || showAnswerPanel) return;
     setRevealedByGiveUp(true);
   };
 
   const handleRevealMoreLetter = useCallback(() => {
+    if (!isPresentRef.current) return;
     setRevealedLetters((prev) => Math.min(cleanAnswerLetterCount, prev + 1));
     refocusInputOnDesktop();
   }, [cleanAnswerLetterCount, refocusInputOnDesktop]);
 
   // Keyboard shortcuts (including Alt+R, Alt+H, and Escape while focused in Cloze inputs)
   useEffect(() => {
+    if (!isPresent) return;
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.isComposing) return;
+      if (!isPresentRef.current || event.repeat || event.isComposing) return;
       if (lastInputEnterEventRef.current === event) {
         lastInputEnterEventRef.current = null;
         return;
@@ -493,17 +761,17 @@ export function StudyCardPrompt({
       if (showAnswerPanel) {
         if (key === '1') {
           event.preventDefault();
-          onGrade('again', wasObjectiveCorrect);
+          handleSafeGrade('again', wasObjectiveCorrect);
           return;
         }
         if (key === '2') {
           event.preventDefault();
-          onGrade('hard', wasObjectiveCorrect);
+          handleSafeGrade('hard', wasObjectiveCorrect);
           return;
         }
         if (key === '3') {
           event.preventDefault();
-          onGrade('good', wasObjectiveCorrect);
+          handleSafeGrade('good', wasObjectiveCorrect);
           return;
         }
       }
@@ -521,7 +789,7 @@ export function StudyCardPrompt({
           switchLearnPhase('mcq');
         } else if (showAnswerPanel) {
           event.preventDefault();
-          onGrade(recommendedRating, wasObjectiveCorrect);
+          handleSafeGrade(recommendedRating, wasObjectiveCorrect);
         }
       }
     };
@@ -532,9 +800,10 @@ export function StudyCardPrompt({
     entry.exampleSentence,
     entry.word,
     handleRevealMoreLetter,
+    handleSafeGrade,
+    isPresent,
     learnPhase,
     mcqOptions,
-    onGrade,
     recommendedRating,
     resolvedClozeSentence,
     showAnswerPanel,
@@ -630,6 +899,195 @@ export function StudyCardPrompt({
     stage !== 'learn_mcq' && !(stage === 'cloze_audio_type' && showAudioZhHint);
 
   const detailsPanelId = `study-details-${entry.id}-${attemptKey}`;
+  const isSpeakingWord = speech.isSpeaking && speakingTarget === 'word';
+  const isSpeakingExample = speech.isSpeaking && speakingTarget === 'example';
+  const isSpeakingCloze = speech.isSpeaking && speakingTarget === 'cloze';
+  const phaseSwapVariants = useMemo(
+    () => getViewSwapVariants(reducedMotion),
+    [reducedMotion]
+  );
+
+  const renderLearnPhaseContent = () => (
+    <div className="pt-6 space-y-5">
+      {/* Centered Editorial Headword + Tightly Paired IPA Audio Capsule */}
+      <div className="text-center space-y-3.5">
+        <h2
+          lang="en"
+          className="type-headword sm:text-[2.375rem] text-ink-primary [overflow-wrap:anywhere] hyphens-auto"
+        >
+          {entry.word}
+        </h2>
+
+        <div className="flex justify-center">
+          <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full bg-paper-recessed border border-hairline-subtle pl-4 pr-1.5 py-1">
+            <span className="font-ipa text-sm text-ink-secondary">
+              {entry.ipa}
+            </span>
+            <button
+              type="button"
+              onClick={() => speakForTarget('word', entry.word)}
+              disabled={!speech.isSupported}
+              aria-label={`朗讀單字 ${entry.word}`}
+              data-playing={isSpeakingWord ? 'true' : undefined}
+              className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-full border border-hairline-default bg-paper-surface px-3.5 py-1.5 text-sm font-medium text-pine-ink shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <AudioSpeakerIcon active={isSpeakingWord} />
+              <span>{isSpeakingWord ? '播放中…' : '朗讀'}</span>
+            </button>
+          </div>
+        </div>
+
+        <p className="mx-auto max-w-[44ch] pt-1 text-base sm:text-lg font-medium text-ink-primary leading-relaxed">
+          {entry.zhMeaning}
+        </p>
+      </div>
+
+      {/* Band 8 Upgrade Anchor (soft recessed bar, zero nested cards) */}
+      <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+        <div className="inline-flex items-center gap-2 shrink-0">
+          <Badge tone="pine" size="sm">
+            Band 8
+          </Badge>
+          <span className="type-caption text-ink-tertiary">Upgrade From</span>
+        </div>
+        <p lang="en" className="text-base font-medium text-pine-ink leading-snug">
+          {entry.upgradeFrom}
+        </p>
+      </div>
+
+      {/* Collocations Pills & Paraphrases */}
+      <div className="border-t border-hairline-subtle pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <h3 className="type-caption text-ink-tertiary">高頻搭配</h3>
+          <ul className="flex flex-wrap gap-1.5">
+            {entry.collocations.slice(0, 2).map((collocation) => (
+              <li
+                key={collocation}
+                lang="en"
+                className="inline-flex items-center rounded-full bg-paper-recessed border border-hairline-subtle px-3 py-1 text-sm font-medium text-ink-primary leading-snug"
+              >
+                {collocation}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="hidden sm:block space-y-2">
+          <h3 className="type-caption text-ink-tertiary">同義替換</h3>
+          <ul className="space-y-1">
+            {entry.paraphrases.slice(0, 2).map((para) => (
+              <li
+                key={para}
+                lang="en"
+                className="text-base text-ink-secondary leading-snug"
+              >
+                {para}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="sm:hidden">
+          <button
+            type="button"
+            aria-expanded={showMobileLearnParaphrases}
+            onClick={() => setShowMobileLearnParaphrases((v) => !v)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-control)] px-1 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable"
+          >
+            <span>同義替換 ({entry.paraphrases.length})</span>
+            <m.span
+              animate={{ rotate: showMobileLearnParaphrases ? 180 : 0 }}
+              transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+              className="inline-flex shrink-0"
+            >
+              <ChevronDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            </m.span>
+          </button>
+          <MotionCollapse open={showMobileLearnParaphrases}>
+            <ul className="pt-1.5 space-y-1">
+              {entry.paraphrases.map((para) => (
+                <li
+                  key={para}
+                  lang="en"
+                  className="text-base text-ink-secondary leading-snug"
+                >
+                  {para}
+                </li>
+              ))}
+            </ul>
+          </MotionCollapse>
+        </div>
+      </div>
+
+      {/* IELTS Example Sentence */}
+      <div className="border-t border-hairline-subtle pt-4 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="type-caption text-ink-tertiary">IELTS 例句</h3>
+          <button
+            type="button"
+            aria-label="朗讀例句"
+            data-playing={isSpeakingExample ? 'true' : undefined}
+            onClick={() => speakForTarget('example', entry.exampleSentence)}
+            disabled={!speech.isSupported}
+            className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-full border border-hairline-default bg-paper-surface px-3 py-1.5 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <AudioSpeakerIcon active={isSpeakingExample} />
+            <span>{isSpeakingExample ? '播放中…' : '朗讀'}</span>
+          </button>
+        </div>
+        <p lang="en" className="type-body font-sans text-ink-primary max-w-[65ch]">
+          {entry.exampleSentence}
+        </p>
+      </div>
+
+      <div className="pt-2">
+        <Button
+          variant="primary"
+          size="md"
+          fullWidth
+          onClick={() => switchLearnPhase('mcq')}
+          className="min-h-12 text-base"
+        >
+          開始測試
+        </Button>
+      </div>
+    </div>
+  );
+
+  const renderMcqPhaseContent = () => (
+    <div className="pt-5 space-y-5">
+      <div className="space-y-3">
+        <p className="text-base font-medium text-ink-secondary leading-relaxed">
+          {entry.zhMeaning}
+        </p>
+
+        <ClozeSentenceText
+          sentence={entry.clozeSentence}
+          filledWord={blankWord}
+          state={blankState}
+        />
+      </div>
+
+      <div
+        className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+        role="group"
+        aria-label="選擇填入空格嘅詞彙"
+      >
+        {mcqOptions.map((option, idx) => (
+          <McqOptionButton
+            key={option}
+            option={option}
+            index={idx}
+            showAnswerPanel={showAnswerPanel}
+            isCorrectOption={option === entry.clozeAnswer}
+            isSelectedOption={selectedMcq === option}
+            reducedMotion={Boolean(reducedMotion)}
+            onSelect={handleSelectMcq}
+          />
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <Card
@@ -689,266 +1147,37 @@ export function StudyCardPrompt({
                 isStarred ? 'text-status-warn-text' : 'text-ink-tertiary',
               ].join(' ')}
             >
-              <Star
-                className="size-4"
-                strokeWidth={1.75}
-                fill={isStarred ? 'currentColor' : 'none'}
-                aria-hidden="true"
-              />
+              <span
+                ref={starIconRef}
+                className="inline-flex items-center justify-center"
+              >
+                <Star
+                  className="size-4"
+                  strokeWidth={1.75}
+                  fill={isStarred ? 'currentColor' : 'none'}
+                  aria-hidden="true"
+                />
+              </span>
             </Button>
           </div>
         </div>
 
-        {/* STAGE 1A: Box 0 Learn Card — Vocabulary iOS Headword & IPA Capsule Lockup */}
-        {stage === 'learn_mcq' && learnPhase === 'learn' && (
-          <div className="pt-6 space-y-5">
-            {/* Centered Editorial Headword + Tightly Paired IPA Audio Capsule */}
-            <div className="text-center space-y-3.5">
-              <h2
-                lang="en"
-                className="type-headword sm:text-[2.375rem] text-ink-primary [overflow-wrap:anywhere] hyphens-auto"
-              >
-                {entry.word}
-              </h2>
-
-              <div className="flex justify-center">
-                <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full bg-paper-recessed border border-hairline-subtle pl-4 pr-1.5 py-1">
-                  <span className="font-ipa text-sm text-ink-secondary">
-                    {entry.ipa}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => speakForTarget('word', entry.word)}
-                    disabled={!speech.isSupported}
-                    aria-label={`朗讀單字 ${entry.word}`}
-                    className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-full border border-hairline-default bg-paper-surface px-3.5 py-1.5 text-sm font-medium text-pine-ink shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <Volume2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    <span>
-                      {speech.isSpeaking && speakingTarget === 'word'
-                        ? '播放中…'
-                        : '朗讀'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <p className="mx-auto max-w-[44ch] pt-1 text-base sm:text-lg font-medium text-ink-primary leading-relaxed">
-                {entry.zhMeaning}
-              </p>
-            </div>
-
-            {/* Band 8 Upgrade Anchor (soft recessed bar, zero nested cards) */}
-            <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-              <div className="inline-flex items-center gap-2 shrink-0">
-                <Badge tone="pine" size="sm">
-                  Band 8
-                </Badge>
-                <span className="type-caption text-ink-tertiary">Upgrade From</span>
-              </div>
-              <p lang="en" className="text-base font-medium text-pine-ink leading-snug">
-                {entry.upgradeFrom}
-              </p>
-            </div>
-
-            {/* Collocations Pills & Paraphrases */}
-            <div className="border-t border-hairline-subtle pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <h3 className="type-caption text-ink-tertiary">高頻搭配</h3>
-                <ul className="flex flex-wrap gap-1.5">
-                  {entry.collocations.slice(0, 2).map((collocation) => (
-                    <li
-                      key={collocation}
-                      lang="en"
-                      className="inline-flex items-center rounded-full bg-paper-recessed border border-hairline-subtle px-3 py-1 text-sm font-medium text-ink-primary leading-snug"
-                    >
-                      {collocation}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="hidden sm:block space-y-2">
-                <h3 className="type-caption text-ink-tertiary">同義替換</h3>
-                <ul className="space-y-1">
-                  {entry.paraphrases.slice(0, 2).map((para) => (
-                    <li
-                      key={para}
-                      lang="en"
-                      className="text-base text-ink-secondary leading-snug"
-                    >
-                      {para}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="sm:hidden">
-                <button
-                  type="button"
-                  aria-expanded={showMobileLearnParaphrases}
-                  onClick={() => setShowMobileLearnParaphrases((v) => !v)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-control)] px-1 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable"
+        {/* STAGE 1A / 1B: Learn <-> MCQ Directional Swap (Top Meta & Star Rail stays stationary) */}
+        {stage === 'learn_mcq' && (
+          <div className="relative -mx-1 px-1 overflow-x-clip">
+            {IS_TEST_ENV ? (
+              learnPhase === 'learn' ? renderLearnPhaseContent() : renderMcqPhaseContent()
+            ) : (
+              <AnimatePresence mode="popLayout" initial={false} custom={learnPhaseDir}>
+                <PhaseSwapSlot
+                  key={learnPhase}
+                  direction={learnPhaseDir}
+                  variants={phaseSwapVariants}
                 >
-                  <span>同義替換 ({entry.paraphrases.length})</span>
-                  <ChevronDown
-                    className={[
-                      'size-4 transition-transform duration-150 motion-reduce:transition-none',
-                      showMobileLearnParaphrases ? 'rotate-180' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                </button>
-                {showMobileLearnParaphrases && (
-                  <ul className="mt-1.5 space-y-1">
-                    {entry.paraphrases.map((para) => (
-                      <li
-                        key={para}
-                        lang="en"
-                        className="text-base text-ink-secondary leading-snug"
-                      >
-                        {para}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-
-            {/* IELTS Example Sentence */}
-            <div className="border-t border-hairline-subtle pt-4 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="type-caption text-ink-tertiary">IELTS 例句</h3>
-                <button
-                  type="button"
-                  aria-label="朗讀例句"
-                  onClick={() => speakForTarget('example', entry.exampleSentence)}
-                  disabled={!speech.isSupported}
-                  className="inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-full border border-hairline-default bg-paper-surface px-3 py-1.5 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Volume2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>
-                    {speech.isSpeaking && speakingTarget === 'example'
-                      ? '播放中…'
-                      : '朗讀'}
-                  </span>
-                </button>
-              </div>
-              <p lang="en" className="type-body font-sans text-ink-primary max-w-[65ch]">
-                {entry.exampleSentence}
-              </p>
-            </div>
-
-            <div className="pt-2">
-              <Button
-                variant="primary"
-                size="md"
-                fullWidth
-                onClick={() => switchLearnPhase('mcq')}
-                className="min-h-12 text-base"
-              >
-                開始測試
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* STAGE 1B: Box 0 Immediate 4-Choice MCQ (Babbel & Duolingo Web tactile choice cards) */}
-        {stage === 'learn_mcq' && learnPhase === 'mcq' && (
-          <div className="pt-5 space-y-5">
-            <div className="space-y-3">
-              <p className="text-base font-medium text-ink-secondary leading-relaxed">
-                {entry.zhMeaning}
-              </p>
-
-              <ClozeSentenceText
-                sentence={entry.clozeSentence}
-                filledWord={blankWord}
-                state={blankState}
-              />
-            </div>
-
-            <div
-              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-              role="group"
-              aria-label="選擇填入空格嘅詞彙"
-            >
-              {mcqOptions.map((option, idx) => {
-                const isCorrectOption = option === entry.clozeAnswer;
-                const isSelectedOption = selectedMcq === option;
-                const isCorrectRevealed = showAnswerPanel && isCorrectOption;
-                const isWrongSelected = showAnswerPanel && isSelectedOption && !isCorrectOption;
-                const isUnpickedDistractor =
-                  showAnswerPanel && !isCorrectOption && !isSelectedOption;
-
-                const optionStateClass = !showAnswerPanel
-                  ? 'border-hairline-default bg-paper-surface text-ink-primary shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-hover-control'
-                  : isCorrectRevealed
-                    ? 'border-status-ok-border bg-status-ok-bg text-status-ok-text cursor-default'
-                    : isWrongSelected
-                      ? 'border-status-err-border bg-status-err-bg text-status-err-text cursor-default'
-                      : 'border-hairline-subtle bg-paper-recessed/50 text-ink-secondary opacity-45 cursor-default';
-
-                const keycapClass = !showAnswerPanel
-                  ? 'border-hairline-default bg-paper-recessed text-ink-secondary'
-                  : isCorrectRevealed
-                    ? 'border-status-ok-border bg-paper-surface text-status-ok-text'
-                    : isWrongSelected
-                      ? 'border-status-err-border bg-paper-surface text-status-err-text'
-                      : 'border-hairline-subtle bg-paper-surface text-ink-tertiary';
-
-                const mcqStateAttr = !showAnswerPanel
-                  ? 'idle'
-                  : isCorrectRevealed
-                    ? 'correct'
-                    : isWrongSelected
-                      ? 'wrong'
-                      : 'muted';
-
-                return (
-                  <button
-                    key={option}
-                    type="button"
-                    lang="en"
-                    disabled={showAnswerPanel}
-                    data-mcq-state={mcqStateAttr}
-                    onClick={() => handleSelectMcq(option)}
-                    className={[
-                      'flex min-h-[52px] items-center gap-3 rounded-[var(--radius-inner)] border px-4 py-3 text-left text-base font-medium motion-reduce:transition-none',
-                      optionStateClass,
-                    ].join(' ')}
-                  >
-                    <span
-                      className={[
-                        'inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border font-ipa text-xs font-medium tabular-nums-data',
-                        keycapClass,
-                      ].join(' ')}
-                    >
-                      {idx + 1}
-                    </span>
-                    <span className="min-w-0 flex-1 break-words">{option}</span>
-                    {isCorrectRevealed && (
-                      <CheckCircle2
-                        className="size-4 shrink-0 text-status-ok-text"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                    )}
-                    {isWrongSelected && (
-                      <XCircle
-                        className="size-4 shrink-0 text-status-err-text"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                    )}
-                    {isUnpickedDistractor && <span className="sr-only">未選干擾項</span>}
-                  </button>
-                );
-              })}
-            </div>
+                  {learnPhase === 'learn' ? renderLearnPhaseContent() : renderMcqPhaseContent()}
+                </PhaseSwapSlot>
+              </AnimatePresence>
+            )}
           </div>
         )}
 
@@ -1065,7 +1294,7 @@ export function StudyCardPrompt({
         {/* STAGE 3: Box 3-5 Audio + Active Typing Cloze (audio bar stays mounted after reveal -> 0px sentence jump) */}
         {stage === 'cloze_audio_type' && (
           <div className="pt-5 space-y-5">
-            <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3 space-y-2.5">
+            <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3">
               {speech.isSupported ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 min-h-11">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1073,16 +1302,15 @@ export function StudyCardPrompt({
                       variant="pine"
                       size="md"
                       aria-label="播放例句語音"
-                      leftIcon={<Volume2 className="size-4" strokeWidth={1.75} />}
+                      data-playing={isSpeakingCloze ? 'true' : undefined}
+                      leftIcon={<AudioSpeakerIcon active={isSpeakingCloze} />}
                       onClick={() => {
                         speakForTarget('cloze', resolvedClozeSentence);
                         if (!showAnswerPanel) refocusInputOnDesktop();
                       }}
                       className="min-h-12 rounded-full px-5"
                     >
-                      {speech.isSpeaking && speakingTarget === 'cloze'
-                        ? '播放中…'
-                        : '播放語音'}
+                      {isSpeakingCloze ? '播放中…' : '播放語音'}
                     </Button>
                     <Button
                       variant="secondary"
@@ -1118,11 +1346,13 @@ export function StudyCardPrompt({
                 </p>
               )}
 
-              {showAudioZhHint && speech.isSupported && (
-                <p className="text-base font-medium text-ink-primary pt-2.5 border-t border-hairline-subtle leading-relaxed">
-                  {entry.zhMeaning}
-                </p>
-              )}
+              <MotionCollapse open={showAudioZhHint && speech.isSupported}>
+                <div className="pt-2.5">
+                  <p className="text-base font-medium text-ink-primary pt-2.5 border-t border-hairline-subtle leading-relaxed">
+                    {entry.zhMeaning}
+                  </p>
+                </div>
+              </MotionCollapse>
             </div>
 
             <ClozeSentenceText
@@ -1193,8 +1423,8 @@ export function StudyCardPrompt({
       </div>
 
       {/* UNIFIED POST-ANSWER FEEDBACK BANNER + CALM ANALYSIS + ZERO-BOUNCE LEITNER GRADING RAIL */}
-      {showAnswerPanel && (
-        <div className="ui-answer-reveal">
+      <MotionCollapse open={showAnswerPanel}>
+        <div>
           {/* 1. Babbel-Style Full-Bleed Soft Semantic Verdict Banner */}
           <div
             className={[
@@ -1209,25 +1439,32 @@ export function StudyCardPrompt({
                 role="status"
                 className="flex-1 min-w-0 flex items-start gap-2 text-sm sm:text-base font-medium focus:outline-none"
               >
-                {wasObjectiveCorrect ? (
-                  <CheckCircle2
-                    className="size-5 shrink-0 mt-0.5"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                ) : feedbackTone === 'warn' ? (
-                  <AlertCircle
-                    className="size-5 shrink-0 mt-0.5"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <XCircle
-                    className="size-5 shrink-0 mt-0.5"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                )}
+                <MotionPop
+                  y={0}
+                  initialScale={0.9}
+                  delight={wasObjectiveCorrect}
+                  className="inline-flex shrink-0 mt-0.5"
+                >
+                  {wasObjectiveCorrect ? (
+                    <CheckCircle2
+                      className="size-5 shrink-0"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  ) : feedbackTone === 'warn' ? (
+                    <AlertCircle
+                      className="size-5 shrink-0"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <XCircle
+                      className="size-5 shrink-0"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                </MotionPop>
                 <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className="leading-snug">{feedbackText}</span>
                   {usedHeavyHints && (
@@ -1242,21 +1479,23 @@ export function StudyCardPrompt({
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  data-playing={isSpeakingWord ? 'true' : undefined}
                   onClick={() => speakForTarget('word', entry.word)}
                   disabled={!speech.isSupported}
-                  className="inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface px-3 py-1.5 text-sm font-medium text-ink-primary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface px-3 py-1.5 text-sm font-medium text-ink-primary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <Volume2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{speech.isSpeaking && speakingTarget === 'word' ? '播放中…' : '單字'}</span>
+                  <AudioSpeakerIcon active={isSpeakingWord} />
+                  <span>{isSpeakingWord ? '播放中…' : '單字'}</span>
                 </button>
                 <button
                   type="button"
+                  data-playing={isSpeakingExample ? 'true' : undefined}
                   onClick={() => speakForTarget('example', entry.exampleSentence)}
                   disabled={!speech.isSupported}
-                  className="inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface/80 px-3 py-1.5 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="relative inline-flex max-w-full min-h-11 pointer-fine:min-h-9 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-hairline-default bg-paper-surface/80 px-3 py-1.5 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <Volume2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{speech.isSpeaking && speakingTarget === 'example' ? '播放中…' : '例句'}</span>
+                  <AudioSpeakerIcon active={isSpeakingExample} />
+                  <span>{isSpeakingExample ? '播放中…' : '例句'}</span>
                 </button>
                 {isWrongAnswerRevealed && (
                   <button
@@ -1323,14 +1562,14 @@ export function StudyCardPrompt({
               </div>
             )}
 
-            {geminiStatusMessage && (
+            <MotionCollapse open={Boolean(geminiStatusMessage)}>
               <p
                 aria-live="polite"
                 className="text-xs leading-snug font-medium"
               >
                 {geminiStatusMessage}
               </p>
-            )}
+            </MotionCollapse>
           </div>
 
           {/* 2. Single Calm Integrated Explanation Section (Upgrade From + Collocations + IELTS Tip) */}
@@ -1397,62 +1636,64 @@ export function StudyCardPrompt({
                 <span className="min-w-0 truncate">
                   {showDetails ? '收起詳情' : '展開詳情 · 例句／同義／詞族'}
                 </span>
-                <ChevronDown
+                <m.span
+                  animate={{ rotate: showDetails ? 180 : 0 }}
+                  transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
                   className={[
-                    'size-4 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none',
-                    showDetails ? 'rotate-180 text-ink-primary' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
+                    'inline-flex shrink-0',
+                    showDetails ? 'text-ink-primary' : 'text-ink-tertiary',
+                  ].join(' ')}
+                >
+                  <ChevronDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </m.span>
               </button>
 
-              {showDetails && (
-                <div
-                  id={detailsPanelId}
-                  className="mt-2 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 space-y-3 text-sm"
-                >
-                  <div className="space-y-1">
-                    <p className="type-caption text-ink-tertiary">IELTS 例句</p>
-                    <p
-                      lang="en"
-                      className="font-sans text-base leading-relaxed text-ink-primary max-w-[65ch]"
-                    >
-                      {entry.exampleSentence}
-                    </p>
+              <MotionCollapse open={showDetails}>
+                <div className="pt-2">
+                  <div
+                    id={detailsPanelId}
+                    className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 space-y-3 text-sm"
+                  >
+                    <div className="space-y-1">
+                      <p className="type-caption text-ink-tertiary">IELTS 例句</p>
+                      <p
+                        lang="en"
+                        className="font-sans text-base leading-relaxed text-ink-primary max-w-[65ch]"
+                      >
+                        {entry.exampleSentence}
+                      </p>
+                    </div>
+
+                    {entry.paraphrases.length > 0 && (
+                      <div className="border-t border-hairline-subtle pt-2.5 flex flex-col sm:flex-row sm:gap-4">
+                        <span className="w-16 shrink-0 type-caption text-ink-tertiary">
+                          同義
+                        </span>
+                        <p lang="en" className="text-sm text-ink-secondary leading-snug">
+                          {entry.paraphrases.join(' · ')}
+                        </p>
+                      </div>
+                    )}
+
+                    {wordFamilyItems.length > 0 && (
+                      <div className="border-t border-hairline-subtle pt-2.5 flex flex-col sm:flex-row sm:gap-4">
+                        <span className="w-16 shrink-0 type-caption text-ink-tertiary">
+                          詞族
+                        </span>
+                        <p className="text-sm text-ink-secondary leading-snug">
+                          {wordFamilyItems.map((wf, idx) => (
+                            <span key={wf.label}>
+                              {idx > 0 ? ' · ' : ''}
+                              <span>{wf.label} </span>
+                              <span lang="en">{wf.value}</span>
+                            </span>
+                          ))}
+                        </p>
+                      </div>
+                    )}
                   </div>
-
-                  {entry.paraphrases.length > 0 && (
-                    <div className="border-t border-hairline-subtle pt-2.5 flex flex-col sm:flex-row sm:gap-4">
-                      <span className="w-16 shrink-0 type-caption text-ink-tertiary">
-                        同義
-                      </span>
-                      <p lang="en" className="text-sm text-ink-secondary leading-snug">
-                        {entry.paraphrases.join(' · ')}
-                      </p>
-                    </div>
-                  )}
-
-                  {wordFamilyItems.length > 0 && (
-                    <div className="border-t border-hairline-subtle pt-2.5 flex flex-col sm:flex-row sm:gap-4">
-                      <span className="w-16 shrink-0 type-caption text-ink-tertiary">
-                        詞族
-                      </span>
-                      <p className="text-sm text-ink-secondary leading-snug">
-                        {wordFamilyItems.map((wf, idx) => (
-                          <span key={wf.label}>
-                            {idx > 0 ? ' · ' : ''}
-                            <span>{wf.label} </span>
-                            <span lang="en">{wf.value}</span>
-                          </span>
-                        ))}
-                      </p>
-                    </div>
-                  )}
                 </div>
-              )}
+              </MotionCollapse>
             </div>
           </div>
 
@@ -1461,7 +1702,7 @@ export function StudyCardPrompt({
             <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
               <button
                 type="button"
-                onClick={() => onGrade('again', wasObjectiveCorrect)}
+                onClick={() => handleSafeGrade('again', wasObjectiveCorrect)}
                 className={[
                   'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-[56px] rounded-[var(--radius-inner)] border px-2 py-2.5',
                   'cursor-pointer ui-pressable motion-reduce:transition-none',
@@ -1483,7 +1724,7 @@ export function StudyCardPrompt({
 
               <button
                 type="button"
-                onClick={() => onGrade('hard', wasObjectiveCorrect)}
+                onClick={() => handleSafeGrade('hard', wasObjectiveCorrect)}
                 className={[
                   'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-[56px] rounded-[var(--radius-inner)] border px-2 py-2.5',
                   'cursor-pointer ui-pressable motion-reduce:transition-none',
@@ -1505,7 +1746,7 @@ export function StudyCardPrompt({
 
               <button
                 type="button"
-                onClick={() => onGrade('good', wasObjectiveCorrect)}
+                onClick={() => handleSafeGrade('good', wasObjectiveCorrect)}
                 className={[
                   'min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-[56px] rounded-[var(--radius-inner)] border px-2 py-2.5',
                   'cursor-pointer ui-pressable motion-reduce:transition-none',
@@ -1531,7 +1772,7 @@ export function StudyCardPrompt({
             </p>
           </div>
         </div>
-      )}
+      </MotionCollapse>
     </Card>
   );
 }

@@ -1,3 +1,12 @@
+import {
+  IS_TEST_ENV,
+  SPRING_DELIGHT,
+  SPRING_SNAPPY,
+  TRANSITION_REDUCED,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
+
 export type ClozeBlankState = 'empty' | 'filled' | 'correct' | 'warn' | 'wrong';
 
 export interface ClozeSentenceTextProps {
@@ -23,6 +32,7 @@ export function ClozeSentenceText({
   state = 'empty',
   className = '',
 }: ClozeSentenceTextProps) {
+  const reducedMotion = useReducedMotion();
   const index = sentence.indexOf(BLANK_TOKEN);
 
   if (index === -1) {
@@ -42,6 +52,10 @@ export function ClozeSentenceText({
   const displayText = trimmedFill ? trimmedFill : '\u00A0';
   const resolvedState: ClozeBlankState =
     state !== 'empty' ? state : trimmedFill ? 'filled' : 'empty';
+  const isRevealed =
+    resolvedState === 'correct' ||
+    resolvedState === 'warn' ||
+    resolvedState === 'wrong';
 
   return (
     <p
@@ -53,11 +67,38 @@ export function ClozeSentenceText({
         className={[
           'cloze-blank max-w-full break-words [min-width:min(100%,6.5rem)] motion-reduce:transition-none',
           BLANK_STATE_EXTRA[resolvedState],
-        ].join(' ')}
+          resolvedState === 'wrong' ? 'ui-wrong-shake motion-reduce:animate-none' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         data-state={resolvedState}
         aria-label={trimmedFill ? `已填：${trimmedFill}` : '待填空格'}
       >
-        {displayText}
+        {isRevealed ? (
+          <m.span
+            key={`cloze-reveal-${resolvedState}-${displayText}`}
+            initial={
+              IS_TEST_ENV
+                ? false
+                : reducedMotion
+                  ? { opacity: 0.72 }
+                  : { opacity: 0.65, scale: 0.96 }
+            }
+            animate={{ opacity: 1, scale: 1 }}
+            transition={
+              reducedMotion
+                ? TRANSITION_REDUCED
+                : resolvedState === 'correct'
+                  ? SPRING_DELIGHT
+                  : SPRING_SNAPPY
+            }
+            className="inline-block max-w-full"
+          >
+            {displayText}
+          </m.span>
+        ) : (
+          displayText
+        )}
       </span>
       <span>{after}</span>
     </p>
