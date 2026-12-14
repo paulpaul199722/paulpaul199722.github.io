@@ -9,6 +9,7 @@ import {
 } from '../../lib/geminiHandoff';
 import {
   AnimatePresence,
+  AnimatedNumber,
   DUR_FAST,
   DUR_SWAP,
   EASE_OUT_EXPO,
@@ -16,6 +17,7 @@ import {
   MotionCollapse,
   MotionPop,
   SPRING_SNAPPY,
+  SparkleBurst,
   TRANSITION_REDUCED,
   m,
   useIsPresent,
@@ -35,6 +37,8 @@ export interface SundayHistoryListProps {
 export interface GeminiBandScoreBarProps {
   scores: ParsedGeminiScores;
   compact?: boolean;
+  /** Non-zero incrementing key triggers a gold SparkleBurst around the Overall Band stamp */
+  sparkleKey?: number;
 }
 
 const CRITERION_META: ReadonlyArray<{
@@ -79,6 +83,7 @@ function getBandStatusMeta(overall: number): {
 export function GeminiBandScoreBar({
   scores,
   compact = false,
+  sparkleKey = 0,
 }: GeminiBandScoreBarProps) {
   const reducedMotion = useReducedMotion();
   const statusMeta = getBandStatusMeta(scores.overall);
@@ -94,22 +99,24 @@ export function GeminiBandScoreBar({
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-baseline gap-2.5">
           <span className="text-xs font-medium text-ink-tertiary">Overall Band</span>
-          <div className="flex items-baseline gap-1">
-            <span
-              translate="no"
+          <div
+            translate="no"
+            className="relative flex items-baseline gap-1 overflow-visible"
+          >
+            <AnimatedNumber
+              value={scores.overall}
+              decimals={1}
               className={[
                 'font-sans font-semibold tabular-nums-data tracking-[-0.02em] leading-none text-ink-primary',
                 compact ? 'text-2xl' : 'text-[2rem]',
               ].join(' ')}
-            >
-              {formatBandScore(scores.overall)}
-            </span>
-            <span
-              translate="no"
-              className="font-sans text-xs font-medium tabular-nums-data text-ink-tertiary"
-            >
+            />
+            <span className="font-sans text-xs font-medium tabular-nums-data text-ink-tertiary">
               / 9.0
             </span>
+            {!compact && sparkleKey > 0 && (
+              <SparkleBurst burstKey={sparkleKey} tone="gold" size={56} />
+            )}
           </div>
         </div>
 

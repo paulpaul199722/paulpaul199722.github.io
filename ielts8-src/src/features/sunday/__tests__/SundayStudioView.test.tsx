@@ -16,6 +16,7 @@ import {
   saveLocalState,
 } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
+import * as soundFx from '../../../lib/soundFx';
 import { SundayStudioView } from '../SundayStudioView';
 
 function createMemoryStorage(): Storage {
@@ -1047,5 +1048,394 @@ describe('SundayStudioView', () => {
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
     }
+  });
+
+  it('fires pine SparkleBurst + playSparkle on live target-word hits, gold SparkleBurst once on crossing 80 words, 3-bar waveform in chip drawer, and SFX on mode switch & save', async () => {
+    const sparkleSpy = vi.spyOn(soundFx, 'playSparkle');
+    const switchSpy = vi.spyOn(soundFx, 'playSwitch');
+
+    class MockAudio {
+      src = '';
+      playbackRate = 1;
+      defaultPlaybackRate = 1;
+      preservesPitch = false;
+      paused = true;
+      currentTime = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onpause: (() => void) | null = null;
+      play = vi.fn(() => {
+        this.paused = false;
+        return Promise.resolve();
+      });
+      pause = vi.fn(() => {
+        this.paused = true;
+      });
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+    }
+    vi.stubGlobal('Audio', MockAudio);
+
+    const { container } = render(
+      <AppStoreProvider>
+        <SundayStudioView onOpenSyncModal={vi.fn()} />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByLabelText('主題'), { target: { value: 'argument' } });
+
+    const mitigateChip = screen.getByRole('button', { name: /mitigate/i });
+    const goalRingWrap = container.querySelector(
+      '[data-word-goal-ring-wrap="true"]',
+    ) as HTMLElement;
+    expect(goalRingWrap).toBeTruthy();
+
+    const goalRing = goalRingWrap.querySelector(
+      '[data-progress-ring="true"]',
+    ) as HTMLElement;
+    expect(goalRing.style.width).toBe('32px');
+    expect(goalRing.style.height).toBe('32px');
+    expect(goalRing.getAttribute('data-progress')).toBe('0');
+    expect(mitigateChip.querySelector('[data-sparkle-burst="true"]')).toBeNull();
+    expect(goalRingWrap.querySelector('[data-sparkle-burst="true"]')).toBeNull();
+
+    // Live inflected target-word hit -> pine SparkleBurst on chip + playSparkle
+    const textarea = screen.getByLabelText('短文');
+    fireEvent.change(textarea, {
+      target: { value: 'Public subsidies mitigated urban congestion.' },
+    });
+
+    const chipBurst = mitigateChip.querySelector(
+      '[data-sparkle-burst="true"]',
+    ) as HTMLElement;
+    expect(chipBurst).toBeTruthy();
+    expect(chipBurst.getAttribute('data-tone')).toBe('pine');
+    expect(chipBurst.className).toContain('pointer-events-none');
+    expect(chipBurst.style.pointerEvents).not.toBe('none');
+    expect(chipBurst.querySelectorAll('[data-sparkle-ray]')).toHaveLength(6);
+    expect(sparkleSpy).toHaveBeenCalledTimes(1);
+    expect(goalRing.getAttribute('data-progress')).toBe('6');
+
+    // Open target-word drawer and play pronunciation -> 3-bar active AudioWaveform inside button
+    fireEvent.click(mitigateChip);
+    const drawerSpeakBtn = screen.getByRole('button', { name: '朗讀 mitigate' });
+    fireEvent.click(drawerSpeakBtn);
+    const drawerStopBtn = screen.getByRole('button', { name: '停止朗讀 mitigate' });
+    const drawerWave = drawerStopBtn.querySelector(
+      '[data-audio-waveform="true"]',
+    ) as HTMLElement;
+    expect(drawerWave).toBeTruthy();
+    expect(drawerWave.getAttribute('data-active')).toBe('true');
+    expect(drawerWave.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
+
+    // Cross 80-word goal threshold for the first time -> gold SparkleBurst + playSparkle once
+    const filler75 = Array.from({ length: 75 }, (_, i) => `word${i}`).join(' ');
+    fireEvent.change(textarea, {
+      target: { value: `Public subsidies mitigated urban congestion ${filler75}` },
+    });
+
+    expect(goalRing.getAttribute('data-progress')).toBe('100');
+    expect(goalRing.getAttribute('data-tone')).toBe('ok');
+    const goalBurst = goalRingWrap.querySelector(
+      '[data-sparkle-burst="true"]',
+    ) as HTMLElement;
+    expect(goalBurst).toBeTruthy();
+    expect(goalBurst.getAttribute('data-tone')).toBe('gold');
+    expect(sparkleSpy).toHaveBeenCalledTimes(2);
+
+    // Dipping below 80 and crossing back must NOT double-celebrate the same draft
+    const filler74 = Array.from({ length: 74 }, (_, i) => `word${i}`).join(' ');
+    fireEvent.change(textarea, {
+      target: { value: `Public subsidies mitigated urban congestion ${filler74}` },
+    });
+    expect(goalRing.getAttribute('data-progress')).toBe('99');
+    fireEvent.change(textarea, {
+      target: { value: `Public subsidies mitigated urban congestion ${filler75}` },
+    });
+    expect(goalRing.getAttribute('data-progress')).toBe('100');
+    expect(sparkleSpy).toHaveBeenCalledTimes(2);
+
+    // Saving writing succeeds -> triggers playSparkle
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(sparkleSpy).toHaveBeenCalledTimes(3);
+
+    // Switching Writing <-> Speaking triggers playSwitch each time
+    fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
+    expect(switchSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: '寫作 (80 字)' }));
+    expect(switchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('surrounds the 88px speaking record button with a 116px 60s ProgressRing, renders 5-bar waveform while active, 3-bar cue audio waveform, and plays tap SFX', async () => {
+    vi.useFakeTimers();
+    const tapSpy = vi.spyOn(soundFx, 'playTap');
+
+    const trackStop = vi.fn();
+    const mockStream = {
+      getTracks: () => [{ stop: trackStop }],
+    } as unknown as MediaStream;
+
+    class MockMediaRecorder {
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      static isTypeSupported = () => true;
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['audio'], { type: 'audio/webm' }) });
+        this.onstop?.();
+      }
+    }
+
+    class MockAudio {
+      src = '';
+      playbackRate = 1;
+      defaultPlaybackRate = 1;
+      preservesPitch = false;
+      paused = true;
+      currentTime = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onpause: (() => void) | null = null;
+      play = vi.fn(() => {
+        this.paused = false;
+        return Promise.resolve();
+      });
+      pause = vi.fn(() => {
+        this.paused = true;
+      });
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+    }
+
+    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
+    vi.stubGlobal('Audio', MockAudio);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(async () => mockStream) },
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-ring-audio');
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const { container } = render(
+        <AppStoreProvider>
+          <SundayStudioView onOpenSyncModal={vi.fn()} />
+        </AppStoreProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      fireEvent.change(screen.getByLabelText('主題'), { target: { value: 'argument' } });
+      fireEvent.click(screen.getByRole('tab', { name: '口說 (1 分鐘)' }));
+
+      // 116px ProgressRing surrounds the centered 88px record button
+      const ringWrap = container.querySelector(
+        '[data-speaking-ring-wrap="true"]',
+      ) as HTMLElement;
+      expect(ringWrap).toBeTruthy();
+      const ring = ringWrap.querySelector(
+        '[data-progress-ring="true"]',
+      ) as HTMLElement;
+      expect(ring.style.width).toBe('116px');
+      expect(ring.style.height).toBe('116px');
+      expect(ring.getAttribute('data-progress')).toBe('0');
+
+      const waveSlot = container.querySelector(
+        '[data-speaking-waveform-slot="true"]',
+      ) as HTMLElement;
+      expect(waveSlot.querySelector('[data-audio-waveform="true"]')).toBeNull();
+
+      // Silent fallback timer sweeps ProgressRing and displays 5-bar active waveform
+      fireEvent.click(screen.getByRole('button', { name: '純計時' }));
+      expect(tapSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+      expect(ring.getAttribute('data-progress')).toBe('25');
+      const fallbackWave = waveSlot.querySelector(
+        '[data-audio-waveform="true"]',
+      ) as HTMLElement;
+      expect(fallbackWave).toBeTruthy();
+      expect(fallbackWave.getAttribute('data-active')).toBe('true');
+      expect(fallbackWave.querySelectorAll('[data-waveform-bar]')).toHaveLength(5);
+
+      // Pausing silent timer hides the 5-bar waveform
+      fireEvent.click(screen.getByRole('button', { name: '暫停' }));
+      expect(waveSlot.querySelector('[data-audio-waveform="true"]')).toBeNull();
+      expect(tapSpy).toHaveBeenCalledTimes(2);
+
+      // Real mic recording triggers playTap, renders 5-bar waveform + dual pulse rings, and clears on stop
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '開始錄音' }));
+        await Promise.resolve();
+      });
+      expect(tapSpy).toHaveBeenCalledTimes(3);
+      expect(container.querySelectorAll('[data-recording-pulse]')).toHaveLength(2);
+      const micWave = waveSlot.querySelector(
+        '[data-audio-waveform="true"]',
+      ) as HTMLElement;
+      expect(micWave).toBeTruthy();
+      expect(micWave.querySelectorAll('[data-waveform-bar]')).toHaveLength(5);
+
+      fireEvent.click(screen.getByRole('button', { name: '停止' }));
+      expect(tapSpy).toHaveBeenCalledTimes(4);
+      expect(waveSlot.querySelector('[data-audio-waveform="true"]')).toBeNull();
+      expect(container.querySelectorAll('[data-recording-pulse]')).toHaveLength(0);
+
+      // Toggling a speaking cue word fires playTap; speaking a cue word renders 3-bar AudioWaveform
+      const markBtns = screen.getAllByRole('button', { name: '標記' });
+      fireEvent.click(markBtns[0]);
+      expect(tapSpy).toHaveBeenCalledTimes(5);
+
+      const speakCueBtn = screen.getByRole('button', { name: '朗讀 mitigate' });
+      fireEvent.click(speakCueBtn);
+      const stopCueBtn = screen.getByRole('button', { name: '停止朗讀 mitigate' });
+      const cueWave = stopCueBtn.querySelector(
+        '[data-audio-waveform="true"]',
+      ) as HTMLElement;
+      expect(cueWave).toBeTruthy();
+      expect(cueWave.getAttribute('data-active')).toBe('true');
+      expect(cueWave.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
+
+      cleanup();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses AnimatedNumber for Overall Band, triggers gold SparkleBurst + playComplete on parsed paste or BYOK finish, and plays playTap on copy actions', async () => {
+    const completeSpy = vi.spyOn(soundFx, 'playComplete');
+    const tapSpy = vi.spyOn(soundFx, 'playTap');
+
+    const feedbackWithScore = [
+      '### 1. 評分估算',
+      '結構清晰且詞彙準確。',
+      '',
+      '```ielts8-score',
+      '{"tr":7.5,"cc":7.5,"lr":8.0,"gra":7.0,"overall":7.5,"topFix":"提升從句多樣性。"}',
+      '```',
+    ].join('\n');
+
+    const writeText = vi.fn(async () => undefined);
+    const readText = vi.fn(async () => feedbackWithScore);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText, readText },
+    });
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const seeded = createDefaultAppState('default');
+    seeded.settings.aiProvider = 'openai';
+    seeded.settings.aiModel = 'gpt-4o-mini';
+    seeded.settings.aiApiKeyLocalOnly = 'sk-test-delight';
+    saveLocalState(seeded);
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: '### 1. 評分估算\n整體論證有力，建議增加轉折銜接詞。',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AppStoreProvider>
+        <SundayStudioView onOpenSyncModal={vi.fn()} />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByLabelText('主題'), { target: { value: 'argument' } });
+    fireEvent.change(screen.getByLabelText('短文'), {
+      target: { value: 'Public subsidies mitigate social disparity across dense cities.' },
+    });
+
+    // Copy Prompt -> triggers playTap
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: '複製 Prompt 去 Gemini 批改' }),
+      );
+    });
+    expect(tapSpy).toHaveBeenCalledTimes(1);
+
+    // Paste Gemini feedback with parsed scores -> AnimatedNumber Overall Band + gold SparkleBurst + playComplete
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: '貼上 Gemini 評語並自動記分' }),
+      );
+    });
+    expect(completeSpy).toHaveBeenCalledTimes(1);
+
+    const examinerAside = screen.getByRole('complementary', { name: 'AI 考官批改室' });
+    const animatedOverall = examinerAside.querySelector(
+      '[data-animated-number="true"]',
+    ) as HTMLElement;
+    expect(animatedOverall).toBeTruthy();
+    expect(animatedOverall.textContent).toBe('7.5');
+
+    const scoreBurst = examinerAside.querySelector(
+      '[data-sparkle-burst="true"]',
+    ) as HTMLElement;
+    expect(scoreBurst).toBeTruthy();
+    expect(scoreBurst.getAttribute('data-tone')).toBe('gold');
+
+    // Compact history card must NOT fire a duplicate SparkleBurst
+    const historySection = screen
+      .getByRole('heading', { name: '產出紀錄' })
+      .closest('section')!;
+    expect(historySection.querySelector('[data-sparkle-burst="true"]')).toBeNull();
+
+    // Copy AI feedback -> triggers playTap
+    await act(async () => {
+      fireEvent.click(within(examinerAside).getByRole('button', { name: '複製' }));
+      await Promise.resolve();
+    });
+    expect(tapSpy).toHaveBeenCalledTimes(2);
+
+    // BYOK review finish (even without trailing JSON score block) -> gold SparkleBurst + playComplete
+    const byokDetails = screen
+      .getByText('進階：自備 API Key 直接批改')
+      .closest('details') as HTMLDetailsElement;
+    byokDetails.open = true;
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI 批改' }));
+    await waitFor(() => {
+      expect(completeSpy).toHaveBeenCalledTimes(2);
+    });
+
+    const byokBurst = examinerAside.querySelector(
+      '[data-sparkle-burst="true"]',
+    ) as HTMLElement;
+    expect(byokBurst).toBeTruthy();
+    expect(byokBurst.getAttribute('data-tone')).toBe('gold');
   });
 });

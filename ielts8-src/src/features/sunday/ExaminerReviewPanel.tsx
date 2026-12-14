@@ -20,6 +20,7 @@ import {
   IS_TEST_ENV,
   MotionCollapse,
   SPRING_SNAPPY,
+  SparkleBurst,
   TRANSITION_REDUCED,
   m,
   useReducedMotion,
@@ -95,6 +96,7 @@ export interface ExaminerReviewPanelProps {
   aiError: AiErrorState | null;
   aiFeedback: string | null;
   parsedFeedbackScores: ParsedGeminiScores | null;
+  reviewBurstKey?: number;
   renderedFeedbackContent: string;
   copiedAiFeedback: boolean;
   aiFeedbackRef: RefObject<HTMLDivElement | null>;
@@ -135,6 +137,7 @@ export function ExaminerReviewPanel({
   aiError,
   aiFeedback,
   parsedFeedbackScores,
+  reviewBurstKey = 0,
   renderedFeedbackContent,
   copiedAiFeedback,
   aiFeedbackRef,
@@ -307,9 +310,14 @@ export function ExaminerReviewPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="ok" size="sm">
-            AI 評語
-          </Badge>
+          <span className="relative inline-flex items-center overflow-visible">
+            <Badge tone="ok" size="sm">
+              AI 評語
+            </Badge>
+            {!parsedFeedbackScores && reviewBurstKey > 0 && (
+              <SparkleBurst burstKey={reviewBurstKey} tone="gold" size={44} />
+            )}
+          </span>
           {parsedFeedbackScores && (
             <Badge tone="pine" size="sm" translate="no" className="font-ipa">
               Band {formatBandScore(parsedFeedbackScores.overall)}
@@ -362,7 +370,10 @@ export function ExaminerReviewPanel({
       {/* Top Score / Draft Readiness Strip */}
       <div className="border-b border-hairline-subtle px-4 py-4 sm:px-5">
         {parsedFeedbackScores ? (
-          <GeminiBandScoreBar scores={parsedFeedbackScores} />
+          <GeminiBandScoreBar
+            scores={parsedFeedbackScores}
+            sparkleKey={reviewBurstKey}
+          />
         ) : (
           <div className="rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed/70 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
