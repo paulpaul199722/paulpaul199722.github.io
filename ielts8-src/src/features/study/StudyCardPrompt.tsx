@@ -28,7 +28,7 @@ import type {
   WordProgress,
 } from '../../types/ielts';
 import type { SpeechAudioKey, UseSpeechReturn } from '../../hooks/useSpeech';
-import { TOPIC_META } from '../../data/vocab';
+import { TOPIC_META, isHarvestedVocabEntry } from '../../data/vocab';
 import {
   buildStudyWrongExplainPrompt,
   handoffToGemini,
@@ -73,6 +73,7 @@ import {
   POS_LABELS,
   type BadgeTone,
 } from '../../components/ui';
+import { InteractiveText, useWordLookup } from '../../components/vocab';
 import { ClozeSentenceText, type ClozeBlankState } from './ClozeSentenceText';
 
 export interface StudySessionCard {
@@ -387,6 +388,8 @@ export function StudyCardPrompt({
   const isPresentRef = useRef(isPresent);
   isPresentRef.current = isPresent;
   const reducedMotion = useReducedMotion();
+  const wordLookup = useWordLookup();
+  const closeLookup = wordLookup?.closeLookup;
 
   const [learnPhase, setLearnPhase] = useState<'learn' | 'mcq'>('learn');
   const [learnPhaseDir, setLearnPhaseDir] = useState<ViewDirection>(1);
@@ -499,6 +502,11 @@ export function StudyCardPrompt({
     [entry.clozeSentence, entry.clozeAnswer]
   );
 
+  const antiSpoilerDisabledTokens = useMemo(
+    () => [entry.word, entry.clozeAnswer, ...entry.acceptedForms],
+    [entry.acceptedForms, entry.clozeAnswer, entry.word]
+  );
+
   const mcqOptions = useMemo(
     () =>
       deterministicShuffle(
@@ -527,23 +535,30 @@ export function StudyCardPrompt({
     onDraftChange?.(!showAnswerPanel && typedAnswer.trim().length > 0);
   }, [onDraftChange, showAnswerPanel, typedAnswer]);
 
-  // Reset collapsible reference drawer & transient sparkle triggers on card change
+  // Reset collapsible reference drawer, transient sparkle triggers & stale lookup popover on card change
+  const cardKey = `${entry.id}:${attemptKey}`;
+  const prevCardKeyRef = useRef(cardKey);
   useEffect(() => {
     setShowDetails(false);
     setStarBurstKey(0);
     setAnswerBurstKey(0);
-  }, [entry.id, attemptKey]);
+    if (prevCardKeyRef.current !== cardKey) {
+      prevCardKeyRef.current = cardKey;
+      closeLookup?.();
+    }
+  }, [cardKey, closeLookup]);
 
   const switchLearnPhase = useCallback(
     (nextPhase: 'learn' | 'mcq') => {
       if (!isPresentRef.current) return;
       stopSpeech();
+      closeLookup?.();
       setSpeakingTarget(null);
       playSwitch();
       setLearnPhaseDir(nextPhase === 'mcq' ? 1 : -1);
       setLearnPhase(nextPhase);
     },
-    [stopSpeech]
+    [closeLookup, stopSpeech]
   );
 
   // Reset scroll to top on Learn <-> MCQ phase switch
@@ -1001,7 +1016,11 @@ export function StudyCardPrompt({
           <span className="type-caption text-ink-tertiary">Upgrade From</span>
         </div>
         <p lang="en" className="text-base font-medium text-pine-ink leading-snug">
-          {entry.upgradeFrom}
+          <InteractiveText
+            text={entry.upgradeFrom}
+            sourceSentence={entry.upgradeFrom}
+            sourceWordId={entry.id}
+          />
         </p>
       </div>
 
@@ -1016,7 +1035,11 @@ export function StudyCardPrompt({
                 lang="en"
                 className="inline-flex items-center rounded-full bg-paper-recessed border border-hairline-subtle px-3 py-1 text-sm font-medium text-ink-primary leading-snug"
               >
-                {collocation}
+                <InteractiveText
+                  text={collocation}
+                  sourceSentence={collocation}
+                  sourceWordId={entry.id}
+                />
               </li>
             ))}
           </ul>
@@ -1031,7 +1054,11 @@ export function StudyCardPrompt({
                 lang="en"
                 className="text-base text-ink-secondary leading-snug"
               >
-                {para}
+                <InteractiveText
+                  text={para}
+                  sourceSentence={para}
+                  sourceWordId={entry.id}
+                />
               </li>
             ))}
           </ul>
@@ -1064,7 +1091,11 @@ export function StudyCardPrompt({
                   lang="en"
                   className="text-base text-ink-secondary leading-snug"
                 >
-                  {para}
+                  <InteractiveText
+                    text={para}
+                    sourceSentence={para}
+                    sourceWordId={entry.id}
+                  />
                 </li>
               ))}
             </ul>
@@ -1089,7 +1120,11 @@ export function StudyCardPrompt({
           </button>
         </div>
         <p lang="en" className="type-body font-sans text-ink-primary max-w-[65ch]">
-          {entry.exampleSentence}
+          <InteractiveText
+            text={entry.exampleSentence}
+            sourceSentence={entry.exampleSentence}
+            sourceWordId={entry.id}
+          />
         </p>
       </div>
 
@@ -1118,6 +1153,9 @@ export function StudyCardPrompt({
           sentence={entry.clozeSentence}
           filledWord={blankWord}
           state={blankState}
+          sourceWordId={entry.id}
+          disabledTokens={antiSpoilerDisabledTokens}
+          revealedSentence={showAnswerPanel ? resolvedClozeSentence : undefined}
         />
       </div>
 
@@ -1164,6 +1202,16 @@ export function StudyCardPrompt({
             {requeuedThisSession && (
               <Badge tone="warn" size="sm" className="shrink-0 whitespace-nowrap">
                 重溫
+              </Badge>
+            )}
+            {isHarvestedVocabEntry(entry) && (
+              <Badge
+                tone="pine"
+                size="sm"
+                data-harvested-badge="true"
+                className="shrink-0 whitespace-nowrap"
+              >
+                自收詞
               </Badge>
             )}
             <span className="min-w-0 truncate text-xs text-ink-tertiary">
@@ -1252,6 +1300,9 @@ export function StudyCardPrompt({
               sentence={entry.clozeSentence}
               filledWord={blankWord}
               state={blankState}
+              sourceWordId={entry.id}
+              disabledTokens={antiSpoilerDisabledTokens}
+              revealedSentence={showAnswerPanel ? resolvedClozeSentence : undefined}
             />
 
             <MotionCollapse open={!showAnswerPanel} className="-mx-1">
@@ -1262,7 +1313,12 @@ export function StudyCardPrompt({
                       {entry.zhMeaning}
                     </p>
                     <p lang="en" className="text-sm text-ink-tertiary">
-                      {entry.paraphrases.slice(0, 2).join(' / ')}
+                      <InteractiveText
+                        text={entry.paraphrases.slice(0, 2).join(' / ')}
+                        sourceSentence={entry.paraphrases.slice(0, 2).join(' / ')}
+                        sourceWordId={entry.id}
+                        disabledTokens={antiSpoilerDisabledTokens}
+                      />
                     </p>
                   </div>
 
@@ -1425,6 +1481,9 @@ export function StudyCardPrompt({
                 sentence={entry.clozeSentence}
                 filledWord={blankWord}
                 state={blankState}
+                sourceWordId={entry.id}
+                disabledTokens={antiSpoilerDisabledTokens}
+                revealedSentence={showAnswerPanel ? resolvedClozeSentence : undefined}
               />
             </div>
 
@@ -1671,7 +1730,11 @@ export function StudyCardPrompt({
                 <span className="inline-flex items-baseline gap-1.5 text-xs text-ink-tertiary">
                   <span>Upgrade From</span>
                   <span lang="en" className="text-sm font-medium text-pine-ink">
-                    {entry.upgradeFrom}
+                    <InteractiveText
+                      text={entry.upgradeFrom}
+                      sourceSentence={entry.upgradeFrom}
+                      sourceWordId={entry.id}
+                    />
                   </span>
                 </span>
               </div>
@@ -1693,7 +1756,11 @@ export function StudyCardPrompt({
                     lang="en"
                     className="inline-flex items-center rounded-full bg-paper-recessed border border-hairline-subtle px-2.5 py-0.5 text-xs sm:text-sm text-ink-primary"
                   >
-                    {collocation}
+                    <InteractiveText
+                      text={collocation}
+                      sourceSentence={collocation}
+                      sourceWordId={entry.id}
+                    />
                   </span>
                 ))}
               </div>
@@ -1706,7 +1773,13 @@ export function StudyCardPrompt({
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <p className="min-w-0 text-ink-primary">{entry.ieltsTip}</p>
+              <p className="min-w-0 text-ink-primary">
+                <InteractiveText
+                  text={entry.ieltsTip}
+                  sourceSentence={entry.ieltsTip}
+                  sourceWordId={entry.id}
+                />
+              </p>
             </div>
 
             {/* Progressive Disclosure Reference Drawer (Example / Paraphrases / Word Family) */}
@@ -1748,7 +1821,11 @@ export function StudyCardPrompt({
                         lang="en"
                         className="font-sans text-base leading-relaxed text-ink-primary max-w-[65ch]"
                       >
-                        {entry.exampleSentence}
+                        <InteractiveText
+                          text={entry.exampleSentence}
+                          sourceSentence={entry.exampleSentence}
+                          sourceWordId={entry.id}
+                        />
                       </p>
                     </div>
 
@@ -1758,7 +1835,11 @@ export function StudyCardPrompt({
                           同義
                         </span>
                         <p lang="en" className="text-sm text-ink-secondary leading-snug">
-                          {entry.paraphrases.join(' · ')}
+                          <InteractiveText
+                            text={entry.paraphrases.join(' · ')}
+                            sourceSentence={entry.paraphrases.join(' · ')}
+                            sourceWordId={entry.id}
+                          />
                         </p>
                       </div>
                     )}
@@ -1773,7 +1854,13 @@ export function StudyCardPrompt({
                             <span key={wf.label}>
                               {idx > 0 ? ' · ' : ''}
                               <span>{wf.label} </span>
-                              <span lang="en">{wf.value}</span>
+                              <span lang="en">
+                                <InteractiveText
+                                  text={wf.value}
+                                  sourceSentence={wf.value}
+                                  sourceWordId={entry.id}
+                                />
+                              </span>
                             </span>
                           ))}
                         </p>

@@ -1,10 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
-import { createDefaultAppState, saveLocalState } from '../../../lib/storage';
+import { WordLookupProvider } from '../../../components/vocab';
+import { LazyMotion, MotionConfig, domMax } from '../../../lib/motion';
+import {
+  createDefaultAppState,
+  loadLocalState,
+  saveLocalState,
+} from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
 import { formatLocalDate } from '../../../lib/srs';
+import { preloadClickLexicon } from '../../../lib/wordLookup';
 import { VOCAB_LIST } from '../../../data/vocab';
 import { HomeView } from '../HomeView';
 
@@ -78,6 +85,10 @@ function createOfflineSupabaseMock(): SupabaseClient {
 }
 
 describe('HomeView', () => {
+  beforeAll(async () => {
+    await preloadClickLexicon();
+  });
+
   beforeEach(() => {
     playTapMock.mockClear();
     vi.stubGlobal('localStorage', createMemoryStorage());
@@ -957,5 +968,70 @@ describe('HomeView', () => {
     expect(completedRightSlot.querySelector('[data-motion-seal="completed"]')).not.toBeNull();
     expect(completedRightSlot.querySelector('[data-sparkle-burst="true"]')).not.toBeNull();
     expect(completedRightSlot.querySelector('[data-progress-ring="true"]')?.getAttribute('data-progress')).toBe('100');
+  });
+
+  it('supports interactive word lookup and harvesting inside expanded Home preview examples and collocations without affecting headwords or audio controls', async () => {
+    const { container } = render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <AppStoreProvider>
+            <WordLookupProvider>
+              <HomeView onStartStudy={vi.fn()} onNavigateTab={vi.fn()} />
+            </WordLookupProvider>
+          </AppStoreProvider>
+        </MotionConfig>
+      </LazyMotion>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const firstWord = VOCAB_LIST[0];
+    const rowButton = screen.getByRole('button', {
+      name: new RegExp(`^${firstWord.word}`),
+    });
+
+    // Headword button & top CTA remain clean static controls with zero nested lookup buttons
+    expect(rowButton.querySelector('[data-lookup-word]')).toBeNull();
+    expect(container.querySelectorAll('.ui-btn-primary')).toHaveLength(1);
+
+    // Expand first preview word drawer
+    fireEvent.click(rowButton);
+    const drawer = document.getElementById(`home-preview-drawer-${firstWord.id}`) as HTMLElement;
+    expect(drawer).not.toBeNull();
+
+    // Example sentence word "wetlands" opens 0ms offline lookup popover and supports 「＋加入溫書」
+    const wetlandsBtn = drawer.querySelector(
+      '[data-lookup-word="wetlands"]'
+    ) as HTMLButtonElement;
+    expect(wetlandsBtn).not.toBeNull();
+    fireEvent.click(wetlandsBtn);
+
+    const dialog = screen.getByRole('dialog', { name: '查詞：wetland' });
+    expect(within(dialog).getByText(/濕地/)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '＋加入溫書' }));
+      await Promise.resolve();
+    });
+
+    const harvested = loadLocalState('default').harvestedWords?.wetland;
+    expect(harvested).toBeTruthy();
+    expect(harvested?.status).toBe('pending');
+    expect(harvested?.sourceWordId).toBe(firstWord.id);
+    expect(harvested?.sourceSentence).toBe(firstWord.exampleSentence);
+
+    // Collocation words inside preview drawer are also clickable
+    const climateBtn = drawer.querySelector(
+      '[data-lookup-word="climate"]'
+    ) as HTMLButtonElement;
+    expect(climateBtn).not.toBeNull();
+    fireEvent.click(climateBtn);
+    expect(screen.getByRole('dialog', { name: '查詞：climate' })).toBeTruthy();
+
+    // Collapsing preview row closes any open lookup popover cleanly
+    fireEvent.click(rowButton);
+    expect(rowButton.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

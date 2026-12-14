@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
+import { WordLookupProvider } from '../../../components/vocab';
 import {
   createDefaultAppState,
   formatLocalDate,
@@ -9,7 +10,9 @@ import {
   saveLocalState,
 } from '../../../lib/storage';
 import { setSupabaseClientOverride } from '../../../lib/supabaseSync';
+import { preloadClickLexicon } from '../../../lib/wordLookup';
 import { VOCAB_BY_ID, VOCAB_LIST } from '../../../data/vocab';
+import type { VocabEntry } from '../../../types/ielts';
 import type { UseSpeechReturn } from '../../../hooks/useSpeech';
 import { StudyCardPrompt } from '../StudyCardPrompt';
 import { StudyCompleteView } from '../StudyCompleteView';
@@ -70,6 +73,10 @@ function createOfflineSupabaseMock(): SupabaseClient {
 }
 
 describe('StudySession', () => {
+  beforeAll(async () => {
+    await preloadClickLexicon();
+  });
+
   beforeEach(() => {
     vi.stubGlobal('localStorage', createMemoryStorage());
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
@@ -2077,5 +2084,255 @@ describe('StudySession', () => {
     const metricGrid = screen.getByText('複習張數').closest('.grid');
     expect(metricGrid?.className).toContain('items-stretch');
     unmountComplete();
+  });
+
+  it('enforces Cloze anti-spoiler lock on blank and target tokens before answer, allows supporting-word lookup + harvest, unlocks full revealed sentence after answer, and displays harvested badge', async () => {
+    const speechStub: UseSpeechReturn = {
+      isSupported: true,
+      isSpeaking: false,
+      activeAudioKey: null,
+      speak: vi.fn(),
+      stop: vi.fn(),
+      availableAccent: 'en-GB',
+    };
+
+    const baseEntry = VOCAB_BY_ID['v001'];
+    const customEntry: VocabEntry = {
+      ...baseEntry,
+      id: 'h-test-01',
+      source: 'harvested',
+      clozeSentence:
+        'Expanding coastal wetlands and sterile buffers help ______ seasonal surges beyond mitigation.',
+      clozeAnswer: 'mitigate',
+    };
+    const resolvedFullSentence = customEntry.clozeSentence.replace(
+      '______',
+      customEntry.clozeAnswer
+    );
+
+    const { unmount } = render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <AppStoreProvider>
+            <WordLookupProvider>
+              <StudyCardPrompt
+                item={{
+                  entry: customEntry,
+                  stage: 'cloze_guided',
+                  isNew: false,
+                  isDue: true,
+                  overdueDays: 1,
+                  attemptKey: 1,
+                  requeuedThisSession: false,
+                }}
+                isStarred={false}
+                onToggleStar={vi.fn()}
+                speech={speechStub}
+                onGrade={vi.fn()}
+              />
+            </WordLookupProvider>
+          </AppStoreProvider>
+        </MotionConfig>
+      </LazyMotion>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Harvested entry displays subtle pine 「自收詞」 badge in the top meta rail
+    const harvestedBadge = document.querySelector('[data-harvested-badge="true"]');
+    expect(harvestedBadge).not.toBeNull();
+    expect(harvestedBadge?.textContent).toBe('自收詞');
+
+    // Pre-answer (empty blank): blank stays static (no InteractiveText), acceptedForm "mitigation" is disabled
+    const blankBefore = document.querySelector('.cloze-blank') as HTMLElement;
+    expect(blankBefore.getAttribute('data-state')).toBe('empty');
+    expect(blankBefore.getAttribute('aria-label')).toBe('待填空格');
+    expect(blankBefore.querySelector('[data-lookup-word]')).toBeNull();
+    expect(document.querySelector('[data-lookup-word="mitigation"]')).toBeNull();
+
+    // Supporting word "wetlands" IS clickable before answer and saves non-spoiler ______ sentence on harvest
+    const wetlandsBtn = document.querySelector(
+      '[data-lookup-word="wetlands"]'
+    ) as HTMLButtonElement;
+    expect(wetlandsBtn).not.toBeNull();
+    fireEvent.click(wetlandsBtn);
+
+    const wetlandDialog = screen.getByRole('dialog', { name: '查詞：wetland' });
+    expect(within(wetlandDialog).getByText(/濕地/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(wetlandDialog).getByRole('button', { name: '＋加入溫書' }));
+      await Promise.resolve();
+    });
+
+    const savedBeforeReveal = loadLocalState('default').harvestedWords?.wetland;
+    expect(savedBeforeReveal).toBeTruthy();
+    expect(savedBeforeReveal?.status).toBe('pending');
+    expect(savedBeforeReveal?.sourceWordId).toBe(customEntry.id);
+    expect(savedBeforeReveal?.sourceSentence).toBe(customEntry.clozeSentence);
+    expect(savedBeforeReveal?.sourceSentence).toContain('______');
+    expect(savedBeforeReveal?.sourceSentence).not.toContain('help mitigate');
+
+    // Dismiss popover via Escape
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Pre-answer (filled blank while typing): blank STILL remains pure static text
+    const guidedInput = screen.getByLabelText(/輸入空格詞彙/) as HTMLInputElement;
+    fireEvent.change(guidedInput, { target: { value: 'mitigate' } });
+    const blankFilled = document.querySelector('.cloze-blank') as HTMLElement;
+    expect(blankFilled.getAttribute('data-state')).toBe('filled');
+    expect(blankFilled.getAttribute('aria-label')).toBe('已填：mitigate');
+    expect(blankFilled.querySelector('[data-lookup-word]')).toBeNull();
+
+    // Submit answer -> full sentence (including revealed answer and formerly disabled "mitigation") unlocks!
+    fireEvent.click(screen.getByRole('button', { name: '檢查' }));
+    const blankRevealed = document.querySelector('.cloze-blank') as HTMLElement;
+    expect(blankRevealed.getAttribute('data-state')).toBe('correct');
+    expect(blankRevealed.querySelector('[data-cloze-revealed="true"]')?.textContent).toBe(
+      'mitigate'
+    );
+    expect(blankRevealed.querySelector('[data-lookup-word="mitigate"]')).not.toBeNull();
+    expect(document.querySelector('[data-lookup-word="mitigation"]')).not.toBeNull();
+
+    // Clicking supporting word "sterile" after reveal records the full revealed sentence
+    const sterileBtn = document.querySelector(
+      '[data-lookup-word="sterile"]'
+    ) as HTMLButtonElement;
+    expect(sterileBtn).not.toBeNull();
+    fireEvent.click(sterileBtn);
+
+    const sterileDialog = screen.getByRole('dialog', { name: '查詞：sterile' });
+    await act(async () => {
+      fireEvent.click(within(sterileDialog).getByRole('button', { name: '＋加入溫書' }));
+      await Promise.resolve();
+    });
+    const savedAfterReveal = loadLocalState('default').harvestedWords?.sterile;
+    expect(savedAfterReveal?.sourceSentence).toBe(resolvedFullSentence);
+    expect(savedAfterReveal?.sourceSentence).not.toContain('______');
+
+    // Post-answer analysis fields (upgradeFrom, collocations, ieltsTip, expanded example/paraphrases) expose InteractiveText
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(document.querySelector('[data-lookup-word="cushion"]')).not.toBeNull();
+    expect(document.querySelector('[data-lookup-word="adverse"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /展開詳情/ }));
+    expect(document.querySelector('[data-lookup-word="destructive"]')).not.toBeNull();
+    unmount();
+
+    // MCQ option buttons remain pure static buttons (no nested InteractiveText buttons inside MCQ options)
+    render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <AppStoreProvider>
+            <WordLookupProvider>
+              <StudyCardPrompt
+                item={{
+                  entry: baseEntry,
+                  stage: 'learn_mcq',
+                  isNew: true,
+                  isDue: false,
+                  overdueDays: 0,
+                  attemptKey: 2,
+                  requeuedThisSession: false,
+                }}
+                isStarred={false}
+                onToggleStar={vi.fn()}
+                speech={speechStub}
+                onGrade={vi.fn()}
+              />
+            </WordLookupProvider>
+          </AppStoreProvider>
+        </MotionConfig>
+      </LazyMotion>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Core entry does NOT show harvested badge; headword stays static
+    expect(document.querySelector('[data-harvested-badge="true"]')).toBeNull();
+    const headwordEl = screen.getByRole('heading', { level: 2, name: baseEntry.word });
+    expect(headwordEl.querySelector('[data-lookup-word]')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    const mcqGroup = screen.getByRole('group', { name: '選擇填入空格嘅詞彙' });
+    expect(mcqGroup.querySelectorAll('button')).toHaveLength(4);
+    expect(mcqGroup.querySelector('[data-lookup-word]')).toBeNull();
+  });
+
+  it('supports interactive word lookup on Study Learn examples and auto-closes popover on phase switch, card change, and session completion', async () => {
+    render(
+      <LazyMotion features={domMax}>
+        <MotionConfig reducedMotion="user">
+          <AppStoreProvider>
+            <WordLookupProvider>
+              <StudySession
+                mode="floor2"
+                onExit={vi.fn()}
+                onNavigateDashboard={vi.fn()}
+              />
+            </WordLookupProvider>
+          </AppStoreProvider>
+        </MotionConfig>
+      </LazyMotion>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Card 1 Learn face: click supporting word "wetlands" in exampleSentence -> opens lookup dialog
+    expect(screen.getByText('1 / 3')).toBeTruthy();
+    const learnWetlandsBtn = document.querySelector(
+      '[data-lookup-word="wetlands"]'
+    ) as HTMLButtonElement;
+    expect(learnWetlandsBtn).not.toBeNull();
+    fireEvent.click(learnWetlandsBtn);
+    expect(screen.getByRole('dialog', { name: '查詞：wetland' })).toBeTruthy();
+
+    // Switching from Learn -> MCQ closes the open lookup popover automatically
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Answer Card 1 MCQ -> open lookup popover inside post-answer analysis -> grading Card 1 closes popover on card advance
+    const card1Opt = screen
+      .getByRole('group', { name: '選擇填入空格嘅詞彙' })
+      .querySelector('button')!;
+    fireEvent.click(card1Opt);
+    const analysisWordBtn = document.querySelector(
+      '[data-lookup-word="adverse"]'
+    ) as HTMLButtonElement;
+    expect(analysisWordBtn).not.toBeNull();
+    fireEvent.click(analysisWordBtn);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+    expect(screen.getByText('2 / 3')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Complete Card 2 cleanly
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    fireEvent.click(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelector('button')!
+    );
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+    expect(screen.getByText('3 / 3')).toBeTruthy();
+
+    // Card 3 (final card): open lookup popover after answering -> grading into StudyCompleteView closes popover automatically
+    fireEvent.click(screen.getByRole('button', { name: '開始測試' }));
+    fireEvent.click(
+      screen.getByRole('group', { name: '選擇填入空格嘅詞彙' }).querySelector('button')!
+    );
+    const card3LookupBtn = document.querySelector('[data-lookup-word]') as HTMLButtonElement;
+    expect(card3LookupBtn).not.toBeNull();
+    fireEvent.click(card3LookupBtn);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /識晒/ }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('訓練完成')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

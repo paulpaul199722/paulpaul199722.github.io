@@ -21,6 +21,7 @@ import {
   formatLocalDate,
 } from '../../lib/srs';
 import { Badge, Button, Card, POS_LABELS } from '../../components/ui';
+import { InteractiveText, useWordLookup } from '../../components/vocab';
 import type { AppTab } from '../../components/layout/AppShell';
 import {
   AnimatePresence,
@@ -150,6 +151,7 @@ function formatQueueBadge(total: number, dueCount: number, newCount: number): st
 
 export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   const { state } = useAppStore();
+  const wordLookup = useWordLookup();
   const reducedMotion = useReducedMotion();
   const primaryCtaMagnetic = useMagneticHover(3);
   const [expandedWordId, setExpandedWordId] = useState<string | null>(null);
@@ -909,6 +911,7 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
 
                 const toggleExpand = () => {
                   playTap();
+                  wordLookup?.closeLookup();
                   if (isExpanded && speech.activeAudioKey?.wordId === entry.id) {
                     speech.stop();
                   }
@@ -1128,7 +1131,11 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                             )}
                           </div>
                           <p lang="en" className="type-body text-ink-primary">
-                            {entry.exampleSentence}
+                            <InteractiveText
+                              text={entry.exampleSentence}
+                              sourceSentence={entry.exampleSentence}
+                              sourceWordId={entry.id}
+                            />
                           </p>
                         </div>
 
@@ -1144,7 +1151,11 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                                 lang="en"
                                 className="rounded-[var(--radius-badge)] border border-hairline-subtle bg-paper-surface px-2.5 py-1 text-xs font-medium text-ink-secondary"
                               >
-                                {collocation}
+                                <InteractiveText
+                                  text={collocation}
+                                  sourceSentence={collocation}
+                                  sourceWordId={entry.id}
+                                />
                               </span>
                             ))}
                           </div>

@@ -43,6 +43,7 @@ import {
   gradeWord,
 } from '../../lib/srs';
 import { Button, Card, ProgressBar, ThemeToggle } from '../../components/ui';
+import { useWordLookup } from '../../components/vocab';
 import { StudyCardPrompt, type StudySessionCard } from './StudyCardPrompt';
 import {
   StudyCompleteView,
@@ -153,6 +154,10 @@ export function StudySession({
   onToast,
 }: StudySessionProps) {
   const reducedMotion = useReducedMotion();
+  const wordLookup = useWordLookup();
+  const closeLookup = wordLookup?.closeLookup;
+  const closeLookupRef = useRef(closeLookup);
+  closeLookupRef.current = closeLookup;
   const { state, recordWordReview, recordSessionComplete, toggleStarred, updateSettings } =
     useAppStore();
 
@@ -196,6 +201,7 @@ export function StudySession({
   const nextAttemptKeyRef = useRef<number>(queue.length + 1);
   const completedSavedRef = useRef<boolean>(false);
   const gradedAttemptKeysRef = useRef<Set<number>>(new Set());
+  const didMountLookupRef = useRef<boolean>(false);
 
   // Scroll cleanly to top whenever card index or completion state changes
   useEffect(() => {
@@ -203,6 +209,15 @@ export function StudySession({
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
   }, [currentIndex, isComplete]);
+
+  // Dismiss any open lookup popover when advancing to another card or entering completion view
+  useEffect(() => {
+    if (!didMountLookupRef.current) {
+      didMountLookupRef.current = true;
+      return;
+    }
+    closeLookup?.();
+  }, [closeLookup, currentIndex, isComplete]);
 
   // Reset unsaved draft flag when switching cards
   useEffect(() => {
@@ -221,6 +236,7 @@ export function StudySession({
   useEffect(() => {
     return () => {
       speech.stop();
+      closeLookupRef.current?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -250,6 +266,7 @@ export function StudySession({
   const handleRequestExit = () => {
     if (cardsReviewed === 0 && !hasUnsavedDraft) {
       speech.stop();
+      closeLookup?.();
       onExit();
       return;
     }
@@ -258,6 +275,7 @@ export function StudySession({
 
   const handleConfirmSaveAndExit = () => {
     speech.stop();
+    closeLookup?.();
     if (!completedSavedRef.current && cardsReviewed > 0) {
       const shouldFlushDailyLog =
         cardsReviewed >= FLOOR2_CARD_COUNT || Boolean(existingTodayLog);

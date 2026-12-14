@@ -6,6 +6,7 @@ import {
   m,
   useReducedMotion,
 } from '../../lib/motion';
+import { InteractiveText } from '../../components/vocab';
 
 export type ClozeBlankState = 'empty' | 'filled' | 'correct' | 'warn' | 'wrong';
 
@@ -14,6 +15,10 @@ export interface ClozeSentenceTextProps {
   filledWord?: string;
   state?: ClozeBlankState;
   className?: string;
+  interactiveWords?: boolean;
+  sourceWordId?: string;
+  disabledTokens?: ReadonlyArray<string>;
+  revealedSentence?: string;
 }
 
 const BLANK_TOKEN = '______';
@@ -31,23 +36,13 @@ export function ClozeSentenceText({
   filledWord,
   state = 'empty',
   className = '',
+  interactiveWords = true,
+  sourceWordId,
+  disabledTokens,
+  revealedSentence,
 }: ClozeSentenceTextProps) {
   const reducedMotion = useReducedMotion();
   const index = sentence.indexOf(BLANK_TOKEN);
-
-  if (index === -1) {
-    return (
-      <p
-        lang="en"
-        className={['type-sentence', className].filter(Boolean).join(' ')}
-      >
-        {sentence}
-      </p>
-    );
-  }
-
-  const before = sentence.slice(0, index);
-  const after = sentence.slice(index + BLANK_TOKEN.length);
   const trimmedFill = filledWord?.trim();
   const displayText = trimmedFill ? trimmedFill : '\u00A0';
   const resolvedState: ClozeBlankState =
@@ -57,12 +52,42 @@ export function ClozeSentenceText({
     resolvedState === 'warn' ||
     resolvedState === 'wrong';
 
+  if (index === -1) {
+    return (
+      <p
+        lang="en"
+        className={['type-sentence', className].filter(Boolean).join(' ')}
+      >
+        <InteractiveText
+          text={sentence}
+          sourceSentence={isRevealed ? (revealedSentence ?? sentence) : sentence}
+          sourceWordId={sourceWordId}
+          disabledTokens={isRevealed ? undefined : disabledTokens}
+          interactive={interactiveWords}
+        />
+      </p>
+    );
+  }
+
+  const before = sentence.slice(0, index);
+  const after = sentence.slice(index + BLANK_TOKEN.length);
+  const effectiveSourceSentence = isRevealed
+    ? (revealedSentence ?? sentence.replace(BLANK_TOKEN, trimmedFill || ''))
+    : sentence;
+  const effectiveDisabledTokens = isRevealed ? undefined : disabledTokens;
+
   return (
     <p
       lang="en"
       className={['type-sentence', className].filter(Boolean).join(' ')}
     >
-      <span>{before}</span>
+      <InteractiveText
+        text={before}
+        sourceSentence={effectiveSourceSentence}
+        sourceWordId={sourceWordId}
+        disabledTokens={effectiveDisabledTokens}
+        interactive={interactiveWords}
+      />
       <span
         className={[
           'cloze-blank max-w-full break-words [min-width:min(100%,6.5rem)] motion-reduce:transition-none',
@@ -99,13 +124,28 @@ export function ClozeSentenceText({
             }
             className="inline-block max-w-full"
           >
-            {displayText}
+            {trimmedFill ? (
+              <InteractiveText
+                text={trimmedFill}
+                sourceSentence={effectiveSourceSentence}
+                sourceWordId={sourceWordId}
+                interactive={interactiveWords}
+              />
+            ) : (
+              displayText
+            )}
           </m.span>
         ) : (
           displayText
         )}
       </span>
-      <span>{after}</span>
+      <InteractiveText
+        text={after}
+        sourceSentence={effectiveSourceSentence}
+        sourceWordId={sourceWordId}
+        disabledTokens={effectiveDisabledTokens}
+        interactive={interactiveWords}
+      />
     </p>
   );
 }
