@@ -35,12 +35,14 @@ import {
 } from '../../lib/geminiHandoff';
 import {
   AnimatePresence,
+  AudioWaveform,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   MotionCollapse,
   MotionPop,
   SPRING_DELIGHT,
   SPRING_SNAPPY,
+  SparkleBurst,
   TRANSITION_REDUCED,
   animate,
   getViewSwapVariants,
@@ -50,6 +52,13 @@ import {
   type Variants,
   type ViewDirection,
 } from '../../lib/motion';
+import {
+  playCorrect,
+  playSparkle,
+  playSwitch,
+  playTap,
+  playWrong,
+} from '../../lib/soundFx';
 import { gradeWord, type CardStage } from '../../lib/srs';
 import {
   buildGuidedMask,
@@ -174,14 +183,18 @@ function isFinePointer(): boolean {
 
 function AudioSpeakerIcon({ active }: { active: boolean }) {
   return (
-    <span className="relative inline-flex items-center justify-center shrink-0">
+    <span className="relative inline-flex size-4 items-center justify-center shrink-0">
       {active && (
         <span
           className="pointer-events-none absolute -inset-1 rounded-full border border-current/55 ui-audio-ripple motion-reduce:animate-none"
           aria-hidden="true"
         />
       )}
-      <Volume2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+      {active ? (
+        <AudioWaveform active bars={3} className="h-3.5" />
+      ) : (
+        <Volume2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+      )}
     </span>
   );
 }
@@ -324,8 +337,11 @@ function McqOptionButton({
                 ? SPRING_DELIGHT
                 : SPRING_SNAPPY
           }
-          className="inline-flex shrink-0"
+          className="relative inline-flex shrink-0 items-center justify-center"
         >
+          {isCorrectSelected && (
+            <SparkleBurst burstKey={`mcq-${option}`} tone="pine" size={28} />
+          )}
           <CheckCircle2
             className="size-4 shrink-0 text-status-ok-text"
             strokeWidth={1.75}
@@ -383,6 +399,8 @@ export function StudyCardPrompt({
   const [speakingTarget, setSpeakingTarget] = useState<SpeakTarget>(null);
   const [showMobileLearnParaphrases, setShowMobileLearnParaphrases] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [starBurstKey, setStarBurstKey] = useState(0);
+  const [answerBurstKey, setAnswerBurstKey] = useState(0);
   const [geminiStatus, setGeminiStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const [geminiStatusMessage, setGeminiStatusMessage] = useState<string | null>(null);
 
@@ -401,10 +419,26 @@ export function StudyCardPrompt({
   const handleSafeGrade = useCallback(
     (rating: GradeRating, objectiveCorrect: boolean) => {
       if (!isPresentRef.current) return;
+      if (rating === 'good') {
+        playSparkle();
+      } else {
+        playTap();
+      }
       onGrade(rating, objectiveCorrect);
     },
     [onGrade]
   );
+
+  const handleToggleStarClick = useCallback(() => {
+    if (!isPresentRef.current) return;
+    if (!isStarred) {
+      playSparkle();
+      setStarBurstKey((prev) => prev + 1);
+    } else {
+      playTap();
+    }
+    onToggleStar(entry.id);
+  }, [entry.id, isStarred, onToggleStar]);
 
   // Delight bounce strictly on starring (false -> true on same word); unstarring settles cleanly with no bounce
   useEffect(() => {
@@ -493,9 +527,11 @@ export function StudyCardPrompt({
     onDraftChange?.(!showAnswerPanel && typedAnswer.trim().length > 0);
   }, [onDraftChange, showAnswerPanel, typedAnswer]);
 
-  // Reset collapsible reference drawer on card change
+  // Reset collapsible reference drawer & transient sparkle triggers on card change
   useEffect(() => {
     setShowDetails(false);
+    setStarBurstKey(0);
+    setAnswerBurstKey(0);
   }, [entry.id, attemptKey]);
 
   const switchLearnPhase = useCallback(
@@ -503,6 +539,7 @@ export function StudyCardPrompt({
       if (!isPresentRef.current) return;
       stopSpeech();
       setSpeakingTarget(null);
+      playSwitch();
       setLearnPhaseDir(nextPhase === 'mcq' ? 1 : -1);
       setLearnPhase(nextPhase);
     },
@@ -643,6 +680,11 @@ export function StudyCardPrompt({
 
   const handleSelectMcq = (option: string) => {
     if (!isPresentRef.current || selectedMcq !== null) return;
+    if (option === entry.clozeAnswer) {
+      playCorrect();
+    } else {
+      playWrong();
+    }
     setSelectedMcq(option);
   };
 
@@ -650,16 +692,24 @@ export function StudyCardPrompt({
     event.preventDefault();
     if (!isPresentRef.current || showAnswerPanel) return;
     const evaluation = evaluateClozeAnswer(typedAnswer, entry);
+    if (evaluation.isUnderstood) {
+      playCorrect();
+      setAnswerBurstKey((prev) => prev + 1);
+    } else {
+      playWrong();
+    }
     setClozeEval(evaluation);
   };
 
   const handleRevealGiveUp = () => {
     if (!isPresentRef.current || showAnswerPanel) return;
+    playTap();
     setRevealedByGiveUp(true);
   };
 
   const handleRevealMoreLetter = useCallback(() => {
     if (!isPresentRef.current) return;
+    playTap();
     setRevealedLetters((prev) => Math.min(cleanAnswerLetterCount, prev + 1));
     refocusInputOnDesktop();
   }, [cleanAnswerLetterCount, refocusInputOnDesktop]);
@@ -991,7 +1041,10 @@ export function StudyCardPrompt({
           <button
             type="button"
             aria-expanded={showMobileLearnParaphrases}
-            onClick={() => setShowMobileLearnParaphrases((v) => !v)}
+            onClick={() => {
+              playTap();
+              setShowMobileLearnParaphrases((v) => !v);
+            }}
             className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-control)] px-1 text-sm font-medium text-ink-secondary cursor-pointer ui-pressable"
           >
             <span>同義替換 ({entry.paraphrases.length})</span>
@@ -1141,22 +1194,25 @@ export function StudyCardPrompt({
               size="icon"
               aria-pressed={isStarred}
               aria-label={isStarred ? `取消收藏 ${entry.word}` : `收藏 ${entry.word}`}
-              onClick={() => onToggleStar(entry.id)}
+              onClick={handleToggleStarClick}
               className={[
                 'shrink-0',
                 isStarred ? 'text-status-warn-text' : 'text-ink-tertiary',
               ].join(' ')}
             >
-              <span
-                ref={starIconRef}
-                className="inline-flex items-center justify-center"
-              >
-                <Star
-                  className="size-4"
-                  strokeWidth={1.75}
-                  fill={isStarred ? 'currentColor' : 'none'}
-                  aria-hidden="true"
-                />
+              <span className="relative inline-flex items-center justify-center">
+                <SparkleBurst burstKey={starBurstKey} tone="gold" size={32} />
+                <span
+                  ref={starIconRef}
+                  className="inline-flex items-center justify-center"
+                >
+                  <Star
+                    className="size-4"
+                    strokeWidth={1.75}
+                    fill={isStarred ? 'currentColor' : 'none'}
+                    aria-hidden="true"
+                  />
+                </span>
               </span>
             </Button>
           </div>
@@ -1331,6 +1387,7 @@ export function StudyCardPrompt({
                       variant="ghost"
                       size="sm"
                       onClick={() => {
+                        playTap();
                         setShowAudioZhHint((v) => !v);
                         refocusInputOnDesktop();
                       }}
@@ -1439,32 +1496,46 @@ export function StudyCardPrompt({
                 role="status"
                 className="flex-1 min-w-0 flex items-start gap-2 text-sm sm:text-base font-medium focus:outline-none"
               >
-                <MotionPop
-                  y={0}
-                  initialScale={0.9}
-                  delight={wasObjectiveCorrect}
-                  className="inline-flex shrink-0 mt-0.5"
+                <span
+                  className={[
+                    'relative inline-flex shrink-0 mt-0.5 items-center justify-center',
+                    !wasObjectiveCorrect && !revealedByGiveUp
+                      ? 'ui-wrong-shake motion-reduce:animate-none'
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
-                  {wasObjectiveCorrect ? (
-                    <CheckCircle2
-                      className="size-5 shrink-0"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  ) : feedbackTone === 'warn' ? (
-                    <AlertCircle
-                      className="size-5 shrink-0"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <XCircle
-                      className="size-5 shrink-0"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
+                  {wasObjectiveCorrect && (
+                    <SparkleBurst burstKey={answerBurstKey} tone="pine" size={30} />
                   )}
-                </MotionPop>
+                  <MotionPop
+                    y={0}
+                    initialScale={0.9}
+                    delight={wasObjectiveCorrect}
+                    className="inline-flex shrink-0"
+                  >
+                    {wasObjectiveCorrect ? (
+                      <CheckCircle2
+                        className="size-5 shrink-0"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    ) : feedbackTone === 'warn' ? (
+                      <AlertCircle
+                        className="size-5 shrink-0"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <XCircle
+                        className="size-5 shrink-0"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </MotionPop>
+                </span>
                 <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className="leading-snug">{feedbackText}</span>
                   {usedHeavyHints && (
@@ -1630,7 +1701,10 @@ export function StudyCardPrompt({
                 type="button"
                 aria-expanded={showDetails}
                 aria-controls={detailsPanelId}
-                onClick={() => setShowDetails((prev) => !prev)}
+                onClick={() => {
+                  playTap();
+                  setShowDetails((prev) => !prev);
+                }}
                 className="flex min-h-11 pointer-fine:min-h-9 w-full items-center justify-between gap-2 rounded-[var(--radius-control)] px-1.5 py-1.5 text-left text-xs sm:text-sm font-medium text-ink-secondary cursor-pointer ui-pressable ui-hover-surface motion-reduce:transition-none"
               >
                 <span className="min-w-0 truncate">

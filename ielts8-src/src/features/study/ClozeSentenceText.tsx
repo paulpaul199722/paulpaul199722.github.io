@@ -21,9 +21,9 @@ const BLANK_TOKEN = '______';
 const BLANK_STATE_EXTRA: Record<ClozeBlankState, string> = {
   empty: 'bg-paper-recessed/75 text-ink-muted',
   filled: 'font-medium',
-  correct: 'font-semibold',
-  warn: 'font-semibold',
-  wrong: 'font-semibold',
+  correct: 'font-semibold ring-1 ring-status-ok-border/60',
+  warn: 'font-semibold ring-1 ring-status-warn-border/60',
+  wrong: 'font-semibold ring-1 ring-status-err-border/60',
 };
 
 export function ClozeSentenceText({
@@ -77,14 +77,19 @@ export function ClozeSentenceText({
         {isRevealed ? (
           <m.span
             key={`cloze-reveal-${resolvedState}-${displayText}`}
+            data-cloze-revealed="true"
             initial={
               IS_TEST_ENV
                 ? false
                 : reducedMotion
                   ? { opacity: 0.72 }
-                  : { opacity: 0.65, scale: 0.96 }
+                  : { opacity: 0.55, y: 4, scale: 0.95 }
             }
-            animate={{ opacity: 1, scale: 1 }}
+            animate={
+              reducedMotion
+                ? { opacity: 1 }
+                : { opacity: 1, y: 0, scale: 1 }
+            }
             transition={
               reducedMotion
                 ? TRANSITION_REDUCED

@@ -30,7 +30,9 @@ import {
   m,
   useIsPresent,
   useReducedMotion,
+  type Variants,
 } from '../../lib/motion';
+import { playSwitch, playTap } from '../../lib/soundFx';
 import {
   FLOOR2_CARD_COUNT,
   MATURE_BOX_LEVEL,
@@ -66,48 +68,75 @@ function formatTimer(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+type DeckExitDirection = -1 | 1;
+
+const STUDY_DECK_CARD_VARIANTS: Variants = {
+  initial: {
+    y: 12,
+    scale: 0.965,
+    opacity: 0,
+  },
+  animate: {
+    x: 0,
+    y: 0,
+    rotate: 0,
+    scale: 1,
+    opacity: 1,
+    transition: {
+      ...SPRING_SNAPPY,
+      opacity: { duration: 0.18, ease: EASE_OUT_EXPO },
+    },
+  },
+  exit: (direction: DeckExitDirection = -1) => ({
+    x: direction > 0 ? 36 : -36,
+    rotate: direction > 0 ? 2.2 : -2.2,
+    scale: 0.97,
+    opacity: 0,
+    transition: {
+      duration: DUR_FAST,
+      ease: EASE_OUT_EXPO,
+    },
+  }),
+};
+
+const STUDY_DECK_CARD_REDUCED_VARIANTS: Variants = {
+  initial: { opacity: 0 },
+  animate: {
+    opacity: 1,
+    transition: TRANSITION_REDUCED,
+  },
+  exit: {
+    opacity: 0,
+    transition: { duration: 0.12, ease: EASE_OUT_EXPO },
+  },
+};
+
 interface StudyCardTransitionSlotProps {
   reducedMotion: boolean;
+  exitDirection: DeckExitDirection;
   children: ReactNode;
 }
 
 const StudyCardTransitionSlot = forwardRef<HTMLDivElement, StudyCardTransitionSlotProps>(
-  function StudyCardTransitionSlot({ reducedMotion, children }, ref) {
+  function StudyCardTransitionSlot({ reducedMotion, exitDirection, children }, ref) {
     const isPresent = useIsPresent();
 
     return (
       <m.div
         ref={ref}
+        custom={exitDirection}
+        variants={
+          reducedMotion ? STUDY_DECK_CARD_REDUCED_VARIANTS : STUDY_DECK_CARD_VARIANTS
+        }
+        initial="initial"
+        animate="animate"
+        exit="exit"
         aria-hidden={!isPresent || undefined}
-        initial={
-          reducedMotion
-            ? { opacity: 0 }
-            : { x: 20, opacity: 0, scale: 0.985 }
+        className={
+          isPresent
+            ? 'relative z-10 w-full'
+            : 'relative z-20 w-full pointer-events-none select-none'
         }
-        animate={{
-          x: 0,
-          opacity: 1,
-          scale: 1,
-          transition: reducedMotion
-            ? TRANSITION_REDUCED
-            : {
-                ...SPRING_SNAPPY,
-                opacity: { duration: 0.17, ease: EASE_OUT_EXPO },
-              },
-        }}
-        exit={
-          reducedMotion
-            ? {
-                opacity: 0,
-                transition: { duration: 0.12, ease: EASE_OUT_EXPO },
-              }
-            : {
-                x: -16,
-                opacity: 0,
-                transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
-              }
-        }
-        className={isPresent ? 'w-full' : 'w-full pointer-events-none select-none'}
       >
         {children}
       </m.div>
@@ -145,6 +174,7 @@ export function StudySession({
   });
 
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [exitDirection, setExitDirection] = useState<DeckExitDirection>(-1);
   const [isComplete, setIsComplete] = useState(false);
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
@@ -200,14 +230,21 @@ export function StudySession({
   const existingTodayLog = state.dailyLogs[todayStr];
 
   const handleToggleAccent = () => {
+    playTap();
     const nextAccent: AccentLocale =
       state.settings.accent === 'en-GB' ? 'en-US' : 'en-GB';
     updateSettings({ accent: nextAccent });
   };
 
   const handleToggleRate = () => {
+    playTap();
     const nextRate: SpeechRate = state.settings.speechRate === 1 ? 0.85 : 1;
     updateSettings({ speechRate: nextRate });
+  };
+
+  const handleTogglePause = () => {
+    playTap();
+    setIsPaused((p) => !p);
   };
 
   const handleRequestExit = () => {
@@ -369,6 +406,8 @@ export function StudySession({
           durationSec: elapsedSec,
         });
       } else {
+        setExitDirection(rating === 'good' ? 1 : -1);
+        playSwitch();
         setCurrentIndex(nextIndex);
       }
     },
@@ -491,6 +530,7 @@ export function StudySession({
 
   const starredSet = new Set(state.starredIds ?? []);
   const progressValue = Math.min(currentIndex + 1, queue.length);
+  const remainingCards = Math.max(0, queue.length - currentIndex);
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 overscroll-y-contain pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
@@ -542,7 +582,7 @@ export function StudySession({
                 type="button"
                 aria-label={isPaused ? '繼續計時' : '暫停計時'}
                 title={isPaused ? '繼續計時' : '暫停計時'}
-                onClick={() => setIsPaused((p) => !p)}
+                onClick={handleTogglePause}
                 className="relative inline-flex size-8 pointer-fine:size-7 items-center justify-center rounded-full text-ink-secondary cursor-pointer ui-pressable ui-hover-surface motion-reduce:transition-none"
               >
                 <span
@@ -636,27 +676,49 @@ export function StudySession({
         </MotionCollapse>
       </header>
 
-      {/* Active Study Card with Directional Forward Slide Transition */}
+      {/* Active Study Card with 3D Stacked Paper Deck & Physical Flip Transition */}
       {currentCard && (
-        <div className="relative -mx-1 px-1 pb-1 overflow-x-clip">
-          {IS_TEST_ENV ? (
-            <StudyCardPrompt
-              key={`${currentCard.entry.id}-${currentCard.attemptKey}`}
-              item={currentCard}
-              isStarred={starredSet.has(currentCard.entry.id)}
-              onToggleStar={toggleStarred}
-              speech={speech}
-              geminiSkillName={state.settings.geminiSkillName}
-              onGrade={handleGrade}
-              onDraftChange={setHasUnsavedDraft}
-            />
-          ) : (
-            <AnimatePresence mode="popLayout" initial={false}>
-              <StudyCardTransitionSlot
-                key={`${currentCard.entry.id}-${currentCard.attemptKey}`}
-                reducedMotion={Boolean(reducedMotion)}
-              >
+        <div
+          data-deck-remaining={remainingCards}
+          className={[
+            'relative -mx-1 px-1 overflow-x-clip',
+            remainingCards > 2 ? 'pb-6' : remainingCards > 1 ? 'pb-4' : 'pb-1',
+          ].join(' ')}
+        >
+          <div className="relative">
+            {remainingCards > 2 && (
+              <m.div
+                aria-hidden="true"
+                data-deck-layer="2"
+                initial={
+                  IS_TEST_ENV || reducedMotion
+                    ? false
+                    : { opacity: 0, scale: 0.91, y: 22 }
+                }
+                animate={{ opacity: 0.35, scale: 0.93, y: 18 }}
+                transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+                className="pointer-events-none select-none absolute inset-0 z-[1] origin-bottom rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none"
+              />
+            )}
+            {remainingCards > 1 && (
+              <m.div
+                aria-hidden="true"
+                data-deck-layer="1"
+                initial={
+                  IS_TEST_ENV || reducedMotion
+                    ? false
+                    : { opacity: 0, scale: 0.94, y: 14 }
+                }
+                animate={{ opacity: 0.65, scale: 0.965, y: 10 }}
+                transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SNAPPY}
+                className="pointer-events-none select-none absolute inset-0 z-[2] origin-bottom rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none"
+              />
+            )}
+
+            {IS_TEST_ENV ? (
+              <div className="relative z-10 w-full">
                 <StudyCardPrompt
+                  key={`${currentCard.entry.id}-${currentCard.attemptKey}`}
                   item={currentCard}
                   isStarred={starredSet.has(currentCard.entry.id)}
                   onToggleStar={toggleStarred}
@@ -665,9 +727,27 @@ export function StudySession({
                   onGrade={handleGrade}
                   onDraftChange={setHasUnsavedDraft}
                 />
-              </StudyCardTransitionSlot>
-            </AnimatePresence>
-          )}
+              </div>
+            ) : (
+              <AnimatePresence mode="popLayout" initial={false} custom={exitDirection}>
+                <StudyCardTransitionSlot
+                  key={`${currentCard.entry.id}-${currentCard.attemptKey}`}
+                  reducedMotion={Boolean(reducedMotion)}
+                  exitDirection={exitDirection}
+                >
+                  <StudyCardPrompt
+                    item={currentCard}
+                    isStarred={starredSet.has(currentCard.entry.id)}
+                    onToggleStar={toggleStarred}
+                    speech={speech}
+                    geminiSkillName={state.settings.geminiSkillName}
+                    onGrade={handleGrade}
+                    onDraftChange={setHasUnsavedDraft}
+                  />
+                </StudyCardTransitionSlot>
+              </AnimatePresence>
+            )}
+          </div>
         </div>
       )}
     </div>
