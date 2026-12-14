@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   BarChart3,
   BookOpen,
   CloudOff,
@@ -77,28 +78,32 @@ function getCompactSyncDisplay(syncStatus: SyncStatus): CompactSyncDisplay {
     case 'syncing':
       return {
         shortLabel: '同步中…',
-        toneClass: 'text-ink-secondary border-hairline-default bg-paper-canvas hover:bg-paper-hover',
+        toneClass:
+          'text-ink-secondary border-hairline-default bg-paper-surface ui-btn-secondary',
         Icon: RefreshCw,
         spinning: true,
       };
     case 'synced':
       return {
         shortLabel: pending > 0 ? `待同步 ${pending}` : '已同步',
-        toneClass: 'text-ink-secondary border-hairline-default bg-paper-canvas hover:bg-paper-hover',
+        toneClass:
+          'text-ink-secondary border-hairline-default bg-paper-surface ui-btn-secondary',
         dotClass: pending > 0 ? 'bg-status-warn-text' : 'bg-status-ok-text',
         spinning: false,
       };
     case 'offline':
       return {
         shortLabel: pending > 0 ? `離線 · ${pending}` : '離線已存',
-        toneClass: 'text-ink-secondary border-hairline-default bg-paper-canvas hover:bg-paper-hover',
+        toneClass:
+          'text-ink-secondary border-hairline-default bg-paper-surface ui-btn-secondary',
         Icon: CloudOff,
         spinning: false,
       };
     case 'error':
       return {
         shortLabel: pending > 0 ? `同步受阻 · ${pending}` : '同步受阻',
-        toneClass: 'text-status-warn-text border-status-warn-border bg-status-warn-bg',
+        toneClass:
+          'text-status-warn-text border-status-warn-border bg-status-warn-bg',
         Icon: AlertCircle,
         spinning: false,
       };
@@ -106,7 +111,8 @@ function getCompactSyncDisplay(syncStatus: SyncStatus): CompactSyncDisplay {
     default:
       return {
         shortLabel: pending > 0 ? `待同步 ${pending}` : '本機已存',
-        toneClass: 'text-ink-secondary border-hairline-default bg-paper-canvas hover:bg-paper-hover',
+        toneClass:
+          'text-ink-secondary border-hairline-default bg-paper-surface ui-btn-secondary',
         dotClass: pending > 0 ? 'bg-status-warn-text' : 'bg-ink-muted',
         spinning: false,
       };
@@ -126,11 +132,15 @@ export function AppShell({
 }: AppShellProps) {
   const [editorFocused, setEditorFocused] = useState(false);
   const [isCompactViewport, setIsCompactViewport] = useState(readIsCompactViewport);
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() => resolveTheme(theme));
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() =>
+    resolveTheme(theme)
+  );
 
   useEffect(() => {
     setResolvedTheme(resolveTheme(theme));
-    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) {
+      return;
+    }
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => setResolvedTheme(media.matches ? 'dark' : 'light');
     media.addEventListener?.('change', handleChange);
@@ -185,50 +195,57 @@ export function AppShell({
       <div className="app-shell" data-chapter={resolvedChapter}>
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-[2px] focus:bg-paper-surface focus:border focus:border-ink-primary focus:px-3.5 focus:py-2 focus:text-sm focus:font-medium focus:text-ink-primary"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-[var(--radius-control)] focus:bg-paper-surface focus:border focus:border-pine-solid focus:px-3.5 focus:py-2 focus:text-sm focus:font-medium focus:text-ink-primary focus:shadow-[var(--shadow-popover)] dark:focus:shadow-none"
         >
           跳至主要內容
         </a>
 
         {!hideNavigation && (
-          <header className="sticky top-0 z-30 safe-top bg-[var(--bg)] border-b border-hairline-default @container">
-            <div className="mx-auto flex min-h-14 py-1 flex-wrap max-w-5xl items-center justify-between gap-x-2 gap-y-1.5 px-2.5 sm:px-6">
-              {/* Left: Quiet /home/ backlink + Bodoni Moda masthead (never collapses at md+) */}
-              <div className="order-1 flex flex-wrap md:flex-nowrap items-center gap-1 sm:gap-2.5 min-w-0 max-w-full md:shrink-0 @min-[54em]:flex-1">
+          <header className="sticky top-0 z-30 safe-top bg-paper-canvas/92 backdrop-blur-md border-b border-hairline-subtle @container">
+            <div className="mx-auto flex min-h-14 sm:min-h-16 py-1.5 flex-wrap w-full max-w-5xl items-center justify-between gap-x-2.5 sm:gap-x-4 gap-y-1.5 px-4 sm:px-6 lg:px-8">
+              {/* Left: Quiet /home/ portal backlink + Oxford Pine folio colophon & IELTS 8.0 wordmark */}
+              <div className="order-1 flex items-center gap-1 sm:gap-2 min-w-0 max-w-full md:shrink-0 @min-[54em]:flex-1">
                 <a
                   href="/home/"
                   aria-label="返回 Paul 首頁"
-                  className="inline-flex min-h-11 shrink-0 items-center gap-1 -ml-1.5 px-1.5 rounded-[2px] text-xs font-medium tracking-[0.16em] sm:tracking-[0.22em] text-ink-muted hover:text-ink-primary whitespace-nowrap ui-pressable"
+                  title="返回 Paul 首頁"
+                  className="inline-flex size-11 -ml-2 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-ink-tertiary ui-pressable ui-hover-control"
                 >
-                  <span aria-hidden="true">←</span>
-                  <span translate="no">PAUL</span>
+                  <ArrowLeft
+                    className="size-4 shrink-0"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
                 </a>
-                <span aria-hidden="true" className="text-hairline-strong select-none shrink-0">
-                  /
-                </span>
                 <button
                   type="button"
                   onClick={() => onTabChange('today')}
-                  className="relative inline-flex min-h-11 min-w-0 md:shrink-0 items-center px-1 rounded-[2px] text-left cursor-pointer ui-pressable"
+                  className="relative inline-flex min-h-11 min-w-0 md:shrink-0 items-center gap-2.5 rounded-[var(--radius-control)] px-1.5 py-1 text-left cursor-pointer ui-pressable ui-hover-surface"
                 >
-                  <span className="inline-flex items-baseline gap-1.5 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-badge)] bg-pine-solid text-on-accent font-editorial text-[0.8125rem] font-semibold leading-none tracking-tight tabular-nums-data select-none"
+                  >
+                    8.0
+                  </span>
+                  <span className="flex flex-col min-w-0 leading-none">
                     <span
                       translate="no"
-                      className="type-masthead text-base sm:text-[1.125rem] text-ink-primary whitespace-nowrap"
+                      className="type-masthead text-[0.9375rem] sm:text-[1.0625rem] text-ink-primary whitespace-nowrap"
                     >
                       IELTS 8.0
                     </span>
-                    <span className="hidden lg:inline font-ipa text-[11px] text-ink-muted whitespace-nowrap">
-                      2027
+                    <span className="hidden lg:block mt-1 text-[11px] font-medium leading-none text-ink-tertiary whitespace-nowrap">
+                      每日 10 分鐘
                     </span>
                   </span>
                 </button>
               </div>
 
-              {/* Center: Desktop hairline chapter navigation (wraps cleanly onto row 2 when width is tight or text-zoomed) */}
+              {/* Center: Desktop horizontal capsule navigation (zero font-weight shift, wraps gracefully at zoom) */}
               <nav
                 aria-label="主要導覽"
-                className="order-3 hidden md:flex w-full flex-wrap items-stretch justify-center gap-1 border-t border-hairline-default pt-1 @min-[54em]:order-2 @min-[54em]:w-auto @min-[54em]:shrink-0 @min-[54em]:border-t-0 @min-[54em]:pt-0"
+                className="order-3 hidden md:flex w-full flex-wrap items-center justify-center gap-1 border-t border-hairline-subtle pt-1.5 @min-[54em]:order-2 @min-[54em]:w-auto @min-[54em]:shrink-0 @min-[54em]:border-t-0 @min-[54em]:pt-0"
               >
                 {NAV_ITEMS.map((item) => {
                   const isActive = activeTab === item.id;
@@ -239,32 +256,20 @@ export function AppShell({
                       aria-current={isActive ? 'page' : undefined}
                       onClick={() => onTabChange(item.id)}
                       className={[
-                        'relative inline-flex min-h-11 pointer-fine:min-h-10 items-center justify-center gap-1.5 rounded-none border-0 bg-transparent',
-                        'px-3.5 py-2 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable',
+                        'relative inline-flex min-h-11 items-center justify-center rounded-full border',
+                        'px-4 py-2 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable',
                         isActive
-                          ? 'text-ink-primary'
-                          : 'text-ink-muted hover:text-ink-primary',
+                          ? 'bg-pine-tint text-pine-ink border-pine-tint-border'
+                          : 'border-transparent bg-transparent text-ink-secondary ui-btn-ghost',
                       ].join(' ')}
                     >
-                      {isActive && (
-                        <span
-                          aria-hidden="true"
-                          className="size-1 rounded-full bg-ink-primary shrink-0"
-                        />
-                      )}
                       <span>{item.label}</span>
-                      {isActive && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-x-2 -bottom-px h-[1.5px] bg-ink-primary"
-                        />
-                      )}
                     </button>
                   );
                 })}
               </nav>
 
-              {/* Right: Clean >=44px neutral sync button (zero overlapping hit-extender) + 44px ThemeToggle */}
+              {/* Right: Calm rounded sync capsule + compact ThemeToggle */}
               <div className="order-2 ml-auto flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 max-w-full @min-[54em]:order-3 @min-[54em]:ml-0 @min-[54em]:flex-1">
                 <button
                   type="button"
@@ -272,8 +277,8 @@ export function AppShell({
                   aria-label={`雲端同步與設定（${syncStatus.label}）`}
                   title={syncStatus.label}
                   className={[
-                    'relative inline-flex min-h-11 max-w-[8.25rem] sm:max-w-[10.5rem] items-center gap-1.5 rounded-[2px] border',
-                    'px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
+                    'relative inline-flex min-h-11 max-w-[9.5rem] sm:max-w-[11.5rem] items-center gap-1.5 sm:gap-2 rounded-full border',
+                    'px-2.5 sm:px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
                     syncDisplay.toneClass,
                   ].join(' ')}
                 >
@@ -281,7 +286,9 @@ export function AppShell({
                     <SyncIcon
                       className={[
                         'size-3.5 shrink-0',
-                        syncDisplay.spinning ? 'text-ink-primary animate-spin motion-reduce:animate-none' : '',
+                        syncDisplay.spinning
+                          ? 'text-pine-ink animate-spin motion-reduce:animate-none'
+                          : '',
                       ]
                         .filter(Boolean)
                         .join(' ')}
@@ -296,7 +303,7 @@ export function AppShell({
                       aria-hidden="true"
                     />
                   )}
-                  <span className="min-w-0 truncate font-ipa tabular-nums-data">
+                  <span className="min-w-0 truncate tabular-nums-data">
                     {syncDisplay.shortLabel}
                   </span>
                   <Settings2
@@ -305,7 +312,12 @@ export function AppShell({
                   />
                 </button>
 
-                <ThemeToggle value={theme} onChange={onThemeChange} compact />
+                <ThemeToggle
+                  value={theme}
+                  onChange={onThemeChange}
+                  compact
+                  className="-mr-1.5"
+                />
               </div>
             </div>
           </header>
@@ -315,12 +327,12 @@ export function AppShell({
           id="main-content"
           tabIndex={-1}
           className={[
-            'relative z-10 flex-1 w-full mx-auto focus:outline-none',
+            'relative z-10 flex-1 w-full mx-auto focus:outline-none [&>*]:mx-auto',
             hideNavigation
-              ? 'max-w-3xl px-4 sm:px-6 pt-0 pb-[calc(2rem+env(safe-area-inset-bottom,0px))]'
+              ? 'max-w-3xl px-4 sm:px-6 lg:px-8 pt-0 pb-[calc(2rem+env(safe-area-inset-bottom,0px))]'
               : hideMobileBottomNav
-                ? 'max-w-5xl px-4 sm:px-6 pt-5 sm:pt-7 pb-6 md:pb-12'
-                : 'max-w-5xl px-4 sm:px-6 pt-5 sm:pt-7 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:pb-12',
+                ? 'max-w-5xl px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-6 md:pb-12'
+                : 'max-w-5xl px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-12',
           ].join(' ')}
         >
           {children}
@@ -329,9 +341,9 @@ export function AppShell({
         {!hideMobileBottomNav && (
           <nav
             aria-label="行動版底部導覽"
-            className="md:hidden fixed inset-x-0 bottom-0 z-30 bg-[var(--bg)] border-t border-hairline-default safe-bottom"
+            className="md:hidden fixed inset-x-0 bottom-0 z-30 bg-paper-surface/95 backdrop-blur-md border-t border-hairline-default pb-[env(safe-area-inset-bottom,0px)]"
           >
-            <div className="mx-auto grid h-16 max-w-lg grid-cols-4 gap-1 px-2 py-1">
+            <div className="mx-auto grid h-16 max-w-lg grid-cols-4 gap-1 px-2 py-1.5">
               {NAV_ITEMS.map(({ id, label, Icon }) => {
                 const isActive = activeTab === id;
                 return (
@@ -341,21 +353,28 @@ export function AppShell({
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => onTabChange(id)}
                     className={[
-                      'relative flex min-h-12 min-w-0 overflow-hidden flex-col items-center justify-center gap-0.5 rounded-none',
-                      'px-1 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
+                      'relative flex min-h-12 min-w-0 overflow-hidden flex-col items-center justify-center gap-0.5 rounded-[var(--radius-inner)]',
+                      'px-1 py-0.5 text-xs font-medium whitespace-nowrap cursor-pointer ui-pressable',
                       isActive
-                        ? 'text-ink-primary'
-                        : 'text-ink-muted hover:text-ink-primary',
+                        ? 'text-pine-ink'
+                        : 'text-ink-tertiary ui-tab-inactive',
                     ].join(' ')}
                   >
                     <span
                       aria-hidden="true"
                       className={[
-                        'absolute inset-x-3 top-0 h-[1.5px] transition-opacity duration-150 motion-reduce:transition-none',
-                        isActive ? 'bg-ink-primary opacity-100' : 'opacity-0',
+                        'inline-flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-150 motion-reduce:transition-none',
+                        isActive
+                          ? 'bg-pine-tint text-pine-ink'
+                          : 'bg-transparent text-current',
                       ].join(' ')}
-                    />
-                    <Icon className="size-5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                    >
+                      <Icon
+                        className="size-[19px] shrink-0"
+                        strokeWidth={isActive ? 2 : 1.65}
+                        aria-hidden="true"
+                      />
+                    </span>
                     <span className="truncate max-w-full leading-tight">{label}</span>
                   </button>
                 );

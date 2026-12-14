@@ -225,11 +225,25 @@ export function App() {
         <div
           aria-busy="true"
           aria-label="載入學習資料中…"
-          className="mx-auto max-w-3xl space-y-5"
+          className="mx-auto w-full max-w-4xl space-y-5"
         >
-          <div className="h-7 w-44 rounded-[2px] bg-paper-recessed" />
-          <div className="h-24 border border-hairline-default bg-paper-surface" />
-          <div className="h-52 border border-hairline-default bg-paper-surface" />
+          <div className="flex items-center justify-between gap-4">
+            <div className="h-7 w-44 rounded-[var(--radius-badge)] bg-paper-recessed animate-pulse motion-reduce:animate-none" />
+            <div className="h-4 w-24 rounded-full bg-paper-recessed animate-pulse motion-reduce:animate-none" />
+          </div>
+
+          <div className="rounded-[var(--radius-card)] border border-hairline-default bg-paper-surface p-5 sm:p-6 shadow-[var(--shadow-card)] dark:shadow-none space-y-4">
+            <div className="h-5 w-36 rounded-[var(--radius-badge)] bg-paper-recessed animate-pulse motion-reduce:animate-none" />
+            <div className="h-12 w-full rounded-[var(--radius-control)] bg-paper-recessed animate-pulse motion-reduce:animate-none" />
+            <div className="h-11 w-full sm:w-52 rounded-[var(--radius-control)] bg-paper-recessed/70 animate-pulse motion-reduce:animate-none" />
+          </div>
+
+          <div className="rounded-[var(--radius-card)] border border-hairline-default bg-paper-surface p-5 sm:p-6 shadow-[var(--shadow-card)] dark:shadow-none space-y-3">
+            <div className="h-4 w-28 rounded-[var(--radius-badge)] bg-paper-recessed animate-pulse motion-reduce:animate-none" />
+            <div className="h-12 w-full rounded-[var(--radius-inner)] bg-paper-recessed/75 animate-pulse motion-reduce:animate-none" />
+            <div className="h-12 w-full rounded-[var(--radius-inner)] bg-paper-recessed/65 animate-pulse motion-reduce:animate-none" />
+            <div className="h-12 w-full rounded-[var(--radius-inner)] bg-paper-recessed/55 animate-pulse motion-reduce:animate-none" />
+          </div>
         </div>
       );
     }
