@@ -19,7 +19,7 @@ import {
   computeKpiMetrics,
   formatLocalDate,
 } from '../../lib/srs';
-import { Button } from '../../components/ui';
+import { Badge, Button, Card, POS_LABELS } from '../../components/ui';
 import type { AppTab } from '../../components/layout/AppShell';
 
 export interface StartStudyOptions {
@@ -32,11 +32,22 @@ export interface HomeViewProps {
 }
 
 function formatDurationLabel(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  if (mins <= 0) return `${secs}s`;
-  if (secs === 0) return `${mins}m`;
-  return `${mins}m ${secs}s`;
+  const safeSeconds = Math.max(0, Math.round(seconds));
+  const mins = Math.floor(safeSeconds / 60);
+  const secs = safeSeconds % 60;
+  if (mins <= 0) return `${secs} 秒`;
+  if (secs === 0) return `${mins} 分鐘`;
+  return `${mins} 分 ${secs} 秒`;
+}
+
+function formatQueueBadge(total: number, dueCount: number, newCount: number): string {
+  if (dueCount > 0 && newCount > 0) {
+    return `共 ${total} 張 · ${dueCount} 複習 ＋ ${newCount} 新詞`;
+  }
+  if (dueCount > 0) {
+    return `共 ${dueCount} 張到期複習`;
+  }
+  return `共 ${newCount} 張新詞`;
 }
 
 export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
@@ -48,7 +59,7 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   });
 
   const {
-    todayDateShort,
+    todayDateLabel,
     todayLog,
     kpi,
     dailyQueue,
@@ -58,9 +69,12 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   } = useMemo(() => {
     const now = new Date();
     const todayStr = formatLocalDate(now);
-    const datePart = new Intl.DateTimeFormat('zh-HK', {
+    const monthDay = new Intl.DateTimeFormat('zh-HK', {
       month: 'long',
       day: 'numeric',
+    }).format(now);
+    const weekday = new Intl.DateTimeFormat('zh-HK', {
+      weekday: 'short',
     }).format(now);
 
     const computedKpi = computeKpiMetrics({
@@ -76,7 +90,7 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
     const dueCountInDaily = dQueue.items.filter((item) => !item.isNew).length;
 
     return {
-      todayDateShort: datePart,
+      todayDateLabel: `${monthDay} · ${weekday}`,
       todayLog: state.dailyLogs[todayStr],
       kpi: computedKpi,
       dailyQueue: dQueue,
@@ -99,364 +113,610 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
   const canBonusNew =
     !hasDailyItems && extraNewCount > 0 && !dailyQueue.backlogPausedNew;
 
-  const queueBriefParts: string[] = [];
-  if (dueInDaily > 0) queueBriefParts.push(`${dueInDaily} 複習`);
-  if (dailyQueue.newCount > 0) queueBriefParts.push(`${dailyQueue.newCount} 新詞`);
-  const headerMeta =
-    queueBriefParts.length > 0
-      ? `${todayDateShort} · ${queueBriefParts.join(' + ')}`
-      : todayDateShort;
+  const queueBreakdown = [
+    dueInDaily > 0 ? `${dueInDaily} 複習` : '',
+    dailyQueue.newCount > 0 ? `${dailyQueue.newCount} 新詞` : '',
+  ]
+    .filter(Boolean)
+    .join(' ＋ ');
+  const queueBadgeLabel = formatQueueBadge(
+    dailyQueue.items.length,
+    dueInDaily,
+    dailyQueue.newCount,
+  );
+  const sundayGoalReached = kpi.weeklyUsedWordsCount >= kpi.weeklyUsedWordsGoal;
+
+  const primaryPendingDescription = useMemo(() => {
+    if (isFirstDay) {
+      return `先從 ${dailyQueue.newCount || DAILY_NEW_WORD_LIMIT} 個高頻核心新詞開始，配合英式發音與語境例句，約 10 分鐘建立第一步節奏。`;
+    }
+    if (dueInDaily > 0 && dailyQueue.newCount > 0) {
+      return `包含 ${dueInDaily} 張到期複習與 ${dailyQueue.newCount} 個新詞，循序完成回憶與拼寫練習。`;
+    }
+    if (dueInDaily > 0) {
+      return `專注鞏固 ${dueInDaily} 張到期複習詞卡，把記憶曲線穩穩推進下一個 Box。`;
+    }
+    return `今日先學習 ${dailyQueue.newCount} 個全新 Band 8.0 學術詞彙，輕鬆推進進度。`;
+  }, [dailyQueue.newCount, dueInDaily, isFirstDay]);
 
   return (
-    <div className="max-w-3xl space-y-6 sm:space-y-7">
-      {/* Ultra-Clean Architectural Poster Top Bar */}
-      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 border-b border-hairline-strong pb-3.5">
-        {isFirstDay ? (
-          <h1
-            lang="en"
-            className="min-w-0 type-display-num text-[1.875rem] sm:text-[2.25rem] text-ink-primary"
-          >
-            Day 1
-          </h1>
-        ) : (
-          <h1 className="type-title min-w-0 break-words">今日訓練</h1>
-        )}
-        <p className="min-w-0 text-xs sm:text-sm text-ink-tertiary tabular-nums-data">
-          {isFirstDay
-            ? `${todayDateShort} · ${dailyQueue.newCount || DAILY_NEW_WORD_LIMIT} 新詞`
-            : headerMeta}
-        </p>
+    <div className="mx-auto max-w-3xl space-y-6">
+      {/* Warm Editorial Page Header */}
+      <header className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="type-label text-ink-tertiary tabular-nums-data">
+            {todayDateLabel}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isFirstDay ? (
+              <Badge tone="neutral" size="sm">
+                每日 10 分鐘計畫
+              </Badge>
+            ) : hasDailyItems ? (
+              <>
+                {dueInDaily > 0 && (
+                  <Badge tone="neutral" size="sm">
+                    待複習 {dueInDaily}
+                  </Badge>
+                )}
+                {dailyQueue.newCount > 0 && (
+                  <Badge tone="pine" size="sm">
+                    新詞 {dailyQueue.newCount}
+                  </Badge>
+                )}
+              </>
+            ) : (
+              <Badge tone="ok" size="sm">
+                今日已打卡
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          {isFirstDay ? (
+            <>
+              <h1 className="type-title text-ink-primary">
+                Day 1 · 展開你的 IELTS 8.0 習慣
+              </h1>
+              <p className="type-body text-ink-secondary">
+                每日 10 分鐘不趕進度，把日常 B2 職場用字逐步升級成精準 Band 8.0 表達。
+              </p>
+            </>
+          ) : (
+            <h1 className="type-title text-ink-primary">今日訓練</h1>
+          )}
+        </div>
       </header>
 
-      {/* Returning 4-Column Stark Numeral Strip (zero helper captions underneath) */}
+      {/* Returning Activity Tracker Strip (Babbel Activity Tracker × Vocabulary Streak, zero nested cards) */}
       {!isFirstDay && (
-        <section
-          aria-label="學習指標"
-          className="grid grid-cols-2 lg:grid-cols-4 border-b border-hairline-default"
-        >
-          <div className="min-w-0 py-3 pr-2.5 sm:pr-4">
-            <p className="type-label text-ink-secondary">連續</p>
-            <p className="mt-1 flex items-baseline">
-              <span
-                lang="en"
-                className="type-display-num text-[clamp(1.375rem,3.4vw,3rem)] text-ink-primary"
-              >
-                {kpi.currentStreak}
-              </span>
-            </p>
+        <section aria-label="學習指標" className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="type-label text-ink-secondary">學習節奏</h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              rightIcon={<ChevronRight className="size-4" />}
+              onClick={() => onNavigateTab('dashboard')}
+              className="-mr-2 text-ink-secondary"
+            >
+              365 日熱力圖
+            </Button>
           </div>
 
-          <div className="min-w-0 py-3 pl-2.5 sm:pl-4 border-l border-hairline-default lg:px-5">
-            <p className="type-label text-ink-secondary">熟字</p>
-            <p className="mt-1 flex items-baseline">
-              <span
-                lang="en"
-                className="type-display-num text-[clamp(1.375rem,3.4vw,3rem)] text-ink-primary"
-              >
-                {kpi.matureCount}
-              </span>
-            </p>
-          </div>
+          <div className="overflow-hidden rounded-[var(--radius-card)] border border-hairline-subtle bg-paper-recessed">
+            <dl className="grid grid-cols-2 sm:grid-cols-4">
+              <div className="min-w-0 px-4 py-3.5">
+                <dt className="type-caption truncate text-ink-tertiary">連續天數</dt>
+                <dd className="mt-1 flex items-baseline gap-1">
+                  <span className="type-kpi text-ink-primary">
+                    {kpi.currentStreak}
+                  </span>
+                  <span className="type-caption text-ink-tertiary">天</span>
+                </dd>
+              </div>
 
-          <div className="min-w-0 py-3 pr-2.5 sm:pr-4 border-t border-hairline-default lg:border-t-0 lg:border-l lg:px-5">
-            <p className="type-label text-ink-secondary">活躍</p>
-            <p className="mt-1 flex items-baseline">
-              <span
-                lang="en"
-                className="type-display-num text-[clamp(1.375rem,3.4vw,3rem)] text-ink-primary"
-              >
-                {kpi.checkedInDaysTotal}
-              </span>
-            </p>
-          </div>
+              <div className="min-w-0 border-l border-hairline-subtle px-4 py-3.5">
+                <dt className="type-caption truncate text-ink-tertiary">Box 5 熟字</dt>
+                <dd className="mt-1 flex items-baseline gap-1">
+                  <span className="type-kpi text-ink-primary">
+                    {kpi.matureCount}
+                  </span>
+                  <span className="type-caption text-ink-tertiary">詞</span>
+                </dd>
+              </div>
 
-          <div className="min-w-0 py-3 pl-2.5 sm:pl-4 border-t border-l border-hairline-default lg:border-t-0 lg:pl-5">
-            <p className="type-label text-ink-secondary">正確率</p>
-            <p className="mt-1 flex items-baseline">
-              {kpi.rolling7dAccuracyPercent !== null ? (
-                <span
-                  lang="en"
-                  className="type-display-num text-[clamp(1.375rem,3.4vw,3rem)] text-ink-primary"
-                >
-                  {`${kpi.rolling7dAccuracyPercent}%`}
-                </span>
-              ) : (
-                <span className="font-sans text-2xl font-light text-ink-muted">
-                  —
-                </span>
-              )}
-            </p>
+              <div className="min-w-0 border-t border-hairline-subtle px-4 py-3.5 sm:border-t-0 sm:border-l">
+                <dt className="type-caption truncate text-ink-tertiary">累積打卡</dt>
+                <dd className="mt-1 flex items-baseline gap-1">
+                  <span className="type-kpi text-ink-primary">
+                    {kpi.checkedInDaysTotal}
+                  </span>
+                  <span className="type-caption text-ink-tertiary">日</span>
+                </dd>
+              </div>
+
+              <div className="min-w-0 border-t border-l border-hairline-subtle px-4 py-3.5 sm:border-t-0">
+                <dt className="type-caption truncate text-ink-tertiary">7 日正確率</dt>
+                <dd className="mt-1 flex items-baseline gap-1">
+                  {kpi.rolling7dAccuracyPercent !== null ? (
+                    <span className="type-kpi text-ink-primary">
+                      {kpi.rolling7dAccuracyPercent}%
+                    </span>
+                  ) : (
+                    <span className="type-kpi font-normal text-ink-muted">—</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
           </div>
         </section>
       )}
 
-      {/* Calm Study Launchpad Sheet */}
-      <section
-        aria-label="今日訓練入口"
-        className="arch-sheet bg-paper-surface border border-hairline-default rounded-none px-4 py-5 sm:p-6 space-y-4"
-      >
-        {(todayLog || !hasDailyItems) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-hairline-default">
-            <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-status-ok-text">
-              <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-              <span>
-                {todayLog?.mode === 'floor2' ? '保底已完成' : '今日已完成'}
-              </span>
-            </h2>
-            {todayLog && (
-              <span className="min-w-0 text-xs sm:text-sm text-ink-tertiary tabular-nums-data">
-                {todayLog.cardsReviewed} 卡
-                {todayAccPercent !== null ? ` · ${todayAccPercent}%` : ''} ·{' '}
-                {formatDurationLabel(todayLog.durationSec)}
-              </span>
-            )}
-          </div>
-        )}
+      {/* Single-Focus Hero Today Launchpad Card (Babbel Hero Card, strictly 1 Primary Oxford Pine CTA) */}
+      <Card as="section" elevation="raised" padding="lg" aria-label="今日訓練入口">
+        <div className="space-y-5">
+          {/* State ② or Partial Completion Seal (Today Checked In) */}
+          {(todayLog || !hasDailyItems) && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3.5">
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-pine-tint-border bg-pine-tint text-pine-ink"
+                >
+                  <CheckCircle2 className="size-5" strokeWidth={1.75} />
+                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="type-section text-ink-primary">
+                      {todayLog?.mode === 'floor2' ? '保底已完成' : '今日已完成'}
+                    </h2>
+                    <Badge tone="ok" size="sm">
+                      {todayLog?.mode === 'floor2' ? '2 分鐘保底已打卡' : '10 分鐘達標'}
+                    </Badge>
+                  </div>
+                  <p className="type-body text-ink-secondary">
+                    {todayLog?.mode === 'floor2' && hasDailyItems
+                      ? `今日習慣已成功打卡；如仍有餘力，可升級完成餘下 ${dailyQueue.items.length} 張卡片（${queueBreakdown}）。`
+                      : hasDailyItems
+                        ? `今日已打卡，尚餘 ${dailyQueue.items.length} 張到期詞卡（${queueBreakdown}）可繼續溫習。`
+                        : '今日份量已全部清空，可以放鬆收工，或視精神狀態加碼新詞。'}
+                  </p>
+                </div>
+              </div>
 
-        {dailyQueue.backlogPausedNew && (
-          <div
-            role="status"
-            className="flex items-center gap-2 border-l-2 border-status-warn-border bg-status-warn-bg px-3 py-2 text-xs sm:text-sm text-status-warn-text tabular-nums-data"
-          >
-            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0">
-              待複習 {dailyQueue.dueCount} 詞 · 暫緩新詞
-            </span>
-          </div>
-        )}
+              {todayLog && (
+                <dl className="grid grid-cols-3 divide-x divide-hairline-subtle rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed py-3">
+                  <div className="min-w-0 px-2 text-center sm:px-3">
+                    <dt className="type-caption truncate text-ink-tertiary">今日張數</dt>
+                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                      {todayLog.cardsReviewed} 張
+                    </dd>
+                  </div>
+                  <div className="min-w-0 px-2 text-center sm:px-3">
+                    <dt className="type-caption truncate text-ink-tertiary">準確率</dt>
+                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                      {todayAccPercent !== null ? `${todayAccPercent}%` : '—'}
+                    </dd>
+                  </div>
+                  <div className="min-w-0 px-2 text-center sm:px-3">
+                    <dt className="type-caption truncate text-ink-tertiary">專注時長</dt>
+                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                      {formatDurationLabel(todayLog.durationSec)}
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </div>
+          )}
 
-        <div className="space-y-2.5">
-          {hasDailyItems ? (
-            <Button
-              variant="primary"
-              size="md"
-              fullWidth
-              multiline
-              leftIcon={<Play className="size-4" />}
-              onClick={() => onStartStudy('daily10')}
-              className="min-h-12 rounded-[2px] bg-ink-primary text-on-accent border border-ink-primary py-3.5 text-base"
+          {/* State ① Pending Today Header & Queue Composition */}
+          {!todayLog && hasDailyItems && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="type-section text-ink-primary">
+                  {isFirstDay ? '今日首課任務' : '今日 10 分鐘任務'}
+                </h2>
+                <Badge tone="pine" size="md">
+                  {queueBadgeLabel}
+                </Badge>
+              </div>
+              <p className="type-body text-ink-secondary">
+                {primaryPendingDescription}
+              </p>
+            </div>
+          )}
+
+          {/* State ③ Gentle Backlog Protection Callout (full hairline inset, zero border-l stripes) */}
+          {dailyQueue.backlogPausedNew && (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 rounded-[var(--radius-inner)] border border-status-warn-border bg-status-warn-bg px-3.5 py-3 text-sm leading-relaxed text-status-warn-text tabular-nums-data"
             >
-              {todayLog?.mode === 'floor2'
-                ? '升級 10 分鐘'
-                : todayLog?.mode === 'daily10'
-                  ? '繼續複習'
-                  : '開始 10 分鐘'}
-            </Button>
-          ) : canBonusNew ? (
-            <>
-              <Button
-                variant="primary"
-                size="md"
-                fullWidth
-                multiline
-                leftIcon={<Plus className="size-4" />}
-                onClick={() => onStartStudy('daily10', { allowExtraNew: true })}
-                className="min-h-12 rounded-[2px] bg-ink-primary text-on-accent border border-ink-primary py-3.5 text-base"
-              >
-                加學 {extraNewCount} 新詞
-              </Button>
-              {hasFloorItems && (
+              <AlertCircle
+                className="mt-0.5 size-4 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <p className="min-w-0">
+                待複習 {dailyQueue.dueCount} 詞，已暫緩派發新詞。先輕鬆清空待複習詞彙，再迎接下一批新詞。
+              </p>
+            </div>
+          )}
+
+          {/* Action Rail: Strictly ONE Oxford Pine Primary CTA + Calm Secondary Controls */}
+          <div className="space-y-2.5 pt-0.5">
+            {hasDailyItems ? (
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                <Button
+                  variant="primary"
+                  size="md"
+                  multiline
+                  leftIcon={<Play className="size-4" />}
+                  onClick={() => onStartStudy('daily10')}
+                  className="min-h-12 w-full py-3 text-base sm:flex-1"
+                >
+                  {todayLog?.mode === 'floor2'
+                    ? '升級今日 10 分鐘'
+                    : todayLog?.mode === 'daily10'
+                      ? '繼續今日複習'
+                      : '開始今日 10 分鐘'}
+                </Button>
+
+                {hasFloorItems && !todayLog && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    multiline
+                    leftIcon={<Clock className="size-4" />}
+                    onClick={() => onStartStudy('floor2')}
+                    className="min-h-12 w-full py-3 text-sm sm:w-auto sm:min-w-[9.5rem]"
+                  >
+                    2 分鐘保底
+                  </Button>
+                )}
+
+                {todayLog && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    rightIcon={<ChevronRight className="size-4" />}
+                    onClick={() => onNavigateTab('dashboard')}
+                    className="min-h-12 w-full py-3 text-sm sm:w-auto"
+                  >
+                    前往儀表板
+                  </Button>
+                )}
+              </div>
+            ) : canBonusNew ? (
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+                <Button
+                  variant="primary"
+                  size="md"
+                  multiline
+                  leftIcon={<Plus className="size-4" />}
+                  onClick={() => onStartStudy('daily10', { allowExtraNew: true })}
+                  className="min-h-12 w-full py-3 text-base sm:flex-1"
+                >
+                  加碼學 {extraNewCount} 個新詞
+                </Button>
+
+                {hasFloorItems && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    multiline
+                    leftIcon={<Play className="size-4" />}
+                    onClick={() => onStartStudy('floor2')}
+                    className="min-h-12 w-full py-3 text-sm sm:w-auto"
+                  >
+                    3 詞快速重溫
+                  </Button>
+                )}
+
+                <Button
+                  variant="ghost"
+                  size="md"
+                  rightIcon={<ChevronRight className="size-4" />}
+                  onClick={() => onNavigateTab('dashboard')}
+                  className="min-h-11 w-full text-sm sm:w-auto"
+                >
+                  查看儀表板
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                <Button
+                  variant="primary"
+                  size="md"
+                  multiline
+                  leftIcon={<Play className="size-4" />}
+                  onClick={() =>
+                    hasFloorItems
+                      ? onStartStudy('floor2')
+                      : onNavigateTab('vocab')
+                  }
+                  className="min-h-12 w-full py-3 text-base sm:flex-1"
+                >
+                  {hasFloorItems ? '3 詞快速重溫' : '瀏覽雙語詞庫'}
+                </Button>
+
                 <Button
                   variant="secondary"
                   size="md"
-                  fullWidth
-                  multiline
-                  leftIcon={<Play className="size-4" />}
-                  onClick={() => onStartStudy('floor2')}
-                  className="min-h-11 rounded-[2px] border-hairline-strong"
+                  rightIcon={<ChevronRight className="size-4" />}
+                  onClick={() => onNavigateTab('sunday')}
+                  className="min-h-12 w-full py-3 text-sm sm:w-auto"
                 >
-                  3 詞重溫
+                  前往週日產出
                 </Button>
-              )}
-            </>
-          ) : (
-            <Button
-              variant="primary"
-              size="md"
-              fullWidth
-              multiline
-              leftIcon={<Play className="size-4" />}
-              onClick={() =>
-                hasFloorItems
-                  ? onStartStudy('floor2')
-                  : onNavigateTab('vocab')
-              }
-              className="min-h-12 rounded-[2px] bg-ink-primary text-on-accent border border-ink-primary py-3.5 text-base"
-            >
-              {hasFloorItems ? '3 詞重溫' : '瀏覽詞庫'}
-            </Button>
-          )}
+              </div>
+            )}
 
-          {hasDailyItems && hasFloorItems && !todayLog && (
-            <Button
-              variant="secondary"
-              size="md"
-              fullWidth
-              multiline
-              leftIcon={<Clock className="size-4" />}
-              onClick={() => onStartStudy('floor2')}
-              className="min-h-11 rounded-[2px] border-hairline-strong"
-            >
-              2 分鐘保底
-            </Button>
-          )}
+            {hasDailyItems && hasFloorItems && !todayLog && (
+              <p className="type-caption text-ink-tertiary">
+                忙碌日可點「2 分鐘保底」，只溫 3 張卡也能輕鬆守住連續習慣。
+              </p>
+            )}
+          </div>
         </div>
-      </section>
+      </Card>
 
-      {/* Single Quiet Hairline Sunday Output Row */}
-      <div className="border-t border-hairline-default pt-2.5">
-        <button
-          type="button"
-          onClick={() => onNavigateTab('sunday')}
-          className="flex min-h-11 w-full flex-wrap items-center justify-between gap-3 rounded-[2px] px-1 py-2 text-left cursor-pointer ui-pressable ui-hover-surface motion-reduce:transition-none"
-        >
-          <span className="text-sm font-medium text-ink-primary">週日產出</span>
-          <span className="inline-flex items-center gap-1.5 text-ink-tertiary">
-            <span className="font-ipa text-sm font-medium text-ink-primary tabular-nums-data whitespace-nowrap">
-              {kpi.weeklyUsedWordsCount} / {kpi.weeklyUsedWordsGoal}
-            </span>
-            <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+      {/* Quiet Secondary Workout Strip: Sunday Output Shortcut (Babbel Web rhythm) */}
+      <button
+        type="button"
+        onClick={() => onNavigateTab('sunday')}
+        className="flex min-h-14 w-full items-center justify-between gap-4 rounded-[var(--radius-card)] border border-hairline-default bg-paper-surface px-4 py-3.5 text-left shadow-[var(--shadow-card)] dark:shadow-none cursor-pointer ui-pressable ui-card-interactive motion-reduce:transition-none sm:px-5"
+      >
+        <span className="min-w-0 space-y-0.5">
+          <span className="block text-sm font-medium text-ink-primary">
+            週日產出
           </span>
-        </button>
-      </div>
+          <span className="block type-caption text-ink-tertiary">
+            用本週所學詞彙寫 80 字短文或 60 秒口說練習
+          </span>
+        </span>
 
-      {/* Crisp Numbered Word Preview Ledger (zero decorative topic badges) */}
+        <span className="inline-flex shrink-0 items-center gap-2 text-ink-tertiary">
+          <span
+            className={[
+              'inline-flex items-center rounded-full border px-2.5 py-0.5 font-ipa text-xs font-medium whitespace-nowrap tabular-nums-data',
+              sundayGoalReached
+                ? 'border-status-ok-border bg-status-ok-bg text-status-ok-text'
+                : 'border-hairline-default bg-paper-recessed text-ink-secondary',
+            ].join(' ')}
+          >
+            {kpi.weeklyUsedWordsCount} / {kpi.weeklyUsedWordsGoal}
+          </span>
+          <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+        </span>
+      </button>
+
+      {/* Expandable Today's Preview Word List (Vocabulary iOS Headword + Audio Capsule) */}
       {previewItems.length > 0 && (
-        <section
-          aria-labelledby="preview-heading"
-          className="arch-section border-t border-hairline-strong pt-5 space-y-2.5"
-        >
+        <section aria-labelledby="preview-heading" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="preview-heading" className="type-label text-ink-secondary">
-              今日生字
-            </h2>
+            <div className="flex items-baseline gap-2">
+              <h2 id="preview-heading" className="type-section text-ink-primary">
+                今日待溫詞預覽
+              </h2>
+              <span className="type-caption text-ink-tertiary tabular-nums-data">
+                前 {previewItems.length} 詞
+              </span>
+            </div>
+
             <Button
               variant="ghost"
               size="sm"
               rightIcon={<ChevronRight className="size-4" />}
               onClick={() => onNavigateTab('vocab')}
-              className="min-h-11 pointer-fine:min-h-11 rounded-[2px] -mr-2.5"
+              className="-mr-2 text-ink-secondary"
             >
-              全部
+              全部詞庫
             </Button>
           </div>
 
-          <ol className="arch-ledger divide-y divide-hairline-default border-y border-hairline-default bg-paper-surface">
-            {previewItems.map((item, idx) => {
-              const { entry } = item;
-              const isExpanded = expandedWordId === entry.id;
-              const drawerId = `home-preview-drawer-${entry.id}`;
-              const isSpeakingWord =
-                speech.isSpeaking &&
-                speech.activeAudioKey?.wordId === entry.id &&
-                speech.activeAudioKey?.kind === 'word';
+          <Card as="div" elevation="raised" padding="none" className="overflow-hidden">
+            <ul className="divide-y divide-hairline-subtle">
+              {previewItems.map((item) => {
+                const { entry, isNew, progress } = item;
+                const isExpanded = expandedWordId === entry.id;
+                const drawerId = `home-preview-drawer-${entry.id}`;
+                const isSpeakingWord =
+                  speech.isSpeaking &&
+                  speech.activeAudioKey?.wordId === entry.id &&
+                  speech.activeAudioKey?.kind === 'word';
+                const isSpeakingExample =
+                  speech.isSpeaking &&
+                  speech.activeAudioKey?.wordId === entry.id &&
+                  speech.activeAudioKey?.kind === 'example';
 
-              return (
-                <li key={entry.id}>
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    aria-controls={drawerId}
-                    onClick={() => {
-                      if (isExpanded && speech.activeAudioKey?.wordId === entry.id) {
-                        speech.stop();
-                      }
-                      setExpandedWordId((prev) => (prev === entry.id ? null : entry.id));
-                    }}
-                    className="w-full min-h-11 px-4 sm:px-5 py-3 flex items-start justify-between gap-3 text-left cursor-pointer ui-pressable ui-hover-surface motion-reduce:transition-none"
-                  >
-                    <span className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-x-4 gap-y-1">
-                      <span className="min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 shrink-0">
-                        <span
-                          aria-hidden="true"
-                          className="font-ipa text-xs text-ink-tertiary tabular-nums-data"
-                        >
-                          {String(idx + 1).padStart(2, '0')}
+                const statusBadge = isNew
+                  ? { label: '新詞', tone: 'pine' as const }
+                  : progress && progress.box === 0
+                    ? { label: '重溫', tone: 'warn' as const }
+                    : {
+                        label: `Box ${progress?.box ?? 1}`,
+                        tone: (progress && progress.box >= 5 ? 'ok' : 'neutral') as
+                          | 'ok'
+                          | 'neutral',
+                      };
+
+                const toggleExpand = () => {
+                  if (isExpanded && speech.activeAudioKey?.wordId === entry.id) {
+                    speech.stop();
+                  }
+                  setExpandedWordId((prev) => (prev === entry.id ? null : entry.id));
+                };
+
+                return (
+                  <li key={entry.id}>
+                    <div className="relative flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ease-[var(--ease-out)] ui-hover-surface motion-reduce:transition-none sm:px-5 sm:py-3.5">
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-controls={drawerId}
+                        onClick={toggleExpand}
+                        className="min-w-0 flex-1 min-h-11 py-1 text-left cursor-pointer focus-visible:outline-none after:content-[''] after:absolute after:inset-0 after:z-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-pine-solid dark:focus-visible:after:ring-pine-ink"
+                      >
+                        <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                          <span
+                            lang="en"
+                            translate="no"
+                            className="type-headword text-[1.375rem] leading-[1.2] text-ink-primary break-words [overflow-wrap:anywhere] sm:text-[1.5rem]"
+                          >
+                            {entry.word}
+                          </span>
+                          <span className="type-caption text-ink-tertiary">
+                            {POS_LABELS[entry.pos]}
+                          </span>
+                          <Badge tone={statusBadge.tone} size="sm">
+                            {statusBadge.label}
+                          </Badge>
                         </span>
-                        <span
-                          lang="en"
-                          translate="no"
-                          className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
-                        >
-                          {entry.word}
-                        </span>
-                      </span>
+                      </button>
 
-                      <span className="min-w-0 text-sm text-ink-secondary leading-relaxed">
-                        {entry.zhMeaning}
-                      </span>
-                    </span>
-
-                    <ChevronDown
-                      className={[
-                        'size-4 shrink-0 mt-1 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none',
-                        isExpanded ? 'rotate-180 text-ink-primary' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      strokeWidth={1.5}
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  {isExpanded && (
-                    <div
-                      id={drawerId}
-                      className="border-t border-hairline-default bg-paper-canvas px-4 sm:px-5 py-3.5 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2.5">
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="font-ipa text-xs text-ink-tertiary">{entry.ipa}</p>
-                          <p className="text-sm text-ink-secondary">
-                            <span className="text-xs font-medium text-ink-tertiary mr-1.5">
-                              Band 8
-                            </span>
-                            <span lang="en" className="font-medium text-pine-ink">
-                              {entry.upgradeFrom}
-                            </span>
-                          </p>
-                        </div>
-
+                      <div className="relative z-10 flex shrink-0 items-center gap-1 pointer-events-none">
                         <button
                           type="button"
                           disabled={!speech.isSupported}
                           aria-label={`朗讀單字 ${entry.word}`}
+                          aria-pressed={isSpeakingWord}
                           onClick={() =>
                             speech.speak(entry.word, {
                               audioKey: { wordId: entry.id, kind: 'word' },
                             })
                           }
-                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-[2px] border border-hairline-strong bg-paper-surface px-3 py-2 text-sm font-medium text-ink-primary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover disabled:opacity-50 disabled:cursor-not-allowed"
+                          className={[
+                            'pointer-events-auto relative z-10 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border cursor-pointer ui-pressable motion-reduce:transition-none disabled:opacity-45 disabled:cursor-not-allowed',
+                            isSpeakingWord
+                              ? 'border-pine-tint-border bg-pine-tint text-pine-ink'
+                              : 'border-hairline-default bg-paper-recessed text-ink-secondary ui-hover-control',
+                          ].join(' ')}
                         >
                           <Volume2
                             className="size-4 shrink-0"
-                            strokeWidth={1.5}
+                            strokeWidth={1.75}
                             aria-hidden="true"
                           />
-                          <span>{isSpeakingWord ? '播放中…' : '朗讀'}</span>
                         </button>
-                      </div>
 
-                      <div className="border-t border-hairline-default pt-2.5">
-                        <p className="type-caption text-ink-tertiary">搭配</p>
-                        <ul className="mt-1 space-y-1">
-                          {entry.collocations.slice(0, 2).map((collocation) => (
-                            <li
-                              key={collocation}
-                              lang="en"
-                              className="text-sm text-ink-primary leading-snug"
-                            >
-                              {collocation}
-                            </li>
-                          ))}
-                        </ul>
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex size-9 items-center justify-center text-ink-tertiary"
+                        >
+                          <ChevronDown
+                            className={[
+                              'size-4 shrink-0 transition-transform duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
+                              isExpanded ? 'rotate-180 text-ink-primary' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                            strokeWidth={1.75}
+                          />
+                        </span>
                       </div>
                     </div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+
+                    {isExpanded && (
+                      <div
+                        id={drawerId}
+                        className="ui-answer-reveal space-y-3.5 border-t border-hairline-subtle bg-paper-recessed px-4 py-4 sm:px-5"
+                      >
+                        {/* Vocabulary iOS IPA Capsule & Band Meta */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center rounded-full border border-hairline-default bg-paper-surface px-3 py-1 font-ipa text-xs text-ink-secondary">
+                            {entry.ipa}
+                          </span>
+                          <span className="type-caption text-ink-tertiary tabular-nums-data">
+                            Band {entry.band}
+                          </span>
+                        </div>
+
+                        {/* Cantonese / Traditional Chinese Meaning (16px floor, zero truncation) */}
+                        <p className="type-body text-ink-primary">
+                          {entry.zhMeaning}
+                        </p>
+
+                        {/* Upgrade From Callout */}
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-[var(--radius-control)] border border-pine-tint-border bg-pine-tint px-3 py-2">
+                          <span
+                            lang="en"
+                            className="type-caption shrink-0 font-semibold text-pine-ink"
+                          >
+                            Upgrade From
+                          </span>
+                          <span
+                            lang="en"
+                            className="min-w-0 text-sm font-medium text-pine-ink"
+                          >
+                            {entry.upgradeFrom}
+                          </span>
+                        </div>
+
+                        {/* Classic Example Sentence with Optional Audio Playback */}
+                        <div className="space-y-1.5 border-t border-hairline-subtle pt-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="type-caption text-ink-tertiary">
+                              經典例句
+                            </span>
+                            {speech.isSupported && (
+                              <button
+                                type="button"
+                                aria-label={`朗讀例句 ${entry.word}`}
+                                aria-pressed={isSpeakingExample}
+                                onClick={() =>
+                                  speech.speak(entry.exampleSentence, {
+                                    audioKey: { wordId: entry.id, kind: 'example' },
+                                  })
+                                }
+                                className={[
+                                  'inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium cursor-pointer ui-pressable motion-reduce:transition-none -my-2 -mr-2',
+                                  isSpeakingExample
+                                    ? 'text-pine-ink'
+                                    : 'text-ink-tertiary ui-hover-surface',
+                                ].join(' ')}
+                              >
+                                <Volume2
+                                  className="size-3.5 shrink-0"
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                />
+                                <span>{isSpeakingExample ? '播放中…' : '聽例句'}</span>
+                              </button>
+                            )}
+                          </div>
+                          <p lang="en" className="type-body text-ink-primary">
+                            {entry.exampleSentence}
+                          </p>
+                        </div>
+
+                        {/* Top 2 Collocations */}
+                        {entry.collocations.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span className="type-caption mr-1 text-ink-tertiary">
+                              常用搭配
+                            </span>
+                            {entry.collocations.slice(0, 2).map((collocation) => (
+                              <span
+                                key={collocation}
+                                lang="en"
+                                className="rounded-[var(--radius-badge)] border border-hairline-subtle bg-paper-surface px-2.5 py-1 text-xs font-medium text-ink-secondary"
+                              >
+                                {collocation}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
         </section>
       )}
     </div>
