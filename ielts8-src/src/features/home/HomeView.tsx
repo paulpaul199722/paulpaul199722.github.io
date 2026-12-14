@@ -304,6 +304,28 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
     return `今日先學習 ${dailyQueue.newCount} 個全新 Band 8.0 學術詞彙，輕鬆推進進度。`;
   }, [dailyQueue.newCount, dueInDaily, isFirstDay]);
 
+  const isCompletedHero = Boolean(todayLog || !hasDailyItems);
+
+  const heroDescription = useMemo(() => {
+    if (isCompletedHero) {
+      if (todayLog?.mode === 'floor2' && hasDailyItems) {
+        return `今日習慣已成功打卡；如仍有餘力，可升級完成餘下 ${dailyQueue.items.length} 張卡片（${queueBreakdown}）。`;
+      }
+      if (hasDailyItems) {
+        return `今日已打卡，尚餘 ${dailyQueue.items.length} 張到期詞卡（${queueBreakdown}）可繼續溫習。`;
+      }
+      return '今日份量已全部清空，可以放鬆收工，或視精神狀態加碼新詞。';
+    }
+    return primaryPendingDescription;
+  }, [
+    dailyQueue.items.length,
+    hasDailyItems,
+    isCompletedHero,
+    primaryPendingDescription,
+    queueBreakdown,
+    todayLog?.mode,
+  ]);
+
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       {/* Warm Editorial Page Header (Decoration layer: 0ms opacity-only, 160ms EASE_OUT_EXPO) */}
@@ -433,7 +455,8 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                 <dd className="mt-1 flex items-baseline gap-1">
                   {kpi.rolling7dAccuracyPercent !== null ? (
                     <AnimatedNumber
-                      value={kpi.rolling7dAccuracyPercent}
+                      value={Math.round(kpi.rolling7dAccuracyPercent)}
+                      decimals={0}
                       format={formatPercentValue}
                       className="type-kpi text-ink-primary"
                     />
@@ -462,133 +485,128 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
       >
         <Card as="section" elevation="raised" padding="lg" sheen aria-label="今日訓練入口">
           <div className="space-y-5">
-            {/* State ② or Partial Completion Seal (Today Checked In) */}
-            {(todayLog || !hasDailyItems) && (
-              <div className="space-y-4">
-                <div className="flex items-start gap-3.5">
-                  <div className="relative mt-0.5 inline-flex shrink-0 items-center justify-center">
+            {/* Unified 4-State Hero Header: Title + Status Badge (left), Fixed 56px ProgressRing (right), Full-Width Description */}
+            <div className="space-y-4">
+              <div className="space-y-2.5" data-hero-header="unified">
+                <div className="flex items-start justify-between gap-3.5">
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="type-section text-ink-primary">
+                        {isCompletedHero
+                          ? todayLog?.mode === 'floor2'
+                            ? '保底已完成'
+                            : '今日已完成'
+                          : isFirstDay
+                            ? '今日首課任務'
+                            : '今日 10 分鐘任務'}
+                      </h2>
+                      {isCompletedHero ? (
+                        <Badge tone="ok" size="sm">
+                          {todayLog?.mode === 'floor2'
+                            ? '2 分鐘保底已打卡'
+                            : '10 分鐘達標'}
+                        </Badge>
+                      ) : (
+                        <Badge tone="pine" size="md">
+                          {queueBadgeLabel}
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    data-hero-ring-slot="right"
+                    className="relative inline-flex shrink-0 items-center justify-center"
+                  >
                     <ProgressRing
-                      progress={1}
+                      progress={isCompletedHero ? 1 : pendingRing.progress}
                       size={56}
                       strokeWidth={4}
-                      tone="ok"
+                      tone={isCompletedHero ? 'ok' : pendingRing.tone}
                       ariaLabel={
-                        todayLog?.mode === 'floor2'
-                          ? '今日保底已完成 100%'
-                          : '今日訓練已完成 100%'
+                        isCompletedHero
+                          ? todayLog?.mode === 'floor2'
+                            ? '今日保底已完成 100%'
+                            : '今日訓練已完成 100%'
+                          : pendingRing.ariaLabel
                       }
                     >
-                      <MotionPop
-                        delight
-                        y={0}
-                        initialScale={0.9}
-                        aria-hidden="true"
-                        data-motion-seal="completed"
-                        className="inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-pine-tint-border bg-pine-tint text-pine-ink"
-                      >
-                        <CheckCircle2 className="size-5" strokeWidth={1.75} />
-                      </MotionPop>
+                      {isCompletedHero ? (
+                        <MotionPop
+                          delight
+                          y={0}
+                          initialScale={0.9}
+                          aria-hidden="true"
+                          data-motion-seal="completed"
+                          className="inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-pine-tint-border bg-pine-tint text-pine-ink"
+                        >
+                          <CheckCircle2 className="size-5" strokeWidth={1.75} />
+                        </MotionPop>
+                      ) : (
+                        <span className="flex flex-col items-center justify-center leading-none">
+                          <span className="text-xs font-semibold text-ink-primary tabular-nums-data">
+                            <AnimatedNumber
+                              value={pendingRing.displayValue}
+                              format={pendingRing.formatValue}
+                            />
+                          </span>
+                          <span className="mt-0.5 text-[10px] font-medium text-ink-tertiary">
+                            {pendingRing.caption}
+                          </span>
+                        </span>
+                      )}
                     </ProgressRing>
-                    <SparkleBurst
-                      burstKey={completedSparkleKey}
-                      tone="gold"
-                      size={62}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="type-section text-ink-primary">
-                        {todayLog?.mode === 'floor2' ? '保底已完成' : '今日已完成'}
-                      </h2>
-                      <Badge tone="ok" size="sm">
-                        {todayLog?.mode === 'floor2' ? '2 分鐘保底已打卡' : '10 分鐘達標'}
-                      </Badge>
-                    </div>
-                    <p className="type-body text-ink-secondary">
-                      {todayLog?.mode === 'floor2' && hasDailyItems
-                        ? `今日習慣已成功打卡；如仍有餘力，可升級完成餘下 ${dailyQueue.items.length} 張卡片（${queueBreakdown}）。`
-                        : hasDailyItems
-                          ? `今日已打卡，尚餘 ${dailyQueue.items.length} 張到期詞卡（${queueBreakdown}）可繼續溫習。`
-                          : '今日份量已全部清空，可以放鬆收工，或視精神狀態加碼新詞。'}
-                    </p>
+                    {isCompletedHero && (
+                      <SparkleBurst
+                        burstKey={completedSparkleKey}
+                        tone="gold"
+                        size={62}
+                      />
+                    )}
                   </div>
                 </div>
 
-                {todayLog && (
-                  <dl className="grid grid-cols-3 divide-x divide-hairline-subtle rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed py-3">
-                    <div className="min-w-0 px-2 text-center sm:px-3">
-                      <dt className="type-caption truncate text-ink-tertiary">今日張數</dt>
-                      <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
-                        <AnimatedNumber
-                          value={todayLog.cardsReviewed}
-                          format={formatCardsCountValue}
-                        />
-                      </dd>
-                    </div>
-                    <div className="min-w-0 px-2 text-center sm:px-3">
-                      <dt className="type-caption truncate text-ink-tertiary">準確率</dt>
-                      <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
-                        {todayAccPercent !== null ? (
-                          <AnimatedNumber
-                            value={todayAccPercent}
-                            format={formatPercentValue}
-                          />
-                        ) : (
-                          '—'
-                        )}
-                      </dd>
-                    </div>
-                    <div className="min-w-0 px-2 text-center sm:px-3">
-                      <dt className="type-caption truncate text-ink-tertiary">專注時長</dt>
-                      <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
-                        {formatDurationLabel(todayLog.durationSec)}
-                      </dd>
-                    </div>
-                  </dl>
-                )}
-              </div>
-            )}
-
-            {/* State ① Pending Today Header & Queue Composition */}
-            {!todayLog && hasDailyItems && (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-3.5">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="type-section text-ink-primary">
-                        {isFirstDay ? '今日首課任務' : '今日 10 分鐘任務'}
-                      </h2>
-                      <Badge tone="pine" size="md">
-                        {queueBadgeLabel}
-                      </Badge>
-                    </div>
-                  </div>
-                  <ProgressRing
-                    progress={pendingRing.progress}
-                    size={56}
-                    strokeWidth={4}
-                    tone={pendingRing.tone}
-                    ariaLabel={pendingRing.ariaLabel}
-                    className="shrink-0"
-                  >
-                    <span className="flex flex-col items-center justify-center leading-none">
-                      <span className="text-xs font-semibold text-ink-primary tabular-nums-data">
-                        <AnimatedNumber
-                          value={pendingRing.displayValue}
-                          format={pendingRing.formatValue}
-                        />
-                      </span>
-                      <span className="mt-0.5 text-[10px] font-medium text-ink-tertiary">
-                        {pendingRing.caption}
-                      </span>
-                    </span>
-                  </ProgressRing>
-                </div>
-                <p className="type-body text-ink-secondary">
-                  {primaryPendingDescription}
+                <p
+                  data-hero-description="true"
+                  className="type-body text-ink-secondary"
+                >
+                  {heroDescription}
                 </p>
               </div>
-            )}
+
+              {todayLog && (
+                <dl className="grid grid-cols-3 divide-x divide-hairline-subtle rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed py-3">
+                  <div className="min-w-0 px-2 text-center sm:px-3">
+                    <dt className="type-caption truncate text-ink-tertiary">今日張數</dt>
+                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                      <AnimatedNumber
+                        value={todayLog.cardsReviewed}
+                        format={formatCardsCountValue}
+                      />
+                    </dd>
+                  </div>
+                  <div className="min-w-0 px-2 text-center sm:px-3">
+                    <dt className="type-caption truncate text-ink-tertiary">準確率</dt>
+                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                      {todayAccPercent !== null ? (
+                        <AnimatedNumber
+                          value={todayAccPercent}
+                          format={formatPercentValue}
+                        />
+                      ) : (
+                        '—'
+                      )}
+                    </dd>
+                  </div>
+                  <div className="min-w-0 px-2 text-center sm:px-3">
+                    <dt className="type-caption truncate text-ink-tertiary">專注時長</dt>
+                    <dd className="mt-0.5 text-sm font-semibold text-ink-primary tabular-nums-data sm:text-base">
+                      {formatDurationLabel(todayLog.durationSec)}
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </div>
 
             {/* State ③ Gentle Backlog Protection Callout (full hairline inset, zero border-l stripes) */}
             {dailyQueue.backlogPausedNew && (
@@ -690,34 +708,43 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                     </Button>
                   </m.div>
 
-                  {hasFloorItems && (
+                  <div
+                    data-bonus-secondary-actions="true"
+                    className={[
+                      'grid gap-2.5 sm:flex sm:w-auto sm:items-center',
+                      hasFloorItems ? 'grid-cols-2' : 'grid-cols-1',
+                    ].join(' ')}
+                  >
+                    {hasFloorItems && (
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        multiline
+                        leftIcon={<Play className="size-4" />}
+                        onClick={() => {
+                          playTap();
+                          onStartStudy('floor2');
+                        }}
+                        className="min-h-12 w-full py-3 text-sm sm:w-auto"
+                      >
+                        3 詞快速重溫
+                      </Button>
+                    )}
+
                     <Button
                       variant="secondary"
                       size="md"
                       multiline
-                      leftIcon={<Play className="size-4" />}
+                      rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
                       onClick={() => {
                         playTap();
-                        onStartStudy('floor2');
+                        onNavigateTab('dashboard');
                       }}
-                      className="min-h-12 w-full py-3 text-sm sm:w-auto"
+                      className="group min-h-12 w-full py-3 text-sm sm:w-auto"
                     >
-                      3 詞快速重溫
+                      查看儀表板
                     </Button>
-                  )}
-
-                  <Button
-                    variant="ghost"
-                    size="md"
-                    rightIcon={<ChevronRight className={CHEVRON_NUDGE_CLASS} />}
-                    onClick={() => {
-                      playTap();
-                      onNavigateTab('dashboard');
-                    }}
-                    className="group min-h-11 w-full text-sm sm:w-auto"
-                  >
-                    查看儀表板
-                  </Button>
+                  </div>
                 </div>
               ) : (
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
@@ -918,7 +945,10 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                         onClick={toggleExpand}
                         className="min-w-0 flex-1 min-h-11 py-1 text-left cursor-pointer focus-visible:outline-none after:content-[''] after:absolute after:inset-0 after:z-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-pine-solid dark:focus-visible:after:ring-pine-ink"
                       >
-                        <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                        <span
+                          data-preview-row-stack="true"
+                          className="flex flex-col items-start gap-1 sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-2.5 sm:gap-y-1"
+                        >
                           <span
                             lang="en"
                             translate="no"
@@ -926,12 +956,17 @@ export function HomeView({ onStartStudy, onNavigateTab }: HomeViewProps) {
                           >
                             {entry.word}
                           </span>
-                          <span className="type-caption text-ink-tertiary">
-                            {POS_LABELS[entry.pos]}
+                          <span
+                            data-preview-row-meta="true"
+                            className="inline-flex flex-wrap items-center gap-2 sm:items-baseline sm:gap-2.5"
+                          >
+                            <span className="type-caption text-ink-tertiary">
+                              {POS_LABELS[entry.pos]}
+                            </span>
+                            <Badge tone={statusBadge.tone} size="sm">
+                              {statusBadge.label}
+                            </Badge>
                           </span>
-                          <Badge tone={statusBadge.tone} size="sm">
-                            {statusBadge.label}
-                          </Badge>
                         </span>
                       </button>
 
