@@ -129,6 +129,17 @@ export default defineConfig({
           if (id.includes('node_modules/@supabase/')) {
             return 'supabase';
           }
+          if (
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/react-dom/') ||
+            id.includes('node_modules/scheduler/') ||
+            id.includes('node_modules/lucide-react/')
+          ) {
+            return 'vendor';
+          }
+          if (id.includes('/src/data/')) {
+            return 'vocab-data';
+          }
           return undefined;
         },
       },
