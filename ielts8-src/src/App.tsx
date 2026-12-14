@@ -60,14 +60,7 @@ export function computeTabDirection(fromTab: AppTab, toTab: AppTab): ViewDirecti
 export function buildAppViewVariants(reducedMotion: boolean | null): Variants {
   const base = getViewSwapVariants(reducedMotion);
   if (reducedMotion) {
-    return {
-      initial: base.initial,
-      animate: base.animate,
-      exit: {
-        ...(typeof base.exit === 'object' ? base.exit : {}),
-        pointerEvents: 'none',
-      },
-    };
+    return base;
   }
 
   const baseInitial = base.initial as (direction?: ViewDirection) => Record<string, unknown>;
@@ -85,7 +78,6 @@ export function buildAppViewVariants(reducedMotion: boolean | null): Variants {
     exit: (direction: ViewDirection = 0) => ({
       ...baseExit(direction),
       scale: direction === 0 ? 0.985 : 1,
-      pointerEvents: 'none',
     }),
   };
 }
@@ -97,7 +89,7 @@ interface AppViewStageProps {
   children: ReactNode;
 }
 
-const AppViewStage = forwardRef<HTMLDivElement, AppViewStageProps>(function AppViewStage(
+export const AppViewStage = forwardRef<HTMLDivElement, AppViewStageProps>(function AppViewStage(
   { viewKey, direction, variants, children },
   ref
 ) {
