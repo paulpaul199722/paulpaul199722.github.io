@@ -3,8 +3,8 @@
  * Japanese Sanctuary Dual-Tier GLB Optimization & Self-Audit Pipeline
  *
  * Compresses `home-src/blender/japan_sanctuary_raw.glb` into BOTH:
- * - Desktop Ultra: `home-src/public/models/japan_sanctuary.glb` (< 2.60 MB, <= 45 vis prims, 1024px Detail Atlas < 180 KB)
- * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (<= 1.07 MB, <= 42 vis prims, 35k-65k tris, 512px Detail Atlas < 50 KB)
+ * - Desktop Ultra: `home-src/public/models/japan_sanctuary.glb` (<= 1.72 MB, <= 41 vis prims, 75k-88k tris, 1024px Detail Atlas < 160 KB)
+ * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (<= 0.98 MB, <= 41 vis prims, 46k-56k tris, 512px Detail Atlas < 44 KB)
  *
  * Key guarantees:
  * - Strips 100% of `KHR_materials_specular`, `KHR_materials_clearcoat`, and
@@ -131,17 +131,17 @@ const STATIC_BAKED_UV2_MATERIALS = new Set([
 const PROCEDURAL_TEX_PATTERN = /^Tex_/i;
 const BOTANICAL_WEBP_ALPHA_QUALITY = 95;
 const DETAIL_ATLAS_DESKTOP_MAX_DIM = 1024;
-const DETAIL_ATLAS_DESKTOP_MAX_BYTES = 184_320;
-const DETAIL_ATLAS_DESKTOP_QUALITIES = [86, 80, 74, 68, 62, 56, 50, 44];
+const DETAIL_ATLAS_DESKTOP_MAX_BYTES = 163_840; // < 160 KB
+const DETAIL_ATLAS_DESKTOP_QUALITIES = [82, 78, 74, 68, 62, 56, 50, 44];
 const DETAIL_ATLAS_MOBILE_MAX_DIM = 512;
-const DETAIL_ATLAS_MOBILE_MAX_BYTES = 51_200; // < 50 KB
-const DETAIL_ATLAS_MOBILE_QUALITIES = [70, 65, 60, 54, 48, 42, 38, 34];
+const DETAIL_ATLAS_MOBILE_MAX_BYTES = 45_056; // < 44 KB
+const DETAIL_ATLAS_MOBILE_QUALITIES = [68, 64, 58, 52, 46, 42, 38, 34];
 const SEAMLESS_PBR_DESKTOP_MAX_DIM = 512;
-const SEAMLESS_PBR_DESKTOP_MAX_BYTES = 46_080; // < 45 KB
-const SEAMLESS_PBR_DESKTOP_QUALITIES = [84, 78, 72, 66, 60, 54, 48, 42];
+const SEAMLESS_PBR_DESKTOP_MAX_BYTES = 39_936; // < 39 KB (keeps Granite/Moss at crisp q>=62)
+const SEAMLESS_PBR_DESKTOP_QUALITIES = [78, 74, 68, 62, 58, 54];
 const SEAMLESS_PBR_MOBILE_MAX_DIM = 256;
-const SEAMLESS_PBR_MOBILE_MAX_BYTES = 14_336; // < 14 KB
-const SEAMLESS_PBR_MOBILE_QUALITIES = [62, 58, 52, 46, 40, 36, 32];
+const SEAMLESS_PBR_MOBILE_MAX_BYTES = 13_312; // < 13 KB (keeps Mobile Granite/Moss at crisp q>=58)
+const SEAMLESS_PBR_MOBILE_QUALITIES = [66, 62, 58, 54, 48];
 const NON_ATLAS_MAX_DIM = 512;
 const LINEAR_RESIZE_THRESHOLD_BYTES = 35_000;
 const LINEAR_FALLBACK_CAP = 256;
@@ -219,13 +219,15 @@ const PROFILE_DEFAULTS = {
     maxSeamlessPbrDim: SEAMLESS_PBR_DESKTOP_MAX_DIM,
     maxSeamlessPbrBytes: SEAMLESS_PBR_DESKTOP_MAX_BYTES,
     maxProceduralTexSize: 512,
-    webpQuality: 84,
-    maxSizeMb: 2.6,
-    warnSizeMb: 2.4,
+    webpQuality: 80,
+    maxSizeMb: 1.72,
+    warnSizeMb: 1.68,
     maxMaterials: 20,
-    maxVisiblePrims: 45,
-    minTriangles: null,
-    maxTriangles: null,
+    maxVisiblePrims: 41,
+    minTriangles: 75_000,
+    maxTriangles: 88_000,
+    softMinTriangles: 75_000,
+    softMaxTriangles: 88_000,
   },
   mobile: {
     output: DEFAULT_OUTPUT_MOBILE,
@@ -235,15 +237,15 @@ const PROFILE_DEFAULTS = {
     maxSeamlessPbrDim: SEAMLESS_PBR_MOBILE_MAX_DIM,
     maxSeamlessPbrBytes: SEAMLESS_PBR_MOBILE_MAX_BYTES,
     maxProceduralTexSize: 256,
-    webpQuality: 74,
-    maxSizeMb: 1.25,
-    warnSizeMb: 1.22,
+    webpQuality: 72,
+    maxSizeMb: 0.98,
+    warnSizeMb: 0.94,
     maxMaterials: 20,
-    maxVisiblePrims: 42,
-    minTriangles: 28_000,
-    maxTriangles: 75_000,
-    softMinTriangles: 35_000,
-    softMaxTriangles: 73_000,
+    maxVisiblePrims: 41,
+    minTriangles: 46_000,
+    maxTriangles: 56_000,
+    softMinTriangles: 46_000,
+    softMaxTriangles: 56_000,
   },
 };
 
@@ -256,14 +258,14 @@ Options:
       --profile <desktop|mobile|both>
                                    Build tier(s) (default: both when -o omitted, else desktop)
       --layout <path>              Path to japan_layout.json (optional contract verification)
-      --skip-meshopt-simplify      Skip LockBorder Meshopt decimation on mobile
+      --skip-meshopt-simplify      Skip LockBorder Meshopt decimation
       --max-tex-size <px>          Max non-detail-atlas texture width/height (default: 512)
       --max-procedural-tex <px>    Max procedural normal/roughness size (desktop: 512, mobile: 256)
-      --webp-quality <1-100>       WebP quality for generic sRGB textures (desktop: 84, mobile: 74)
-      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 2.60, mobile: 1.07)
-      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 2.40, mobile: 1.04)
+      --webp-quality <1-100>       WebP quality for generic sRGB textures (desktop: 80, mobile: 72)
+      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 1.72, mobile: 0.98)
+      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 1.66, mobile: 0.94)
       --max-materials <n>          Maximum allowed materials (default: 20)
-      --max-visible-prims <n>      Maximum allowed visible primitives (desktop: 45, mobile: 42)
+      --max-visible-prims <n>      Maximum allowed visible primitives (default: 41)
       --dry-test                   Run self-test on CC0 sample GLB into os.tmpdir() and clean up
       --json                       Emit pure JSON self-audit report
   -h, --help                       Show this help message`);
@@ -726,11 +728,19 @@ function preserveProtectedPivots(doc, protectedNames) {
 
 function pruneUnusedTexcoord0(doc) {
   const protectedPrims = new Set();
+  const colliderPrims = new Set();
   traverseScene(doc, (node, ancestors) => {
     const mesh = node.getMesh();
     if (!mesh) return;
     const name = node.getName() || '';
+    const isCol =
+      name === 'Col_Japan_Floors' ||
+      name === 'Col_Japan_Blockers' ||
+      ancestors.includes('Col_Japan_Floors') ||
+      ancestors.includes('Col_Japan_Blockers') ||
+      name.startsWith('Col_');
     for (const prim of mesh.listPrimitives()) {
+      if (isCol) colliderPrims.add(prim);
       const mat = prim.getMaterial();
       if (isUv0ProtectedPath(name, ancestors, mat)) {
         protectedPrims.add(prim);
@@ -743,13 +753,30 @@ function pruneUnusedTexcoord0(doc) {
     const meshName = mesh.getName() || '';
     const meshProtected = /Japan_Koi_Pond_Water|Japan_Onsen_Water|Japan_Foliage/i.test(meshName);
     for (const prim of mesh.listPrimitives()) {
-      const uv0 = prim.getAttribute('TEXCOORD_0');
-      if (!uv0) continue;
-      if (meshProtected || protectedPrims.has(prim)) continue;
       const mat = prim.getMaterial();
-      const hasTextures = mat ? listTextureInfoByMaterial(mat).length > 0 : false;
-      if (!hasTextures) {
-        prim.setAttribute('TEXCOORD_0', null);
+      const matName = mat?.getName() || '';
+      const uv0 = prim.getAttribute('TEXCOORD_0');
+      if (uv0 && !meshProtected && !protectedPrims.has(prim)) {
+        const hasTextures = mat ? listTextureInfoByMaterial(mat).length > 0 : false;
+        if (!hasTextures) {
+          prim.setAttribute('TEXCOORD_0', null);
+          if (uv0.listParents().length === 0) uv0.dispose();
+          prunedCount++;
+        }
+      }
+      // Colliders, emissives, and metallic Mat_JP_Gold_Brass never bind lightMap in japanWorld.ts;
+      // stripping unused TEXCOORD_1 before weld/simplify saves buffer bytes and unifies brass semantics.
+      const uv1 = prim.getAttribute('TEXCOORD_1');
+      if (
+        uv1 &&
+        (colliderPrims.has(prim) ||
+          (mat &&
+            (isEmissiveMaterial(mat) ||
+              (mat.getMetallicFactor() >= 0.5 && !STATIC_BAKED_UV2_MATERIALS.has(matName)) ||
+              /gold|brass|collider/i.test(matName))))
+      ) {
+        prim.setAttribute('TEXCOORD_1', null);
+        if (uv1.listParents().length === 0) uv1.dispose();
         prunedCount++;
       }
     }
@@ -1425,7 +1452,214 @@ function simplifyBotanicalFoliageCards(doc) {
   return { cardsReduced, trisRemoved };
 }
 
-function simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error) {
+function cloneAccessorIfShared(prim, semantic) {
+  const attr = prim.getAttribute(semantic);
+  if (!attr) return null;
+  const primParents = attr.listParents().filter((p) => p.propertyType === 'Primitive');
+  if (primParents.length > 1) {
+    const cloned = attr.clone();
+    prim.setAttribute(semantic, cloned);
+    return cloned;
+  }
+  return attr;
+}
+
+function unifyOrganicSubcomponentsForLockBorder(prim, tier, isMobile) {
+  if (prim.getMode() !== 4) return 0;
+  const idxAcc = prim.getIndices();
+  const posAcc = prim.getAttribute('POSITION');
+  if (!idxAcc || !posAcc) return 0;
+  const mat = prim.getMaterial();
+  const matName = mat?.getName() || '';
+  const isSeamless = SEAMLESS_PBR_MATERIAL_NAMES.has(matName);
+  const isUntextured =
+    mat && !mat.getBaseColorTexture() && !mat.getEmissiveTexture() && !mat.getNormalTexture();
+  if (!isSeamless && !isUntextured) return 0;
+
+  const idx = idxAcc.getArray();
+  const pos = posAcc.getArray();
+  const tris = Math.floor(idx.length / 3);
+  if (tris < 6) return 0;
+
+  const posToTri = new Map();
+  const parent = Int32Array.from({ length: tris }, (_, i) => i);
+  const find = (x) => {
+    let cur = x;
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]];
+      cur = parent[cur];
+    }
+    return cur;
+  };
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+  for (let t = 0; t < tris; t++) {
+    for (let k = 0; k < 3; k++) {
+      const v = idx[t * 3 + k];
+      const key = `${Math.round(pos[v * 3] * 1e4)},${Math.round(pos[v * 3 + 1] * 1e4)},${Math.round(pos[v * 3 + 2] * 1e4)}`;
+      const prev = posToTri.get(key);
+      if (prev !== undefined) union(t, prev);
+      else posToTri.set(key, t);
+    }
+  }
+  const comps = new Map();
+  for (let t = 0; t < tris; t++) {
+    const r = find(t);
+    if (!comps.has(r)) comps.set(r, []);
+    comps.get(r).push(t);
+  }
+
+  let uv0Acc = prim.getAttribute('TEXCOORD_0');
+  let uv1Acc = prim.getAttribute('TEXCOORD_1');
+  const uv0 = uv0Acc ? new Float32Array(uv0Acc.getArray()) : null;
+  const uv1 = uv1Acc ? new Float32Array(uv1Acc.getArray()) : null;
+  let unified = 0;
+
+  const max3DExtent = isMobile
+    ? tier === 'boulder' || tier === 'trunk'
+      ? 6.2
+      : tier === 'sculpt_curved'
+        ? 2.1
+        : 1.55
+    : tier === 'boulder' || tier === 'trunk'
+      ? 4.8
+      : 0.85;
+  const maxCrossSection = isMobile
+    ? tier === 'boulder'
+      ? 2.8
+      : tier === 'trunk'
+        ? 1.8
+        : 1.75
+    : tier === 'boulder'
+      ? 2.3
+      : tier === 'trunk'
+        ? 1.3
+        : 0.82;
+
+  for (const triList of comps.values()) {
+    if (triList.length < 6) continue;
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    for (const t of triList) {
+      for (let k = 0; k < 3; k++) {
+        const v = idx[t * 3 + k];
+        const x = pos[v * 3];
+        const y = pos[v * 3 + 1];
+        const z = pos[v * 3 + 2];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+    }
+    const dims = [maxX - minX, maxY - minY, maxZ - minZ].sort((a, b) => a - b);
+    const maxDim = dims[2];
+    const midDim = dims[1];
+    if (maxDim > max3DExtent || midDim > maxCrossSection) continue;
+
+    let bestTri = triList[0];
+    let bestScore = -Infinity;
+    let uvScaleSum = 0;
+    let uvScaleCount = 0;
+    for (const t of triList) {
+      const v0 = idx[t * 3];
+      const v1 = idx[t * 3 + 1];
+      const v2 = idx[t * 3 + 2];
+      const ax = pos[v1 * 3] - pos[v0 * 3];
+      const ay = pos[v1 * 3 + 1] - pos[v0 * 3 + 1];
+      const az = pos[v1 * 3 + 2] - pos[v0 * 3 + 2];
+      const bx = pos[v2 * 3] - pos[v0 * 3];
+      const by = pos[v2 * 3 + 1] - pos[v0 * 3 + 1];
+      const bz = pos[v2 * 3 + 2] - pos[v0 * 3 + 2];
+      const nx = ay * bz - az * by;
+      const ny = az * bx - ax * bz;
+      const nz = ax * by - ay * bx;
+      const area2 = Math.hypot(nx, ny, nz);
+      if (area2 < 1e-9) continue;
+      const upBias = 1.0 + 0.65 * Math.max(0, ny / area2);
+      if (area2 * upBias > bestScore) {
+        bestScore = area2 * upBias;
+        bestTri = t;
+      }
+      if (uv0) {
+        const e3d = Math.hypot(ax, ay, az);
+        const eUv = Math.hypot(uv0[v1 * 2] - uv0[v0 * 2], uv0[v1 * 2 + 1] - uv0[v0 * 2 + 1]);
+        if (e3d > 1e-4 && eUv > 1e-5 && eUv < 5.0) {
+          uvScaleSum += eUv / e3d;
+          uvScaleCount++;
+        }
+      }
+    }
+
+    if (uv1 && (maxDim <= (isMobile ? 2.1 : 1.05) || tier === 'trunk' || tier === 'boulder')) {
+      const b0 = idx[bestTri * 3];
+      const b1 = idx[bestTri * 3 + 1];
+      const b2 = idx[bestTri * 3 + 2];
+      const repU1 = (uv1[b0 * 2] + uv1[b1 * 2] + uv1[b2 * 2]) / 3;
+      const repV1 = (uv1[b0 * 2 + 1] + uv1[b1 * 2 + 1] + uv1[b2 * 2 + 1]) / 3;
+      if (repU1 >= 0 && repU1 <= 1 && repV1 >= 0 && repV1 <= 1) {
+        for (const t of triList) {
+          for (let k = 0; k < 3; k++) {
+            const v = idx[t * 3 + k];
+            uv1[v * 2] = repU1;
+            uv1[v * 2 + 1] = repV1;
+          }
+        }
+      }
+    }
+
+    if (uv0 && isSeamless) {
+      const cx = 0.5 * (minX + maxX);
+      const cy = 0.5 * (minY + maxY);
+      const cz = 0.5 * (minZ + maxZ);
+      const rawScale = uvScaleCount > 0 ? uvScaleSum / uvScaleCount : 0.85;
+      const uvScale = Math.max(0.35, Math.min(1.6, rawScale));
+      for (const t of triList) {
+        for (let k = 0; k < 3; k++) {
+          const v = idx[t * 3 + k];
+          const rx = pos[v * 3] - cx;
+          const ry = pos[v * 3 + 1] - cy;
+          const rz = pos[v * 3 + 2] - cz;
+          uv0[v * 2] = Math.min(4.8, Math.max(-4.8, 0.5 + (rx * 0.78 + rz * 0.62) * uvScale));
+          uv0[v * 2 + 1] = Math.min(
+            4.8,
+            Math.max(-4.8, 0.5 + (ry * 0.82 + (rz * 0.55 - rx * 0.44) * 0.35) * uvScale),
+          );
+        }
+      }
+    }
+    unified++;
+  }
+
+  if (unified > 0) {
+    if (uv0Acc && uv0) {
+      uv0Acc = cloneAccessorIfShared(prim, 'TEXCOORD_0');
+      uv0Acc.setArray(uv0);
+    }
+    if (uv1Acc && uv1) {
+      uv1Acc = cloneAccessorIfShared(prim, 'TEXCOORD_1');
+      uv1Acc.setArray(uv1);
+    }
+  }
+  return unified;
+}
+
+function simplifyPrimitiveLockBorderOnly(
+  doc,
+  prim,
+  ratio,
+  error,
+  { worldMatrix = null, stripBuriedCaps = false, normalCosMin = 0.0 } = {},
+) {
   if (prim.getMode() !== 4) return false;
   const posAcc = prim.getAttribute('POSITION');
   const idxAcc = prim.getIndices();
@@ -1433,35 +1667,166 @@ function simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error) {
 
   const srcIdxArr = idxAcc.getArray();
   const srcPosArr = posAcc.getArray();
-  const idx32 = srcIdxArr instanceof Uint32Array ? srcIdxArr : new Uint32Array(srcIdxArr);
-  const pos32 = srcPosArr instanceof Float32Array ? srcPosArr : new Float32Array(srcPosArr);
+  const normAcc = prim.getAttribute('NORMAL');
+  const normArr = normAcc?.getArray() ?? null;
+  const uv0Arr = prim.getAttribute('TEXCOORD_0')?.getArray() ?? null;
+  const uv1Arr = prim.getAttribute('TEXCOORD_1')?.getArray() ?? null;
+  const colAcc = prim.getAttribute('COLOR_0');
+  const colArr = colAcc?.getArray() ?? null;
+  const colSize = colAcc?.getElementSize() ?? 0;
 
-  const srcTris = Math.floor(idx32.length / 3);
-  const targetIdxCount = Math.max(12, Math.floor(srcTris * ratio)) * 3;
-  if (targetIdxCount >= idx32.length) return false;
+  // Same-island smooth normal pre-weld: welds flat-shaded facet splits ONLY where POSITION,
+  // TEXCOORD_0, TEXCOORD_1, and COLOR_0 match within the exact same UV0/UV2 island and normals
+  // are not back-to-back thin plates (dot >= normalCosMin).
+  const srcVertCount = posAcc.getCount();
+  const buckets = new Map();
+  const preRemap = new Int32Array(srcVertCount);
+  const repOldVerts = [];
+  const accumNorms = normArr ? [] : null;
 
-  // Strictly ['LockBorder'] ONLY — NEVER pass 'Permissive' to avoid UV/normal striping.
-  const [dstIdx32] = MeshoptSimplifier.simplify(
-    idx32,
-    pos32,
-    3,
-    targetIdxCount,
-    error,
-    ['LockBorder'],
-  );
-  if (dstIdx32.length === 0 || dstIdx32.length >= idx32.length) return false;
+  for (let v = 0; v < srcVertCount; v++) {
+    let key = `${Math.round(srcPosArr[v * 3] * 1e4)},${Math.round(srcPosArr[v * 3 + 1] * 1e4)},${Math.round(srcPosArr[v * 3 + 2] * 1e4)}`;
+    if (uv0Arr) {
+      key += `|${Math.round(uv0Arr[v * 2] * 2048)},${Math.round(uv0Arr[v * 2 + 1] * 2048)}`;
+    }
+    if (uv1Arr) {
+      key += `|${Math.round(uv1Arr[v * 2] * 1024)},${Math.round(uv1Arr[v * 2 + 1] * 1024)}`;
+    }
+    if (colArr && colSize >= 3) {
+      key += `|${Math.round(colArr[v * colSize] * 128)},${Math.round(colArr[v * colSize + 1] * 128)},${Math.round(colArr[v * colSize + 2] * 128)}`;
+    }
 
-  const oldVertCount = posAcc.getCount();
-  const oldToNew = new Int32Array(oldVertCount).fill(-1);
-  const newToOld = [];
-  for (let i = 0; i < dstIdx32.length; i++) {
-    const oldV = dstIdx32[i];
-    if (oldToNew[oldV] === -1) {
-      oldToNew[oldV] = newToOld.length;
-      newToOld.push(oldV);
+    let list = buckets.get(key);
+    let matched = -1;
+    if (list && normArr) {
+      const nx = normArr[v * 3];
+      const ny = normArr[v * 3 + 1];
+      const nz = normArr[v * 3 + 2];
+      for (const candId of list) {
+        const rv = repOldVerts[candId];
+        const dot = nx * normArr[rv * 3] + ny * normArr[rv * 3 + 1] + nz * normArr[rv * 3 + 2];
+        if (dot >= normalCosMin) {
+          matched = candId;
+          break;
+        }
+      }
+    } else if (list) {
+      matched = list[0];
+    } else {
+      list = [];
+      buckets.set(key, list);
+    }
+
+    if (matched >= 0) {
+      preRemap[v] = matched;
+      if (accumNorms) {
+        accumNorms[matched * 3] += normArr[v * 3];
+        accumNorms[matched * 3 + 1] += normArr[v * 3 + 1];
+        accumNorms[matched * 3 + 2] += normArr[v * 3 + 2];
+      }
+    } else {
+      const id = repOldVerts.length;
+      repOldVerts.push(v);
+      list.push(id);
+      preRemap[v] = id;
+      if (accumNorms) {
+        accumNorms.push(normArr[v * 3], normArr[v * 3 + 1], normArr[v * 3 + 2]);
+      }
     }
   }
-  const uniqueVerts = newToOld.length;
+
+  const preVertCount = repOldVerts.length;
+  const pos32 = new Float32Array(preVertCount * 3);
+  for (let i = 0; i < preVertCount; i++) {
+    const ov = repOldVerts[i];
+    pos32[i * 3] = srcPosArr[ov * 3];
+    pos32[i * 3 + 1] = srcPosArr[ov * 3 + 1];
+    pos32[i * 3 + 2] = srcPosArr[ov * 3 + 2];
+  }
+  const idx32 = new Uint32Array(srcIdxArr.length);
+  for (let i = 0; i < srcIdxArr.length; i++) {
+    idx32[i] = preRemap[srcIdxArr[i]];
+  }
+
+  const srcTris = Math.floor(idx32.length / 3);
+  const targetIdxCount = Math.max(6, Math.floor(srcTris * ratio)) * 3;
+  let simplifiedIdx32 = idx32;
+  if (targetIdxCount < idx32.length) {
+    // Strictly ['LockBorder'] ONLY — NEVER pass 'Permissive' to avoid UV/normal striping.
+    const [candIdx32] = MeshoptSimplifier.simplify(
+      idx32,
+      pos32,
+      3,
+      targetIdxCount,
+      error,
+      ['LockBorder'],
+    );
+    if (candIdx32.length > 0 && candIdx32.length < idx32.length) {
+      simplifiedIdx32 = candIdx32;
+    }
+  }
+
+  // Strip 100% underground downward-facing cap triangles encased inside the solid opaque plinth.
+  let dstIdx32 = simplifiedIdx32;
+  if (stripBuriedCaps && worldMatrix) {
+    const kept = [];
+    const wm = worldMatrix;
+    for (let i = 0; i + 2 < simplifiedIdx32.length; i += 3) {
+      const i0 = simplifiedIdx32[i] * 3;
+      const i1 = simplifiedIdx32[i + 1] * 3;
+      const i2 = simplifiedIdx32[i + 2] * 3;
+      const p0x = wm[0] * pos32[i0] + wm[4] * pos32[i0 + 1] + wm[8] * pos32[i0 + 2] + wm[12];
+      const p0y = wm[1] * pos32[i0] + wm[5] * pos32[i0 + 1] + wm[9] * pos32[i0 + 2] + wm[13];
+      const p0z = wm[2] * pos32[i0] + wm[6] * pos32[i0 + 1] + wm[10] * pos32[i0 + 2] + wm[14];
+      const p1x = wm[0] * pos32[i1] + wm[4] * pos32[i1 + 1] + wm[8] * pos32[i1 + 2] + wm[12];
+      const p1y = wm[1] * pos32[i1] + wm[5] * pos32[i1 + 1] + wm[9] * pos32[i1 + 2] + wm[13];
+      const p1z = wm[2] * pos32[i1] + wm[6] * pos32[i1 + 1] + wm[10] * pos32[i1 + 2] + wm[14];
+      const p2x = wm[0] * pos32[i2] + wm[4] * pos32[i2 + 1] + wm[8] * pos32[i2 + 2] + wm[12];
+      const p2y = wm[1] * pos32[i2] + wm[5] * pos32[i2 + 1] + wm[9] * pos32[i2 + 2] + wm[13];
+      const p2z = wm[2] * pos32[i2] + wm[6] * pos32[i2 + 1] + wm[10] * pos32[i2 + 2] + wm[14];
+
+      const ux = p1x - p0x;
+      const uy = p1y - p0y;
+      const uz = p1z - p0z;
+      const vx = p2x - p0x;
+      const vy = p2y - p0y;
+      const vz = p2z - p0z;
+      const nx = uy * vz - uz * vy;
+      const ny = uz * vx - ux * vz;
+      const nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz);
+      const maxY = Math.max(p0y, p1y, p2y);
+      const minY = Math.min(p0y, p1y, p2y);
+      const cx = (p0x + p1x + p2x) / 3;
+      const cz = (p0z + p1z + p2z) / 3;
+      const insidePlinth =
+        Math.abs(cx) < 17.7 &&
+        Math.abs(cz) < 16.7 &&
+        !(Math.abs(cx) < 8.2 && Math.abs(cz) < 7.7);
+      if (len > 1e-10 && ny / len < -0.94 && insidePlinth && maxY <= 0.01 && minY >= -0.9) {
+        continue;
+      }
+      kept.push(simplifiedIdx32[i], simplifiedIdx32[i + 1], simplifiedIdx32[i + 2]);
+    }
+    if (kept.length >= 3 && kept.length < simplifiedIdx32.length) {
+      dstIdx32 = new Uint32Array(kept);
+    }
+  }
+
+  if (dstIdx32.length === 0 || (dstIdx32.length >= idx32.length && preVertCount >= srcVertCount)) {
+    return false;
+  }
+
+  const preToFinal = new Int32Array(preVertCount).fill(-1);
+  const finalToPre = [];
+  for (let i = 0; i < dstIdx32.length; i++) {
+    const pv = dstIdx32[i];
+    if (preToFinal[pv] === -1) {
+      preToFinal[pv] = finalToPre.length;
+      finalToPre.push(pv);
+    }
+  }
+  const uniqueVerts = finalToPre.length;
   if (uniqueVerts === 0) return false;
 
   for (const semantic of prim.listSemantics()) {
@@ -1471,10 +1836,24 @@ function simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error) {
     const srcArr = attr.getArray();
     const TypedCtor = srcArr.constructor;
     const dstArr = new TypedCtor(uniqueVerts * elemSize);
-    for (let newV = 0; newV < uniqueVerts; newV++) {
-      const srcOff = newToOld[newV] * elemSize;
-      const dstOff = newV * elemSize;
-      for (let k = 0; k < elemSize; k++) dstArr[dstOff + k] = srcArr[srcOff + k];
+    if (semantic === 'NORMAL' && accumNorms && elemSize === 3) {
+      for (let newV = 0; newV < uniqueVerts; newV++) {
+        const pv = finalToPre[newV];
+        const ax = accumNorms[pv * 3];
+        const ay = accumNorms[pv * 3 + 1];
+        const az = accumNorms[pv * 3 + 2];
+        const nLen = Math.hypot(ax, ay, az) || 1;
+        dstArr[newV * 3] = ax / nLen;
+        dstArr[newV * 3 + 1] = ay / nLen;
+        dstArr[newV * 3 + 2] = az / nLen;
+      }
+    } else {
+      for (let newV = 0; newV < uniqueVerts; newV++) {
+        const oldV = repOldVerts[finalToPre[newV]];
+        const srcOff = oldV * elemSize;
+        const dstOff = newV * elemSize;
+        for (let k = 0; k < elemSize; k++) dstArr[dstOff + k] = srcArr[srcOff + k];
+      }
     }
     const buf = attr.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
     prim.setAttribute(
@@ -1486,11 +1865,11 @@ function simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error) {
 
   const IdxCtor = uniqueVerts <= 65534 ? Uint16Array : Uint32Array;
   const finalIdx = new IdxCtor(dstIdx32.length);
-  for (let i = 0; i < dstIdx32.length; i++) finalIdx[i] = oldToNew[dstIdx32[i]];
+  for (let i = 0; i < dstIdx32.length; i++) finalIdx[i] = preToFinal[dstIdx32[i]];
   const idxBuf = idxAcc.getBuffer() ?? doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
   prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(finalIdx).setBuffer(idxBuf));
   if (idxAcc.listParents().length === 0) idxAcc.dispose();
-  return true;
+  return dstIdx32.length < idx32.length;
 }
 
 const ARCH_PROP_ANCESTOR_SET = new Set([
@@ -1503,128 +1882,182 @@ const ARCH_PROP_ANCESTOR_SET = new Set([
   'Prop_Ema_Board',
   'Japan_Arch_Bridge',
 ]);
+const DESKTOP_STRICT_ARCH_PROTECTED_MESHES = new Set([
+  'Japan_Estate_Plinth',
+  'Japan_Inari_Terrace',
+  'Vending_Machine_Sculpt',
+  'Torii_Gate_Sculpt',
+  'Tea_Pavilion_Sculpt',
+  'Japan_Arch_Bridge',
+  'Detail_13_Senbon_Torii',
+  'W2_16_Cedar_Footbridges',
+  'W2_17_Yatsuhashi_Pier',
+  'Detail_07_Bridge_Arch_Beams',
+  'Detail_07_Bridge_Kanagu',
+  'Ema_Board_Sculpt',
+  'Japan_Zen_Gravel_Art',
+]);
 const PLANAR_ARCH_PROTECTION_RE =
   /(?:roof|bridge|vending|shrine|pavilion|torii|ema|stair|plinth|gravel|karesansui|zen_bed|fence|takegaki|deck|engawa|lantern|pillar|beam|post|wall|tatami|cushion|table|tray|bowl|fox|kitsune|jizo|bib|can|bottle|plaque|chochin|crane|koi_fish|suzu|shishi_arm|water|col_|spout|onsen|enrich|fusuma|noren|scroll|tokonoma|signboard|nobori|sanctuary_art)/i;
 const ORGANIC_CURVED_RE =
   /(?:boulder|rock|iwakura|pebble|stepping_stone|pond_basin|trunk|branch|bamboo|culm|sakura|maple|pine|foliage|blossom|fern|lotus|moss|terrain_hill|stone_rim)/i;
 const ROCK_BOULDER_RE = /(?:boulder|rock|iwakura|pebble|stepping_stone|pond_basin)/i;
 const DETAIL_ORGANIC_CURVED_RE =
-  /(?:shimenawa|rope|cairn|stone|rock|pebble|boulder|mound|moss|azalea|karikomi|shrub|fern|lotus|iris|bonsai|pine|branch|plum|yukimi|lantern|giboshi|barrel|kazaridaru|tetsubin|kettle|vase|tsukubai|basin|chozubachi|chawan|bowl|bucket|oke|spout|kakehi|parasol|nodate|umbrella|cushion|zabuton|log|firewood|culm|bamboo|takegaki|onigawara|rain_chain|kusari|trough|curb|buttress|ishigaki|abutment|collar|dango|mandarin)/i;
+  /(?:shimenawa|rope|cairn|stone|rock|pebble|boulder|mound|moss|azalea|karikomi|shrub|fern|lotus|iris|bonsai|pine|branch|plum|yukimi|lantern|giboshi|barrel|kazaridaru|tetsubin|kettle|vase|tsukubai|basin|chozubachi|chawan|bowl|bucket|oke|spout|kakehi|parasol|nodate|umbrella|cushion|zabuton|log|firewood|culm|bamboo|takegaki|onigawara|rain_chain|kusari|trough|curb|buttress|ishigaki|abutment|collar|dango|mandarin|cobble|owl|frog|bell|waterwheel|waterfall|stream|bollard|teru)/i;
 const DETAIL_DELICATE_PLANAR_RE =
   /(?:shide|omikuji|leaf|leaves|momiji|plaque|ema|sign|arrow|slat|step|stair|bench|table|crate|rack|tray|sandal|geta|towel|yukata|cloth|chakin|chime|furin|whisk|chasen|ladle|hishaku|rake|kumade|tamagaki|scroll|noren|fusuma|torii)/i;
 
-function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
+async function simplifyOrganicMeshes(doc, opts, alreadyCompressed = false) {
+  const isMobile = opts.profile === 'mobile';
   let totalTris = 0;
   let eligibleTris = 0;
   const eligibleMeshes = new Map();
+  const meshNames = new Map();
+  const meshWorldMats = new Map();
   const protectedMeshes = new Set();
 
-  traverseScene(doc, (node, ancestors) => {
-    const mesh = node.getMesh();
-    if (!mesh) return;
-    const name = node.getName() || '';
-    const prims = mesh.listPrimitives();
-    const instances = getNodeInstanceCount(node);
-    let meshTris = 0;
-    for (const p of prims) meshTris += getPrimitiveTriangleCount(p) * instances;
-    totalTris += meshTris;
+  const scene = doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
+  if (scene) {
+    const visit = (node, parentMat, ancestors) => {
+      const worldMat = mulMat4(parentMat, node.getMatrix());
+      const mesh = node.getMesh();
+      const name = node.getName() || '';
+      if (mesh) {
+        if (!meshWorldMats.has(mesh)) meshWorldMats.set(mesh, worldMat);
+        if (!meshNames.has(mesh)) meshNames.set(mesh, name || mesh.getName() || '');
+        const prims = mesh.listPrimitives();
+        const instances = getNodeInstanceCount(node);
+        let meshTris = 0;
+        for (const p of prims) meshTris += getPrimitiveTriangleCount(p) * instances;
+        totalTris += meshTris;
 
-    const pathTokens = [...ancestors, name];
-    const inProtectedGroup = pathTokens.some(
-      (t) =>
-        t === 'Col_Japan_Floors' ||
-        t === 'Col_Japan_Blockers' ||
-        t === 'Japan_Water' ||
-        t === 'Japan_Emissive' ||
-        t === 'Japan_Dynamic' ||
-        DYNAMIC_PROTECTED_EXACT.has(t) ||
-        t.startsWith('Emissive_') ||
-        t.startsWith('Col_') ||
-        t.startsWith('Koi_Fish_') ||
-        t.startsWith('Collectible_Crane_'),
-    );
-    const isZenGravel = name === 'Japan_Zen_Gravel_Art';
-    const hasDetailAtlas =
-      !isZenGravel && prims.some((p) => isDetailAtlasMaterial(p.getMaterial()));
-    if (
-      inProtectedGroup ||
-      hasDetailAtlas ||
-      isTransparentGlass(name, ancestors, null) ||
-      isWaterPathOrMaterial(name, ancestors, null)
-    ) {
-      protectedMeshes.add(mesh);
-      return;
-    }
+        const pathTokens = [...ancestors, name];
+        const inProtectedGroup = pathTokens.some(
+          (t) =>
+            t === 'Col_Japan_Floors' ||
+            t === 'Col_Japan_Blockers' ||
+            t === 'Japan_Water' ||
+            t === 'Japan_Emissive' ||
+            t === 'Japan_Dynamic' ||
+            DYNAMIC_PROTECTED_EXACT.has(t) ||
+            t.startsWith('Emissive_') ||
+            t.startsWith('Col_') ||
+            t.startsWith('Koi_Fish_') ||
+            t.startsWith('Collectible_Crane_'),
+        );
+        const isZenGravel = name === 'Japan_Zen_Gravel_Art';
+        const hasDetailAtlas =
+          !(isMobile && isZenGravel) && prims.some((p) => isDetailAtlasMaterial(p.getMaterial()));
+        const nonGroupLeaf = name || '';
+        const isEnrichFrame = /^Enrich_.*_Frame$/i.test(nonGroupLeaf);
+        const desktopProtectedArch =
+          !isMobile &&
+          (DESKTOP_STRICT_ARCH_PROTECTED_MESHES.has(nonGroupLeaf) ||
+            isEnrichFrame ||
+            pathTokens.includes('Prop_Torii_Gate') ||
+            pathTokens.includes('Prop_Tea_Pavilion') ||
+            pathTokens.includes('Japan_Arch_Bridge'));
 
-    const nonGroupLeaf = name || '';
-    const inFoliageGroup = pathTokens.includes('Japan_Foliage');
-    const underArchProp = ancestors.some((a) => ARCH_PROP_ANCESTOR_SET.has(a));
-    const isDetailNode = pathTokens.some((t) => /^(?:Detail|W2)_\d+/i.test(t));
-    const isEnrichFrame = /^Enrich_.*_Frame$/i.test(nonGroupLeaf);
-    const isCurvedSculptMesh =
-      nonGroupLeaf === 'Onsen_Pool_Sculpt' ||
-      nonGroupLeaf === 'Japan_Zen_Garden' ||
-      nonGroupLeaf === 'Jizo_Shrine_Sculpt' ||
-      nonGroupLeaf === 'Inari_Shrine_Sculpt' ||
-      nonGroupLeaf === 'Torii_Gate_Sculpt' ||
-      nonGroupLeaf === 'Tea_Pavilion_Sculpt' ||
-      nonGroupLeaf === 'Shishi_Odoshi_Stand' ||
-      nonGroupLeaf === 'Japan_Path_Lanterns' ||
-      nonGroupLeaf === 'Japan_Arch_Bridge' ||
-      nonGroupLeaf === 'Ema_Board_Sculpt' ||
-      isEnrichFrame;
+        if (
+          inProtectedGroup ||
+          hasDetailAtlas ||
+          desktopProtectedArch ||
+          isTransparentGlass(name, ancestors, null) ||
+          isWaterPathOrMaterial(name, ancestors, null)
+        ) {
+          protectedMeshes.add(mesh);
+        } else if (isZenGravel && isMobile) {
+          if (!eligibleMeshes.has(mesh)) {
+            eligibleMeshes.set(mesh, 'zen_gravel');
+            eligibleTris += meshTris;
+          }
+        } else {
+          const inFoliageGroup = pathTokens.includes('Japan_Foliage');
+          const underArchProp = ancestors.some((a) => ARCH_PROP_ANCESTOR_SET.has(a));
+          const isDetailNode = pathTokens.some((t) => /^(?:Detail|W2)_\d+/i.test(t));
+          const isCurvedSculptMesh =
+            nonGroupLeaf === 'Onsen_Pool_Sculpt' ||
+            nonGroupLeaf === 'Japan_Zen_Garden' ||
+            nonGroupLeaf === 'Jizo_Shrine_Sculpt' ||
+            nonGroupLeaf === 'Inari_Shrine_Sculpt' ||
+            nonGroupLeaf === 'Torii_Gate_Sculpt' ||
+            nonGroupLeaf === 'Tea_Pavilion_Sculpt' ||
+            nonGroupLeaf === 'Shishi_Odoshi_Stand' ||
+            nonGroupLeaf === 'Japan_Path_Lanterns' ||
+            nonGroupLeaf === 'Japan_Arch_Bridge' ||
+            nonGroupLeaf === 'Ema_Board_Sculpt' ||
+            isEnrichFrame;
 
-    if (isZenGravel) {
-      if (!eligibleMeshes.has(mesh)) {
-        eligibleMeshes.set(mesh, 'zen_gravel');
-        eligibleTris += meshTris;
+          if (isDetailNode && !underArchProp) {
+            const isOrganicDetail = DETAIL_ORGANIC_CURVED_RE.test(nonGroupLeaf);
+            const isDelicatePlanar = DETAIL_DELICATE_PLANAR_RE.test(nonGroupLeaf);
+            if (isDelicatePlanar && !isOrganicDetail) {
+              protectedMeshes.add(mesh);
+            } else {
+              const detailTier = isOrganicDetail ? 'detail_curved' : 'detail_mixed';
+              if (!eligibleMeshes.has(mesh)) {
+                eligibleMeshes.set(mesh, detailTier);
+                eligibleTris += meshTris;
+              }
+            }
+          } else {
+            const isPlanarArch =
+              !isCurvedSculptMesh &&
+              (PLANAR_ARCH_PROTECTION_RE.test(nonGroupLeaf) ||
+                (underArchProp && !ROCK_BOULDER_RE.test(nonGroupLeaf)));
+            const isOrganic =
+              inFoliageGroup || isCurvedSculptMesh || ORGANIC_CURVED_RE.test(nonGroupLeaf);
+
+            if (isPlanarArch || !isOrganic) {
+              protectedMeshes.add(mesh);
+            } else {
+              const tier = isCurvedSculptMesh
+                ? 'sculpt_curved'
+                : /boulder|rock|iwakura|pebble|stepping_stone|pond_basin|moss|stone_rim/i.test(
+                      nonGroupLeaf,
+                    )
+                  ? 'boulder'
+                  : !/blossom|foliage|leaf|leaves|lotus|fern/i.test(nonGroupLeaf) &&
+                      /trunk|branch|bamboo|culm|sakura/i.test(nonGroupLeaf)
+                    ? 'trunk'
+                    : 'foliage';
+              if (!eligibleMeshes.has(mesh)) {
+                eligibleMeshes.set(mesh, tier);
+                eligibleTris += meshTris;
+              }
+            }
+          }
+        }
       }
-      return;
-    }
+      const nextAnc = [...ancestors, name];
+      for (const ch of node.listChildren()) visit(ch, worldMat, nextAnc);
+    };
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    for (const child of scene.listChildren()) visit(child, identity, []);
+  }
 
-    if (isDetailNode && !underArchProp) {
-      const isOrganicDetail = DETAIL_ORGANIC_CURVED_RE.test(nonGroupLeaf);
-      const isDelicatePlanar = DETAIL_DELICATE_PLANAR_RE.test(nonGroupLeaf);
-      if (isDelicatePlanar && !isOrganicDetail) {
-        protectedMeshes.add(mesh);
-        return;
-      }
-      const detailTier = isOrganicDetail ? 'detail_curved' : 'detail_mixed';
-      if (!eligibleMeshes.has(mesh)) {
-        eligibleMeshes.set(mesh, detailTier);
-        eligibleTris += meshTris;
-      }
-      return;
-    }
-
-    const isPlanarArch =
-      !isCurvedSculptMesh &&
-      (PLANAR_ARCH_PROTECTION_RE.test(nonGroupLeaf) ||
-        (underArchProp && !ROCK_BOULDER_RE.test(nonGroupLeaf)));
-    const isOrganic = inFoliageGroup || isCurvedSculptMesh || ORGANIC_CURVED_RE.test(nonGroupLeaf);
-
-    if (isPlanarArch || !isOrganic) {
-      protectedMeshes.add(mesh);
-      return;
-    }
-
-    const tier = isCurvedSculptMesh
-      ? 'sculpt_curved'
-      : /boulder|rock|iwakura|pebble|stepping_stone|pond_basin|moss|stone_rim/i.test(nonGroupLeaf)
-        ? 'boulder'
-        : !/blossom|foliage|leaf|leaves|lotus|fern/i.test(nonGroupLeaf) &&
-            /trunk|branch|bamboo|culm|sakura/i.test(nonGroupLeaf)
-          ? 'trunk'
-          : 'foliage';
-    if (!eligibleMeshes.has(mesh)) {
-      eligibleMeshes.set(mesh, tier);
-      eligibleTris += meshTris;
-    }
-  });
-
-  if (opts.profile !== 'mobile' || opts.dryTest || alreadyCompressed || totalTris < 10_000) {
+  if (opts.dryTest || alreadyCompressed || totalTris < 10_000 || opts.skipMeshoptSimplify) {
+    await doc.transform(weld({ overwrite: true }));
     return { simplifiedPrims: 0, beforeTris: totalTris, afterTris: totalTris };
   }
+
+  const isDesktopInariPlanarMat = (meshName, matName) =>
+    !isMobile &&
+    meshName === 'Inari_Shrine_Sculpt' &&
+    /Vermilion_Lacquer|Cedar_Timber|Cedar_Dark_Tex|Kawara_Roof/i.test(matName);
+
+  // Unify bounded curved organic sub-components before weld() so LockBorder simplifies cleanly without UV striping.
+  for (const [mesh, tier] of eligibleMeshes.entries()) {
+    if (protectedMeshes.has(mesh) || tier === 'foliage' || tier === 'zen_gravel') continue;
+    const mName = meshNames.get(mesh) || '';
+    for (const prim of mesh.listPrimitives()) {
+      const matName = prim.getMaterial()?.getName() || '';
+      if (isDesktopInariPlanarMat(mName, matName)) continue;
+      unifyOrganicSubcomponentsForLockBorder(prim, tier, isMobile);
+    }
+  }
+
+  await doc.transform(weld({ overwrite: true }));
 
   const countSceneTris = () => {
     let tris = 0;
@@ -1637,173 +2070,151 @@ function simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed = false) {
     return tris;
   };
 
-  // Adaptive ratio targeting ~42k-58k tris (strictly <= 66k) while protecting
-  // all Japan_Detail_Atlas, fabric banners, delicate planar Detail_* geometry, and low-tri hero shells.
-  const targetMobileCeiling = opts.mobileTargetTris ?? 58_000;
-  const protectedTris = Math.max(0, totalTris - eligibleTris);
-  const desiredTotal = Math.max(42_000, Math.min(targetMobileCeiling, protectedTris + Math.round(eligibleTris * 0.46)));
-  const desiredEligible = Math.max(Math.round(eligibleTris * 0.22), desiredTotal - protectedTris);
-  const globalScale =
-    eligibleTris > 0
-      ? Math.max(0.22, Math.min(0.85, desiredEligible / eligibleTris))
-      : 0.72;
-
-  const isNaturalOrPbrSculptMat = (matName) =>
-    matName === 'Mat_JP_Granite_Stone' ||
-    matName === 'Mat_JP_Granite_Dark' ||
-    matName === 'Mat_JP_Moss_Ground' ||
-    matName === 'Mat_JP_Bamboo_Stalk' ||
-    matName === 'Mat_JP_Gold_Brass';
-
   let simplifiedPrims = 0;
-  const runOrganicPass = (allowedTiers, getParams) => {
+  const runOrganicPass = (allowedTiers, getParams, stripBuried = true) => {
     for (const [mesh, tier] of eligibleMeshes.entries()) {
       if (protectedMeshes.has(mesh) || !allowedTiers.has(tier)) continue;
+      const mName = meshNames.get(mesh) || '';
+      const wm = meshWorldMats.get(mesh) ?? null;
       for (const prim of mesh.listPrimitives()) {
         if (prim.getMode() !== 4) continue;
         const mat = prim.getMaterial();
         const matName = mat?.getName() || '';
         const isArtMat = matName === 'Mat_JP_Sanctuary_Art';
         if (
-          (isDetailAtlasMaterial(mat) && !(isArtMat && tier === 'zen_gravel')) ||
-          (isArtMat && tier !== 'zen_gravel') ||
+          (isDetailAtlasMaterial(mat) && !(isMobile && isArtMat && tier === 'zen_gravel')) ||
+          (isArtMat && !(isMobile && tier === 'zen_gravel')) ||
           /emissive|glass|water|collider/i.test(matName) ||
-          mat?.getAlphaMode() === 'BLEND'
+          mat?.getAlphaMode() === 'BLEND' ||
+          isDesktopInariPlanarMat(mName, matName)
         ) {
           continue;
         }
-        const primTris = getPrimitiveTriangleCount(prim);
-        // Protect compact landmark hero shells (<900 tris, e.g. Torii 476 / Tea 810 / Onsen 598)
-        // on sculpted landmarks while letting curved stone/cloth/kawara/cedar and large detail prims
-        // shed redundant tessellation via ['LockBorder'] ONLY.
-        if (tier === 'sculpt_curved' && !isNaturalOrPbrSculptMat(matName) && primTris < 180) {
-          continue;
+        if (isMobile && tier === 'foliage' && CANONICAL_FOLIAGE_CARD_MAT_RE.test(matName)) {
+          continue; // Already reduced 3x3 -> 2x2 by simplifyBotanicalFoliageCards
         }
+        const primTris = getPrimitiveTriangleCount(prim);
         if (
+          isMobile &&
           tier === 'sculpt_curved' &&
+          /Torii_Gate_Sculpt|Tea_Pavilion_Sculpt/i.test(mName) &&
           (matName === 'Mat_JP_Vermilion_Lacquer' || matName === 'Mat_JP_Cedar_Timber') &&
           primTris < 900
         ) {
           continue;
         }
-        const minTris = tier === 'detail_mixed' ? 48 : tier === 'detail_curved' ? 40 : 48;
+        const minTris = isMobile
+          ? tier === 'detail_curved'
+            ? 16
+            : 18
+          : tier === 'detail_curved'
+            ? 24
+            : 28;
         if (primTris <= minTris) continue;
         const { ratio, error } = getParams(tier, matName, primTris);
-        if (simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error)) {
+        if (
+          simplifyPrimitiveLockBorderOnly(doc, prim, ratio, error, {
+            worldMatrix: wm,
+            stripBuriedCaps: stripBuried && tier !== 'foliage',
+            normalCosMin: isMobile ? -0.08 : 0.05,
+          })
+        ) {
           simplifiedPrims++;
         }
       }
     }
   };
 
-  // Strictly ['LockBorder'] ONLY — NEVER 'Permissive'!
-  runOrganicPass(new Set(['boulder', 'trunk', 'foliage', 'detail_curved', 'detail_mixed', 'sculpt_curved']), (tier, matName) => ({
-    ratio:
-      tier === 'boulder'
-        ? Math.max(0.20, Math.min(0.50, globalScale * 0.74))
-        : tier === 'trunk'
-          ? Math.max(0.24, Math.min(0.56, globalScale * 0.82))
-          : tier === 'sculpt_curved'
-            ? isNaturalOrPbrSculptMat(matName)
-              ? Math.max(0.46, Math.min(0.66, globalScale * 0.90))
-              : Math.max(0.54, Math.min(0.76, globalScale * 0.96))
-            : tier === 'detail_curved'
-              ? Math.max(0.42, Math.min(0.68, globalScale * 0.90))
-              : Math.max(0.52, Math.min(0.76, globalScale * 0.96)),
-    error:
-      tier === 'boulder'
-        ? 0.068
-        : tier === 'trunk'
-          ? 0.052
-          : tier === 'sculpt_curved'
-            ? isNaturalOrPbrSculptMat(matName)
-              ? 0.042
-              : 0.032
-            : tier === 'detail_curved'
-              ? 0.032
-              : 0.024,
-  }));
+  if (!isMobile) {
+    // Desktop gentle ['LockBorder'] ONLY pass targeting 75,000-88,000 tris while 100% protecting
+    // planar architecture, Torii, Tea Pavilion, Bridges, Detail_Atlas, and Mat_JP_Sanctuary_Art!
+    const targetDesktopCeiling = opts.desktopTargetTris ?? 85_500;
+    runOrganicPass(
+      new Set(['boulder', 'trunk', 'foliage', 'sculpt_curved', 'detail_curved', 'detail_mixed']),
+      (tier) => ({
+        ratio:
+          tier === 'boulder'
+            ? 0.33
+            : tier === 'trunk'
+              ? 0.36
+              : tier === 'foliage'
+                ? 0.72
+                : tier === 'sculpt_curved'
+                  ? 0.44
+                  : tier === 'detail_curved'
+                    ? 0.44
+                    : 0.48,
+        error:
+          tier === 'boulder'
+            ? 0.075
+            : tier === 'trunk'
+              ? 0.065
+              : tier === 'foliage'
+                ? 0.025
+                : 0.048,
+      }),
+      true,
+    );
+    let afterTris = countSceneTris();
+    if (afterTris > targetDesktopCeiling) {
+      runOrganicPass(
+        new Set(['boulder', 'trunk', 'sculpt_curved', 'detail_curved']),
+        (tier) => ({
+          ratio: tier === 'boulder' ? 0.34 : tier === 'trunk' ? 0.36 : 0.44,
+          error: tier === 'boulder' ? 0.095 : 0.068,
+        }),
+        false,
+      );
+      afterTris = countSceneTris();
+    }
+    return { simplifiedPrims, beforeTris: totalTris, afterTris };
+  }
+
+  // Mobile leaner ['LockBorder'] ONLY decimation targeting 46,000-56,000 tris (minTris 16/18, NEVER 'Permissive'!).
+  const targetMobileCeiling = opts.mobileTargetTris ?? 53_500;
+  runOrganicPass(
+    new Set(['boulder', 'trunk', 'foliage', 'detail_curved', 'detail_mixed', 'sculpt_curved', 'zen_gravel']),
+    (tier) => ({
+      ratio:
+        tier === 'boulder'
+          ? 0.22
+          : tier === 'trunk'
+            ? 0.24
+            : tier === 'zen_gravel'
+              ? 0.38
+              : tier === 'sculpt_curved'
+                ? 0.34
+                : tier === 'detail_curved'
+                  ? 0.34
+                  : 0.40,
+      error:
+        tier === 'boulder'
+          ? 0.16
+          : tier === 'trunk'
+            ? 0.14
+            : tier === 'zen_gravel'
+              ? 0.075
+              : 0.095,
+    }),
+    true,
+  );
 
   let afterTris = countSceneTris();
-  // Safe LockBorder-only Pass 2: gently reduce remaining curved geometry if still above targetMobileCeiling.
   if (afterTris > targetMobileCeiling) {
-    const pass2Pressure = Math.max(0.42, Math.min(0.78, (targetMobileCeiling - 12_000) / Math.max(1, afterTris - 12_000)));
-    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'detail_curved', 'detail_mixed', 'zen_gravel']), (tier) => ({
-      ratio:
-        tier === 'zen_gravel'
-          ? 0.52
-          : tier === 'sculpt_curved'
-            ? Math.max(0.42, pass2Pressure * 0.72)
-            : tier === 'detail_curved' || tier === 'detail_mixed'
-              ? Math.max(0.46, pass2Pressure * 0.76)
-              : tier === 'boulder'
-                ? Math.max(0.28, pass2Pressure * 0.52)
-                : Math.max(0.36, pass2Pressure * 0.62),
-      error:
-        tier === 'zen_gravel'
-          ? 0.045
-          : tier === 'sculpt_curved'
-            ? 0.058
-            : tier === 'detail_curved'
-              ? 0.045
-              : tier === 'detail_mixed'
-                ? 0.038
-                : tier === 'boulder'
-                  ? 0.105
-                  : 0.078,
-    }));
-    afterTris = countSceneTris();
-  }
-  if (afterTris > targetMobileCeiling) {
-    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'foliage', 'detail_curved', 'detail_mixed', 'zen_gravel']), (tier) => ({
-      ratio:
-        tier === 'zen_gravel'
-          ? 0.42
-          : tier === 'sculpt_curved'
-            ? 0.40
-            : tier === 'detail_curved' || tier === 'detail_mixed'
-              ? 0.42
-              : tier === 'boulder'
-                ? 0.24
-                : 0.34,
-      error:
-        tier === 'zen_gravel'
-          ? 0.075
-          : tier === 'sculpt_curved'
-            ? 0.088
-            : tier === 'detail_curved' || tier === 'detail_mixed'
-              ? 0.064
-              : tier === 'boulder'
-                ? 0.16
-                : 0.12,
-    }));
-    afterTris = countSceneTris();
-  }
-  if (afterTris > targetMobileCeiling + 1_500) {
-    // Pass 4 (still strictly ['LockBorder'] ONLY, NEVER 'Permissive'): gently trim denser cylinder/lathe rings
-    // when budget targets ~48k-54k tris while keeping low-tri landmark/detail shapes intact.
-    runOrganicPass(new Set(['boulder', 'sculpt_curved', 'trunk', 'detail_curved', 'detail_mixed', 'zen_gravel']), (tier) => ({
-      ratio:
-        tier === 'zen_gravel'
-          ? 0.36
-          : tier === 'sculpt_curved'
-            ? 0.38
-            : tier === 'detail_curved' || tier === 'detail_mixed'
-              ? 0.38
-              : tier === 'boulder'
-                ? 0.22
-                : 0.30,
-      error:
-        tier === 'zen_gravel'
-          ? 0.10
-          : tier === 'sculpt_curved'
-            ? 0.115
-            : tier === 'detail_curved' || tier === 'detail_mixed'
-              ? 0.085
-              : tier === 'boulder'
-                ? 0.20
-                : 0.16,
-    }));
+    const pass2Scale = Math.max(0.55, Math.min(0.88, (targetMobileCeiling - 12_000) / Math.max(1, afterTris - 12_000)));
+    runOrganicPass(
+      new Set(['boulder', 'sculpt_curved', 'trunk', 'detail_curved', 'detail_mixed', 'zen_gravel']),
+      (tier) => ({
+        ratio:
+          tier === 'boulder'
+            ? Math.max(0.24, 0.42 * pass2Scale)
+            : tier === 'trunk'
+              ? Math.max(0.26, 0.46 * pass2Scale)
+              : Math.max(0.36, 0.56 * pass2Scale),
+        error: tier === 'boulder' ? 0.20 : 0.14,
+      }),
+      false,
+    );
     afterTris = countSceneTris();
   }
 
@@ -3456,11 +3867,10 @@ function auditOutput({
   const maxBytes = Math.round(opts.maxSizeMb * BYTES_PER_MB);
   const warnBytes = Math.round(opts.warnSizeMb * BYTES_PER_MB);
 
-  const sizeExceeded = opts.profile === 'mobile' ? outputBytes > maxBytes : outputBytes >= maxBytes;
+  const sizeExceeded = outputBytes > maxBytes;
   if (sizeExceeded) {
-    const cmp = opts.profile === 'mobile' ? '<=' : '<';
     errors.push(
-      `Output size ${outputBytes} B (${(outputBytes / BYTES_PER_MB).toFixed(3)} MB) must be ${cmp} ${opts.maxSizeMb.toFixed(2)} MB`,
+      `Output size ${outputBytes} B (${(outputBytes / BYTES_PER_MB).toFixed(3)} MB) must be <= ${opts.maxSizeMb.toFixed(2)} MB`,
     );
   } else if (outputBytes > warnBytes) {
     warnings.push(
@@ -3734,7 +4144,7 @@ function auditOutput({
       (outMetrics.totalTriangles < opts.softMinTriangles || outMetrics.totalTriangles > opts.softMaxTriangles)
     ) {
       warnings.push(
-        `Mobile triangles ${outMetrics.totalTriangles} outside soft ~35k-65k target band`,
+        `Profile "${opts.profile}" triangles ${outMetrics.totalTriangles} outside soft ${opts.softMinTriangles}-${opts.softMaxTriangles} target band`,
       );
     }
   }
@@ -3834,10 +4244,7 @@ async function runOptimizationPass(opts, contract, io) {
 
     let simplifyStats = { simplifiedPrims: 0, beforeTris: inMetrics.totalTriangles, afterTris: inMetrics.totalTriangles };
     if (!alreadyQuantized) {
-      await doc.transform(weld({ overwrite: true }));
-      if (!opts.skipMeshoptSimplify) {
-        simplifyStats = simplifyOrganicMeshesMobile(doc, opts, alreadyCompressed);
-      }
+      simplifyStats = await simplifyOrganicMeshes(doc, opts, alreadyCompressed);
     }
 
     const strippedExtCount = !alreadyQuantized ? stripForbiddenMaterialExtensions(doc) : 0;
@@ -3913,9 +4320,9 @@ async function runOptimizationPass(opts, contract, io) {
     await io.write(opts.output, doc);
     const outputBytes = validateGlbHeader(opts.output);
 
-    // Allow mobile auto-convergence pass to retry cleanly before throwing if only byte ceiling was exceeded.
+    // Allow auto-convergence pass to retry cleanly before throwing if only byte ceiling was exceeded.
     const maxBytes = Math.round(opts.maxSizeMb * BYTES_PER_MB);
-    if (opts.allowBudgetRetry && isMobile && outputBytes > maxBytes) {
+    if (opts.allowBudgetRetry && outputBytes > maxBytes) {
       return { retryNeeded: true, outputBytes };
     }
 
@@ -4026,59 +4433,70 @@ async function runOptimizationPass(opts, contract, io) {
 }
 
 async function runOptimizationProfile(opts, contract, io) {
-  if (opts.profile !== 'mobile' || opts.dryTest) {
+  if (opts.dryTest) {
+    return runOptimizationPass(opts, contract, io);
+  }
+
+  if (opts.profile === 'desktop') {
+    const desktopTiers = [
+      {
+        desktopTargetTris: 85_500,
+        allowBudgetRetry: true,
+      },
+      {
+        desktopTargetTris: 79_500,
+        maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 143_360),
+        maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 26_624),
+        allowBudgetRetry: false,
+      },
+    ];
+    for (let i = 0; i < desktopTiers.length; i++) {
+      const tierOpts = { ...opts, ...desktopTiers[i] };
+      const result = await runOptimizationPass(tierOpts, contract, io);
+      if (!result.retryNeeded) return result;
+      console.warn(
+        `[optimize-japan-glb] Desktop tier ${i + 1} produced ${(result.outputBytes / BYTES_PER_MB).toFixed(3)} MB > ${opts.maxSizeMb.toFixed(2)} MB; retrying tighter tier ${i + 2}...`,
+      );
+    }
     return runOptimizationPass(opts, contract, io);
   }
 
   const mobileTiers = [
     {
-      mobileTargetTris: 58_000,
+      mobileTargetTris: 53_500,
       mobileLargePosBits: 13,
       mobileSmallPosBits: 11,
       mobileUv2Bits: 10,
       mobileKttUv0Bits: 9,
       mobileAtlasUv0Bits: 10,
-      mobileFoliageQuality: 65,
+      mobileFoliageQuality: 64,
       mobileFoliageAlphaQuality: 86,
       allowBudgetRetry: true,
     },
     {
-      mobileTargetTris: 55_000,
+      mobileTargetTris: 51_500,
       mobileLargePosBits: 12,
       mobileSmallPosBits: 11,
       mobileUv2Bits: 10,
       mobileKttUv0Bits: 9,
       mobileAtlasUv0Bits: 10,
-      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 40_000),
-      maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 11_264),
+      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 38_912),
+      maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 10_240),
       mobileFoliageQuality: 62,
       mobileFoliageAlphaQuality: 85,
       allowBudgetRetry: true,
     },
     {
-      mobileTargetTris: 52_000,
+      mobileTargetTris: 49_500,
       mobileLargePosBits: 12,
       mobileSmallPosBits: 10,
       mobileUv2Bits: 9,
       mobileKttUv0Bits: 9,
       mobileAtlasUv0Bits: 10,
-      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 36_000),
-      maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 11_264),
-      mobileFoliageQuality: 62,
-      mobileFoliageAlphaQuality: 85,
-      allowBudgetRetry: true,
-    },
-    {
-      mobileTargetTris: 48_000,
-      mobileLargePosBits: 12,
-      mobileSmallPosBits: 10,
-      mobileUv2Bits: 9,
-      mobileKttUv0Bits: 9,
-      mobileAtlasUv0Bits: 10,
-      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 30_000),
+      maxDetailAtlasBytes: Math.min(opts.maxDetailAtlasBytes, 34_816),
       maxSeamlessPbrBytes: Math.min(opts.maxSeamlessPbrBytes, 9_216),
-      mobileFoliageQuality: 56,
-      mobileFoliageAlphaQuality: 82,
+      mobileFoliageQuality: 60,
+      mobileFoliageAlphaQuality: 84,
       allowBudgetRetry: false,
     },
   ];
