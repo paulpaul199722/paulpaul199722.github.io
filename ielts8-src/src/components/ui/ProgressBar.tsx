@@ -18,6 +18,7 @@ export interface ProgressBarProps {
   size?: ProgressSize;
   showPercent?: boolean;
   shimmer?: boolean;
+  trackClassName?: string;
   className?: string;
 }
 
@@ -40,6 +41,7 @@ export function ProgressBar({
   size = 'sm',
   showPercent = false,
   shimmer = true,
+  trackClassName = 'bg-hairline-default',
   className = '',
 }: ProgressBarProps) {
   const reducedMotion = useReducedMotion();
@@ -70,9 +72,12 @@ export function ProgressBar({
         aria-valuemax={safeMax}
         aria-valuenow={clamped}
         className={[
-          'w-full overflow-hidden rounded-full bg-paper-recessed',
+          'w-full overflow-hidden rounded-full',
+          trackClassName || 'bg-hairline-default',
           SIZE_HEIGHT[size],
-        ].join(' ')}
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
         <m.div
           initial={false}

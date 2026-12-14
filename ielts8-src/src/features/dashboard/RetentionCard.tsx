@@ -122,7 +122,7 @@ export function RetentionCard({
       {/* Stacked Corpus Proportion Overview Bar (GPU single scaleX container unfold) */}
       <div className="mt-4">
         <div
-          className="h-2 w-full overflow-hidden rounded-full bg-paper-recessed"
+          className="h-2 w-full overflow-hidden rounded-full bg-hairline-default/80"
           role="img"
           aria-label={`詞彙分佈：Box 5 ${boxCounts[5]} 詞，Box 1 至 4 共 ${
             boxCounts[1] + boxCounts[2] + boxCounts[3] + boxCounts[4]
@@ -175,7 +175,7 @@ export function RetentionCard({
                 </span>
               </div>
 
-              <div className="h-2 w-full overflow-hidden rounded-full bg-paper-recessed">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-hairline-default/80">
                 {count > 0 && (
                   <m.div
                     data-box-bar={tier.box}

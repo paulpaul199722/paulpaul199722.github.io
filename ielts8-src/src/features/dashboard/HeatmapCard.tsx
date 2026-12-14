@@ -417,8 +417,8 @@ export function HeatmapCard({
 
       {/* Recessed Summary Well: Goal Progress & Longest Streak */}
       <div className="mt-4 grid grid-cols-1 gap-3 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] sm:gap-4 sm:p-4">
-        <div className="min-w-0">
-          <div className="flex items-baseline justify-between gap-2">
+        <div className="min-w-0 flex flex-col justify-start">
+          <div className="flex min-h-5 items-baseline justify-between gap-2">
             <p className="type-label truncate text-ink-tertiary">
               {heatmapView === '2026-12' ? 'Beta 打卡' : '2027 目標'}
             </p>
@@ -426,7 +426,7 @@ export function HeatmapCard({
               10分 {heatmapGrid.daily10Days} · 2分 {heatmapGrid.floor2Days}
             </p>
           </div>
-          <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5">
             <span translate="no" className="type-kpi text-ink-primary">
               <AnimatedNumber
                 value={goalCheckedIn}
@@ -441,13 +441,15 @@ export function HeatmapCard({
             value={goalCheckedIn}
             max={goalTarget}
             size="sm"
-            className="mt-2.5"
+            className="mt-auto pt-2.5"
           />
         </div>
 
-        <div className="min-w-0 border-t border-hairline-subtle pt-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-4 flex flex-col justify-center">
-          <p className="type-label truncate text-ink-tertiary">最長連續</p>
-          <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
+        <div className="min-w-0 border-t border-hairline-subtle pt-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-4 flex flex-col justify-start">
+          <div className="flex min-h-5 items-baseline">
+            <p className="type-label truncate text-ink-tertiary">最長連續</p>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5">
             <span translate="no" className="type-kpi text-ink-primary">
               <AnimatedNumber
                 value={kpi.longestStreak}
@@ -456,7 +458,7 @@ export function HeatmapCard({
             </span>
             <span className="text-sm text-ink-tertiary">日</span>
           </div>
-          <p className="mt-1.5 type-caption tabular-nums-data">
+          <p className="mt-auto pt-2 type-caption tabular-nums-data">
             本檢視活躍{' '}
             <AnimatedNumber
               value={heatmapGrid.activeDays}
@@ -519,7 +521,9 @@ export function HeatmapCard({
                               ? 'bg-[var(--heatmap-daily10)] text-[var(--on-accent)] border-transparent font-semibold'
                               : cell.level === 1
                                 ? 'bg-[var(--heatmap-floor2)] text-ink-primary border-transparent font-medium'
-                                : 'bg-[var(--heatmap-empty)] text-ink-secondary border-hairline-subtle';
+                                : cell.isToday
+                                  ? 'bg-[var(--heatmap-empty)] text-pine-ink border-hairline-subtle font-semibold'
+                                  : 'bg-[var(--heatmap-empty)] text-ink-secondary border-hairline-subtle';
 
                           return (
                             <button
@@ -531,6 +535,7 @@ export function HeatmapCard({
                               tabIndex={isRovingFocus ? 0 : -1}
                               aria-label={getHeatmapCellAriaLabel(cell)}
                               aria-pressed={isSelected}
+                              data-heatmap-today={cell.isToday ? 'true' : undefined}
                               onClick={() => {
                                 playTap();
                                 setStepDirection(0);
@@ -547,9 +552,6 @@ export function HeatmapCard({
                                 'relative flex min-h-11 flex-col items-center justify-center rounded-[var(--radius-control)] border text-sm tabular-nums-data cursor-pointer ui-pressable motion-reduce:transition-none',
                                 tileTone,
                                 cell.isFuture && cell.level === 0 ? 'opacity-60' : '',
-                                cell.isToday && !isSelected
-                                  ? 'ring-2 ring-[var(--heatmap-today-ring)] ring-offset-2 ring-offset-paper-surface'
-                                  : '',
                                 isSelected ? 'z-10' : '',
                               ]
                                 .filter(Boolean)
@@ -576,8 +578,9 @@ export function HeatmapCard({
                               {cell.isToday && (
                                 <span
                                   aria-hidden="true"
+                                  data-heatmap-today-dot="true"
                                   className={[
-                                    'mt-0.5 size-1 rounded-full',
+                                    'pointer-events-none absolute bottom-1 left-1/2 size-1.5 -translate-x-1/2 rounded-full',
                                     cell.level === 2
                                       ? 'bg-[var(--on-accent)]'
                                       : 'bg-[var(--heatmap-today-ring)]',
@@ -681,6 +684,7 @@ export function HeatmapCard({
                                     tabIndex={isRovingFocus ? 0 : -1}
                                     aria-label={getHeatmapCellAriaLabel(cell)}
                                     aria-pressed={isSelected}
+                                    data-heatmap-today={cell.isToday ? 'true' : undefined}
                                     onClick={() => {
                                       playTap();
                                       setStepDirection(0);
@@ -698,14 +702,23 @@ export function HeatmapCard({
                                       'border border-hairline-subtle',
                                       levelColor,
                                       cell.isFuture && cell.level === 0 ? 'opacity-65' : '',
-                                      cell.isToday && !isSelected
-                                        ? 'ring-1 ring-[var(--heatmap-today-ring)] ring-offset-1 ring-offset-paper-surface'
-                                        : '',
                                       isSelected ? 'z-10' : '',
                                     ]
                                       .filter(Boolean)
                                       .join(' ')}
                                   >
+                                    {cell.isToday && (
+                                      <span
+                                        aria-hidden="true"
+                                        data-heatmap-today-dot="true"
+                                        className={[
+                                          'pointer-events-none absolute inset-0 m-auto size-1.5 rounded-full',
+                                          cell.level === 2
+                                            ? 'bg-[var(--on-accent)]'
+                                            : 'bg-[var(--heatmap-today-ring)]',
+                                        ].join(' ')}
+                                      />
+                                    )}
                                     {isSelected && (
                                       <m.span
                                         aria-hidden="true"
@@ -754,34 +767,46 @@ export function HeatmapCard({
         })()}
       </div>
 
-      {/* Legend + Selected-Day Inspector Bar */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-hairline-subtle pt-4">
-        <div className="flex flex-wrap items-center gap-3.5 text-xs text-ink-secondary">
-          <span className="inline-flex items-center gap-1.5">
+      {/* Legend + Fixed Full-Width Day Stepper (two independent stacked rows: dx=0, dy=0, dh=0) */}
+      <div className="mt-4 space-y-3 border-t border-hairline-subtle pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs text-ink-secondary">
+          <div className="flex flex-wrap items-center gap-3.5">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="size-3 rounded-[4px] bg-[var(--heatmap-empty)] border border-hairline-subtle"
+                aria-hidden="true"
+              />
+              <span>未打卡</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="size-3 rounded-[4px] bg-[var(--heatmap-floor2)] border border-hairline-subtle"
+                aria-hidden="true"
+              />
+              <span>2 分鐘</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="size-3 rounded-[4px] bg-[var(--heatmap-daily10)] border border-hairline-subtle"
+                aria-hidden="true"
+              />
+              <span>10 分鐘</span>
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-ink-tertiary">
             <span
-              className="size-3 rounded-[4px] bg-[var(--heatmap-empty)] border border-hairline-subtle"
+              className="size-1.5 rounded-full bg-[var(--heatmap-today-ring)]"
               aria-hidden="true"
             />
-            <span>未打卡</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className="size-3 rounded-[4px] bg-[var(--heatmap-floor2)] border border-hairline-subtle"
-              aria-hidden="true"
-            />
-            <span>2 分鐘</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className="size-3 rounded-[4px] bg-[var(--heatmap-daily10)] border border-hairline-subtle"
-              aria-hidden="true"
-            />
-            <span>10 分鐘</span>
+            <span>今日</span>
           </span>
         </div>
 
         {activeDetailCell && (
-          <div className="flex max-w-full min-w-0 items-center gap-1.5">
+          <div
+            data-heatmap-stepper="true"
+            className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2"
+          >
             <button
               type="button"
               aria-label="上一日"
@@ -793,7 +818,7 @@ export function HeatmapCard({
             </button>
             <div
               aria-live="polite"
-              className="flex min-h-11 max-w-full min-w-0 flex-1 items-center rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed px-3.5 py-1.5 text-sm overflow-hidden"
+              className="flex h-11 min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-[var(--radius-inner)] border border-hairline-subtle bg-paper-recessed px-2 sm:px-3 text-xs sm:text-sm overflow-hidden"
             >
               <m.div
                 key={activeDetailCell.date}
@@ -812,9 +837,9 @@ export function HeatmapCard({
                     ? TRANSITION_REDUCED
                     : { duration: 0.16, ease: EASE_OUT_EXPO }
                 }
-                className="flex max-w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1"
+                className="flex max-w-full min-w-0 items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap truncate"
               >
-                <span className="font-ipa font-medium text-ink-primary tabular-nums-data">
+                <span className="font-ipa shrink-0 font-medium text-ink-primary tabular-nums-data tracking-tight sm:tracking-normal">
                   {activeDetailCell.date}
                 </span>
                 {activeDetailCell.log ? (
@@ -822,6 +847,7 @@ export function HeatmapCard({
                     <Badge
                       tone={activeDetailCell.log.mode === 'daily10' ? 'ok' : 'pine'}
                       size="sm"
+                      className="shrink-0 whitespace-nowrap px-1.5 sm:px-2.5 text-[11px] sm:text-xs"
                     >
                       {activeDetailCell.log.mode === 'daily10' ? '10 分鐘' : '2 分鐘'}
                     </Badge>
@@ -829,9 +855,9 @@ export function HeatmapCard({
                       value={activeDetailCell.log.cardsReviewed}
                       format={(n) => `${n} 詞`}
                       duration={0.28}
-                      className="text-ink-secondary tabular-nums-data"
+                      className="shrink-0 text-ink-secondary tabular-nums-data"
                     />
-                    <span className="text-ink-tertiary tabular-nums-data">
+                    <span className="truncate text-ink-tertiary tabular-nums-data">
                       {activeDetailCell.log.totalAttempts > 0
                         ? `${Math.round(
                             (activeDetailCell.log.correctCount /
@@ -842,7 +868,7 @@ export function HeatmapCard({
                     </span>
                   </>
                 ) : (
-                  <span className="text-ink-tertiary">
+                  <span className="truncate text-ink-tertiary">
                     {activeDetailCell.isFuture ? '未到日期' : '未打卡'}
                   </span>
                 )}

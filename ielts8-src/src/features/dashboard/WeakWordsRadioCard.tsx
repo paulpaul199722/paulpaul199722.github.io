@@ -154,8 +154,8 @@ export function WeakWordsRadioCard({
       aria-label="本週弱詞 3 分鐘英式電台獨白"
       className={['min-w-0', className].filter(Boolean).join(' ')}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
+      <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h2 className="type-section">
             本週弱詞 3 分鐘英式電台獨白（去 Gemini 朗讀）
           </h2>
@@ -164,7 +164,11 @@ export function WeakWordsRadioCard({
             英國電台主持口吻串連成約 3 分鐘獨白，直接語音朗讀通勤重聽。
           </p>
         </div>
-        <Badge tone="neutral" size="sm" className="font-ipa shrink-0">
+        <Badge
+          tone="neutral"
+          size="sm"
+          className="font-ipa shrink-0 whitespace-nowrap"
+        >
           /{resolvedSkillName}
         </Badge>
       </div>

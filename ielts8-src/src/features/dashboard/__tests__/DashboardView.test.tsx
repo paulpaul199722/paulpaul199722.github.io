@@ -1325,7 +1325,7 @@ describe('DashboardView', () => {
       const kpiAnimatedNums = kpiRegion.querySelectorAll('[data-animated-number="true"]');
       expect(kpiAnimatedNums.length).toBeGreaterThanOrEqual(4);
       expect(within(kpiRegion).getByText('50')).toBeTruthy();
-      expect(within(kpiRegion).getByText('87.5%')).toBeTruthy();
+      expect(within(kpiRegion).getByText('88%')).toBeTruthy();
 
       // Section tab switch triggers playSwitch() only when switching to a different tab
       const switchSpy = vi.mocked(soundFx.playSwitch);
@@ -1433,5 +1433,157 @@ describe('DashboardView', () => {
       }
       window.open = origOpen;
     }
+  });
+
+  it('enforces Mobbin layout audit contracts: visible tracks, single heatmap ring, fixed stepper, flat 5-col checkins, KPI baseline, stable Bento order, and radio/trend structure', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 14, 10, 0, 0));
+
+    const state = createDefaultAppState('default');
+    const nowIso = new Date().toISOString();
+    state.dailyLogs['2026-12-14'] = {
+      date: '2026-12-14',
+      mode: 'floor2',
+      cardsReviewed: 3,
+      newWordsLearned: 0,
+      correctCount: 0,
+      totalAttempts: 3,
+      durationSec: 120,
+      updatedAt: nowIso,
+    };
+    state.writings = [
+      {
+        id: 'w-a09-1',
+        date: '2026-12-07',
+        topic: 'environment',
+        promptTitle: 'Carbon Tax',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 1',
+        wordCount: 250,
+        aiFeedback: '```ielts8-score\n{"tr":7.0,"cc":7.0,"lr":7.0,"gra":7.0,"overall":7.0}\n```',
+        createdAt: '2026-12-07T09:00:00.000Z',
+        updatedAt: '2026-12-07T09:00:00.000Z',
+      },
+      {
+        id: 'w-a09-2',
+        date: '2026-12-14',
+        topic: 'technology',
+        promptTitle: 'AI Safety',
+        targetWordIds: [],
+        usedWordIds: [],
+        content: 'Essay 2',
+        wordCount: 270,
+        aiFeedback: '```ielts8-score\n{"tr":7.5,"cc":7.5,"lr":8.0,"gra":7.5,"overall":7.5}\n```',
+        createdAt: '2026-12-14T09:00:00.000Z',
+        updatedAt: '2026-12-14T09:00:00.000Z',
+      },
+    ];
+    state.checkins['2026-12'] = {
+      quarter: '2026-12',
+      vocabEstimate: 7800,
+      unknownPer300: 7,
+      listening: 7.5,
+      reading: 8.0,
+      writing: 7.5,
+      speaking: 7.5,
+      notes: 'Beta baseline',
+      updatedAt: nowIso,
+    };
+    saveLocalState(state);
+
+    const { container } = render(
+      <AppStoreProvider>
+        <DashboardView />
+      </AppStoreProvider>,
+    );
+
+    await flushStoreSync();
+
+    // SH-1 & A-03: Every linear ProgressBar uses visible bg-hairline-default track (never invisible bg-paper-recessed)
+    const linearProgressBars = Array.from(
+      container.querySelectorAll('[role="progressbar"]:not([data-progress-ring="true"])'),
+    );
+    expect(linearProgressBars.length).toBeGreaterThanOrEqual(4);
+    for (const bar of linearProgressBars) {
+      expect(bar.className).toContain('bg-hairline-default');
+      expect(bar.className).not.toContain('bg-paper-recessed');
+    }
+
+    // A-01: Selecting a non-today date (2026-12-08) leaves strictly 1 focus ring and 0 ring-1/ring-2 on Today
+    const decRegion = screen.getByRole('region', { name: '2026-12 每日溫習打卡熱力圖' });
+    const dec08Btn = screen.getByRole('button', { name: /^2026-12-08：/ });
+    const dec14TodayBtn = screen.getByRole('button', { name: /^2026-12-14：/ });
+    fireEvent.click(dec08Btn);
+
+    expect(decRegion.querySelectorAll('[data-heatmap-focus-ring="true"]')).toHaveLength(1);
+    expect(dec08Btn.querySelector('[data-heatmap-focus-ring="true"]')).toBeTruthy();
+    expect(dec14TodayBtn.querySelector('[data-heatmap-focus-ring="true"]')).toBeNull();
+    expect(dec14TodayBtn.className).not.toMatch(/\bring-[12]\b/);
+    const todayDot = dec14TodayBtn.querySelector('[data-heatmap-today-dot="true"]') as HTMLElement | null;
+    expect(todayDot).toBeTruthy();
+    expect(todayDot!.className).toContain('size-1.5');
+
+    // A-02: Fixed full-width stepper grid with single-line min-h-11 capsule
+    const stepper = container.querySelector('[data-heatmap-stepper="true"]') as HTMLElement;
+    expect(stepper).toBeTruthy();
+    expect(stepper.className).toContain('grid-cols-[auto_minmax(0,1fr)_auto]');
+    expect(stepper.className).toContain('w-full');
+
+    // A-08: Heatmap summary right column aligns top (justify-start, no justify-center)
+    const longestHeading = screen.getByText('最長連續');
+    const longestCol = longestHeading.closest('div')?.parentElement as HTMLElement;
+    expect(longestCol.className).toContain('justify-start');
+    expect(longestCol.className).not.toContain('justify-center');
+
+    // A-05: Top 4 KPI cards drop justify-between for top-aligned horizontal baseline
+    const kpiRegion = screen.getByRole('region', { name: '核心學習指標總覽' });
+    const kpiCards = Array.from(kpiRegion.children) as HTMLElement[];
+    expect(kpiCards).toHaveLength(4);
+    for (const card of kpiCards) {
+      expect(card.className).not.toContain('justify-between');
+    }
+
+    // A-06: Switching to 2027 never shuffles Bento order via order-3 / order-4
+    fireEvent.click(screen.getByRole('tab', { name: '2027 全年' }));
+    const bentoGrid = screen.getByText('執行紀錄').closest('section')?.parentElement as HTMLElement;
+    const bentoSections = Array.from(bentoGrid.children) as HTMLElement[];
+    expect(bentoSections).toHaveLength(4);
+    for (const sec of bentoSections) {
+      expect(sec.className).not.toMatch(/\border-[1-4]\b/);
+    }
+
+    // A-07: WeakWordsRadioCard header uses sm:flex-nowrap + flex-1 min-w-0
+    const radioSection = screen.getByRole('region', { name: '本週弱詞 3 分鐘英式電台獨白' });
+    const radioHeader = within(radioSection).getByRole('heading', { level: 2 }).parentElement as HTMLElement;
+    expect(radioHeader.className).toContain('flex-1');
+    expect(radioHeader.className).toContain('min-w-0');
+    expect(radioHeader.parentElement!.className).toContain('sm:flex-nowrap');
+
+    // A-09: WritingTrendCard criteria uses single-layer divide-x strip without nested bg-paper-surface sub-cards
+    const criteriaStrip = container.querySelector('[data-writing-criteria-strip="true"]') as HTMLElement;
+    expect(criteriaStrip).toBeTruthy();
+    expect(criteriaStrip.className).toContain('divide-x');
+    expect(criteriaStrip.querySelector('.bg-paper-surface')).toBeNull();
+
+    // A-04: QuarterlyCheckinsCard flat 2-layer 5-col equal-height grid + independent metadata row + responsive clear bar
+    const metricsGrid = container.querySelector('[data-quarterly-metrics-grid="true"]') as HTMLElement;
+    expect(metricsGrid).toBeTruthy();
+    expect(metricsGrid.className).toContain('sm:grid-cols-5');
+    expect(metricsGrid.className).toContain('items-stretch');
+    expect(metricsGrid.children).toHaveLength(5);
+
+    const metaRow = container.querySelector('[data-quarterly-meta-row="true"]') as HTMLElement;
+    expect(metaRow).toBeTruthy();
+    expect(metaRow.className).toContain('border-t');
+    expect(within(metaRow).getByText(/詞彙量估算：7,800/)).toBeTruthy();
+    expect(within(metaRow).getByText(/300 字生字：7 \/ 300/)).toBeTruthy();
+
+    // Spotlight quick edit button opens 2026-12 editor and clear confirm alert stacks on mobile
+    fireEvent.click(within(metaRow).getByRole('button', { name: '編輯 2026-12' }));
+    fireEvent.click(screen.getByRole('button', { name: '清除' }));
+    const confirmAlert = screen.getByRole('alert');
+    expect(confirmAlert.className).toContain('flex-col');
+    expect(confirmAlert.className).toContain('sm:flex-row');
   });
 });

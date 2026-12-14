@@ -194,14 +194,14 @@ export function DashboardView({
         )}
       </header>
 
-      {/* Top 4 Independent Warm Rounded KPI Cards (Uxcel & Codecademy Web) */}
+      {/* Top 4 Independent Warm Rounded KPI Cards (Strict Top Baseline Alignment) */}
       <section
         aria-label="核心學習指標總覽"
         className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
       >
-        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col justify-between">
-          <p className="type-label truncate text-ink-tertiary">連續天數</p>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5">
+        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col">
+          <p className="type-label h-5 leading-5 truncate text-ink-tertiary">連續天數</p>
+          <div className="mt-2 flex h-8 items-baseline gap-x-1.5 whitespace-nowrap">
             <span translate="no" className="type-kpi text-ink-primary">
               <AnimatedNumber
                 value={kpi.currentStreak}
@@ -210,14 +210,14 @@ export function DashboardView({
             </span>
             <span className="text-sm text-ink-tertiary">日</span>
           </div>
-          <p className="mt-2 type-caption truncate tabular-nums-data">
+          <p className="mt-auto pt-2.5 type-caption truncate tabular-nums-data">
             歷史最長 {numberFormatter.format(kpi.longestStreak)} 日
           </p>
         </Card>
 
-        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col justify-between">
-          <p className="type-label truncate text-ink-tertiary">Box 5 熟字</p>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5">
+        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col">
+          <p className="type-label h-5 leading-5 truncate text-ink-tertiary">Box 5 熟字</p>
+          <div className="mt-2 flex h-8 items-baseline gap-x-1.5 whitespace-nowrap">
             <span translate="no" className="type-kpi text-ink-primary">
               <AnimatedNumber
                 value={kpi.matureCount}
@@ -228,7 +228,7 @@ export function DashboardView({
               / {numberFormatter.format(kpi.totalVocabCount)}
             </span>
           </div>
-          <div className="mt-2 space-y-1">
+          <div className="mt-auto pt-2.5 space-y-1.5">
             <ProgressBar
               value={kpi.matureCount}
               max={Q1_MATURE_TARGET}
@@ -241,9 +241,9 @@ export function DashboardView({
           </div>
         </Card>
 
-        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col justify-between">
-          <p className="type-label truncate text-ink-tertiary">累積活躍</p>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5">
+        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col">
+          <p className="type-label h-5 leading-5 truncate text-ink-tertiary">累積活躍</p>
+          <div className="mt-2 flex h-8 items-baseline gap-x-1.5 whitespace-nowrap">
             <span translate="no" className="type-kpi text-ink-primary">
               <AnimatedNumber
                 value={kpi.checkedInDaysTotal}
@@ -252,35 +252,40 @@ export function DashboardView({
             </span>
             <span className="text-sm text-ink-tertiary">日</span>
           </div>
-          <p className="mt-2 type-caption truncate tabular-nums-data">
+          <p className="mt-auto pt-2.5 type-caption truncate tabular-nums-data">
             {latestEstimatedBand
               ? `最新估計 Band ${formatBand(latestEstimatedBand.score)}`
               : `已開始 ${numberFormatter.format(startedVocabCount)} 詞`}
           </p>
         </Card>
 
-        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2">
-            <p className="type-label truncate text-ink-tertiary">7 日正確率</p>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Card as="div" elevation="raised" padding="sm" sheen className="min-w-0 flex flex-col">
+          <p className="type-label h-5 leading-5 truncate text-ink-tertiary">7 日正確率</p>
+          <div className="mt-2 flex h-8 items-baseline gap-x-1.5 whitespace-nowrap">
             {kpi.rolling7dAccuracyPercent !== null ? (
               <span translate="no" className="type-kpi text-ink-primary">
                 <AnimatedNumber
-                  value={kpi.rolling7dAccuracyPercent}
-                  format={(n) => `${n}%`}
+                  value={Math.round(kpi.rolling7dAccuracyPercent)}
+                  decimals={0}
+                  format={(n) => `${Math.round(n)}%`}
                 />
               </span>
             ) : (
               <span className="type-kpi text-ink-muted">—</span>
             )}
-            <Badge tone={accuracyMeta.tone} size="sm">
+          </div>
+          <div className="mt-auto pt-2.5 space-y-1.5">
+            <Badge
+              tone={accuracyMeta.tone}
+              size="sm"
+              className="w-fit whitespace-nowrap"
+            >
               {accuracyMeta.label}
             </Badge>
+            <p className="type-caption truncate tabular-nums-data">
+              {kpi.rolling7dCorrect} / {kpi.rolling7dAttempts} 次作答
+            </p>
           </div>
-          <p className="mt-2 type-caption truncate tabular-nums-data">
-            {kpi.rolling7dCorrect} / {kpi.rolling7dAttempts} 次作答
-          </p>
         </Card>
       </section>
 
@@ -312,7 +317,7 @@ export function DashboardView({
             >
               {sectionFilter === 'all' && (
                 <div className="space-y-6">
-                  {/* Stable Bento Grid keeps HeatmapCard/RetentionCard mounted across 2026-12 <-> 2027 switches */}
+                  {/* Stable Bento Grid keeps HeatmapCard/RetentionCard mounted and preserves fixed 4-card order across 2026-12 <-> 2027 */}
                   <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
                     <HeatmapCard
                       dailyLogs={state.dailyLogs}
@@ -322,9 +327,7 @@ export function DashboardView({
                       onHeatmapViewChange={setHeatmapView}
                       numberFormatter={numberFormatter}
                       className={
-                        isPanoramicYear
-                          ? 'order-1 lg:col-span-12'
-                          : 'order-1 lg:col-span-7'
+                        isPanoramicYear ? 'lg:col-span-12' : 'lg:col-span-7'
                       }
                     />
                     <RetentionCard
@@ -334,18 +337,12 @@ export function DashboardView({
                       totalVocabCount={VOCAB_LIST.length}
                       onStartStudy={onStartStudy}
                       className={
-                        isPanoramicYear
-                          ? 'order-2 lg:col-span-7'
-                          : 'order-2 lg:col-span-5'
+                        isPanoramicYear ? 'lg:col-span-12' : 'lg:col-span-5'
                       }
                     />
                     <WritingTrendCard
                       writings={state.writings}
-                      className={
-                        isPanoramicYear
-                          ? 'order-4 lg:col-span-12'
-                          : 'order-3 lg:col-span-8'
-                      }
+                      className="lg:col-span-8"
                     />
                     <ActiveProductionCard
                       kpi={kpi}
@@ -353,11 +350,7 @@ export function DashboardView({
                       currentYear={currentYear}
                       numberFormatter={numberFormatter}
                       onNavigateTab={onNavigateTab}
-                      className={
-                        isPanoramicYear
-                          ? 'order-3 lg:col-span-5'
-                          : 'order-4 lg:col-span-4'
-                      }
+                      className="lg:col-span-4"
                     />
                   </div>
 

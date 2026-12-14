@@ -270,30 +270,32 @@ export function WritingTrendCard({
         </div>
       ) : (
         <div className="mt-4 min-w-0 flex-1 flex flex-col">
-          {/* Inspected / Latest Band & 4-Criterion Breakdown */}
-          <div className="flex flex-col gap-3.5 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:p-4 md:flex-row md:items-center md:justify-between">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="type-label text-ink-tertiary">
-                  {isInspectingLatest ? '最新寫作 Overall' : '檢視寫作 Overall'} ·{' '}
-                  <span className="font-ipa tabular-nums-data">
-                    {inspectedScored.entry.date}
-                  </span>
-                </p>
-                {!isInspectingLatest && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      playTap();
-                      setSelectedWritingId(null);
-                    }}
-                  >
-                    回到最新
-                  </Button>
-                )}
-              </div>
-              <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          {/* Inspected / Latest Band & Single-Layer Hairline 4-Criterion Breakdown */}
+          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-3.5 sm:p-4">
+            <div className="flex min-h-11 pointer-fine:min-h-9 items-center justify-between gap-2">
+              <p className="type-label truncate text-ink-tertiary">
+                {isInspectingLatest ? '最新寫作 Overall' : '檢視寫作 Overall'} ·{' '}
+                <span className="font-ipa tabular-nums-data">
+                  {inspectedScored.entry.date}
+                </span>
+              </p>
+              {!isInspectingLatest && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    playTap();
+                    setSelectedWritingId(null);
+                  }}
+                  className="shrink-0"
+                >
+                  回到最新
+                </Button>
+              )}
+            </div>
+
+            <div className="mt-2 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="flex min-w-0 items-baseline gap-x-2 whitespace-nowrap">
                 <span translate="no" className="type-kpi text-ink-primary">
                   <AnimatedNumber
                     value={inspectedScored.scores.overall}
@@ -319,25 +321,28 @@ export function WritingTrendCard({
                   </span>
                 )}
               </div>
-            </div>
 
-            <div className="grid grid-cols-4 gap-2 md:min-w-[16rem]">
-              {WRITING_CRITERIA_FIELDS.map((item) => (
-                <div
-                  key={item.key}
-                  className="min-w-0 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-subtle px-2.5 py-2 text-center"
-                >
-                  <span className="block font-ipa text-xs font-medium text-ink-tertiary">
-                    {item.label}
-                  </span>
-                  <AnimatedNumber
-                    value={inspectedScored.scores[item.key]}
-                    decimals={1}
-                    duration={0.34}
-                    className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data"
-                  />
-                </div>
-              ))}
+              <div
+                data-writing-criteria-strip="true"
+                className="grid grid-cols-4 divide-x divide-hairline-default border-t border-hairline-subtle pt-2.5 md:min-w-[16rem] md:border-t-0 md:border-l md:border-hairline-subtle md:pt-0 md:pl-3"
+              >
+                {WRITING_CRITERIA_FIELDS.map((item) => (
+                  <div
+                    key={item.key}
+                    className="min-w-0 px-2 py-0.5 text-center first:pl-0 md:first:pl-2 last:pr-0"
+                  >
+                    <span className="block font-ipa text-xs font-medium text-ink-tertiary">
+                      {item.label}
+                    </span>
+                    <AnimatedNumber
+                      value={inspectedScored.scores[item.key]}
+                      decimals={1}
+                      duration={0.34}
+                      className="mt-0.5 block font-ipa text-base font-medium text-ink-primary tabular-nums-data"
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
