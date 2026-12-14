@@ -1,4 +1,5 @@
 import {
+  AnimatedNumber,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   SPRING_SNAPPY,
@@ -16,6 +17,7 @@ export interface ProgressBarProps {
   tone?: ProgressTone;
   size?: ProgressSize;
   showPercent?: boolean;
+  shimmer?: boolean;
   className?: string;
 }
 
@@ -37,6 +39,7 @@ export function ProgressBar({
   tone = 'pine',
   size = 'sm',
   showPercent = false,
+  shimmer = true,
   className = '',
 }: ProgressBarProps) {
   const reducedMotion = useReducedMotion();
@@ -44,13 +47,20 @@ export function ProgressBar({
   const clamped = Math.min(Math.max(value, 0), safeMax);
   const ratio = clamped / safeMax;
   const percent = Math.round(ratio * 100);
+  const showShimmer = shimmer && ratio > 0;
 
   return (
     <div className={['w-full', className].filter(Boolean).join(' ')}>
       {(label || showPercent) && (
         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-ink-secondary">
           {label && <span className="truncate">{label}</span>}
-          {showPercent && <span className="font-ipa tabular-nums-data shrink-0">{percent}%</span>}
+          {showPercent && (
+            <AnimatedNumber
+              value={percent}
+              format={(n) => `${n}%`}
+              className="font-ipa tabular-nums-data shrink-0"
+            />
+          )}
         </div>
       )}
       <div
@@ -74,11 +84,19 @@ export function ProgressBar({
           }
           style={IS_TEST_ENV ? { transform: `scaleX(${ratio})` } : undefined}
           className={[
-            'h-full w-full origin-left rounded-full',
+            'relative h-full w-full origin-left overflow-hidden rounded-full',
             'motion-reduce:transition-none',
             TONE_FILL[tone],
           ].join(' ')}
-        />
+        >
+          {showShimmer && (
+            <span
+              aria-hidden="true"
+              data-progress-shimmer="true"
+              className="ui-progress-shimmer pointer-events-none absolute inset-0 rounded-full motion-reduce:animate-none"
+            />
+          )}
+        </m.div>
       </div>
     </div>
   );

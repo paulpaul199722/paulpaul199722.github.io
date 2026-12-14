@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
+  AnimatedNumber,
+  AudioWaveform,
+  CELEBRATION_CONFETTI_SPECS,
+  CelebrationConfetti,
   EASE_DRAWER,
   EASE_IN_OUT,
   EASE_OUT_EXPO,
@@ -10,29 +14,39 @@ import {
   MotionCollapse,
   MotionConfig,
   MotionPop,
+  ProgressRing,
   SPRING_DELIGHT,
+  SPRING_DIALOG,
   SPRING_PILL,
   SPRING_SHEET,
   SPRING_SNAPPY,
+  SparkleBurst,
   VIEW_SWAP_VARIANTS,
   domAnimation,
   domMax,
   getStaggerDelay,
   getViewSwapVariants,
+  useMagneticHover,
 } from '../../../lib/motion';
 import {
+  AnimatedNumber as UiAnimatedNumber,
+  AudioWaveform as UiAudioWaveform,
   Badge,
   Button,
   Card,
+  CelebrationConfetti as UiCelebrationConfetti,
   MarkdownView,
   Modal,
   POS_LABELS,
   ProgressBar,
+  ProgressRing as UiProgressRing,
+  SparkleBurst as UiSparkleBurst,
   Tabs,
   ThemeToggle,
   Toast,
   ToastViewport,
   applyThemePreference,
+  useMagneticHover as uiUseMagneticHover,
 } from '../index';
 
 afterEach(() => {
@@ -62,12 +76,14 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
     expect(primary.className).toContain('text-[var(--btn-primary-fg)]');
     expect(primary.className).toContain('ui-pressable');
     expect(primary.className).toContain('ui-btn-primary');
+    expect(primary.className).toContain('ui-btn-sheen');
     expect(primary.className).not.toMatch(/\bhover:/);
 
     const pine = screen.getByRole('button', { name: '已標記詞彙' });
     expect(pine.className).toContain('bg-pine-tint');
     expect(pine.className).toContain('text-pine-ink');
     expect(pine.className).toContain('ui-btn-pine');
+    expect(pine.className).toContain('ui-btn-sheen');
     expect(pine.className).not.toMatch(/\bhover:/);
 
     const secondary = screen.getByRole('button', { name: '今日好忙' });
@@ -120,6 +136,7 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
     expect(raised.className).toContain('shadow-[var(--shadow-card)]');
     expect(raised.className).toContain('dark:shadow-none');
     expect(raised.className).toContain('ui-card-interactive');
+    expect(raised.className).toContain('ui-vellum-sheen');
     expect(raised.className).not.toMatch(/\bhover:/);
 
     const recessed = screen.getByTestId('card-recessed');
@@ -372,11 +389,16 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
 
     const progressTrack = container.querySelector('[role="progressbar"]') as HTMLElement;
     const progressFill = progressTrack.firstElementChild as HTMLElement;
+    const progressShimmer = progressFill.querySelector('[data-progress-shimmer="true"]') as HTMLElement;
     expect(progressTrack.className).toContain('rounded-full');
     expect(progressFill.className).toContain('rounded-full');
     expect(progressFill.className).toContain('bg-pine-solid');
     expect(progressFill.className).toContain('motion-reduce:transition-none');
     expect(progressFill.style.transform).toBe('scaleX(0.4)');
+    expect(progressShimmer).not.toBeNull();
+    expect(progressShimmer.className).toContain('ui-progress-shimmer');
+    expect(progressShimmer.className).toContain('motion-reduce:animate-none');
+    expect(progressShimmer.className).toContain('pointer-events-none');
   });
 
   it('Tabs underline variant moves active indicator and Modal unmounts synchronously on close in test env', () => {
@@ -499,5 +521,172 @@ describe('UI primitives Warm Editorial Study Folio contracts', () => {
     );
 
     expect(screen.getByText('折疊內容')).toBeTruthy();
+  });
+
+  it('AnimatedNumber renders tabular final values synchronously in test env with format & decimals', () => {
+    const { rerender } = render(
+      <>
+        <AnimatedNumber value={42} className="text-pine-ink" />
+        <AnimatedNumber value={7.5} decimals={1} format={(n) => `Band ${n.toFixed(1)}`} />
+        <AnimatedNumber value={Number.NaN} />
+      </>
+    );
+
+    const nodes = document.querySelectorAll('[data-animated-number="true"]');
+    expect(nodes.length).toBe(3);
+    expect(nodes[0].textContent).toBe('42');
+    expect(nodes[0].className).toContain('tabular-nums');
+    expect(nodes[0].className).toContain('text-pine-ink');
+    expect(nodes[1].textContent).toBe('Band 7.5');
+    expect(nodes[2].textContent).toBe('0');
+
+    rerender(
+      <>
+        <AnimatedNumber value={128} className="text-pine-ink" />
+        <AnimatedNumber value={8} decimals={1} format={(n) => `Band ${n.toFixed(1)}`} />
+        <AnimatedNumber value={0} />
+      </>
+    );
+
+    expect(nodes[0].textContent).toBe('128');
+    expect(nodes[1].textContent).toBe('Band 8.0');
+  });
+
+  it('ProgressRing clamps 0..1 progress, applies semantic tones, and centers children', () => {
+    const { container } = render(
+      <>
+        <ProgressRing progress={0.65} size={64} strokeWidth={5} tone="pine" ariaLabel="今日完成率">
+          <span>65%</span>
+        </ProgressRing>
+        <ProgressRing progress={1.8} tone="ok" trackClassName="stroke-paper-recessed" />
+        <ProgressRing progress={-0.3} tone="warn" />
+      </>
+    );
+
+    const rings = container.querySelectorAll('[data-progress-ring="true"]');
+    expect(rings.length).toBe(3);
+
+    expect(rings[0].getAttribute('role')).toBe('progressbar');
+    expect(rings[0].getAttribute('aria-label')).toBe('今日完成率');
+    expect(rings[0].getAttribute('aria-valuenow')).toBe('65');
+    expect(rings[0].getAttribute('data-progress')).toBe('65');
+    expect(rings[0].textContent).toContain('65%');
+    expect(
+      rings[0].querySelector('[data-progress-ring-indicator="true"]')?.getAttribute('class')
+    ).toContain('stroke-pine-solid');
+
+    expect(rings[1].getAttribute('data-progress')).toBe('100');
+    expect(
+      rings[1].querySelector('[data-progress-ring-indicator="true"]')?.getAttribute('class')
+    ).toContain('stroke-status-ok-text');
+    expect(rings[1].querySelector('circle')?.getAttribute('class')).toContain('stroke-paper-recessed');
+
+    expect(rings[2].getAttribute('data-progress')).toBe('0');
+    expect(
+      rings[2].querySelector('[data-progress-ring-indicator="true"]')?.getAttribute('class')
+    ).toContain('stroke-status-warn-text');
+  });
+
+  it('AudioWaveform renders 3 or 5 GPU scaleY bars with reduced-motion safeguard', () => {
+    const { container, rerender } = render(<AudioWaveform active={false} bars={3} />);
+    const wave = container.querySelector('[data-audio-waveform="true"]') as HTMLElement;
+    expect(wave.getAttribute('aria-hidden')).toBe('true');
+    expect(wave.getAttribute('data-active')).toBe('false');
+    expect(wave.querySelectorAll('[data-waveform-bar]').length).toBe(3);
+    expect(wave.querySelector('.ui-waveform-bar--active')).toBeNull();
+
+    rerender(<AudioWaveform active bars={5} className="text-pine-ink" />);
+    const activeWave = container.querySelector('[data-audio-waveform="true"]') as HTMLElement;
+    const bars = activeWave.querySelectorAll('[data-waveform-bar]');
+    expect(activeWave.getAttribute('data-active')).toBe('true');
+    expect(bars.length).toBe(5);
+    bars.forEach((bar) => {
+      expect(bar.className).toContain('ui-waveform-bar--active');
+      expect(bar.className).toContain('motion-reduce:animate-none');
+    });
+  });
+
+  it('SparkleBurst stays silent on 0, emits 6 pointer-events-none rays on increment, and auto-clears', () => {
+    vi.useFakeTimers();
+    try {
+      const { container, rerender } = render(<SparkleBurst burstKey={0} tone="gold" />);
+      expect(container.querySelector('[data-sparkle-burst="true"]')).toBeNull();
+
+      rerender(<SparkleBurst burstKey={1} tone="gold" size={40} />);
+      const burst = container.querySelector('[data-sparkle-burst="true"]') as HTMLElement;
+      expect(burst).not.toBeNull();
+      expect(burst.getAttribute('data-tone')).toBe('gold');
+      expect(burst.className).toContain('pointer-events-none');
+      expect(burst.style.pointerEvents).not.toBe('none');
+      expect(burst.querySelectorAll('[data-sparkle-ray]').length).toBe(6);
+
+      act(() => {
+        vi.advanceTimersByTime(420);
+      });
+      expect(container.querySelector('[data-sparkle-burst="true"]')).toBeNull();
+
+      rerender(<SparkleBurst burstKey={2} tone="crimson" />);
+      const nextBurst = container.querySelector('[data-sparkle-burst="true"]') as HTMLElement;
+      expect(nextBurst).not.toBeNull();
+      expect(nextBurst.getAttribute('data-tone')).toBe('crimson');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('CelebrationConfetti stays silent in IS_TEST_ENV with 16 deterministic editorial particles', () => {
+    const { container } = render(<CelebrationConfetti active />);
+    expect(container.querySelector('[data-celebration-confetti="true"]')).toBeNull();
+    expect(CELEBRATION_CONFETTI_SPECS.length).toBe(16);
+    for (const spec of CELEBRATION_CONFETTI_SPECS) {
+      expect(spec.delay).toBeLessThan(0.1);
+    }
+  });
+
+  it('useMagneticHover degrades cleanly in IS_TEST_ENV, ProgressBar hides shimmer at 0, and barrel exports match', () => {
+    expect(SPRING_DIALOG).toMatchObject({ type: 'spring' });
+    expect(UiAnimatedNumber).toBe(AnimatedNumber);
+    expect(UiProgressRing).toBe(ProgressRing);
+    expect(UiAudioWaveform).toBe(AudioWaveform);
+    expect(UiSparkleBurst).toBe(SparkleBurst);
+    expect(UiCelebrationConfetti).toBe(CelebrationConfetti);
+    expect(uiUseMagneticHover).toBe(useMagneticHover);
+
+    function MagneticHarness() {
+      const magnetic = useMagneticHover(3);
+      return (
+        <button
+          type="button"
+          data-testid="magnetic-target"
+          data-has-style={magnetic.style ? 'yes' : 'no'}
+          {...magnetic.handlers}
+        >
+          CTA
+        </button>
+      );
+    }
+
+    const { container } = render(
+      <>
+        <MagneticHarness />
+        <ProgressBar value={0} max={100} showPercent label="歸零進度" />
+        <Card interactive sheen={false} data-testid="card-no-sheen">
+          無掃光互動卡
+        </Card>
+      </>
+    );
+
+    const target = screen.getByTestId('magnetic-target');
+    expect(target.getAttribute('data-has-style')).toBe('no');
+    fireEvent.pointerMove(target, { clientX: 20, clientY: 10, pointerType: 'mouse' });
+    fireEvent.pointerLeave(target);
+
+    const zeroBar = container.querySelector('[role="progressbar"]') as HTMLElement;
+    expect(zeroBar.querySelector('[data-progress-shimmer="true"]')).toBeNull();
+    expect(screen.getByText('0%')).toBeTruthy();
+
+    const noSheenCard = screen.getByTestId('card-no-sheen');
+    expect(noSheenCard.className).toContain('ui-card-interactive');
+    expect(noSheenCard.className).not.toContain('ui-vellum-sheen');
   });
 });

@@ -22,3 +22,20 @@ export {
 } from './ThemeToggle';
 export { ProgressBar, type ProgressBarProps, type ProgressTone, type ProgressSize } from './ProgressBar';
 export { MarkdownView, type MarkdownViewProps } from './MarkdownView';
+export {
+  AnimatedNumber,
+  AudioWaveform,
+  CelebrationConfetti,
+  ProgressRing,
+  SparkleBurst,
+  useMagneticHover,
+  type AnimatedNumberProps,
+  type AudioWaveformProps,
+  type CelebrationConfettiProps,
+  type MagneticHoverHandlers,
+  type MagneticHoverResult,
+  type ProgressRingProps,
+  type ProgressRingTone,
+  type SparkleBurstProps,
+  type SparkleBurstTone,
+} from '../../lib/motion';

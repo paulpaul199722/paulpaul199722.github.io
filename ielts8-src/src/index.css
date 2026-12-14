@@ -717,22 +717,42 @@
     transition-timing-function: var(--ease-out), var(--ease-out), var(--ease-out), var(--ease-out), var(--ease-out);
   }
 
-  /* Immediate active tint feedback for primary Oxford Pine CTA */
+  /* Immediate active tint & crisp tactile press feedback for buttons */
   .ui-btn-primary:active:not(:disabled) {
     background-color: var(--pine-active);
+    transform: scale(0.965);
+  }
+
+  .ui-btn-pine:active:not(:disabled),
+  .ui-btn-secondary:active:not(:disabled),
+  .ui-btn-ghost:active:not(:disabled),
+  .ui-btn-danger:active:not(:disabled) {
+    transform: scale(0.965);
+  }
+
+  /* Warm vellum paper sheen overlay (activated only on desktop fine-pointer hover, GPU-only) */
+  :where(.ui-vellum-sheen) {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .ui-vellum-sheen::after,
+  .ui-btn-sheen::after {
+    display: none;
   }
 
   .ui-card-interactive {
     transition:
       transform var(--dur-release) var(--ease-release),
       background-color var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out);
+      border-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-base) var(--ease-out);
   }
 
   .ui-card-interactive:active {
-    transform: scale(0.992);
-    transition-duration: var(--dur-press), var(--dur-fast), var(--dur-fast);
-    transition-timing-function: var(--ease-out), var(--ease-out), var(--ease-out);
+    transform: translateY(0) scale(0.988);
+    transition-duration: var(--dur-press), var(--dur-fast), var(--dur-fast), var(--dur-fast);
+    transition-timing-function: var(--ease-out), var(--ease-out), var(--ease-out), var(--ease-out);
   }
 
   .ui-modal-backdrop {
@@ -757,7 +777,7 @@
     animation: ui-answer-enter 180ms var(--ease-out) both;
   }
 
-  /* Tactile audio ripple ring & equalizer bars (compositor-only transform + opacity) */
+  /* Tactile audio ripple ring, equalizer bars & organic AudioWaveform (compositor-only transform + opacity) */
   .ui-audio-ripple {
     animation: ui-audio-ripple 1.35s var(--ease-out) infinite;
   }
@@ -765,6 +785,37 @@
   .ui-audio-bar {
     transform-origin: bottom center;
     animation: ui-audio-bar 680ms var(--ease-in-out) infinite;
+  }
+
+  .ui-waveform-bar {
+    transform-origin: center;
+    transition:
+      transform 180ms var(--ease-out),
+      opacity 180ms var(--ease-out);
+  }
+
+  .ui-waveform-bar--active.ui-waveform-bar--v0 {
+    animation: ui-wave-bar-a 580ms var(--ease-in-out) infinite;
+  }
+
+  .ui-waveform-bar--active.ui-waveform-bar--v1 {
+    animation: ui-wave-bar-b 710ms var(--ease-in-out) infinite;
+  }
+
+  .ui-waveform-bar--active.ui-waveform-bar--v2 {
+    animation: ui-wave-bar-c 630ms var(--ease-in-out) infinite;
+  }
+
+  /* Slow warm luminous glide inside active ProgressBar fills (GPU-only) */
+  .ui-progress-shimmer {
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      var(--progress-shimmer) 50%,
+      transparent 100%
+    );
+    transform: translateX(-115%);
+    animation: ui-progress-shimmer 2.6s var(--ease-in-out) infinite;
   }
 
   /* Wrong-answer horizontal micro-shake (GPU transform only) */
@@ -819,10 +870,93 @@
     color: var(--ink-primary);
   }
 
+  .ui-vellum-sheen::after {
+    display: block;
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(
+      114deg,
+      transparent 22%,
+      var(--vellum-sheen-light) 48%,
+      transparent 74%
+    );
+    transform: translateX(-130%) skewX(-18deg);
+    transition:
+      opacity 120ms var(--ease-out),
+      transform 0ms linear 120ms;
+  }
+
+  .ui-btn-sheen {
+    overflow: hidden;
+  }
+
+  .ui-btn-sheen::after {
+    display: block;
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(
+      112deg,
+      transparent 20%,
+      var(--btn-sheen-light) 48%,
+      transparent 76%
+    );
+    transform: translateX(-135%) skewX(-20deg);
+    transition:
+      opacity 110ms var(--ease-out),
+      transform 0ms linear 110ms;
+  }
+
+  .ui-btn-pine.ui-btn-sheen::after {
+    background: linear-gradient(
+      112deg,
+      transparent 20%,
+      var(--btn-pine-sheen) 48%,
+      transparent 76%
+    );
+  }
+
+  .ui-btn-sheen:hover:not(:disabled)::after {
+    opacity: 1;
+    transform: translateX(135%) skewX(-20deg);
+    transition:
+      transform 520ms var(--ease-out),
+      opacity 150ms var(--ease-out);
+  }
+
+  .ui-vellum-sheen:hover:not(:disabled)::after {
+    opacity: 1;
+    transform: translateX(130%) skewX(-18deg);
+    transition:
+      transform 580ms var(--ease-out),
+      opacity 160ms var(--ease-out);
+  }
+
   .ui-card-interactive:hover {
     background-color: var(--paper-hover);
     border-color: var(--hairline-strong);
-    transform: translateY(-1px);
+    box-shadow: var(--shadow-card-hover);
+    transform: translateY(-2px);
+  }
+
+  :root[data-theme="dark"] .ui-card-interactive:hover,
+  :root.dark .ui-card-interactive:hover {
+    border-color: color-mix(in oklch, var(--pine-ink) 42%, var(--hairline-strong));
+    box-shadow: none;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .ui-card-interactive:hover {
+      border-color: color-mix(in oklch, var(--pine-ink) 42%, var(--hairline-strong));
+      box-shadow: none;
+    }
   }
 }
 
@@ -900,6 +1034,66 @@
   }
 }
 
+@keyframes ui-wave-bar-a {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  38% {
+    transform: scaleY(1);
+  }
+  68% {
+    transform: scaleY(0.54);
+  }
+}
+
+@keyframes ui-wave-bar-b {
+  0%,
+  100% {
+    transform: scaleY(0.42);
+  }
+  30% {
+    transform: scaleY(0.86);
+  }
+  58% {
+    transform: scaleY(0.28);
+  }
+  82% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes ui-wave-bar-c {
+  0%,
+  100% {
+    transform: scaleY(0.36);
+  }
+  44% {
+    transform: scaleY(0.94);
+  }
+  74% {
+    transform: scaleY(0.46);
+  }
+}
+
+@keyframes ui-progress-shimmer {
+  0% {
+    transform: translateX(-115%);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.95;
+  }
+  70% {
+    transform: translateX(120%);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(120%);
+    opacity: 0;
+  }
+}
+
 @keyframes ui-wrong-shake {
   0%,
   100% {
@@ -941,16 +1135,32 @@
   }
 
   .ui-pressable:active:not(:disabled),
+  .ui-btn-primary:active:not(:disabled),
+  .ui-btn-pine:active:not(:disabled),
+  .ui-btn-secondary:active:not(:disabled),
+  .ui-btn-ghost:active:not(:disabled),
+  .ui-btn-danger:active:not(:disabled),
   .ui-card-interactive:hover,
   .ui-card-interactive:active {
     transform: none;
   }
 
+  .ui-vellum-sheen::after,
+  .ui-btn-sheen::after {
+    display: none;
+  }
+
   .ui-modal-backdrop,
   .ui-audio-ripple,
   .ui-audio-bar,
+  .ui-waveform-bar,
+  .ui-progress-shimmer,
   .ui-wrong-shake {
     animation: none;
+  }
+
+  .ui-progress-shimmer {
+    opacity: 0;
   }
 
   .ui-modal-panel,

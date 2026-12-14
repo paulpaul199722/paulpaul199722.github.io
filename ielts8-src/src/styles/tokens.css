@@ -110,8 +110,20 @@
 
   /* Light Mode Soft Warm Elevation Shadows */
   --shadow-card: 0 1px 2px rgba(21, 30, 26, 0.04), 0 4px 14px -4px rgba(21, 30, 26, 0.06);
+  --shadow-card-hover: 0 4px 12px -2px rgba(21, 30, 26, 0.07), 0 12px 28px -10px rgba(14, 77, 59, 0.14);
   --shadow-popover: 0 4px 16px -4px rgba(21, 30, 26, 0.10), 0 1px 3px rgba(21, 30, 26, 0.05);
   --shadow-modal: 0 12px 36px -8px rgba(21, 30, 26, 0.16), 0 2px 8px rgba(21, 30, 26, 0.06);
+
+  /* Living Folio Warm Vellum Sheen, Progress Shimmer & Celebration Accents */
+  --vellum-sheen-light: rgba(255, 253, 246, 0.56);
+  --btn-sheen-light: rgba(255, 252, 240, 0.34);
+  --btn-pine-sheen: rgba(14, 77, 59, 0.14);
+  --progress-shimmer: rgba(255, 254, 248, 0.42);
+  --sparkle-pine: #0E4D3B;
+  --sparkle-gold: #C28A2B;
+  --sparkle-crimson: #B03238;
+  --confetti-brass: #C89B4B;
+  --confetti-parchment: #E8D5B0;
 
   /* Motion Curves & Durations (Emil Kowalski × Motion.dev calibrated tokens) */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -232,8 +244,19 @@
 
     /* Dark Mode strictly uses zero drop shadows; depth comes from surface lightness + 1px hairline */
     --shadow-card: none;
+    --shadow-card-hover: none;
     --shadow-popover: none;
     --shadow-modal: none;
+
+    --vellum-sheen-light: rgba(240, 236, 228, 0.12);
+    --btn-sheen-light: rgba(255, 253, 246, 0.30);
+    --btn-pine-sheen: rgba(126, 208, 167, 0.22);
+    --progress-shimmer: rgba(255, 254, 248, 0.30);
+    --sparkle-pine: #6EC49A;
+    --sparkle-gold: #E5BE78;
+    --sparkle-crimson: #F49690;
+    --confetti-brass: #E5BE78;
+    --confetti-parchment: #C6C3BA;
 
     --chrome-bg-hex: #0F1513;
   }
@@ -319,8 +342,19 @@
 
   /* Dark Mode strictly uses zero drop shadows; depth comes from surface lightness + 1px hairline */
   --shadow-card: none;
+  --shadow-card-hover: none;
   --shadow-popover: none;
   --shadow-modal: none;
+
+  --vellum-sheen-light: rgba(240, 236, 228, 0.12);
+  --btn-sheen-light: rgba(255, 253, 246, 0.30);
+  --btn-pine-sheen: rgba(126, 208, 167, 0.22);
+  --progress-shimmer: rgba(255, 254, 248, 0.30);
+  --sparkle-pine: #6EC49A;
+  --sparkle-gold: #E5BE78;
+  --sparkle-crimson: #F49690;
+  --confetti-brass: #E5BE78;
+  --confetti-parchment: #C6C3BA;
 
   --chrome-bg-hex: #0F1513;
 }

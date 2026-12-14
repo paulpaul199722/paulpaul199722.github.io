@@ -16,6 +16,7 @@ import {
   EASE_DRAWER,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
+  SPRING_DIALOG,
   SPRING_SHEET,
   TRANSITION_REDUCED,
   animate,
@@ -289,25 +290,31 @@ export function Modal({
   const panelInitial = reducedMotion
     ? { opacity: 0 }
     : isMobileSheet
-      ? { y: '100%' }
-      : { opacity: 0, scale: 0.96, y: 8 };
+      ? { y: '100%', opacity: 0.92 }
+      : { opacity: 0, scale: 0.95, y: 10 };
 
   const panelAnimate = reducedMotion
     ? { opacity: 1 }
     : isMobileSheet
-      ? { y: 0 }
+      ? { y: 0, opacity: 1 }
       : { opacity: 1, scale: 1, y: 0 };
 
   const panelExit = reducedMotion
     ? { opacity: 0, transition: { duration: 0.12, ease: EASE_OUT_EXPO } }
     : isMobileSheet
-      ? { y: '100%', transition: { duration: 0.24, ease: EASE_DRAWER } }
+      ? { y: '100%', opacity: 0.96, transition: { duration: 0.22, ease: EASE_DRAWER } }
       : {
           opacity: 0,
-          scale: 0.97,
-          y: 4,
+          scale: 0.965,
+          y: 6,
           transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
         };
+
+  const panelTransition = reducedMotion
+    ? TRANSITION_REDUCED
+    : isMobileSheet
+      ? SPRING_SHEET
+      : SPRING_DIALOG;
 
   const modalContent = open ? (
     <ModalBackdropFrame
@@ -317,7 +324,7 @@ export function Modal({
     >
       <m.div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[var(--paper-backdrop)] backdrop-blur-[2px]"
+        className="pointer-events-none fixed inset-0 bg-[var(--paper-backdrop)] backdrop-blur-[3px]"
         style={isMobileSheet && !IS_TEST_ENV ? { opacity: dragBackdropOpacity } : undefined}
       />
 
@@ -331,15 +338,15 @@ export function Modal({
         initial={IS_TEST_ENV ? false : panelInitial}
         animate={panelAnimate}
         exit={panelExit}
-        transition={reducedMotion ? TRANSITION_REDUCED : SPRING_SHEET}
+        transition={panelTransition}
         drag={!IS_TEST_ENV && isMobileSheet ? 'y' : false}
         dragControls={dragControls}
         dragListener={false}
         dragConstraints={{ top: 0 }}
-        dragElastic={{ top: 0.16, bottom: 0 }}
+        dragElastic={{ top: 0.14, bottom: 0 }}
         dragMomentum={false}
         dragSnapToOrigin
-        dragTransition={{ bounceStiffness: 420, bounceDamping: 32 }}
+        dragTransition={{ bounceStiffness: 460, bounceDamping: 34 }}
         onDrag={handleSheetDrag}
         onDragEnd={handleSheetDragEnd}
         className={[

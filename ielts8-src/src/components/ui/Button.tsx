@@ -16,9 +16,9 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] border border-transparent ui-btn-primary',
+    'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] border border-transparent ui-btn-primary ui-btn-sheen',
   pine:
-    'bg-pine-tint text-pine-ink border border-pine-tint-border ui-btn-pine',
+    'bg-pine-tint text-pine-ink border border-pine-tint-border ui-btn-pine ui-btn-sheen',
   secondary:
     'bg-paper-surface text-ink-primary border border-hairline-strong shadow-[var(--shadow-card)] dark:shadow-none ui-btn-secondary',
   ghost:

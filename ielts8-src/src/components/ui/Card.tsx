@@ -8,6 +8,7 @@ export interface CardProps extends HTMLAttributes<HTMLElement> {
   elevation?: CardElevation;
   padding?: CardPadding;
   interactive?: boolean;
+  sheen?: boolean;
   children: ReactNode;
 }
 
@@ -32,10 +33,13 @@ export function Card({
   elevation = 'raised',
   padding = 'md',
   interactive = false,
+  sheen,
   className = '',
   children,
   ...rest
 }: CardProps) {
+  const showSheen = sheen ?? interactive;
+
   return (
     <Tag
       className={[
@@ -44,6 +48,7 @@ export function Card({
         interactive
           ? 'ui-card-interactive motion-reduce:transition-none'
           : '',
+        showSheen ? 'ui-vellum-sheen' : '',
         className,
       ]
         .filter(Boolean)
