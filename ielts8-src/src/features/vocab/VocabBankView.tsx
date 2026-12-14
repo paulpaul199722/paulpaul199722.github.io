@@ -4,6 +4,18 @@ import { useAppStore } from '../../context/AppStore';
 import { TOPIC_LIST, TOPIC_META, VOCAB_LIST } from '../../data/vocab';
 import { useSpeech, type SpeechAudioKey } from '../../hooks/useSpeech';
 import {
+  AnimatePresence,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  MotionPop,
+  SPRING_DELIGHT,
+  SPRING_PILL,
+  TRANSITION_REDUCED,
+  animate,
+  m,
+  useReducedMotion,
+} from '../../lib/motion';
+import {
   BOX_INTERVAL_DAYS,
   MATURE_BOX_LEVEL,
   formatLocalDate,
@@ -137,8 +149,69 @@ function buildManualResetBox0Progress(
   };
 }
 
+interface StarBounceIconProps {
+  starred: boolean;
+  pulseSeq: number;
+  reducedMotion: boolean | null;
+}
+
+/**
+ * Tactile star icon that bounces 1 -> 1.24 -> 1 with SPRING_DELIGHT only on user star action.
+ * Uses a two-stage interruptible sequence to stay compliant with Motion's two-keyframe spring rule.
+ */
+function StarBounceIcon({ starred, pulseSeq, reducedMotion }: StarBounceIconProps) {
+  const iconRef = useRef<HTMLSpanElement | null>(null);
+  const hadPulseRef = useRef(false);
+
+  useEffect(() => {
+    const el = iconRef.current;
+    if (!el || IS_TEST_ENV) return;
+
+    if (!starred) {
+      if (!hadPulseRef.current) return;
+      hadPulseRef.current = false;
+      const settle = animate(el, { scale: 1 }, { duration: 0.1, ease: EASE_OUT_EXPO });
+      return () => {
+        settle.stop();
+      };
+    }
+
+    if (pulseSeq === 0 || reducedMotion) return;
+
+    hadPulseRef.current = true;
+    let cancelled = false;
+    let springBack: ReturnType<typeof animate> | null = null;
+    const popUp = animate(el, { scale: 1.24 }, { duration: 0.085, ease: EASE_OUT_EXPO });
+    void popUp.then(() => {
+      if (cancelled || !iconRef.current) return;
+      springBack = animate(iconRef.current, { scale: 1 }, SPRING_DELIGHT);
+    });
+
+    return () => {
+      cancelled = true;
+      popUp.stop();
+      springBack?.stop();
+    };
+  }, [pulseSeq, starred, reducedMotion]);
+
+  return (
+    <span
+      ref={iconRef}
+      data-star-pulse={pulseSeq > 0 && starred ? String(pulseSeq) : undefined}
+      className="inline-flex items-center justify-center"
+    >
+      <Star
+        aria-hidden="true"
+        fill={starred ? 'currentColor' : 'none'}
+        className="size-4"
+      />
+    </span>
+  );
+}
+
 export function VocabBankView() {
   const { state, toggleStarred, recordWordReview } = useAppStore();
+  const reducedMotion = useReducedMotion();
   const { speak, stop, isSpeaking, activeAudioKey } = useSpeech({
     accent: state.settings.accent,
     rate: state.settings.speechRate,
@@ -149,6 +222,13 @@ export function VocabBankView() {
   const [masteryFilter, setMasteryFilter] = useState<MasteryFilter>('all');
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const [selectedWord, setSelectedWord] = useState<VocabEntry | null>(null);
+  const lastWordRef = useRef<VocabEntry | null>(null);
+  if (selectedWord) {
+    lastWordRef.current = selectedWord;
+  }
+  const displayWord = selectedWord ?? (IS_TEST_ENV ? null : lastWordRef.current);
+
+  const [starPulse, setStarPulse] = useState<{ wordId: string; seq: number } | null>(null);
   const [activeRateTrigger, setActiveRateTrigger] = useState<{
     wordId: string;
     kind: SpeechAudioKey['kind'];
@@ -195,6 +275,14 @@ export function VocabBankView() {
     () => new Set(state.starredIds ?? []),
     [state.starredIds],
   );
+
+  const handleToggleStar = (wordId: string) => {
+    const willBeStarred = !starredSet.has(wordId);
+    toggleStarred(wordId);
+    if (willBeStarred) {
+      setStarPulse((prev) => ({ wordId, seq: (prev?.seq ?? 0) + 1 }));
+    }
+  };
 
   const matureCount = useMemo(
     () =>
@@ -258,15 +346,15 @@ export function VocabBankView() {
     filteredEntries.length - visibleEntries.length,
   );
 
-  const selectedWordProgress = selectedWord
-    ? state.progress[selectedWord.id]
+  const displayWordProgress = displayWord
+    ? state.progress[displayWord.id]
     : undefined;
-  const selectedWordStarred = selectedWord
-    ? starredSet.has(selectedWord.id)
+  const displayWordStarred = displayWord
+    ? starredSet.has(displayWord.id)
     : false;
-  const selectedWordMature = isMatureWord(selectedWordProgress);
-  const canResetSelectedWord = Boolean(
-    selectedWordProgress && selectedWordProgress.box > 0,
+  const displayWordMature = isMatureWord(displayWordProgress);
+  const canResetDisplayWord = Boolean(
+    displayWordProgress && displayWordProgress.box > 0,
   );
 
   const isSelectedWordAudioActive =
@@ -305,11 +393,79 @@ export function VocabBankView() {
 
   const masteryChipClassName = (active: boolean) =>
     [
-      'min-h-11 pointer-fine:min-h-9 shrink-0 rounded-full border px-3 sm:px-3.5 py-1.5 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable motion-reduce:transition-none',
-      active
-        ? 'bg-paper-surface text-pine-ink border-pine-tint-border shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none'
-        : 'border-transparent bg-transparent text-ink-secondary ui-tab-inactive',
+      'relative min-h-11 pointer-fine:min-h-9 shrink-0 rounded-full border border-transparent bg-transparent px-3 sm:px-3.5 py-1.5 text-sm font-medium whitespace-nowrap cursor-pointer ui-pressable transition-colors duration-150 motion-reduce:transition-none',
+      active ? 'text-pine-ink' : 'text-ink-secondary ui-tab-inactive',
     ].join(' ');
+
+  const masteryPillTransition = reducedMotion ? TRANSITION_REDUCED : SPRING_PILL;
+
+  const clearSearchControl = searchQuery ? (
+    <MotionPop
+      key="vocab-search-clear"
+      y={0}
+      initialScale={0.92}
+      className="absolute inset-y-0 right-1 flex items-center"
+    >
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="清除搜尋內容"
+        onClick={() => {
+          setSearchQuery('');
+          setVisibleCount(BATCH_SIZE);
+        }}
+        className="rounded-full"
+      >
+        <X className="size-4" aria-hidden="true" />
+      </Button>
+    </MotionPop>
+  ) : null;
+
+  const resetFiltersControl = hasActiveFilter ? (
+    <MotionPop key="vocab-reset-filters" y={0} initialScale={0.94}>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={resetFilters}
+        className="rounded-full"
+      >
+        重設
+      </Button>
+    </MotionPop>
+  ) : null;
+
+  const modalMasteryAction = displayWord ? (
+    !displayWordMature ? (
+      <MotionPop key={`mark-box5-${displayWord.id}`} y={0} initialScale={0.95}>
+        <Button
+          variant="primary"
+          size="sm"
+          leftIcon={<CheckCircle2 className="size-4" />}
+          onClick={() =>
+            recordWordReview(
+              displayWord.id,
+              buildManualMasteredProgress(displayWordProgress),
+            )
+          }
+        >
+          標記 Box 5
+        </Button>
+      </MotionPop>
+    ) : (
+      <MotionPop
+        key={`box5-badge-${displayWord.id}`}
+        delight
+        y={4}
+        initialScale={0.92}
+        data-box5-delight="true"
+      >
+        <Badge tone="ok" size="md">
+          <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>已達 Box 5 熟字</span>
+        </Badge>
+      </MotionPop>
+    )
+  ) : null;
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
@@ -351,21 +507,10 @@ export function VocabBankView() {
                 searchQuery ? 'pr-12' : 'pr-4',
               ].join(' ')}
             />
-            {searchQuery && (
-              <div className="absolute right-1 top-1/2 -translate-y-1/2">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="清除搜尋內容"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setVisibleCount(BATCH_SIZE);
-                  }}
-                  className="rounded-full"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </Button>
-              </div>
+            {IS_TEST_ENV ? (
+              clearSearchControl
+            ) : (
+              <AnimatePresence initial={false}>{clearSearchControl}</AnimatePresence>
             )}
           </div>
 
@@ -415,7 +560,8 @@ export function VocabBankView() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div
+          <m.div
+            layoutScroll
             role="group"
             aria-label="按掌握程度篩選"
             className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-paper-recessed border border-hairline-subtle p-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -433,51 +579,57 @@ export function VocabBankView() {
                   }}
                   className={masteryChipClassName(active)}
                 >
-                  {opt.label}
+                  {active && (
+                    <m.span
+                      layoutId={IS_TEST_ENV ? undefined : 'vocab-mastery-pill'}
+                      aria-hidden="true"
+                      data-mastery-pill="active"
+                      className="pointer-events-none absolute inset-0 rounded-full bg-paper-surface border border-pine-tint-border shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none"
+                      transition={masteryPillTransition}
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
                 </button>
               );
             })}
-          </div>
+          </m.div>
 
-          {hasActiveFilter && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={resetFilters}
-              className="rounded-full"
-            >
-              重設
-            </Button>
+          {IS_TEST_ENV ? (
+            resetFiltersControl
+          ) : (
+            <AnimatePresence initial={false}>{resetFiltersControl}</AnimatePresence>
           )}
         </div>
       </section>
 
       {/* Bilingual Dictionary Cards Grid or Calm Empty State */}
       {filteredEntries.length === 0 ? (
-        <Card
-          as="section"
-          elevation="flat"
-          padding="lg"
-          className="py-10 text-center space-y-3"
-        >
-          <div
-            aria-hidden="true"
-            className="mx-auto flex size-11 items-center justify-center rounded-full bg-paper-recessed text-ink-tertiary"
+        <MotionPop key="vocab-empty-state" y={6} initialScale={0.96}>
+          <Card
+            as="section"
+            elevation="flat"
+            padding="lg"
+            className="py-10 text-center space-y-3"
           >
-            <Search className="size-5" aria-hidden="true" />
-          </div>
-          <div className="space-y-1">
-            <h2 className="type-section">無符合詞條</h2>
-            <p className="text-sm text-ink-secondary">
-              試試調整關鍵字、主題或熟練度條件。
-            </p>
-          </div>
-          <div className="pt-1">
-            <Button variant="secondary" size="md" onClick={resetFilters}>
-              清除篩選
-            </Button>
-          </div>
-        </Card>
+            <div
+              aria-hidden="true"
+              className="mx-auto flex size-11 items-center justify-center rounded-full bg-paper-recessed text-ink-tertiary"
+            >
+              <Search className="size-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="type-section">無符合詞條</h2>
+              <p className="text-sm text-ink-secondary">
+                試試調整關鍵字、主題或熟練度條件。
+              </p>
+            </div>
+            <div className="pt-1">
+              <Button variant="secondary" size="md" onClick={resetFilters}>
+                清除篩選
+              </Button>
+            </div>
+          </Card>
+        </MotionPop>
       ) : (
         <section aria-label="詞彙目錄" className="space-y-4">
           <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:gap-3.5">
@@ -532,6 +684,13 @@ export function VocabBankView() {
                             : 'bg-paper-recessed border-hairline-subtle text-ink-tertiary ui-hover-control',
                         ].join(' ')}
                       >
+                        {isRowWordPlaying && (
+                          <span
+                            aria-hidden="true"
+                            data-audio-ripple="true"
+                            className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/55 ui-audio-ripple motion-reduce:animate-none"
+                          />
+                        )}
                         <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
                         <span className="truncate">{entry.ipa}</span>
                       </button>
@@ -550,17 +709,17 @@ export function VocabBankView() {
                         aria-pressed={isStarred}
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleStarred(entry.id);
+                          handleToggleStar(entry.id);
                         }}
                         className={[
                           'min-h-11 min-w-11 rounded-full',
                           isStarred ? 'text-status-warn-text' : 'text-ink-tertiary',
                         ].join(' ')}
                       >
-                        <Star
-                          aria-hidden="true"
-                          fill={isStarred ? 'currentColor' : 'none'}
-                          className="size-4"
+                        <StarBounceIcon
+                          starred={isStarred}
+                          pulseSeq={starPulse?.wordId === entry.id ? starPulse.seq : 0}
+                          reducedMotion={reducedMotion}
                         />
                       </Button>
                     </div>
@@ -616,24 +775,31 @@ export function VocabBankView() {
           setSelectedWord(null);
         }}
         title={
-          selectedWord
-            ? `${TOPIC_META[selectedWord.topic].label} · Band ${selectedWord.band}`
+          displayWord
+            ? `${TOPIC_META[displayWord.topic].label} · Band ${displayWord.band}`
             : '詞彙'
         }
         size="lg"
         footer={
-          selectedWord ? (
-            <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
+          displayWord ? (
+            <div
+              className={[
+                'flex w-full min-w-0 flex-wrap items-center justify-between gap-2',
+                !selectedWord ? 'pointer-events-none' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
               <div className="flex min-w-0 items-center gap-2">
-                {canResetSelectedWord ? (
+                {canResetDisplayWord ? (
                   <Button
                     variant="secondary"
                     size="sm"
                     leftIcon={<RotateCcw className="size-4" />}
                     onClick={() =>
                       recordWordReview(
-                        selectedWord.id,
-                        buildManualResetBox0Progress(selectedWordProgress),
+                        displayWord.id,
+                        buildManualResetBox0Progress(displayWordProgress),
                       )
                     }
                   >
@@ -641,39 +807,30 @@ export function VocabBankView() {
                   </Button>
                 ) : (
                   <span className="type-caption">
-                    熟練狀態：{getProgressBadge(selectedWordProgress).label}
+                    熟練狀態：{getProgressBadge(displayWordProgress).label}
                   </span>
                 )}
               </div>
 
               <div className="flex min-w-0 items-center gap-2">
-                {!selectedWordMature ? (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    leftIcon={<CheckCircle2 className="size-4" />}
-                    onClick={() =>
-                      recordWordReview(
-                        selectedWord.id,
-                        buildManualMasteredProgress(selectedWordProgress),
-                      )
-                    }
-                  >
-                    標記 Box 5
-                  </Button>
+                {IS_TEST_ENV ? (
+                  modalMasteryAction
                 ) : (
-                  <Badge tone="ok" size="md">
-                    <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>已達 Box 5 熟字</span>
-                  </Badge>
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {modalMasteryAction}
+                  </AnimatePresence>
                 )}
               </div>
             </div>
           ) : undefined
         }
       >
-        {selectedWord && (
-          <div className="ui-answer-reveal min-w-0">
+        {displayWord && (
+          <div
+            className={['min-w-0', !selectedWord ? 'pointer-events-none' : '']
+              .filter(Boolean)
+              .join(' ')}
+          >
             {/* Editorial Headword Hero + Dual Speed Audio + Star */}
             <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
               <div className="min-w-0 flex-1 space-y-2">
@@ -682,76 +839,94 @@ export function VocabBankView() {
                   translate="no"
                   className="type-display-word text-ink-primary max-w-full break-words [overflow-wrap:anywhere]"
                 >
-                  {selectedWord.word}
+                  {displayWord.word}
                 </h3>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-ipa text-sm text-ink-tertiary break-all">
-                    {selectedWord.ipa}
+                    {displayWord.ipa}
                   </span>
-                  <Badge tone={getProgressBadge(selectedWordProgress).tone} size="sm">
-                    {getProgressBadge(selectedWordProgress).label}
+                  <Badge tone={getProgressBadge(displayWordProgress).tone} size="sm">
+                    {getProgressBadge(displayWordProgress).label}
                   </Badge>
                   <Badge tone="neutral" size="sm">
-                    {POS_LABELS[selectedWord.pos]}
+                    {POS_LABELS[displayWord.pos]}
                   </Badge>
                 </div>
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                <Button
-                  variant={isSelectedWordNormalPlaying ? 'pine' : 'secondary'}
-                  size="sm"
-                  leftIcon={<Volume2 className="size-4" />}
-                  data-playing={isSelectedWordNormalPlaying ? 'true' : undefined}
-                  onClick={() =>
-                    handlePlayAudio(selectedWord.word, {
-                      wordId: selectedWord.id,
-                      kind: 'word',
-                    })
-                  }
-                >
-                  發音
-                </Button>
-                <Button
-                  variant={isSelectedWordSlowPlaying ? 'pine' : 'secondary'}
-                  size="sm"
-                  aria-label="0.85x 慢速發音"
-                  data-playing={isSelectedWordSlowPlaying ? 'true' : undefined}
-                  onClick={() =>
-                    handlePlayAudio(
-                      selectedWord.word,
-                      {
-                        wordId: selectedWord.id,
+                <span className="relative inline-flex">
+                  {isSelectedWordNormalPlaying && (
+                    <span
+                      aria-hidden="true"
+                      data-audio-ripple="true"
+                      className="pointer-events-none absolute inset-0 rounded-[var(--radius-control)] border border-pine-solid/55 ui-audio-ripple motion-reduce:animate-none"
+                    />
+                  )}
+                  <Button
+                    variant={isSelectedWordNormalPlaying ? 'pine' : 'secondary'}
+                    size="sm"
+                    leftIcon={<Volume2 className="size-4" />}
+                    data-playing={isSelectedWordNormalPlaying ? 'true' : undefined}
+                    onClick={() =>
+                      handlePlayAudio(displayWord.word, {
+                        wordId: displayWord.id,
                         kind: 'word',
-                      },
-                      0.85,
-                    )
-                  }
-                  className="font-ipa text-xs tabular-nums-data"
-                >
-                  0.85x
-                </Button>
+                      })
+                    }
+                  >
+                    發音
+                  </Button>
+                </span>
+                <span className="relative inline-flex">
+                  {isSelectedWordSlowPlaying && (
+                    <span
+                      aria-hidden="true"
+                      data-audio-ripple="true"
+                      className="pointer-events-none absolute inset-0 rounded-[var(--radius-control)] border border-pine-solid/55 ui-audio-ripple motion-reduce:animate-none"
+                    />
+                  )}
+                  <Button
+                    variant={isSelectedWordSlowPlaying ? 'pine' : 'secondary'}
+                    size="sm"
+                    aria-label="0.85x 慢速發音"
+                    data-playing={isSelectedWordSlowPlaying ? 'true' : undefined}
+                    onClick={() =>
+                      handlePlayAudio(
+                        displayWord.word,
+                        {
+                          wordId: displayWord.id,
+                          kind: 'word',
+                        },
+                        0.85,
+                      )
+                    }
+                    className="font-ipa text-xs tabular-nums-data"
+                  >
+                    0.85x
+                  </Button>
+                </span>
                 <Button
                   variant="ghost"
                   size="icon"
                   aria-label={
-                    selectedWordStarred
-                      ? `取消收藏 ${selectedWord.word}`
-                      : `收藏 ${selectedWord.word}`
+                    displayWordStarred
+                      ? `取消收藏 ${displayWord.word}`
+                      : `收藏 ${displayWord.word}`
                   }
-                  aria-pressed={selectedWordStarred}
-                  onClick={() => toggleStarred(selectedWord.id)}
+                  aria-pressed={displayWordStarred}
+                  onClick={() => handleToggleStar(displayWord.id)}
                   className={[
                     'rounded-full border',
-                    selectedWordStarred
+                    displayWordStarred
                       ? 'bg-status-warn-bg border-status-warn-border text-status-warn-text'
                       : 'border-hairline-default text-ink-tertiary',
                   ].join(' ')}
                 >
-                  <Star
-                    aria-hidden="true"
-                    fill={selectedWordStarred ? 'currentColor' : 'none'}
-                    className="size-4"
+                  <StarBounceIcon
+                    starred={displayWordStarred}
+                    pulseSeq={starPulse?.wordId === displayWord.id ? starPulse.seq : 0}
+                    reducedMotion={reducedMotion}
                   />
                 </Button>
               </div>
@@ -762,7 +937,7 @@ export function VocabBankView() {
               <div className="py-3.5">
                 <h4 className="type-label text-ink-tertiary">釋義</h4>
                 <p className="mt-1.5 type-body font-medium text-ink-primary">
-                  {selectedWord.zhMeaning}
+                  {displayWord.zhMeaning}
                 </p>
               </div>
 
@@ -774,18 +949,18 @@ export function VocabBankView() {
                   lang="en"
                   className="mt-1.5 rounded-[var(--radius-inner)] bg-pine-tint border border-pine-tint-border px-3.5 py-2.5 text-base font-medium text-pine-ink"
                 >
-                  {selectedWord.upgradeFrom}
+                  {displayWord.upgradeFrom}
                 </p>
               </div>
 
               {WORD_FAMILY_LABELS.some(({ key }) =>
-                Boolean(selectedWord.wordFamily[key]),
+                Boolean(displayWord.wordFamily[key]),
               ) && (
                 <div className="py-3.5">
                   <h4 className="type-label text-ink-tertiary">詞族</h4>
                   <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {WORD_FAMILY_LABELS.map(({ key, label }) => {
-                      const val = selectedWord.wordFamily[key];
+                      const val = displayWord.wordFamily[key];
                       if (!val) return null;
                       return (
                         <div
@@ -811,7 +986,7 @@ export function VocabBankView() {
               <div className="py-3.5">
                 <h4 className="type-label text-ink-tertiary">搭配</h4>
                 <ul className="mt-2 flex flex-wrap gap-2">
-                  {selectedWord.collocations.map((col) => (
+                  {displayWord.collocations.map((col) => (
                     <li
                       key={col}
                       lang="en"
@@ -826,7 +1001,7 @@ export function VocabBankView() {
               <div className="py-3.5">
                 <h4 className="type-label text-ink-tertiary">同義</h4>
                 <ul className="mt-1.5 space-y-1.5 text-base text-ink-secondary">
-                  {selectedWord.paraphrases.map((para) => (
+                  {displayWord.paraphrases.map((para) => (
                     <li key={para} lang="en" className="flex items-baseline gap-2">
                       <span aria-hidden="true" className="text-ink-tertiary">
                         —
@@ -841,53 +1016,71 @@ export function VocabBankView() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="type-label text-ink-tertiary">例句</h4>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      variant={isSelectedExampleNormalPlaying ? 'pine' : 'secondary'}
-                      size="sm"
-                      leftIcon={<Volume2 className="size-4" />}
-                      data-playing={isSelectedExampleNormalPlaying ? 'true' : undefined}
-                      onClick={() =>
-                        handlePlayAudio(selectedWord.exampleSentence, {
-                          wordId: selectedWord.id,
-                          kind: 'example',
-                        })
-                      }
-                    >
-                      朗讀
-                    </Button>
-                    <Button
-                      variant={isSelectedExampleSlowPlaying ? 'pine' : 'ghost'}
-                      size="sm"
-                      aria-label="0.85x 慢速朗讀例句"
-                      data-playing={isSelectedExampleSlowPlaying ? 'true' : undefined}
-                      onClick={() =>
-                        handlePlayAudio(
-                          selectedWord.exampleSentence,
-                          {
-                            wordId: selectedWord.id,
+                    <span className="relative inline-flex">
+                      {isSelectedExampleNormalPlaying && (
+                        <span
+                          aria-hidden="true"
+                          data-audio-ripple="true"
+                          className="pointer-events-none absolute inset-0 rounded-[var(--radius-control)] border border-pine-solid/55 ui-audio-ripple motion-reduce:animate-none"
+                        />
+                      )}
+                      <Button
+                        variant={isSelectedExampleNormalPlaying ? 'pine' : 'secondary'}
+                        size="sm"
+                        leftIcon={<Volume2 className="size-4" />}
+                        data-playing={isSelectedExampleNormalPlaying ? 'true' : undefined}
+                        onClick={() =>
+                          handlePlayAudio(displayWord.exampleSentence, {
+                            wordId: displayWord.id,
                             kind: 'example',
-                          },
-                          0.85,
-                        )
-                      }
-                      className="font-ipa text-xs tabular-nums-data"
-                    >
-                      0.85x
-                    </Button>
+                          })
+                        }
+                      >
+                        朗讀
+                      </Button>
+                    </span>
+                    <span className="relative inline-flex">
+                      {isSelectedExampleSlowPlaying && (
+                        <span
+                          aria-hidden="true"
+                          data-audio-ripple="true"
+                          className="pointer-events-none absolute inset-0 rounded-[var(--radius-control)] border border-pine-solid/55 ui-audio-ripple motion-reduce:animate-none"
+                        />
+                      )}
+                      <Button
+                        variant={isSelectedExampleSlowPlaying ? 'pine' : 'ghost'}
+                        size="sm"
+                        aria-label="0.85x 慢速朗讀例句"
+                        data-playing={isSelectedExampleSlowPlaying ? 'true' : undefined}
+                        onClick={() =>
+                          handlePlayAudio(
+                            displayWord.exampleSentence,
+                            {
+                              wordId: displayWord.id,
+                              kind: 'example',
+                            },
+                            0.85,
+                          )
+                        }
+                        className="font-ipa text-xs tabular-nums-data"
+                      >
+                        0.85x
+                      </Button>
+                    </span>
                   </div>
                 </div>
                 <p
                   lang="en"
                   className="mt-2 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-3 text-base sm:text-[1.0625rem] leading-[1.75] text-ink-primary max-w-[65ch]"
                 >
-                  {selectedWord.exampleSentence}
+                  {displayWord.exampleSentence}
                 </p>
               </div>
 
               <div className="pt-3.5">
                 <h4 className="type-label text-ink-tertiary">用法</h4>
                 <p className="mt-1.5 type-body text-ink-secondary max-w-[65ch]">
-                  {selectedWord.ieltsTip}
+                  {displayWord.ieltsTip}
                 </p>
               </div>
             </div>

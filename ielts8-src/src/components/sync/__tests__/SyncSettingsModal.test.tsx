@@ -506,4 +506,84 @@ describe('SyncSettingsModal', () => {
     const dangerHeading = screen.getByText('清空全部資料');
     expect(dangerHeading.closest('div.border-status-err-border')).toBeTruthy();
   });
+
+  it('animates 3 independent segmented radio pills, collapses danger confirmation on tab switch, preserves initialFocusRef, and morphs copy icon', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const onToast = vi.fn();
+    render(
+      <AppStoreProvider>
+        <SyncSettingsModal
+          open
+          onClose={vi.fn()}
+          initialSection="ai"
+          onToast={onToast}
+        />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+
+    // 1. initialFocusRef focuses Gemini skill input cleanly without being blocked by tab transition
+    const skillInput = screen.getByLabelText('Gemini 技能指令名稱');
+    expect(document.activeElement).toBe(skillInput);
+    expect(document.querySelectorAll('[data-settings-panel]')).toHaveLength(1);
+
+    // 2. Three RadioGroups each own an independent sliding pill indicator
+    const ukRadio = screen.getByRole('radio', { name: '英式 en-GB' });
+    const usRadio = screen.getByRole('radio', { name: '美式 en-US' });
+    expect(ukRadio.querySelector('[data-radio-pill="settings-accent-pill"]')).not.toBeNull();
+    expect(usRadio.querySelector('[data-radio-pill="settings-accent-pill"]')).toBeNull();
+    fireEvent.click(usRadio);
+    expect(ukRadio.querySelector('[data-radio-pill="settings-accent-pill"]')).toBeNull();
+    expect(usRadio.querySelector('[data-radio-pill="settings-accent-pill"]')).not.toBeNull();
+
+    const rateNormal = screen.getByRole('radio', { name: '1.0x' });
+    const rateSlow = screen.getByRole('radio', { name: '0.85x' });
+    expect(rateNormal.querySelector('[data-radio-pill="settings-rate-pill"]')).not.toBeNull();
+    fireEvent.click(rateSlow);
+    expect(rateNormal.querySelector('[data-radio-pill="settings-rate-pill"]')).toBeNull();
+    expect(rateSlow.querySelector('[data-radio-pill="settings-rate-pill"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByText('進階：自備 API Key 直連').closest('summary')!);
+    const geminiRadio = screen.getByRole('radio', { name: 'Gemini' });
+    const openaiRadio = screen.getByRole('radio', { name: 'OpenAI' });
+    expect(geminiRadio.querySelector('[data-radio-pill="settings-provider-pill"]')).not.toBeNull();
+    fireEvent.click(openaiRadio);
+    expect(geminiRadio.querySelector('[data-radio-pill="settings-provider-pill"]')).toBeNull();
+    expect(openaiRadio.querySelector('[data-radio-pill="settings-provider-pill"]')).not.toBeNull();
+
+    // 3. Expanding danger confirmation then switching tabs collapses it immediately without duplicate panels
+    fireEvent.click(screen.getByRole('tab', { name: '備份與重設' }));
+    expect(document.querySelectorAll('[data-settings-panel]')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '重設個人進度' }));
+    expect(screen.getByRole('button', { name: '確認永久清除' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: '雲端同步' }));
+    expect(document.querySelectorAll('[data-settings-panel]')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('tab', { name: '備份與重設' }));
+    expect(screen.queryByRole('button', { name: '確認永久清除' })).toBeNull();
+
+    // 4. Sync tab copy button morphs Copy -> Check state cleanly and emits toast
+    fireEvent.click(screen.getByRole('tab', { name: '雲端同步' }));
+    const copyBtn = screen.getByRole('button', { name: '複製目前同步代號' });
+    expect(copyBtn.getAttribute('data-copy-state')).toBe('idle');
+    await act(async () => {
+      fireEvent.click(copyBtn);
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith('default');
+    expect(copyBtn.getAttribute('data-copy-state')).toBe('copied');
+    expect(onToast).toHaveBeenCalledWith('已複製 Profile', 'success');
+  });
 });

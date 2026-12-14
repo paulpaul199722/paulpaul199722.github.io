@@ -677,4 +677,84 @@ describe('VocabBankView & 300-word bank regressions', () => {
     expect(spokenUtterances[0].rate).toBe(0.85);
     expect(spokenUtterances[0].lang).toBe('en-US');
   });
+
+  it('tracks sliding mastery pill, star delight pulse, audio ripple, Box 5 delight badge, and enforces One Entrance without legacy ui-answer-reveal', async () => {
+    vi.stubEnv('BASE_URL', '/ielts8/');
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 1. Mastery segmented pills move a single shared active pill indicator across all 5 tabs
+    const masteryGroup = screen.getByRole('group', { name: '按掌握程度篩選' });
+    const allBtn = within(masteryGroup).getByRole('button', { name: '全部' });
+    const starredFilterBtn = within(masteryGroup).getByRole('button', { name: '收藏' });
+    expect(allBtn.querySelector('[data-mastery-pill="active"]')).not.toBeNull();
+    expect(masteryGroup.querySelectorAll('[data-mastery-pill="active"]')).toHaveLength(1);
+
+    fireEvent.click(starredFilterBtn);
+    expect(allBtn.querySelector('[data-mastery-pill="active"]')).toBeNull();
+    expect(starredFilterBtn.querySelector('[data-mastery-pill="active"]')).not.toBeNull();
+    expect(masteryGroup.querySelectorAll('[data-mastery-pill="active"]')).toHaveLength(1);
+    // Reset button appears via MotionPop when a filter is active and unmounts cleanly on reset
+    const resetBtn = screen.getByRole('button', { name: '重設' });
+    fireEvent.click(resetBtn);
+    expect(screen.queryByRole('button', { name: '重設' })).toBeNull();
+    expect(allBtn.querySelector('[data-mastery-pill="active"]')).not.toBeNull();
+
+    // 2. Starring triggers delight pulse marker only on the starred word and clears on unstar
+    const starBtn = screen.getByRole('button', { name: '收藏 mitigate' });
+    expect(starBtn.querySelector('[data-star-pulse]')).toBeNull();
+    fireEvent.click(starBtn);
+    const unstarBtn = screen.getByRole('button', { name: '取消收藏 mitigate' });
+    expect(unstarBtn.querySelector('[data-star-pulse]')?.getAttribute('data-star-pulse')).toBe('1');
+    fireEvent.click(unstarBtn);
+    expect(screen.getByRole('button', { name: '收藏 mitigate' }).querySelector('[data-star-pulse]')).toBeNull();
+
+    // 3. Audio playback shows m01 .ui-audio-ripple with reduced-motion guard and removes it when finished
+    const rowPlayBtn = screen.getByRole('button', { name: '朗讀 mitigate' });
+    expect(rowPlayBtn.querySelector('.ui-audio-ripple')).toBeNull();
+    await act(async () => {
+      fireEvent.click(rowPlayBtn);
+      await Promise.resolve();
+    });
+    const rowRipple = rowPlayBtn.querySelector('.ui-audio-ripple');
+    expect(rowRipple).not.toBeNull();
+    expect(rowRipple?.className).toContain('motion-reduce:animate-none');
+
+    act(() => {
+      FakeAudio.instances[0].dispatchEvent(new Event('ended'));
+    });
+    expect(rowPlayBtn.querySelector('.ui-audio-ripple')).toBeNull();
+
+    // 4. Detail modal removes legacy ui-answer-reveal (One Entrance) and pops Box 5 delight badge on manual mastery
+    fireEvent.click(screen.getByText('mitigate').closest('button')!);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('.ui-answer-reveal')).toBeNull();
+
+    const modalPlayBtn = within(dialog).getByRole('button', { name: '發音' });
+    await act(async () => {
+      fireEvent.click(modalPlayBtn);
+      await Promise.resolve();
+    });
+    expect(dialog.querySelector('[data-audio-ripple="true"]')?.className).toContain('ui-audio-ripple');
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '標記 Box 5' }));
+      await Promise.resolve();
+    });
+    expect(dialog.querySelector('[data-box5-delight="true"]')).not.toBeNull();
+    expect(within(dialog).getByText('已達 Box 5 熟字')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });
