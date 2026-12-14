@@ -155,7 +155,7 @@ const INPUT_CLASS =
   'min-h-11 rounded-[var(--radius-control)] bg-paper-canvas border border-hairline-default px-3.5 py-2 font-ipa text-base text-ink-primary';
 
 const SEGMENTED_TRACK_CLASS =
-  'inline-flex max-w-full items-center gap-1 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-1';
+  'grid w-full grid-cols-2 sm:inline-flex sm:w-auto max-w-full items-center gap-1 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle p-1';
 
 function segmentedOptionClass(selected: boolean, extra = ''): string {
   return [
@@ -435,22 +435,7 @@ export function SyncSettingsModal({
     state.settings.aiModel,
     state.settings.aiCustomBaseUrl,
     state.settings.aiApiKeyLocalOnly,
-    stop,
   ]);
-
-  // Trigger subtle pine sparkle + chime when manual "立即同步" settles into synced state
-  useEffect(() => {
-    if (
-      open &&
-      pendingSyncCelebrateRef.current &&
-      !isSyncingNow &&
-      syncStatus.state === 'synced'
-    ) {
-      pendingSyncCelebrateRef.current = false;
-      setSyncBurstKey((prev) => prev + 1);
-      playSparkle();
-    }
-  }, [open, isSyncingNow, syncStatus.state]);
 
   // Smoothly scroll the two-step inline danger confirmation into view when expanded
   useEffect(() => {
@@ -769,10 +754,10 @@ export function SyncSettingsModal({
   };
 
   const renderSyncTab = () => (
-    <div className="rounded-[var(--radius-card)] bg-paper-recessed border border-hairline-subtle p-2.5 sm:p-3 space-y-2.5">
+    <div className="space-y-3.5">
       {/* Grouped Card 1: Cloud Sync Status + Profile ID Switch */}
-      <div className="rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-subtle divide-y divide-hairline-subtle">
-        <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="rounded-[var(--radius-inner)] border border-hairline-default bg-paper-surface divide-y divide-hairline-subtle">
+        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Cloud
@@ -810,20 +795,21 @@ export function SyncSettingsModal({
             )}
           </div>
 
-          <div className="shrink-0">
+          <div className="w-full sm:w-auto sm:shrink-0">
             <Button
               variant="primary"
               size="md"
               loading={isSyncingNow}
               leftIcon={<RefreshCw className="size-4" />}
               onClick={handleSyncNow}
+              className="w-full sm:w-auto"
             >
               立即同步
             </Button>
           </div>
         </div>
 
-        <form onSubmit={handleSwitchProfile} className="px-4 py-3.5 space-y-2.5">
+        <form onSubmit={handleSwitchProfile} className="p-4 space-y-2.5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <label
               htmlFor="sync-profile-id-input"
@@ -834,7 +820,10 @@ export function SyncSettingsModal({
             <span className="type-caption">英數字、_、-（≤48 字）</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            data-profile-input-row="true"
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex"
+          >
             <input
               id="sync-profile-id-input"
               name="profileId"
@@ -845,7 +834,7 @@ export function SyncSettingsModal({
               autoCapitalize="none"
               spellCheck={false}
               placeholder="paul-ielts2027"
-              className={`min-w-[10rem] flex-1 ${INPUT_CLASS}`}
+              className={`min-w-0 w-full sm:flex-1 ${INPUT_CLASS}`}
             />
             <Button
               variant="secondary"
@@ -896,6 +885,7 @@ export function SyncSettingsModal({
               size="md"
               loading={isSwitchingProfile}
               disabled={isSameActiveProfile || !sanitizedProfileInput}
+              className="col-span-2 w-full sm:w-auto sm:shrink-0"
             >
               切換 Profile
             </Button>
@@ -923,7 +913,7 @@ export function SyncSettingsModal({
       </MotionCollapse>
 
       {/* Grouped Card 2: Three-State Appearance Theme Switcher */}
-      <div className="rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-subtle px-4 py-3.5">
+      <div className="rounded-[var(--radius-inner)] border border-hairline-default bg-paper-surface p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-0.5">
             <span className="block type-label text-ink-primary">外觀主題</span>
@@ -940,7 +930,7 @@ export function SyncSettingsModal({
       </div>
 
       {/* Grouped Card 3: Collapsible Supabase Schema Guide */}
-      <details className="group rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-subtle overflow-hidden">
+      <details className="group rounded-[var(--radius-inner)] border border-hairline-default bg-paper-surface overflow-hidden">
         <summary
           className={[
             'ui-control flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm ui-hover-surface',
@@ -957,7 +947,7 @@ export function SyncSettingsModal({
             aria-hidden="true"
           />
         </summary>
-        <div className="border-t border-hairline-subtle px-4 py-3.5 space-y-3 text-sm leading-relaxed text-ink-secondary">
+        <div className="border-t border-hairline-subtle p-4 space-y-3 text-sm leading-relaxed text-ink-secondary">
           <p>
             貼上至 Supabase SQL Editor 執行（僅用{' '}
             <code className="rounded-[6px] bg-paper-recessed px-1.5 py-0.5 font-ipa text-xs text-ink-primary">
@@ -970,7 +960,7 @@ export function SyncSettingsModal({
               href="/ielts8/supabase-schema.sql"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-strong shadow-[var(--shadow-card)] dark:shadow-none px-3.5 py-2 text-sm font-medium text-ink-primary ui-btn-secondary ui-pressable"
+              className="inline-flex w-full sm:w-auto min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-strong shadow-[var(--shadow-card)] dark:shadow-none px-3.5 py-2 text-sm font-medium text-ink-primary ui-btn-secondary ui-pressable"
             >
               <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
               <span>開啟 supabase-schema.sql</span>
@@ -986,11 +976,11 @@ export function SyncSettingsModal({
       id="sync-ai-settings-form"
       noValidate
       onSubmit={handleSaveAiSettings}
-      className="rounded-[var(--radius-card)] bg-paper-recessed border border-hairline-subtle p-2.5 sm:p-3 space-y-2.5"
+      className="space-y-3.5"
     >
       {/* Grouped Card 1: Pronunciation Accent, Speech Rate & Audio Preview */}
-      <div className="rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-subtle divide-y divide-hairline-subtle">
-        <div className="flex flex-col gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="rounded-[var(--radius-inner)] border border-hairline-default bg-paper-surface divide-y divide-hairline-subtle">
+        <div className="flex flex-col gap-2.5 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-0.5">
             <span className="block type-label text-ink-primary">口音</span>
             <p className="type-caption">英式優先播放高品質語音錄音。</p>
@@ -1036,7 +1026,7 @@ export function SyncSettingsModal({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2.5 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-0.5">
             <span className="block type-label text-ink-primary">語速</span>
             <p className="type-caption">選擇常速或 0.85x 慢速聽寫練習。</p>
@@ -1085,13 +1075,13 @@ export function SyncSettingsModal({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2.5 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-0.5">
             <span className="block type-label text-ink-primary">試聽發音</span>
             <p className="type-caption">即時測試目前口音與語速設定。</p>
           </div>
-          <div className="shrink-0">
-            <span className="relative inline-flex">
+          <div className="w-full sm:w-auto sm:shrink-0">
+            <span className="relative flex w-full sm:inline-flex sm:w-auto">
               {isSpeaking && (
                 <span
                   aria-hidden="true"
@@ -1117,6 +1107,7 @@ export function SyncSettingsModal({
                 onClick={() =>
                   speak('Consistent daily mitigation builds lasting lexical precision.')
                 }
+                className="w-full sm:w-auto"
               >
                 試聽語音
               </Button>
@@ -1126,7 +1117,7 @@ export function SyncSettingsModal({
       </div>
 
       {/* Grouped Card 2: Keyless Mobile Gemini Skill & Remote MCP */}
-      <div className="rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-subtle p-4 space-y-4">
+      <div className="rounded-[var(--radius-inner)] border border-hairline-default bg-paper-surface p-4 space-y-3.5">
         <div className="space-y-1">
           <h3 className="type-label text-ink-primary">
             手機免費 Gemini 技能連動
@@ -1171,15 +1162,15 @@ export function SyncSettingsModal({
           </div>
         </div>
 
-        <div className="rounded-[var(--radius-control)] border border-hairline-subtle bg-paper-recessed px-3.5 py-3 space-y-2.5">
+        <div className="border-t border-hairline-subtle pt-3.5 mt-3.5 space-y-2.5">
           <h4 className="type-label text-ink-primary">MCP 遠端直連說明</h4>
           <p className="text-sm leading-relaxed text-ink-secondary">
             於 Gemini App（
-            <code className="rounded-[6px] bg-paper-surface px-1.5 py-0.5 font-ipa text-xs text-ink-primary">
+            <code className="rounded-[6px] bg-paper-recessed px-1.5 py-0.5 font-ipa text-xs text-ink-primary">
               gemini.google.com/customize/connectors
             </code>
             ）連接{' '}
-            <code className="rounded-[6px] bg-paper-surface px-1.5 py-0.5 font-ipa text-xs text-ink-primary">
+            <code className="rounded-[6px] bg-paper-recessed px-1.5 py-0.5 font-ipa text-xs text-ink-primary">
               ielts8-mcp
             </code>{' '}
             遠端伺服器後，即可直接讀取個人學習進度與弱項詞彙，並自動寫回作文批改評語及口說練習紀錄。
@@ -1192,7 +1183,7 @@ export function SyncSettingsModal({
               href="https://gemini.google.com/customize/connectors"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-strong shadow-[var(--shadow-card)] dark:shadow-none px-3.5 py-2 text-sm font-medium text-ink-primary ui-btn-secondary ui-pressable"
+              className="inline-flex w-full sm:w-auto min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-strong shadow-[var(--shadow-card)] dark:shadow-none px-3.5 py-2 text-sm font-medium text-ink-primary ui-btn-secondary ui-pressable"
             >
               <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
               <span>開啟 Gemini 連接器</span>
@@ -1203,7 +1194,7 @@ export function SyncSettingsModal({
 
       {/* Grouped Card 3: Collapsed Advanced BYOK API Key Disclosure */}
       <details
-        className="group rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-subtle overflow-hidden"
+        className="group rounded-[var(--radius-inner)] border border-hairline-default bg-paper-surface overflow-hidden"
         onToggle={(e) => {
           if (e.currentTarget.open) {
             requestAnimationFrame(() => {
@@ -1384,29 +1375,30 @@ export function SyncSettingsModal({
   );
 
   const renderDataTab = () => (
-    <div className="rounded-[var(--radius-card)] bg-paper-recessed border border-hairline-subtle p-2.5 sm:p-3 space-y-2.5">
+    <div className="space-y-3.5">
       {/* Grouped Card 1: Export & Import JSON Backup */}
-      <div className="rounded-[var(--radius-inner)] bg-paper-surface border border-hairline-subtle divide-y divide-hairline-subtle">
-        <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="rounded-[var(--radius-inner)] border border-hairline-default bg-paper-surface divide-y divide-hairline-subtle">
+        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-0.5">
             <h3 className="type-label text-ink-primary">匯出備份</h3>
             <p className="type-caption">
               下載學習進度、紀錄與作文草稿 JSON（不含 API Key）。
             </p>
           </div>
-          <div className="shrink-0">
+          <div className="w-full sm:w-auto sm:shrink-0">
             <Button
               variant="secondary"
               size="md"
               leftIcon={<Download className="size-4" />}
               onClick={handleExportJson}
+              className="w-full sm:w-auto"
             >
               下載 JSON 備份
             </Button>
           </div>
         </div>
 
-        <div className="px-4 py-3.5 space-y-3.5">
+        <div className="p-4 space-y-3.5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-0.5">
               <h3 className="type-label text-ink-primary">匯入備份</h3>
@@ -1414,8 +1406,8 @@ export function SyncSettingsModal({
                 選擇 JSON 備份檔，或直接於下方貼上備份內容還原。
               </p>
             </div>
-            <div className="shrink-0">
-              <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-strong shadow-[var(--shadow-card)] dark:shadow-none px-4 py-2 text-sm font-medium text-ink-primary ui-btn-secondary ui-pressable focus-within:outline-2 focus-within:outline-[var(--focus-ring)] focus-within:outline-offset-2">
+            <div className="w-full sm:w-auto sm:shrink-0">
+              <label className="inline-flex w-full sm:w-auto min-h-11 cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-control)] bg-paper-surface border border-hairline-strong shadow-[var(--shadow-card)] dark:shadow-none px-4 py-2 text-sm font-medium text-ink-primary ui-btn-secondary ui-pressable focus-within:outline-2 focus-within:outline-[var(--focus-ring)] focus-within:outline-offset-2">
                 <Upload className="size-4 shrink-0" aria-hidden="true" />
                 <span>選擇 JSON 備份檔</span>
                 <input
@@ -1477,7 +1469,7 @@ export function SyncSettingsModal({
       </MotionCollapse>
 
       {/* Independent High-Alert Danger Card: Two-Step Inline Confirmation (ZERO nested modal!) */}
-      <div className="rounded-[var(--radius-inner)] bg-paper-surface border border-status-err-border p-4 space-y-3.5">
+      <div className="rounded-[var(--radius-inner)] border border-status-err-border bg-paper-surface p-4 space-y-3.5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-0.5">
             <h3 className="type-label text-status-err-text">清空全部資料</h3>
@@ -1487,12 +1479,13 @@ export function SyncSettingsModal({
           </div>
 
           {!confirmResetOpen && (
-            <div className="shrink-0">
+            <div className="w-full sm:w-auto sm:shrink-0">
               <Button
                 variant="danger"
                 size="md"
                 leftIcon={<AlertTriangle className="size-4" />}
                 onClick={() => setConfirmResetOpen(true)}
+                className="w-full sm:w-auto"
               >
                 重設個人進度
               </Button>
@@ -1504,7 +1497,7 @@ export function SyncSettingsModal({
           <div
             ref={resetConfirmRef}
             role="alert"
-            className="rounded-[var(--radius-control)] bg-status-err-bg border border-status-err-border p-3.5 space-y-3"
+            className="rounded-[var(--radius-control)] bg-status-err-bg px-3.5 py-3 space-y-3"
           >
             <p className="text-sm font-medium text-status-err-text">
               永久清除「{state.settings.profileId}」所有進度與紀錄？此動作無法復原。

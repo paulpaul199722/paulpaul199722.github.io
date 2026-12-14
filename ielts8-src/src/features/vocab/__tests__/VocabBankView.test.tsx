@@ -917,4 +917,89 @@ describe('VocabBankView & 300-word bank regressions', () => {
         ?.querySelector('[data-sparkle-burst="true"]'),
     ).toBeNull();
   });
+
+  it('aligns sticky search bar to responsive header heights, enforces 2-tier mobile card headers, unifies detail 0.85x secondary buttons, adapts word-family grid, and applies dark:bg-paper-hover on mastery pill', async () => {
+    render(
+      <AppStoreProvider>
+        <VocabBankView />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // E-01: Sticky search wrapper follows Mobile (3.5rem) and Desktop (4rem) header heights with frosted canvas backdrop
+    const stickySearch = document.querySelector('[data-vocab-sticky-search="true"]') as HTMLElement;
+    expect(stickySearch).not.toBeNull();
+    expect(stickySearch.className).toContain('top-[calc(3.5rem+env(safe-area-inset-top,0px))]');
+    expect(stickySearch.className).toContain('sm:top-[calc(4rem+env(safe-area-inset-top,0px))]');
+    expect(stickySearch.className).toContain('bg-paper-canvas/94');
+    expect(stickySearch.className).toContain('backdrop-blur-sm');
+
+    // SH-2: Mastery active pill uses dark:bg-paper-hover + dark:border-hairline-default
+    const activeMasteryPill = document.querySelector('[data-mastery-pill="active"]') as HTMLElement;
+    expect(activeMasteryPill).not.toBeNull();
+    expect(activeMasteryPill.className).toContain('dark:bg-paper-hover');
+    expect(activeMasteryPill.className).toContain('dark:border-hairline-default');
+
+    // E-03: Card header uses fixed 2-tier mobile grid (headword + right meta on row 1, IPA capsule on row 2)
+    const firstHeader = document.querySelector('[data-vocab-card-header="true"]') as HTMLElement;
+    expect(firstHeader).not.toBeNull();
+    expect(firstHeader.className).toContain('grid-cols-[minmax(0,1fr)_auto]');
+    expect(firstHeader.className).toContain('sm:flex');
+    const firstIpaBtn = within(firstHeader).getByRole('button', { name: /^朗讀 / });
+    expect(firstIpaBtn.className).toContain('col-span-2');
+    expect(firstIpaBtn.className).toContain('row-start-2');
+
+    // E-04: Detail drawer Hero stacks cleanly on <sm, example 0.85x matches word 0.85x secondary variant,
+    // and word-family grid adapts dynamically for 1/2/3/4 derivatives without orphan cells
+    const searchInput = screen.getByLabelText('搜尋單字或釋義');
+    const findWordWithFamilyCount = (count: number) =>
+      VOCAB_LIST.find(
+        (entry) =>
+          Object.values(entry.wordFamily).filter((v) => Boolean(v)).length === count,
+      )!;
+
+    const cases: Array<{
+      count: number;
+      expectedGridClass: string;
+      expectThirdFullSpan?: boolean;
+    }> = [
+      { count: 1, expectedGridClass: 'grid-cols-1' },
+      { count: 2, expectedGridClass: 'grid-cols-2' },
+      { count: 3, expectedGridClass: 'sm:grid-cols-3', expectThirdFullSpan: true },
+      { count: 4, expectedGridClass: 'sm:grid-cols-4' },
+    ];
+
+    for (const testCase of cases) {
+      const entry = findWordWithFamilyCount(testCase.count);
+      fireEvent.change(searchInput, { target: { value: entry.word } });
+      fireEvent.click(screen.getByText(entry.word).closest('button')!);
+
+      const dialog = screen.getByRole('dialog');
+      const hero = dialog.querySelector('[data-vocab-detail-hero="true"]') as HTMLElement;
+      expect(hero.className).toContain('flex-col');
+      expect(hero.className).toContain('sm:flex-row');
+
+      const wordSlowBtn = within(dialog).getByRole('button', { name: '0.85x 慢速發音' });
+      const exampleSlowBtn = within(dialog).getByRole('button', {
+        name: '0.85x 慢速朗讀例句',
+      });
+      expect(wordSlowBtn.className).toContain('ui-btn-secondary');
+      expect(exampleSlowBtn.className).toContain('ui-btn-secondary');
+      expect(exampleSlowBtn.className).not.toContain('ui-btn-ghost');
+
+      const familyGrid = dialog.querySelector('[data-word-family-grid="true"]') as HTMLElement;
+      expect(familyGrid).not.toBeNull();
+      expect(familyGrid.className).toContain(testCase.expectedGridClass);
+      expect(familyGrid.children).toHaveLength(testCase.count);
+      if (testCase.expectThirdFullSpan) {
+        expect((familyGrid.children[2] as HTMLElement).className).toContain('col-span-2');
+        expect((familyGrid.children[2] as HTMLElement).className).toContain('sm:col-span-1');
+      }
+
+      fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }));
+    }
+  });
 });

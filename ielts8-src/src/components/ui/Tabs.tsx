@@ -178,7 +178,7 @@ export function Tabs<T extends string = string>({
                 layoutId={IS_TEST_ENV ? undefined : indicatorLayoutId}
                 aria-hidden="true"
                 data-tab-indicator="segmented"
-                className="pointer-events-none absolute inset-0 rounded-[calc(var(--radius-inner)-4px)] bg-paper-surface border border-transparent shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none"
+                className="pointer-events-none absolute inset-0 rounded-[calc(var(--radius-inner)-4px)] bg-paper-surface border border-transparent shadow-[var(--shadow-card)] dark:bg-paper-hover dark:border-hairline-default dark:shadow-none"
                 transition={indicatorTransition}
               />
             )}

@@ -410,6 +410,20 @@ export function VocabBankView() {
   const canResetDisplayWord = Boolean(
     displayWordProgress && displayWordProgress.box > 0,
   );
+  const displayWordFamilyEntries = displayWord
+    ? WORD_FAMILY_LABELS.flatMap(({ key, label }) => {
+        const value = displayWord.wordFamily[key];
+        return value ? [{ key, label, value }] : [];
+      })
+    : [];
+  const wordFamilyGridClassName =
+    displayWordFamilyEntries.length === 1
+      ? 'grid-cols-1'
+      : displayWordFamilyEntries.length === 2
+        ? 'grid-cols-2'
+        : displayWordFamilyEntries.length === 3
+          ? 'grid-cols-2 sm:grid-cols-3'
+          : 'grid-cols-2 sm:grid-cols-4';
 
   const isSelectedWordAudioActive =
     selectedWord !== null &&
@@ -538,7 +552,10 @@ export function VocabBankView() {
       </header>
 
       {/* Sticky Rounded Search Bar + Live Hit Counter */}
-      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 -mx-1 bg-paper-canvas px-1 py-2">
+      <div
+        data-vocab-sticky-search="true"
+        className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] sm:top-[calc(4rem+env(safe-area-inset-top,0px))] z-20 -mx-1 bg-paper-canvas/94 backdrop-blur-sm px-1 py-2"
+      >
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
             <label htmlFor="vocab-search-input" className="sr-only">
@@ -641,7 +658,7 @@ export function VocabBankView() {
                       layoutId={IS_TEST_ENV ? undefined : 'vocab-mastery-pill'}
                       aria-hidden="true"
                       data-mastery-pill="active"
-                      className="pointer-events-none absolute inset-0 rounded-full bg-paper-surface border border-pine-tint-border shadow-[var(--shadow-card)] dark:border-hairline-default dark:shadow-none"
+                      className="pointer-events-none absolute inset-0 rounded-full bg-paper-surface border border-pine-tint-border shadow-[var(--shadow-card)] dark:bg-paper-hover dark:border-hairline-default dark:shadow-none"
                       transition={masteryPillTransition}
                     />
                   )}
@@ -705,13 +722,16 @@ export function VocabBankView() {
                   key={entry.id}
                   className="group relative flex flex-col rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none ui-card-interactive ui-vellum-sheen"
                 >
-                  {/* Top Row: Serif Headword + Soft IPA Audio Capsule | Box Badge + >=44px Star */}
-                  <div className="flex items-start justify-between gap-2 px-4 pt-3.5 sm:px-5 sm:pt-4">
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
+                  {/* Top Header: Mobile (<sm) fixed 2-tier (Row 1: Headword + Box/Star, Row 2: IPA capsule); Desktop (sm+) inline headword + IPA */}
+                  <div
+                    data-vocab-card-header="true"
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1.5 px-4 pt-3.5 sm:flex sm:items-start sm:justify-between sm:gap-2 sm:px-5 sm:pt-4"
+                  >
+                    <div className="contents sm:flex sm:min-w-0 sm:flex-1 sm:flex-wrap sm:items-center sm:gap-x-2 sm:gap-y-1.5">
                       <button
                         type="button"
                         onClick={() => setSelectedWord(entry)}
-                        className="min-w-0 text-left cursor-pointer rounded-[6px] after:absolute after:inset-0 after:rounded-[var(--radius-card)] after:content-['']"
+                        className="col-start-1 row-start-1 self-center sm:self-auto justify-self-start min-w-0 max-w-full text-left cursor-pointer rounded-[6px] after:absolute after:inset-0 after:rounded-[var(--radius-card)] after:content-['']"
                       >
                         <span
                           lang="en"
@@ -734,7 +754,7 @@ export function VocabBankView() {
                           });
                         }}
                         className={[
-                          'relative z-10 inline-flex max-w-full min-h-11 pointer-fine:min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1',
+                          'col-span-2 row-start-2 justify-self-start relative z-10 inline-flex max-w-full min-h-11 pointer-fine:min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1',
                           'font-ipa text-xs cursor-pointer ui-pressable motion-reduce:transition-none',
                           isRowWordPlaying
                             ? 'bg-pine-tint border-pine-tint-border text-pine-ink'
@@ -761,7 +781,7 @@ export function VocabBankView() {
                       </button>
                     </div>
 
-                    <div className="relative z-10 flex shrink-0 items-center gap-1 -mt-1 -mr-1.5">
+                    <div className="col-start-2 row-start-1 relative z-10 flex shrink-0 items-center gap-1 -mt-1 -mr-1.5">
                       <Badge tone={progressMeta.tone} size="sm">
                         {progressMeta.label}
                       </Badge>
@@ -912,7 +932,10 @@ export function VocabBankView() {
               .join(' ')}
           >
             {/* Editorial Headword Hero + Dual Speed Audio + Star */}
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
+            <div
+              data-vocab-detail-hero="true"
+              className="flex flex-col gap-3 pb-4 sm:flex-row sm:items-start sm:justify-between"
+            >
               <div className="min-w-0 flex-1 space-y-2">
                 <h3
                   lang="en"
@@ -1069,32 +1092,36 @@ export function VocabBankView() {
                 </p>
               </div>
 
-              {WORD_FAMILY_LABELS.some(({ key }) =>
-                Boolean(displayWord.wordFamily[key]),
-              ) && (
+              {displayWordFamilyEntries.length > 0 && (
                 <div className="py-3.5">
                   <h4 className="type-label text-ink-tertiary">詞族</h4>
-                  <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {WORD_FAMILY_LABELS.map(({ key, label }) => {
-                      const val = displayWord.wordFamily[key];
-                      if (!val) return null;
-                      return (
-                        <div
-                          key={key}
-                          className="rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-subtle px-3 py-2"
+                  <dl
+                    data-word-family-grid="true"
+                    className={`mt-2 grid gap-2 ${wordFamilyGridClassName}`}
+                  >
+                    {displayWordFamilyEntries.map(({ key, label, value }, index) => (
+                      <div
+                        key={key}
+                        className={[
+                          'rounded-[var(--radius-control)] bg-paper-recessed border border-hairline-subtle px-3 py-2',
+                          displayWordFamilyEntries.length === 3 && index === 2
+                            ? 'col-span-2 sm:col-span-1'
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        <dt lang="en" className="font-ipa text-xs text-ink-tertiary">
+                          {label}
+                        </dt>
+                        <dd
+                          lang="en"
+                          className="mt-0.5 text-sm font-medium text-ink-primary break-words"
                         >
-                          <dt lang="en" className="font-ipa text-xs text-ink-tertiary">
-                            {label}
-                          </dt>
-                          <dd
-                            lang="en"
-                            className="mt-0.5 text-sm font-medium text-ink-primary break-words"
-                          >
-                            {val}
-                          </dd>
-                        </div>
-                      );
-                    })}
+                          {value}
+                        </dd>
+                      </div>
+                    ))}
                   </dl>
                 </div>
               )}
@@ -1174,7 +1201,7 @@ export function VocabBankView() {
                         />
                       )}
                       <Button
-                        variant={isSelectedExampleSlowPlaying ? 'pine' : 'ghost'}
+                        variant={isSelectedExampleSlowPlaying ? 'pine' : 'secondary'}
                         size="sm"
                         leftIcon={
                           isSelectedExampleSlowPlaying ? (
