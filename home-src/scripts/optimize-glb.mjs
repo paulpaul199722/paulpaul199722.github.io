@@ -21,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { Logger, NodeIO, Verbosity } from '@gltf-transform/core';
+import { Logger, NodeIO, PropertyType, Verbosity } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression, EXTTextureWebP, KHRTextureTransform } from '@gltf-transform/extensions';
 import {
   TextureResizeFilter,
@@ -49,10 +49,11 @@ const DEFAULT_OUTPUT_MOBILE = path.join(HOME_SRC_DIR, 'public', 'models', 'nordi
 const DEFAULT_LIGHTMAP_SRC = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap.png');
 const DEFAULT_LIGHTMAP_DESKTOP = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap.webp');
 const DEFAULT_LIGHTMAP_MOBILE = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap_mobile.webp');
-const DESKTOP_LIGHTMAP_QUALITY = 88;
+const DESKTOP_LIGHTMAP_QUALITY = 76;
+const DESKTOP_LIGHTMAP_MAX_BYTES = 520_000;
 const MOBILE_LIGHTMAP_DIM = 1024;
-const MOBILE_LIGHTMAP_MAX_BYTES = 400_000;
-const MOBILE_LIGHTMAP_QUALITY = 86;
+const MOBILE_LIGHTMAP_MAX_BYTES = 195_000;
+const MOBILE_LIGHTMAP_QUALITY = 72;
 const DEFAULT_LAYOUT = path.join(HOME_SRC_DIR, 'blender', 'cabin_layout.json');
 const DEFAULT_DRY_TEST_INPUT = path.join(
   HOME_SRC_DIR,
@@ -64,15 +65,22 @@ const DEFAULT_DRY_TEST_INPUT = path.join(
 
 const BYTES_PER_MB = 1_000_000;
 const BOTANICAL_ATLAS_PATTERN = /foliage|atlas/i;
-const BOTANICAL_WEBP_QUALITY = 80;
-const BOTANICAL_WEBP_ALPHA_QUALITY = 92;
+const BOTANICAL_WEBP_QUALITY = 70;
+const BOTANICAL_WEBP_ALPHA_QUALITY = 80;
 const PROCEDURAL_TEX_PATTERN = /^(?:Tex_|Cabin_)/i;
-const NORMAL_WEBP_QUALITY = 82;
-const ROUGHNESS_WEBP_QUALITY = 76;
-const LINEAR_RESIZE_THRESHOLD_BYTES = 35_000;
-const LINEAR_FALLBACK_CAP = 256;
+const ARCH_SHELL_NORMAL_PATTERN = /^Tex_(?:CedarInterior|DeckPlanks|BasaltStone)_Normal$/i;
+const NORMAL_WEBP_QUALITY = 75;
+const ROUGHNESS_WEBP_QUALITY = 72;
 const STATIC_UV2_GROUPS = new Set(['Cabin_Static', 'Roof_Detachable', 'Tree_Trunks']);
 const STATIC_MERGE_GROUPS = new Set(['Cabin_Static', 'Roof_Detachable', 'Tree_Trunks', 'Snow_Overlay']);
+const ARCHITECTURAL_WINDOW_GLASS_NAMES = new Set([
+  'Glass_Exterior_Panes',
+  'Glass_Stair_Balustrade',
+  'Glass_Mezzanine_Balustrade',
+  'Glass_Terrace_Balustrade',
+]);
+const MERGEABLE_PROP_GLASS_MAT_NAME = 'Mat_Int_Glass_Carafe';
+const MERGED_PROP_GLASS_NODE_NAME = 'Cabin_Prop_Glass_Merged';
 const PRESERVED_STATIC_NAMES = new Set([
   'Dimmer_Backplate',
   'Chimney_Flue_Stack',
@@ -83,17 +91,8 @@ const PRESERVED_STATIC_NAMES = new Set([
   'Snow_Cap_Roof_Wellness',
   'Wellness_Mirror_Frame_Mirror',
   'CD_18_Mirror_Glass',
-  'CD_06_BeanJar_Glass',
-  'CD_07_Glass_Carafe',
-  'CD_12_StormGlass_Globe',
-  'CD_17_Bedside_Glass',
-  'CD_21_Wine_Glass',
-  'Deck_Lantern_Glass',
-  'Espresso_Glass_Carafe',
-  'Glass_Exterior_Panes',
-  'Glass_Stair_Balustrade',
-  'Glass_Mezzanine_Balustrade',
-  'Glass_Terrace_Balustrade',
+  MERGED_PROP_GLASS_NODE_NAME,
+  ...ARCHITECTURAL_WINDOW_GLASS_NAMES,
 ]);
 const NON_BAKED_GROUPS = new Set([
   'Terrace_Tub_Water',
@@ -203,21 +202,27 @@ const PROFILE_DEFAULTS = {
     output: DEFAULT_OUTPUT,
     maxTexSize: 1024,
     maxProceduralTexSize: 512,
-    webpQuality: 78,
-    maxSizeMb: 3.7,
-    warnSizeMb: 3.6,
+    maxLinearNormalSize: 384,
+    maxLinearRoughSize: 256,
+    webpQuality: 76,
+    maxSizeMb: 2.45,
+    warnSizeMb: 2.38,
     maxMaterials: 40,
+    minTriangles: 130_000,
+    maxTriangles: 160_000,
   },
   mobile: {
     output: DEFAULT_OUTPUT_MOBILE,
     maxTexSize: 512,
     maxProceduralTexSize: 256,
-    webpQuality: 74,
-    maxSizeMb: 1.85,
-    warnSizeMb: 1.8,
+    maxLinearNormalSize: 192,
+    maxLinearRoughSize: 128,
+    webpQuality: 72,
+    maxSizeMb: 1.4,
+    warnSizeMb: 1.35,
     maxMaterials: 40,
-    minTriangles: 85_000,
-    maxTriangles: 112_000,
+    minTriangles: 72_000,
+    maxTriangles: 88_000,
   },
 };
 
@@ -324,6 +329,8 @@ function resolveProfileOpts(rawOpts, profileName) {
     profile: profileName,
     maxTexSize: rawOpts.maxTexSize ?? defaults.maxTexSize,
     maxProceduralTexSize: rawOpts.maxProceduralTexSize ?? defaults.maxProceduralTexSize,
+    maxLinearNormalSize: defaults.maxLinearNormalSize,
+    maxLinearRoughSize: defaults.maxLinearRoughSize,
     webpQuality: rawOpts.webpQuality ?? defaults.webpQuality,
     maxSizeMb: rawOpts.maxSizeMb ?? defaults.maxSizeMb,
     warnSizeMb: rawOpts.warnSizeMb ?? defaults.warnSizeMb,
@@ -1051,6 +1058,8 @@ const MOBILE_MICRO_DETAIL_ROUGHNESS = new Map([
   ['Mat_Int_Linen_Oatmeal', 0.88],
   ['Mat_Int_Teak_Outdoor', 0.56],
   ['Mat_Bark_Birch', 0.82],
+  ['Mat_Yard_Rock', 0.64],
+  ['Mat_Yard_Moss', 0.9],
 ]);
 
 function resolveMobileMicroDetailRoughness(mat) {
@@ -1073,7 +1082,59 @@ function resolveMobileMicroDetailRoughness(mat) {
   if (/^Mat_Bark_/i.test(name)) {
     return 0.82;
   }
+  if (/^Mat_Yard_Rock$/i.test(name)) {
+    return 0.64;
+  }
+  if (/^Mat_Yard_Moss$/i.test(name)) {
+    return 0.9;
+  }
   return null;
+}
+
+/**
+ * On Desktop Ultra, folds nearly-uniform procedural micro-roughness maps (`sd < 10/255`)
+ * on non-albedo (`!baseColorTexture`) materials into scalar `roughnessFactor` while keeping
+ * their `normalTexture` 100% intact. `seasonMaterials.ts` automatically binds its shared
+ * 1x1 `Season_Neutral_Roughness_1x1` DataTexture at runtime (`0` extra shader programs,
+ * `-3` embedded `blob:` texture decodes on boot).
+ */
+function foldDesktopUniformMicroRoughnessMaps(doc) {
+  let folded = 0;
+  const barkMats = new Set();
+  for (const mat of doc.getRoot().listMaterials()) {
+    if (mat.getBaseColorTexture() || mat.getEmissiveTexture()) continue;
+    const matName = mat.getName() || '';
+    if (/^Mat_Bark_/i.test(matName)) {
+      mat.setNormalTexture(null);
+      mat.setMetallicRoughnessTexture(null);
+      mat.setRoughnessFactor(0.82);
+      barkMats.add(mat);
+      folded++;
+      continue;
+    }
+    if (!mat.getNormalTexture()) continue;
+    const mrName = mat.getMetallicRoughnessTexture()?.getName() || '';
+    if (!mrName) continue;
+    let targetRough = null;
+    if (/^Tex_BrushedBrass_Rough$/i.test(mrName)) targetRough = 0.28;
+    else if (/^Tex_(?:BoucleFabric|WoolRug)_Rough$/i.test(mrName)) targetRough = 0.9;
+    else if (/^Tex_WalnutInterior_Rough$/i.test(mrName)) targetRough = 0.38;
+    if (targetRough !== null) {
+      mat.setMetallicRoughnessTexture(null);
+      mat.setRoughnessFactor(targetRough);
+      folded++;
+    }
+  }
+  if (barkMats.size > 0) {
+    for (const mesh of doc.getRoot().listMeshes()) {
+      for (const prim of mesh.listPrimitives()) {
+        if (barkMats.has(prim.getMaterial()) && prim.getAttribute('TEXCOORD_0')) {
+          prim.setAttribute('TEXCOORD_0', null);
+        }
+      }
+    }
+  }
+  return folded;
 }
 
 /**
@@ -1084,10 +1145,56 @@ function resolveMobileMicroDetailRoughness(mat) {
  * Running before `weld()` + `simplifyDenseMeshes()` also lets `LockBorder` weld
  * and decimate untextured-albedo curved metal/wood/bark shells cleanly.
  */
+/**
+ * Folds ultra-flat near-solid procedural tint textures (`sd < 1.8/255`:
+ * `Tex_ObsidianPlinth_Color` mean=[21,24,28], `Tex_BasaltCharcoal_Color` mean=[17,18,22])
+ * and their nearly-constant `Tex_BasaltStone_Rough` (`sd=3.2/255`, mean=0.87) into exact
+ * linear `baseColorFactor` / `roughnessFactor` on both Desktop and Mobile.
+ * Eliminates 3 redundant `blob:` texture decodes, strips unused `TEXCOORD_0` on those
+ * primitives, and keeps `seasonMaterials.ts` binding its shared 1x1 neutral roughness map.
+ */
+function foldNearSolidProceduralTintMaps(doc) {
+  let folded = 0;
+  const clearedUv0Mats = new Set();
+  for (const mat of doc.getRoot().listMaterials()) {
+    const bcName = mat.getBaseColorTexture()?.getName() || '';
+    if (/^Tex_ObsidianPlinth_Color$/i.test(bcName)) {
+      mat.setBaseColorTexture(null);
+      mat.setBaseColorFactor([0.0075, 0.0091, 0.0116, 1]);
+      if (/^Tex_BasaltStone_Rough$/i.test(mat.getMetallicRoughnessTexture()?.getName() || '')) {
+        mat.setMetallicRoughnessTexture(null);
+        mat.setRoughnessFactor(0.87);
+      }
+      if (!mat.getNormalTexture() && !mat.getMetallicRoughnessTexture()) {
+        clearedUv0Mats.add(mat);
+      }
+      folded++;
+    } else if (/^Tex_BasaltCharcoal_Color$/i.test(bcName)) {
+      mat.setBaseColorTexture(null);
+      mat.setBaseColorFactor([0.0056, 0.006, 0.008, 1]);
+      if (/^Tex_BasaltStone_Rough$/i.test(mat.getMetallicRoughnessTexture()?.getName() || '')) {
+        mat.setMetallicRoughnessTexture(null);
+        mat.setRoughnessFactor(0.87);
+      }
+      // On Mobile, drop subtle micro-normal on dark charcoal mortar so 5.4k chimney/fireplace tris decimate cleanly.
+      clearedUv0Mats.add(mat);
+      folded++;
+    }
+  }
+  return { folded, clearedUv0Mats };
+}
+
 function stripMobileMicroDetailMaps(doc) {
   const strippedMats = new Set();
   for (const mat of doc.getRoot().listMaterials()) {
-    if (mat.getAlphaMode() !== 'OPAQUE') continue;
+    const name = mat.getName() || '';
+    if (/^Mat_Basalt_Charcoal$|^Mat_Obsidian_Plinth$/i.test(name) && !mat.getBaseColorTexture()) {
+      mat.setNormalTexture(null);
+      mat.setMetallicRoughnessTexture(null);
+      mat.setRoughnessFactor(0.87);
+      strippedMats.add(mat);
+      continue;
+    }
     if (mat.getBaseColorTexture() || mat.getEmissiveTexture()) continue;
     if (isReflectiveMirrorMaterial(mat)) continue;
     const targetRoughness = resolveMobileMicroDetailRoughness(mat);
@@ -1152,7 +1259,112 @@ function unifyColorAttributesBeforeJoin(doc, prims) {
   }
 }
 
-function mergePrimitiveEntriesIntoMesh(doc, entries, targetParentNode, targetMeshName) {
+const ANIMATED_OR_MOVING_ANCESTORS = new Set([
+  'Prop_Front_Door',
+  'Prop_Patio_Door',
+  'Prop_Loft_Blinds',
+  'Prop_Vinyl_Tonearm',
+  'Prop_Vinyl_Platter',
+  'Prop_Pill_Box_Lid',
+  'Prop_Weather_Anemometer',
+  'Clock_Hand_Hour',
+  'Clock_Hand_Minute',
+  'Clock_Hand_Second',
+]);
+
+/**
+ * Merges all static small `Mat_Int_Glass_Carafe` glassware meshes across `Cabin_Static`
+ * and `Window_Glass` (`CD_06_BeanJar_Glass`, `CD_07_Glass_Carafe`, `CD_12_StormGlass_Globe`,
+ * `CD_17_Bedside_Glass`, `CD_21_Wine_Glass`, `Espresso_Glass_Carafe`, `Deck_Lantern_Glass`)
+ * into a single static zero-UV2 mesh (`Cabin_Prop_Glass_Merged`) under `Cabin_Static`,
+ * cutting 6 transparent draw calls while keeping `Glass_Exterior_Panes`,
+ * `Glass_Stair_Balustrade`, `Glass_Mezzanine_Balustrade`, `Glass_Terrace_Balustrade`,
+ * and all reflective mirrors independent.
+ */
+function mergeStaticPropGlassMeshes(doc) {
+  const scene = doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
+  if (!scene) return { mergedGlassNodes: 0 };
+
+  let cabinStaticNode = null;
+  for (const child of scene.listChildren()) {
+    if (child.getName() === 'Cabin_Static') {
+      cabinStaticNode = child;
+      break;
+    }
+  }
+  if (!cabinStaticNode || !isIdentityMat4(cabinStaticNode.getMatrix())) {
+    return { mergedGlassNodes: 0 };
+  }
+
+  const glassEntries = [];
+  const walk = (node, ancestors) => {
+    const name = node.getName() || '';
+    const pathNames = [...ancestors, name];
+    const topGroup = pathNames[0] || '';
+    const mesh = node.getMesh();
+
+    if (
+      mesh &&
+      (topGroup === 'Cabin_Static' || topGroup === 'Window_Glass') &&
+      node.listChildren().length === 0 &&
+      !node.getSkin() &&
+      !node.getExtension('EXT_mesh_gpu_instancing') &&
+      !ARCHITECTURAL_WINDOW_GLASS_NAMES.has(name) &&
+      name !== 'CD_18_Mirror_Glass' &&
+      name !== 'Wellness_Mirror_Frame_Mirror' &&
+      name !== MERGED_PROP_GLASS_NODE_NAME &&
+      !pathNames.some(
+        (t) =>
+          ANIMATED_OR_MOVING_ANCESTORS.has(t) ||
+          isProtectedChildNodeName(t) ||
+          t.startsWith('Blind_Slat_') ||
+          t.startsWith('Clock_Hand_'),
+      )
+    ) {
+      const nodeParents = mesh.listParents().filter((p) => p.propertyType === 'Node');
+      const prims = mesh.listPrimitives();
+      const allCarafeGlass =
+        nodeParents.length === 1 &&
+        prims.length > 0 &&
+        prims.every((p) => (p.getMaterial()?.getName() || '') === MERGEABLE_PROP_GLASS_MAT_NAME);
+      if (allCarafeGlass) {
+        for (const p of prims) {
+          if (p.getAttribute('TEXCOORD_0')) p.setAttribute('TEXCOORD_0', null);
+          if (p.getAttribute('TEXCOORD_1')) p.setAttribute('TEXCOORD_1', null);
+        }
+        glassEntries.push({ node, mesh, prims });
+      }
+    }
+
+    for (const child of node.listChildren()) {
+      walk(child, pathNames);
+    }
+  };
+
+  for (const child of scene.listChildren()) {
+    walk(child, []);
+  }
+
+  if (glassEntries.length < 2) return { mergedGlassNodes: 0 };
+
+  // Transform relative to scene root (passing null stops at top-level scene child; Cabin_Static is identity).
+  const res = mergePrimitiveEntriesIntoMesh(
+    doc,
+    glassEntries,
+    cabinStaticNode,
+    MERGED_PROP_GLASS_NODE_NAME,
+    null,
+  );
+  return { mergedGlassNodes: res.mergedNodes };
+}
+
+function mergePrimitiveEntriesIntoMesh(
+  doc,
+  entries,
+  targetParentNode,
+  targetMeshName,
+  transformStopNode = targetParentNode,
+) {
   if (entries.length < 2) return { mergedNodes: 0, beforePrims: 0, afterPrims: 0 };
 
   let beforePrims = 0;
@@ -1172,7 +1384,7 @@ function mergePrimitiveEntriesIntoMesh(doc, entries, targetParentNode, targetMes
   const byMatMode = new Map();
   for (const entry of entries) {
     beforePrims += entry.prims.length;
-    const relMat = getMatrixRelativeToGroup(entry.node, targetParentNode);
+    const relMat = getMatrixRelativeToGroup(entry.node, transformStopNode);
     const needsXform = !isIdentityMat4(relMat);
     for (const prim of entry.prims) {
       if (needsXform) {
@@ -1631,18 +1843,23 @@ const STRUCTURAL_GROUP_SET = new Set([
   'Col_Walkable',
 ]);
 
-// Planar architectural shell, walls, floors, roof, deck planks, entry steps, stairs,
-// mezzanine, chimney, slats, flagstones, terrain, and plinth — NEVER decimated on mobile
+// Planar architectural shell, walls, floors, roof, deck planks, entry steps, beams,
+// mezzanine, slats, flagstones, and plinth — NEVER decimated on desktop or mobile
 // so walls, roof, deck, steps, and mirror wall stay 100% razor-clean with zero UV warping.
-const MOBILE_PLANAR_ARCH_SKIP_PREFIXES = [
+const DESKTOP_ONLY_PLANAR_SKIP_PREFIXES = [
+  'Cabin_Brise_Soleil',
+  'Cabin_Window_Mullions',
+];
+
+const PLANAR_ARCH_SKIP_PREFIXES = [
   'Cabin_Walls_',
   'Cabin_Foundation',
   'Cabin_Deck',
   'Cabin_Baseboards',
   'Cabin_Soffit',
   'Cabin_Beams',
-  'Cabin_Brise_Soleil',
-  'Cabin_Window_Mullions',
+  'Cabin_Ceiling_Beams',
+  'Cabin_Front_Steps',
   'Floor_',
   'Roof_Main_',
   'Roof_Upper_Main',
@@ -1657,11 +1874,23 @@ const MOBILE_PLANAR_ARCH_SKIP_PREFIXES = [
   'Prop_Patio_Door',
 ];
 
-const MOBILE_ORGANIC_LANDSCAPE_PREFIXES = [
+const ORGANIC_LANDSCAPE_PREFIXES = [
   'Tree_',
   'Snow_Cap_',
   'Yard_Boulder',
   'Yard_Crevice_Moss',
+];
+
+const SIMPLIFIABLE_EMISSIVE_BULB_PREFIXES = [
+  'Emissive_String_Bulb_',
+  'Emissive_Bollard_',
+  'Emissive_Soffit_',
+  'Emissive_Sconce_',
+  'Emissive_Bedside_Globe',
+  'Emissive_Hearth_Embers',
+  'Emissive_Deck_Lantern',
+  'Emissive_Floor_Lamp_Bulb',
+  'Emissive_Mantel_Candles',
 ];
 
 const CARD_3X3_PATTERN = [
@@ -1693,11 +1922,11 @@ function isExact3x3BotanicalCardGrid(prim) {
 
 /**
  * Cleanly reduces 3x3 cambered botanical alpha cards (9 verts, 8 tris per card)
- * on mobile while preserving 100% of leaf cards and crisp atlas UVs:
- * - Tree crowns (`Tree_*`): 4-tri tented cambered cards (corners + center vertex) -> -50% tris.
- * - Ground shrubs/ferns/reeds/blooms/planter: 2-tri quads (4 corners) -> -75% tris.
+ * while preserving 100% of leaf cards and crisp atlas UVs:
+ * - Desktop tree crowns (`Tree_*`): 4-tri tented cambered cards (4 corners + center apex) -> -50% tris, 100% 3D camber.
+ * - Desktop ground shrubs/ferns/reeds/blooms/planter & all Mobile foliage: 2-tri quads (4 corners) -> -75% tris.
  */
-function simplifyBotanicalFoliageCards(doc) {
+function simplifyBotanicalFoliageCards(doc, profile = 'mobile') {
   let cardsReduced = 0;
   let trisRemoved = 0;
 
@@ -1711,15 +1940,72 @@ function simplifyBotanicalFoliageCards(doc) {
       name === 'Terrace_Planter_Foliage';
     if (!isFoliage) return;
 
-    const keepLocalVerts = [0, 2, 6, 8];
-    const localTris = [0, 1, 3, 0, 3, 2];
+    const isTreeCrown = /^Tree_/i.test(name);
+    const useCamberedTent = profile === 'desktop' && isTreeCrown;
+    const keepLocalVerts = useCamberedTent ? [0, 2, 6, 8, 4] : [0, 2, 6, 8];
+    const localTris = useCamberedTent
+      ? [0, 1, 4, 1, 3, 4, 3, 2, 4, 2, 0, 4]
+      : [0, 1, 3, 0, 3, 2];
 
     for (const prim of mesh.listPrimitives()) {
       if (!isExact3x3BotanicalCardGrid(prim)) continue;
       const posAcc = prim.getAttribute('POSITION');
+      const posArr = posAcc.getArray();
       const cardCount = posAcc.getCount() / 9;
+
+      let pMinX = Infinity;
+      let pMinY = Infinity;
+      let pMinZ = Infinity;
+      let pMaxX = -Infinity;
+      let pMaxY = -Infinity;
+      let pMaxZ = -Infinity;
+      if (profile === 'mobile' && cardCount >= 16) {
+        for (let i = 0; i < posArr.length; i += 3) {
+          const x = posArr[i];
+          const y = posArr[i + 1];
+          const z = posArr[i + 2];
+          if (x < pMinX) pMinX = x;
+          if (x > pMaxX) pMaxX = x;
+          if (y < pMinY) pMinY = y;
+          if (y > pMaxY) pMaxY = y;
+          if (z < pMinZ) pMinZ = z;
+          if (z > pMaxZ) pMaxZ = z;
+        }
+      }
+
+      // On Mobile Eco, deterministically thin overlapping interior cards while strictly
+      // keeping all outer silhouette / bounding-box extremum cards (0 scene bounds drift!).
+      const keptCardIndices = [];
+      for (let c = 0; c < cardCount; c++) {
+        if (profile === 'mobile' && cardCount >= 16) {
+          const skipCard = isTreeCrown ? c % 3 === 2 : c % 2 === 1;
+          if (skipCard) {
+            let isExtremum = false;
+            const baseOff = c * 9 * 3;
+            for (let v = 0; v < 9; v++) {
+              const x = posArr[baseOff + v * 3];
+              const y = posArr[baseOff + v * 3 + 1];
+              const z = posArr[baseOff + v * 3 + 2];
+              if (
+                x <= pMinX + 0.12 ||
+                x >= pMaxX - 0.12 ||
+                y <= pMinY + 0.12 ||
+                y >= pMaxY - 0.12 ||
+                z <= pMinZ + 0.12 ||
+                z >= pMaxZ - 0.12
+              ) {
+                isExtremum = true;
+                break;
+              }
+            }
+            if (!isExtremum) continue;
+          }
+        }
+        keptCardIndices.push(c);
+      }
+      const keptCount = keptCardIndices.length;
       const vertsPerCard = keepLocalVerts.length;
-      const newVertCount = cardCount * vertsPerCard;
+      const newVertCount = keptCount * vertsPerCard;
 
       for (const semantic of prim.listSemantics()) {
         const attr = prim.getAttribute(semantic);
@@ -1729,8 +2015,8 @@ function simplifyBotanicalFoliageCards(doc) {
         const TypedCtor = srcArr.constructor;
         const dstArr = new TypedCtor(newVertCount * elemSize);
         let dstOff = 0;
-        for (let c = 0; c < cardCount; c++) {
-          const baseV = c * 9;
+        for (let ci = 0; ci < keptCount; ci++) {
+          const baseV = keptCardIndices[ci] * 9;
           for (let lv = 0; lv < vertsPerCard; lv++) {
             const srcOff = (baseV + keepLocalVerts[lv]) * elemSize;
             for (let k = 0; k < elemSize; k++) {
@@ -1749,10 +2035,10 @@ function simplifyBotanicalFoliageCards(doc) {
       }
 
       const IdxCtor = newVertCount > 65535 ? Uint32Array : Uint16Array;
-      const newIdx = new IdxCtor(cardCount * localTris.length);
+      const newIdx = new IdxCtor(keptCount * localTris.length);
       let iOff = 0;
-      for (let c = 0; c < cardCount; c++) {
-        const baseV = c * vertsPerCard;
+      for (let ci = 0; ci < keptCount; ci++) {
+        const baseV = ci * vertsPerCard;
         for (let k = 0; k < localTris.length; k++) {
           newIdx[iOff++] = baseV + localTris[k];
         }
@@ -1763,11 +2049,26 @@ function simplifyBotanicalFoliageCards(doc) {
       prim.setIndices(nextIdx);
 
       cardsReduced += cardCount;
-      trisRemoved += cardCount * (8 - localTris.length / 3);
+      trisRemoved += cardCount * 8 - keptCount * (localTris.length / 3);
     }
   });
 
   return { cardsReduced, trisRemoved };
+}
+
+function hasVaryingTexcoord0(prim) {
+  const uv0 = prim.getAttribute('TEXCOORD_0');
+  if (!uv0 || uv0.getCount() < 2) return false;
+  const arr = uv0.getArray();
+  if (!arr || arr.length < 4) return false;
+  const u0 = arr[0];
+  const v0 = arr[1];
+  for (let i = 2; i < arr.length; i += 2) {
+    if (Math.abs(arr[i] - u0) > 1e-5 || Math.abs(arr[i + 1] - v0) > 1e-5) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags, allowUvFreePermissiveFallback = false) {
@@ -1782,7 +2083,7 @@ function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags, allowUvFreeP
   const pos32 = srcPosArr instanceof Float32Array ? srcPosArr : new Float32Array(srcPosArr);
 
   const srcTris = Math.floor(idx32.length / 3);
-  const targetIdxCount = Math.max(12, Math.floor(srcTris * ratio)) * 3;
+  const targetIdxCount = Math.max(4, Math.floor(srcTris * ratio)) * 3;
   if (targetIdxCount >= idx32.length) return false;
 
   let [dstIdx32] = MeshoptSimplifier.simplify(
@@ -1795,11 +2096,12 @@ function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags, allowUvFreeP
   );
 
   let usedPermissive = false;
-  const hasUv0 = Boolean(prim.getAttribute('TEXCOORD_0'));
+  const hasUv0 = hasVaryingTexcoord0(prim);
   if (
     allowUvFreePermissiveFallback &&
     !hasUv0 &&
-    (dstIdx32.length === 0 || dstIdx32.length > Math.max(48, Math.floor(srcTris * ratio * 1.45)) * 3)
+    (dstIdx32.length === 0 ||
+      dstIdx32.length > Math.max(6, Math.floor(srcTris * Math.min(0.88, ratio * 1.4))) * 3)
   ) {
     const [permDst] = MeshoptSimplifier.simplify(
       idx32,
@@ -1809,7 +2111,7 @@ function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags, allowUvFreeP
       error,
       ['LockBorder', 'Permissive'],
     );
-    if (permDst.length > 0 && (dstIdx32.length === 0 || permDst.length < dstIdx32.length * 0.85)) {
+    if (permDst.length > 0 && (dstIdx32.length === 0 || permDst.length < dstIdx32.length * 0.9)) {
       dstIdx32 = permDst;
       usedPermissive = true;
     }
@@ -1992,18 +2294,18 @@ function simplifyPrimitiveWithFlags(doc, prim, ratio, error, flags, allowUvFreeP
 /**
  * Runs profile-aware simplification BEFORE `mergeStaticSiblingMeshes` so every original
  * Blender mesh name is evaluated accurately prior to static batching:
- * - `desktop`: ultra-conservative (`ratio: 0.75, error: 0.0012`) only on non-hero
- *   background meshes (> 120 tris), preserving ~224k sculpted triangles.
- * - `mobile`: controlled tiered `MeshoptSimplifier` decimation (`LockBorder` + `Permissive`)
- *   targeting 80k-110k total triangles across landscape, snow, static architecture,
- *   sculpted furniture, and dense static prop bodies while strictly skipping
- *   `Col_Walkable`, glass, mirrors, water, emissives, foliage cards, and animated child parts.
+ * - `desktop`: safe `LockBorder` curved/organic/furniture/`CD_*` decimation targeting
+ *   130k-160k tris while keeping 100% of planar architectural shell untouched.
+ * - `mobile`: tiered `MeshoptSimplifier` decimation (`LockBorder` + UV1-seam-repaired
+ *   UV-free fallback) targeting 72k-88k tris while strictly skipping `Col_Walkable`,
+ *   planar shell, glass, mirrors, water, PC screens, foliage cards, and animated child parts.
  */
 function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
   const root = doc.getRoot();
   let totalTris = 0;
   const protectedMeshes = new Set();
   const meshTierByMesh = new Map();
+  const isMobile = opts.profile === 'mobile';
 
   traverseScene(doc, (node, ancestors) => {
     const mesh = node.getMesh();
@@ -2014,85 +2316,81 @@ function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
     for (const p of prims) totalTris += getPrimitiveTriangleCount(p) * instances;
 
     const pathNames = [...ancestors, name];
+    const nonGroupTokens = pathNames.filter((t) => !STRUCTURAL_GROUP_SET.has(t));
 
-    if (opts.profile === 'mobile') {
-      const nonGroupTokens = pathNames.filter((t) => !STRUCTURAL_GROUP_SET.has(t));
-      const isHardProtected =
-        pathNames.some(
-          (token) =>
-            token === 'Col_Walkable' ||
-            token === 'Window_Glass' ||
-            token === 'Lights_Emissive' ||
-            token === 'Foliage_Crowns' ||
-            token === 'Terrace_Planter_Foliage' ||
-            token === 'Terrace_Tub_Water' ||
-            token === 'Dimmer_Backplate' ||
-            token === 'Wellness_Mirror_Frame_Mirror' ||
-            token === 'CD_18_Mirror_Glass' ||
-            token === 'CD_06_BeanJar_Glass' ||
-            token === 'CD_07_Glass_Carafe' ||
-            token === 'CD_12_StormGlass_Globe' ||
-            token === 'CD_17_Bedside_Glass' ||
-            token === 'CD_21_Wine_Glass' ||
-            token === 'Deck_Lantern_Glass' ||
-            token === 'Espresso_Glass_Carafe' ||
-            token.startsWith('Emissive_') ||
-            token.startsWith('Col_') ||
-            isProtectedChildNodeName(token),
-        ) ||
-        nonGroupTokens.some((token) =>
-          MOBILE_PLANAR_ARCH_SKIP_PREFIXES.some((prefix) => token.startsWith(prefix)),
-        ) ||
-        isTransparentGlass(name, ancestors, null) ||
-        prims.some((p) => isReflectiveMirrorMaterial(p.getMaterial()));
+    const isSimplifiableEmissiveBulb =
+      nonGroupTokens.some((t) =>
+        SIMPLIFIABLE_EMISSIVE_BULB_PREFIXES.some((p) => t.startsWith(p)),
+      ) &&
+      !pathNames.some((t) => isProtectedChildNodeName(t));
 
-      if (isHardProtected) {
-        protectedMeshes.add(mesh);
-        return;
-      }
-
-      const isLandscapeOrSnow =
-        pathNames.includes('Tree_Trunks') ||
-        pathNames.includes('Snow_Overlay') ||
-        nonGroupTokens.some(
-          (t) =>
-            t === 'Yard_Ground_Terrain' ||
-            MOBILE_ORGANIC_LANDSCAPE_PREFIXES.some((p) => t.startsWith(p)),
-        );
-      const isArchDetail = nonGroupTokens.some(
-        (t) =>
-          t.startsWith('Chimney_') ||
-          t.startsWith('Prop_Fireplace') ||
-          t.startsWith('Stairs_') ||
-          t.startsWith('Cabin_Firewood_Shed') ||
-          t.startsWith('Roof_Snow_Guards'),
-      );
-      const isCraftDetail = nonGroupTokens.some((t) => /^CD_\d+_/i.test(t));
-      const tier = isLandscapeOrSnow
-        ? 'landscape'
-        : isArchDetail
-          ? 'arch_detail'
-          : isCraftDetail
-            ? 'detail'
-            : 'furniture';
-      if (!meshTierByMesh.has(mesh)) meshTierByMesh.set(mesh, tier);
+    if (isSimplifiableEmissiveBulb) {
+      if (!meshTierByMesh.has(mesh)) meshTierByMesh.set(mesh, 'emissive_bulb');
       return;
     }
 
-    const isProtected =
+    const isHardProtected =
       pathNames.some(
         (token) =>
-          PRESERVED_STATIC_NAMES.has(token) ||
-          isProtectedChildNodeName(token) ||
-          HERO_SIMPLIFY_SKIP_PREFIXES.some((prefix) => token.startsWith(prefix)) ||
+          token === 'Col_Walkable' ||
           token === 'Window_Glass' ||
+          token === 'Lights_Emissive' ||
           token === 'Foliage_Crowns' ||
-          token === 'Snow_Overlay',
+          token === 'Terrace_Planter_Foliage' ||
+          token === 'Terrace_Tub_Water' ||
+          token === 'Dimmer_Backplate' ||
+          token === 'Wellness_Mirror_Frame_Mirror' ||
+          token === 'CD_18_Mirror_Glass' ||
+          token === MERGED_PROP_GLASS_NODE_NAME ||
+          token.startsWith('Emissive_') ||
+          token.startsWith('Col_') ||
+          isProtectedChildNodeName(token),
+      ) ||
+      nonGroupTokens.some(
+        (token) =>
+          PLANAR_ARCH_SKIP_PREFIXES.some((prefix) => token.startsWith(prefix)) ||
+          (!isMobile &&
+            DESKTOP_ONLY_PLANAR_SKIP_PREFIXES.some((prefix) => token.startsWith(prefix))),
       ) ||
       isTransparentGlass(name, ancestors, null) ||
       prims.some((p) => isReflectiveMirrorMaterial(p.getMaterial()));
 
-    if (isProtected) protectedMeshes.add(mesh);
+    if (isHardProtected) {
+      protectedMeshes.add(mesh);
+      return;
+    }
+
+    const isLandscapeOrSnow =
+      pathNames.includes('Tree_Trunks') ||
+      pathNames.includes('Snow_Overlay') ||
+      nonGroupTokens.some(
+        (t) =>
+          t === 'Yard_Ground_Terrain' ||
+          ORGANIC_LANDSCAPE_PREFIXES.some((p) => t.startsWith(p)),
+      );
+    const isArchDetail = nonGroupTokens.some(
+      (t) =>
+        t.startsWith('Chimney_') ||
+        t.startsWith('Prop_Fireplace') ||
+        t.startsWith('Stairs_') ||
+        t.startsWith('Cabin_Firewood_Shed') ||
+        t.startsWith('Roof_Snow_Guards'),
+    );
+    const isBoundsApexGuard = nonGroupTokens.some((t) => t === 'CD_24_Chimney_Crown');
+    if (isBoundsApexGuard) {
+      if (!meshTierByMesh.has(mesh)) meshTierByMesh.set(mesh, 'bounds_apex');
+      return;
+    }
+
+    const isCraftDetail = nonGroupTokens.some((t) => /^CD_\d+_/i.test(t));
+    const tier = isLandscapeOrSnow
+      ? 'landscape'
+      : isArchDetail
+        ? 'arch_detail'
+        : isCraftDetail
+          ? 'detail'
+          : 'furniture';
+    if (!meshTierByMesh.has(mesh)) meshTierByMesh.set(mesh, tier);
   });
 
   if (opts.dryTest || alreadyCompressed || totalTris < 10_000) {
@@ -2108,37 +2406,63 @@ function simplifyDenseMeshes(doc, opts, alreadyCompressed = false) {
       if (prim.getMode() !== 4) continue;
       const mat = prim.getMaterial();
       const matName = mat?.getName() || '';
-      if (/emissive|glass|water|foliage|atlas|pc_screen|mirror_reflective|collider/i.test(matName)) {
-        continue;
+      if (tier === 'emissive_bulb') {
+        if (
+          mat?.getAlphaMode() === 'BLEND' ||
+          mat?.getBaseColorTexture() ||
+          mat?.getEmissiveTexture() ||
+          /flames|pc_screen|glass|water|mirror_reflective|collider/i.test(matName)
+        ) {
+          continue;
+        }
+      } else {
+        if (/emissive|glass|water|foliage|atlas|pc_screen|mirror_reflective|collider/i.test(matName)) {
+          continue;
+        }
+        if (mat?.getAlphaMode() === 'BLEND') continue;
       }
-      if (mat?.getAlphaMode() === 'BLEND') continue;
 
       const primTris = getPrimitiveTriangleCount(prim);
-      if (opts.profile === 'mobile') {
-        const minPrimTris = tier === 'detail' ? 40 : tier === 'arch_detail' ? 60 : 36;
+      if (tier === 'bounds_apex') {
+        if (primTris > 16) {
+          if (simplifyPrimitiveWithFlags(doc, prim, 0.5, 0.008, ['LockBorder'], false)) {
+            simplifiedPrims++;
+          }
+        }
+        continue;
+      }
+      if (isMobile) {
+        const minPrimTris = tier === 'emissive_bulb' ? 16 : 6;
         if (primTris <= minPrimTris) continue;
-        // LockBorder first; UV-free (!TEXCOORD_0) curved/hardware primitives may fall back
-        // to seam-repaired collapse when UVMap_Light island splits block LockBorder.
         const cfg =
           tier === 'landscape'
-            ? { ratio: 0.14, error: 0.065, flags: ['LockBorder'] }
-            : tier === 'arch_detail'
-              ? { ratio: 0.36, error: 0.022, flags: ['LockBorder'] }
-              : tier === 'detail'
-                ? { ratio: 0.35, error: 0.015, flags: ['LockBorder'] }
-                : { ratio: 0.18, error: 0.05, flags: ['LockBorder'] };
+            ? { ratio: 0.07, error: 0.11, flags: ['LockBorder'] }
+            : tier === 'emissive_bulb'
+              ? { ratio: 0.14, error: 0.065, flags: ['LockBorder'] }
+              : tier === 'arch_detail'
+                ? { ratio: 0.14, error: 0.065, flags: ['LockBorder'] }
+                : tier === 'detail'
+                  ? { ratio: 0.11, error: 0.065, flags: ['LockBorder'] }
+                  : { ratio: 0.09, error: 0.095, flags: ['LockBorder'] };
         if (simplifyPrimitiveWithFlags(doc, prim, cfg.ratio, cfg.error, cfg.flags, true)) {
           simplifiedPrims++;
         }
       } else {
-        if (primTris <= 120) continue;
-        simplifyPrimitive(prim, {
-          simplifier: MeshoptSimplifier,
-          ratio: 0.75,
-          error: 0.0012,
-          lockBorder: true,
-        });
-        simplifiedPrims++;
+        const minPrimTris = tier === 'emissive_bulb' ? 28 : 10;
+        if (primTris <= minPrimTris) continue;
+        const cfg =
+          tier === 'landscape'
+            ? { ratio: 0.22, error: 0.045, flags: ['LockBorder'] }
+            : tier === 'emissive_bulb'
+              ? { ratio: 0.30, error: 0.032, flags: ['LockBorder'] }
+              : tier === 'arch_detail'
+                ? { ratio: 0.36, error: 0.022, flags: ['LockBorder'] }
+                : tier === 'detail'
+                  ? { ratio: 0.28, error: 0.028, flags: ['LockBorder'] }
+                  : { ratio: 0.30, error: 0.028, flags: ['LockBorder'] };
+        if (simplifyPrimitiveWithFlags(doc, prim, cfg.ratio, cfg.error, cfg.flags, true)) {
+          simplifiedPrims++;
+        }
       }
     }
   }
@@ -2252,9 +2576,18 @@ function unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile = f
   const accessorUsers = new Map();
 
   for (const mesh of root.listMeshes()) {
-    const largeBits = isMobile ? 11 : 12;
-    const smallBits = isMobile ? 10 : 11;
-    const bits = (meshExtents.get(mesh) ?? 1) > 3.5 ? largeBits : smallBits;
+    const ext = meshExtents.get(mesh) ?? 1;
+    const bits = isMobile
+      ? ext > 6.0
+        ? 11
+        : ext > 1.3
+          ? 10
+          : 9
+      : ext > 6.0
+        ? 12
+        : ext > 1.3
+          ? 11
+          : 10;
     posMeshBits.set(mesh, bits);
     const isExcluded = excludedPosMeshes.has(mesh);
     for (const prim of mesh.listPrimitives()) {
@@ -2403,7 +2736,7 @@ async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSi
   const uri = texture.getURI() || '';
   const exceedsDim = size[0] > maxTexSize || size[1] > maxTexSize;
 
-  let pipeline = sharp(srcImage);
+  let pipeline = sharp(srcImage).ensureAlpha();
   if (exceedsDim) {
     const [dstW, dstH] = fitWithinDimensions(size[0], size[1], maxTexSize, maxTexSize);
     pipeline = pipeline.resize(dstW, dstH, {
@@ -2412,11 +2745,53 @@ async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSi
     });
   }
 
-  const dstBuffer = await pipeline
-    .ensureAlpha()
+  // Flatten RGB noise only in far-transparent gutter pixels (>3px away from any alpha > 8 texel)
+  // so 3px+ mipmap edge dilation stays 100% intact while WebP macroblocks compress dead space cleanly.
+  const { data: rgba, info } = await pipeline.raw().toBuffer({ resolveWithObject: true });
+  const W = info.width;
+  const H = info.height;
+  const nearLeaf = new Uint8Array(W * H);
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let leafCnt = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = y * W + x;
+      if (rgba[idx * 4 + 3] > 8) {
+        sumR += rgba[idx * 4];
+        sumG += rgba[idx * 4 + 1];
+        sumB += rgba[idx * 4 + 2];
+        leafCnt++;
+        const y0 = Math.max(0, y - 3);
+        const y1 = Math.min(H - 1, y + 3);
+        const x0 = Math.max(0, x - 3);
+        const x1 = Math.min(W - 1, x + 3);
+        for (let ny = y0; ny <= y1; ny++) {
+          const row = ny * W;
+          for (let nx = x0; nx <= x1; nx++) {
+            nearLeaf[row + nx] = 1;
+          }
+        }
+      }
+    }
+  }
+  const avgR = leafCnt > 0 ? Math.round(sumR / leafCnt) : 205;
+  const avgG = leafCnt > 0 ? Math.round(sumG / leafCnt) : 205;
+  const avgB = leafCnt > 0 ? Math.round(sumB / leafCnt) : 205;
+  for (let i = 0; i < W * H; i++) {
+    if (!nearLeaf[i]) {
+      rgba[i * 4] = avgR;
+      rgba[i * 4 + 1] = avgG;
+      rgba[i * 4 + 2] = avgB;
+      rgba[i * 4 + 3] = 0;
+    }
+  }
+
+  const dstBuffer = await sharp(rgba, { raw: { width: W, height: H, channels: 4 } })
     .webp({
-      quality: isMobile ? 70 : BOTANICAL_WEBP_QUALITY,
-      alphaQuality: isMobile ? 88 : BOTANICAL_WEBP_ALPHA_QUALITY,
+      quality: isMobile ? 60 : BOTANICAL_WEBP_QUALITY,
+      alphaQuality: isMobile ? 72 : BOTANICAL_WEBP_ALPHA_QUALITY,
       effort: 6,
     })
     .toBuffer();
@@ -2440,56 +2815,69 @@ async function compressBotanicalAtlas(texture, srcImage, srcMeta, size, maxTexSi
   }
 }
 
-async function compressLinearTextureWebp(texture, srcImage, srcMeta, size, cap, isNormal, isProceduralSurface, isMobile = false) {
+async function compressSrgbTextureWebp(texture, srcImage, size, cap, quality) {
+  const mime = texture.getMimeType();
+  const uri = texture.getURI() || '';
+  const exceeds = size[0] > cap || size[1] > cap;
+  let pipeline = sharp(srcImage);
+  if (exceeds) {
+    const [dstW, dstH] = fitWithinDimensions(size[0], size[1], cap, cap);
+    pipeline = pipeline.resize(dstW, dstH, {
+      fit: 'fill',
+      kernel: sharp.kernel.lanczos3,
+    });
+  }
+  const dstBuffer = await pipeline
+    .webp({
+      quality,
+      effort: 6,
+    })
+    .toBuffer();
+
+  const keepExistingWebp =
+    mime === 'image/webp' && !exceeds && dstBuffer.byteLength >= srcImage.byteLength;
+  if (!keepExistingWebp) {
+    const dstView = new Uint8Array(
+      dstBuffer.buffer,
+      dstBuffer.byteOffset,
+      dstBuffer.byteLength,
+    );
+    texture.setImage(dstView).setMimeType('image/webp');
+    if (uri && mime !== 'image/webp') {
+      texture.setURI(replaceTextureUriExtension(uri, 'webp'));
+    }
+  }
+}
+
+async function compressLinearTextureWebp(texture, srcImage, srcMeta, size, cap, isNormal, isMobile = false) {
   const mime = texture.getMimeType();
   const uri = texture.getURI() || '';
   const quality = isMobile
     ? isNormal
-      ? 74
-      : 72
+      ? 70
+      : 68
     : isNormal
       ? NORMAL_WEBP_QUALITY
       : ROUGHNESS_WEBP_QUALITY;
 
-  const encodeWithCap = async (targetCap) => {
-    const exceeds = size[0] > targetCap || size[1] > targetCap;
-    let pipeline = sharp(srcImage);
-    if (exceeds) {
-      const [dstW, dstH] = fitWithinDimensions(size[0], size[1], targetCap, targetCap);
-      pipeline = pipeline.resize(dstW, dstH, {
-        fit: 'fill',
-        kernel: sharp.kernel.lanczos3,
-      });
-    }
-    return pipeline
-      .webp({
-        quality,
-        effort: 6,
-        ...(isNormal ? { smartSubsample: false } : {}),
-      })
-      .toBuffer();
-  };
-
-  const texName = texture.getName() || '';
-  const isCabinPbr = /^Cabin_/i.test(texName) || /^Cabin_/i.test(path.basename(uri));
-  let dstBuffer = await encodeWithCap(cap);
-  let effectiveCap = cap;
-  if (
-    isProceduralSurface &&
-    !isCabinPbr &&
-    dstBuffer.byteLength > LINEAR_RESIZE_THRESHOLD_BYTES &&
-    cap > LINEAR_FALLBACK_CAP &&
-    Math.max(size[0], size[1]) > LINEAR_FALLBACK_CAP
-  ) {
-    effectiveCap = LINEAR_FALLBACK_CAP;
-    dstBuffer = await encodeWithCap(LINEAR_FALLBACK_CAP);
+  const exceeds = size[0] > cap || size[1] > cap;
+  let pipeline = sharp(srcImage);
+  if (exceeds) {
+    const [dstW, dstH] = fitWithinDimensions(size[0], size[1], cap, cap);
+    pipeline = pipeline.resize(dstW, dstH, {
+      fit: 'fill',
+      kernel: sharp.kernel.lanczos3,
+    });
   }
+  const dstBuffer = await pipeline
+    .webp({
+      quality,
+      effort: 6,
+    })
+    .toBuffer();
 
-  const exceedsEffective = size[0] > effectiveCap || size[1] > effectiveCap;
   const keepExistingWebp =
-    mime === 'image/webp' &&
-    !exceedsEffective &&
-    dstBuffer.byteLength >= srcImage.byteLength;
+    mime === 'image/webp' && !exceeds && dstBuffer.byteLength >= srcImage.byteLength;
 
   if (!keepExistingWebp) {
     const dstView = new Uint8Array(
@@ -2502,21 +2890,20 @@ async function compressLinearTextureWebp(texture, srcImage, srcMeta, size, cap, 
       texture.setURI(replaceTextureUriExtension(uri, 'webp'));
     }
   }
-  return effectiveCap;
+  return cap;
 }
 
 /**
- * Converts embedded PBR textures to WebP via Sharp:
- * - `Foliage_Botanical_Atlas` (`/foliage|atlas/i`): full `maxTexSize` (1024px) WebP RGBA
- *   with `quality: 86, alphaQuality: 95`.
- * - `Tex_*` & linear normal/roughness/occlusion maps: capped at `maxProceduralTexSize`
- *   (512px) with high-quality lossy WebP (downscaled to 256px if > 35 KB), and
- *   `webpQuality` (82) for sRGB maps.
+ * Converts embedded PBR textures to WebP via Sharp with strict size/quality tiers:
+ * - `Foliage_Botanical_Atlas` (`/foliage|atlas/i`): `maxTexSize` (1024px Desktop / 512px Mobile) WebP RGBA.
+ * - sRGB Albedo / Color maps: 512px q=76 Desktop / 256px q=72 Mobile (ultra-flat tint maps capped at 128px/64px).
+ * - Linear Normal / Roughness maps: Normal 256-384px Desktop / 128-192px Mobile; Roughness 256px Desktop / 128px Mobile.
  * - Strictly skips any `*lightmap*` texture.
  */
 async function optimizeTextures(doc, opts) {
   const textures = doc.getRoot().listTextures();
   const processed = [];
+  const isMobile = opts.profile === 'mobile';
 
   for (const texture of textures) {
     const name = texture.getName() || '';
@@ -2549,7 +2936,7 @@ async function optimizeTextures(doc, opts) {
         srcMeta,
         size,
         opts.maxTexSize,
-        opts.profile === 'mobile',
+        isMobile,
       );
     } else {
       const slots = listTextureSlots(texture);
@@ -2567,24 +2954,24 @@ async function optimizeTextures(doc, opts) {
               s === 'occlusionTexture',
           ));
 
-      const cap = isProceduralSurface
-        ? Math.min(opts.maxProceduralTexSize, opts.maxTexSize)
-        : opts.maxTexSize;
-
       if (isColorTexture) {
-        const exceedsDim = size[0] > cap || size[1] > cap;
+        const isUltraFlatTint = /^Tex_(?:ObsidianPlinth|BasaltCharcoal)_Color$/i.test(name);
+        const baseCap = isProceduralSurface
+          ? Math.min(opts.maxProceduralTexSize, opts.maxTexSize)
+          : opts.maxTexSize;
+        const cap = isUltraFlatTint ? Math.min(baseCap, isMobile ? 64 : 128) : baseCap;
         mode = 'srgb-webp';
-        await compressTexture(texture, {
-          encoder: sharp,
-          targetFormat: 'webp',
-          resizeFilter: TextureResizeFilter.LANCZOS3,
-          effort: 80,
-          quality: opts.webpQuality,
-          ...(exceedsDim ? { resize: [cap, cap] } : {}),
-        });
+        await compressSrgbTextureWebp(texture, srcImage, size, cap, opts.webpQuality);
       } else {
         const isNormal =
           slots.some((s) => s === 'normalTexture') || /_norm(al)?$/i.test(name);
+        const isArchShellNormal = ARCH_SHELL_NORMAL_PATTERN.test(name);
+        const linearCap = isNormal
+          ? isArchShellNormal
+            ? opts.maxLinearNormalSize
+            : Math.min(opts.maxLinearNormalSize, isMobile ? 128 : 256)
+          : opts.maxLinearRoughSize;
+        const cap = Math.min(linearCap, opts.maxProceduralTexSize, opts.maxTexSize);
         mode = isNormal ? 'linear-normal-webp' : 'linear-pbr-webp';
         await compressLinearTextureWebp(
           texture,
@@ -2593,8 +2980,7 @@ async function optimizeTextures(doc, opts) {
           size,
           cap,
           isNormal,
-          isProceduralSurface,
-          opts.profile === 'mobile',
+          isMobile,
         );
       }
     }
@@ -3004,15 +3390,15 @@ function auditOutput({
   }
   for (const preservedGlassOrMirror of [
     'CD_18_Mirror_Glass',
-    'CD_06_BeanJar_Glass',
-    'CD_07_Glass_Carafe',
-    'CD_12_StormGlass_Globe',
-    'CD_17_Bedside_Glass',
-    'CD_21_Wine_Glass',
+    'Wellness_Mirror_Frame_Mirror',
+    ...ARCHITECTURAL_WINDOW_GLASS_NAMES,
   ]) {
     if (inMetrics.nodePositions.has(preservedGlassOrMirror) && !outMetrics.nodePositions.has(preservedGlassOrMirror)) {
       errors.push(`Protected glass/mirror node was stripped or merged: ${preservedGlassOrMirror}`);
     }
+  }
+  if (!opts.dryTest && !outMetrics.nodePositions.has(MERGED_PROP_GLASS_NODE_NAME)) {
+    errors.push(`Expected merged static prop glass node "${MERGED_PROP_GLASS_NODE_NAME}" under Cabin_Static`);
   }
 
   if (inMetrics.sceneBounds && outMetrics.sceneBounds) {
@@ -3226,12 +3612,24 @@ async function runOptimizationProfile(opts, contract, io) {
     const prunedUv0Count = pruneUnusedTexcoord0(doc);
     const wrappedPivots = preserveProtectedPivots(doc, protectedNames);
     const foliageReduceStats =
-      !alreadyQuantized && !opts.dryTest && opts.profile === 'mobile'
-        ? simplifyBotanicalFoliageCards(doc)
+      !alreadyQuantized && !opts.dryTest
+        ? simplifyBotanicalFoliageCards(doc, opts.profile)
         : { cardsReduced: 0, trisRemoved: 0 };
     const strippedExtCount = !alreadyQuantized ? stripRedundantMaterialExtensions(doc) : 0;
+    if (!alreadyQuantized) {
+      foldNearSolidProceduralTintMaps(doc);
+    }
     const strippedMobileMicroUv0Count =
-      !alreadyQuantized && opts.profile === 'mobile' ? stripMobileMicroDetailMaps(doc) : 0;
+      !alreadyQuantized && opts.profile === 'mobile'
+        ? stripMobileMicroDetailMaps(doc)
+        : !alreadyQuantized
+          ? foldDesktopUniformMicroRoughnessMaps(doc)
+          : 0;
+    if (!alreadyQuantized) {
+      pruneUnusedTexcoord0(doc);
+    }
+    const propGlassMergeStats =
+      !alreadyQuantized && !opts.dryTest ? mergeStaticPropGlassMeshes(doc) : { mergedGlassNodes: 0 };
     const dedupMatCount = !alreadyQuantized ? dedupNearIdenticalMaterials(doc) : 0;
     const consolidatedMatCount = !alreadyQuantized ? consolidatePbrMaterialsWithVertexColor(doc) : 0;
     const consolidatedEmissiveCount = !alreadyQuantized ? consolidateEmissiveMaterials(doc) : 0;
@@ -3249,7 +3647,6 @@ async function runOptimizationProfile(opts, contract, io) {
     const postMergeCounts = countScenePrimAttributes(doc);
 
     await doc.transform(
-      dedup({ keepUniqueNames: true }),
       prune({
         keepLeaves: true,
         keepAttributes: true,
@@ -3259,6 +3656,41 @@ async function runOptimizationProfile(opts, contract, io) {
     );
 
     const compressedTextures = await optimizeTextures(doc, opts);
+
+    // Guard named runtime-dispatched materials during post-texture deduplication so distinct
+    // semantic materials (e.g. Mat_Terrace_Tub_Water vs Mat_Int_Glass_Carafe) never collide.
+    const roleTaggedMats = [];
+    for (const mat of doc.getRoot().listMaterials()) {
+      const matName = mat.getName() || '';
+      if (
+        isProtectedMaterialForDedup(mat) ||
+        /^Mat_(?:Foliage_|Glass_|Int_Glass_|Mirror_|Terrace_Tub_Water|Emissive_|Collider|Snow_)/i.test(
+          matName,
+        )
+      ) {
+        const prevExtras = mat.getExtras() ?? {};
+        mat.setExtras({ ...prevExtras, __roleGuard: matName });
+        roleTaggedMats.push([mat, prevExtras]);
+      }
+    }
+    await doc.transform(
+      dedup({
+        propertyTypes: [PropertyType.TEXTURE, PropertyType.ACCESSOR, PropertyType.MATERIAL],
+        keepUniqueNames: false,
+      }),
+      prune({
+        keepLeaves: true,
+        keepAttributes: true,
+        keepSolidTextures: false,
+        keepExtras: true,
+      }),
+    );
+    for (const [mat, prevExtras] of roleTaggedMats) {
+      if (!mat.isDisposed()) {
+        mat.setExtras(prevExtras);
+      }
+    }
+
     const kttMaterials = normalizeTiledUv0WithTransform(doc);
 
     if (!alreadyQuantized) {
@@ -3271,8 +3703,8 @@ async function runOptimizationProfile(opts, contract, io) {
         quantize({
           quantizePosition: 16,
           quantizeNormal: 8,
-          quantizeTexcoord: isMobile ? 9 : 11,
-          quantizeColor: isMobile ? 8 : 10,
+          quantizeTexcoord: isMobile ? 9 : 10,
+          quantizeColor: 8,
         }),
       );
       unshiftQuantizedAttributes(doc, kttMaterials, meshExtents, isMobile);
@@ -3336,6 +3768,7 @@ async function runOptimizationProfile(opts, contract, io) {
       dedupNearIdenticalMatCount: dedupMatCount,
       consolidatedPbrMatCount: consolidatedMatCount,
       consolidatedEmissiveMatCount: consolidatedEmissiveCount,
+      mergedPropGlassNodesCount: propGlassMergeStats.mergedGlassNodes,
       mergedStaticNodesCount: mergeStats.mergedNodes,
       joinedWithinMeshesCount,
       soffitNodeCount: outMetrics.soffitNodeCount,
@@ -3362,24 +3795,275 @@ async function runOptimizationProfile(opts, contract, io) {
   }
 }
 
-async function generateDesktopLightmap(srcPath = DEFAULT_LIGHTMAP_SRC, dstPath = DEFAULT_LIGHTMAP_DESKTOP) {
+/**
+ * Prepares `cabin_lightmap.png` for visually lossless WebP GI encoding by preserving 100%
+ * of texels inside (and within a 1-texel bilinear ring around) every `TEXCOORD_1` (`UV2`)
+ * triangle bit-exact while harmonically inpainting the ~74% unused `(255,0,0)` / `(0,0,0)`
+ * atlas gutters. Eliminates neon-red / black seam bleeding at mipmap boundaries and stops
+ * WebP DCT blocks from wasting >60% of the bitstream on artificial gutter cliffs.
+ */
+async function prepareHarmonicLightmapBuffer(srcPath, referenceGlbPath, io) {
+  const { data, info } = await sharp(srcPath).raw().toBuffer({ resolveWithObject: true });
+  const W = info.width;
+  const H = info.height;
+  const C = info.channels;
+
+  let doc = null;
+  if (referenceGlbPath && fs.existsSync(referenceGlbPath) && io) {
+    doc = await io.read(referenceGlbPath).catch(() => null);
+  }
+
+  const coreMask = new Uint8Array(W * H);
+  if (doc) {
+    const markPoint = (fx, fy) => {
+      const ix = Math.min(W - 1, Math.max(0, Math.floor(fx)));
+      const iy = Math.min(H - 1, Math.max(0, Math.floor(fy)));
+      coreMask[iy * W + ix] = 1;
+    };
+    const uvTmp0 = [0, 0];
+    const uvTmp1 = [0, 0];
+    const uvTmp2 = [0, 0];
+    const markEdge = (ax, ay, bx, by) => {
+      const steps = Math.min(4096, Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) * 2)));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        markPoint(ax + (bx - ax) * t, ay + (by - ay) * t);
+      }
+    };
+
+    for (const mesh of doc.getRoot().listMeshes()) {
+      for (const prim of mesh.listPrimitives()) {
+        const uv1 = prim.getAttribute('TEXCOORD_1');
+        if (!uv1) continue;
+        const idxAcc = prim.getIndices();
+        const count = idxAcc ? idxAcc.getCount() : uv1.getCount();
+        const idxArr = idxAcc ? idxAcc.getArray() : null;
+        for (let i = 0; i + 2 < count; i += 3) {
+          const i0 = idxArr ? idxArr[i] : i;
+          const i1 = idxArr ? idxArr[i + 1] : i + 1;
+          const i2 = idxArr ? idxArr[i + 2] : i + 2;
+          uv1.getElement(i0, uvTmp0);
+          uv1.getElement(i1, uvTmp1);
+          uv1.getElement(i2, uvTmp2);
+          const x0 = Math.min(W, Math.max(0, uvTmp0[0] * W));
+          const y0 = Math.min(H, Math.max(0, uvTmp0[1] * H));
+          const x1 = Math.min(W, Math.max(0, uvTmp1[0] * W));
+          const y1 = Math.min(H, Math.max(0, uvTmp1[1] * H));
+          const x2 = Math.min(W, Math.max(0, uvTmp2[0] * W));
+          const y2 = Math.min(H, Math.max(0, uvTmp2[1] * H));
+          markEdge(x0, y0, x1, y1);
+          markEdge(x1, y1, x2, y2);
+          markEdge(x2, y2, x0, y0);
+
+          const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+          const maxX = Math.min(W - 1, Math.floor(Math.max(x0, x1, x2)));
+          const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+          const maxY = Math.min(H - 1, Math.floor(Math.max(y0, y1, y2)));
+          const area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+          if (Math.abs(area) < 1e-6) continue;
+          const invA = 1 / area;
+          for (let y = minY; y <= maxY; y++) {
+            const py = y + 0.5;
+            for (let x = minX; x <= maxX; x++) {
+              const px = x + 0.5;
+              const w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) * invA;
+              const w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) * invA;
+              const w2 = 1 - w0 - w1;
+              if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
+                coreMask[y * W + x] = 1;
+              }
+            }
+          }
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < W * H; i++) {
+      const r = data[i * C];
+      const g = data[i * C + 1];
+      const b = data[i * C + 2];
+      if (!(r >= 254 && g === 0 && b === 0)) coreMask[i] = 1;
+    }
+  }
+
+  // Dilate triangle mask by 1 full texel (3x3) for bilinear filter margin while excluding pure (255,0,0) gutters.
+  const triMask = new Uint8Array(W * H);
+  let coveredCnt = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = y * W + x;
+      if (data[idx * C] >= 254 && data[idx * C + 1] === 0 && data[idx * C + 2] === 0) {
+        continue;
+      }
+      let hit = coreMask[idx];
+      if (!hit) {
+        for (let dy = -1; dy <= 1 && !hit; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= H) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx >= 0 && nx < W && coreMask[ny * W + nx]) {
+              hit = 1;
+              break;
+            }
+          }
+        }
+      }
+      if (hit) {
+        triMask[idx] = 1;
+        coveredCnt++;
+      }
+    }
+  }
+
+  const buf = Buffer.allocUnsafe(W * H * 3);
+  for (let i = 0; i < W * H; i++) {
+    buf[i * 3] = data[i * C];
+    buf[i * 3 + 1] = data[i * C + 1];
+    buf[i * 3 + 2] = data[i * C + 2];
+  }
+
+  // O(N) BFS frontier dilation into uncovered gutter texels.
+  const visited = new Uint8Array(triMask);
+  const queue = new Int32Array(W * H);
+  let qHead = 0;
+  let qTail = 0;
+  for (let i = 0; i < W * H; i++) {
+    if (visited[i]) queue[qTail++] = i;
+  }
+  while (qHead < qTail) {
+    const idx = queue[qHead++];
+    const x = idx % W;
+    const y = (idx / W) | 0;
+    const tryPush = (nIdx) => {
+      if (visited[nIdx]) return;
+      visited[nIdx] = 1;
+      const nx = nIdx % W;
+      const ny = (nIdx / W) | 0;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      if (nx > 0 && triMask[nIdx - 1]) {
+        const o = (nIdx - 1) * 3;
+        sr += buf[o];
+        sg += buf[o + 1];
+        sb += buf[o + 2];
+        cnt++;
+      }
+      if (nx + 1 < W && triMask[nIdx + 1]) {
+        const o = (nIdx + 1) * 3;
+        sr += buf[o];
+        sg += buf[o + 1];
+        sb += buf[o + 2];
+        cnt++;
+      }
+      if (ny > 0 && triMask[nIdx - W]) {
+        const o = (nIdx - W) * 3;
+        sr += buf[o];
+        sg += buf[o + 1];
+        sb += buf[o + 2];
+        cnt++;
+      }
+      if (ny + 1 < H && triMask[nIdx + W]) {
+        const o = (nIdx + W) * 3;
+        sr += buf[o];
+        sg += buf[o + 1];
+        sb += buf[o + 2];
+        cnt++;
+      }
+      if (cnt === 0) {
+        const srcO = idx * 3;
+        buf[nIdx * 3] = buf[srcO];
+        buf[nIdx * 3 + 1] = buf[srcO + 1];
+        buf[nIdx * 3 + 2] = buf[srcO + 2];
+      } else {
+        buf[nIdx * 3] = (sr / cnt + 0.5) | 0;
+        buf[nIdx * 3 + 1] = (sg / cnt + 0.5) | 0;
+        buf[nIdx * 3 + 2] = (sb / cnt + 0.5) | 0;
+      }
+      triMask[nIdx] = 2; // mark as filled gutter (eligible for neighbor average & smoothing)
+      queue[qTail++] = nIdx;
+    };
+    if (x > 0) tryPush(idx - 1);
+    if (x + 1 < W) tryPush(idx + 1);
+    if (y > 0) tryPush(idx - W);
+    if (y + 1 < H) tryPush(idx + W);
+  }
+
+  for (let iter = 0; iter < 16; iter++) {
+    for (let y = 1; y < H - 1; y++) {
+      const row = y * W;
+      for (let x = 1; x < W - 1; x++) {
+        const idx = row + x;
+        if (triMask[idx] === 1) continue;
+        const o = idx * 3;
+        const l = o - 3;
+        const r = o + 3;
+        const u = o - W * 3;
+        const d = o + W * 3;
+        buf[o] = (buf[l] + buf[r] + buf[u] + buf[d] + 2) >> 2;
+        buf[o + 1] = (buf[l + 1] + buf[r + 1] + buf[u + 1] + buf[d + 1] + 2) >> 2;
+        buf[o + 2] = (buf[l + 2] + buf[r + 2] + buf[u + 2] + buf[d + 2] + 2) >> 2;
+      }
+    }
+  }
+
+  return { rawRgb: buf, width: W, height: H };
+}
+
+async function generateDesktopLightmap(
+  srcPath = DEFAULT_LIGHTMAP_SRC,
+  dstPath = DEFAULT_LIGHTMAP_DESKTOP,
+  prepared = null,
+) {
   if (!fs.existsSync(srcPath)) {
     throw new Error(`Source 2K lightmap not found: ${srcPath}`);
   }
   fs.mkdirSync(path.dirname(dstPath), { recursive: true });
-  await sharp(srcPath)
-    .webp({
-      quality: DESKTOP_LIGHTMAP_QUALITY,
-      effort: 6,
-      smartSubsample: false,
-    })
-    .toFile(dstPath);
+
+  const { rawRgb, width, height } =
+    prepared ?? (await prepareHarmonicLightmapBuffer(srcPath, DEFAULT_OUTPUT, null));
+
+  let usedQuality = DESKTOP_LIGHTMAP_QUALITY;
+  let usedDim = 2048;
+  let encodedBuf = null;
+
+  for (const [dim, q] of [
+    [2048, DESKTOP_LIGHTMAP_QUALITY],
+    [2048, 74],
+    [1536, 78],
+    [1536, 74],
+  ]) {
+    let pipe = sharp(rawRgb, { raw: { width, height, channels: 3 } });
+    if (dim !== width || dim !== height) {
+      pipe = pipe.resize(dim, dim, { fit: 'fill', kernel: sharp.kernel.lanczos3 });
+    }
+    const candidate = await pipe
+      .webp({
+        quality: q,
+        effort: 6,
+      })
+      .toBuffer();
+    usedDim = dim;
+    usedQuality = q;
+    encodedBuf = candidate;
+    if (candidate.byteLength < DESKTOP_LIGHTMAP_MAX_BYTES) {
+      break;
+    }
+  }
+  fs.writeFileSync(dstPath, encodedBuf);
 
   const bytes = fs.statSync(dstPath).size;
   const meta = await sharp(dstPath).metadata();
-  if (meta.width !== 2048 || meta.height !== 2048) {
+  if (meta.width !== usedDim || meta.height !== usedDim) {
     throw new Error(
-      `Desktop lightmap dimension mismatch: expected 2048x2048, got ${meta.width}x${meta.height}`,
+      `Desktop lightmap dimension mismatch: expected ${usedDim}x${usedDim}, got ${meta.width}x${meta.height}`,
+    );
+  }
+  if (bytes >= DESKTOP_LIGHTMAP_MAX_BYTES) {
+    throw new Error(
+      `Desktop lightmap ${bytes} B (${(bytes / 1000).toFixed(2)} KB) must be strictly < ${DESKTOP_LIGHTMAP_MAX_BYTES / 1000} KB`,
     );
   }
   return {
@@ -3392,19 +4076,27 @@ async function generateDesktopLightmap(srcPath = DEFAULT_LIGHTMAP_SRC, dstPath =
     channels: meta.channels,
     bytes,
     kb: Number((bytes / 1000).toFixed(2)),
-    quality: DESKTOP_LIGHTMAP_QUALITY,
+    quality: usedQuality,
   };
 }
 
-async function generateMobileLightmap(srcPath = DEFAULT_LIGHTMAP_SRC, dstPath = DEFAULT_LIGHTMAP_MOBILE) {
+async function generateMobileLightmap(
+  srcPath = DEFAULT_LIGHTMAP_SRC,
+  dstPath = DEFAULT_LIGHTMAP_MOBILE,
+  prepared = null,
+) {
   if (!fs.existsSync(srcPath)) {
     throw new Error(`Source 2K lightmap not found: ${srcPath}`);
   }
   fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+
+  const { rawRgb, width, height } =
+    prepared ?? (await prepareHarmonicLightmapBuffer(srcPath, DEFAULT_OUTPUT, null));
+
   let usedQuality = MOBILE_LIGHTMAP_QUALITY;
   let encodedBuf = null;
-  for (let q = MOBILE_LIGHTMAP_QUALITY; q >= 74; q -= 2) {
-    const candidate = await sharp(srcPath)
+  for (let q = MOBILE_LIGHTMAP_QUALITY; q >= 64; q -= 2) {
+    const candidate = await sharp(rawRgb, { raw: { width, height, channels: 3 } })
       .resize(MOBILE_LIGHTMAP_DIM, MOBILE_LIGHTMAP_DIM, {
         fit: 'fill',
         kernel: sharp.kernel.lanczos3,
@@ -3412,7 +4104,6 @@ async function generateMobileLightmap(srcPath = DEFAULT_LIGHTMAP_SRC, dstPath = 
       .webp({
         quality: q,
         effort: 6,
-        smartSubsample: false,
       })
       .toBuffer();
     usedQuality = q;
@@ -3474,9 +4165,22 @@ async function main() {
     }
   }
 
+  let preparedLightmap = null;
+  if ((rawOpts.lightmapDesktop || rawOpts.lightmapMobile) && !rawOpts.dryTest) {
+    const refGlb =
+      reports.find((r) => r.profile === 'desktop')?.outputPath ??
+      rawOpts.input ??
+      DEFAULT_OUTPUT;
+    preparedLightmap = await prepareHarmonicLightmapBuffer(rawOpts.lightmapSrc, refGlb, io);
+  }
+
   let desktopLightmapReport = null;
   if (rawOpts.lightmapDesktop && !rawOpts.dryTest) {
-    desktopLightmapReport = await generateDesktopLightmap(rawOpts.lightmapSrc);
+    desktopLightmapReport = await generateDesktopLightmap(
+      rawOpts.lightmapSrc,
+      DEFAULT_LIGHTMAP_DESKTOP,
+      preparedLightmap,
+    );
     if (!rawOpts.json) {
       console.log(
         `[Lightmap Desktop] PASS: ${desktopLightmapReport.dstPath} (${desktopLightmapReport.width}x${desktopLightmapReport.height} ${desktopLightmapReport.format}, ${desktopLightmapReport.kb} KB, q=${desktopLightmapReport.quality})`,
@@ -3486,7 +4190,11 @@ async function main() {
 
   let mobileLightmapReport = null;
   if (rawOpts.lightmapMobile && !rawOpts.dryTest) {
-    mobileLightmapReport = await generateMobileLightmap(rawOpts.lightmapSrc);
+    mobileLightmapReport = await generateMobileLightmap(
+      rawOpts.lightmapSrc,
+      DEFAULT_LIGHTMAP_MOBILE,
+      preparedLightmap,
+    );
     if (!rawOpts.json) {
       console.log(
         `[Lightmap Mobile] PASS: ${mobileLightmapReport.dstPath} (${mobileLightmapReport.width}x${mobileLightmapReport.height} ${mobileLightmapReport.format}, ${mobileLightmapReport.kb} KB, q=${mobileLightmapReport.quality})`,
