@@ -32,6 +32,7 @@ import {
 } from './components/ui';
 import { AppShell, type AppTab, type GalleryChapter } from './components/layout/AppShell';
 import { SyncSettingsModal } from './components/sync/SyncSettingsModal';
+import { WordLookupProvider } from './components/vocab';
 import { HomeView } from './features/home/HomeView';
 import { StudySession } from './features/study/StudySession';
 import { DashboardView } from './features/dashboard/DashboardView';
@@ -479,56 +480,59 @@ export function App() {
       ? 'study'
       : activeTab;
   const renderedView = renderContent();
+  const lookupRouteKey = `${viewKey}:${activeSession?.mode ?? ''}`;
 
   return (
     <>
-      <AppShell
-        activeTab={activeTab}
-        onTabChange={handleTabChange}
-        syncStatus={syncStatus}
-        onOpenSyncModal={() => openSyncModal('sync')}
-        theme={state.settings.theme}
-        onThemeChange={handleThemeChange}
-        hideNavigation={activeSession !== null}
-        chapter={resolvedChapter}
-      >
-        <m.div
-          data-depth-recess={isDepthRecessed ? 'true' : 'false'}
-          initial={false}
-          animate={depthRecessTarget}
-          transition={reducedMotion ? { duration: 0 } : DEPTH_RECESS_TRANSITION}
-          className="w-full origin-top [&>*]:mx-auto"
+      <WordLookupProvider onToast={pushToast} routeKey={lookupRouteKey}>
+        <AppShell
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          syncStatus={syncStatus}
+          onOpenSyncModal={() => openSyncModal('sync')}
+          theme={state.settings.theme}
+          onThemeChange={handleThemeChange}
+          hideNavigation={activeSession !== null}
+          chapter={resolvedChapter}
         >
-          {IS_TEST_ENV ? (
-            <div
-              key={viewKey}
-              data-view-key={viewKey}
-              data-view-direction={viewDirection}
-              className="w-full [&>*]:mx-auto"
-            >
-              {renderedView}
-            </div>
-          ) : (
-            <AnimatePresence mode="popLayout" initial={false} custom={viewDirection}>
-              <AppViewStage
+          <m.div
+            data-depth-recess={isDepthRecessed ? 'true' : 'false'}
+            initial={false}
+            animate={depthRecessTarget}
+            transition={reducedMotion ? { duration: 0 } : DEPTH_RECESS_TRANSITION}
+            className="w-full origin-top [&>*]:mx-auto"
+          >
+            {IS_TEST_ENV ? (
+              <div
                 key={viewKey}
-                viewKey={viewKey}
-                direction={viewDirection}
-                variants={viewVariants}
+                data-view-key={viewKey}
+                data-view-direction={viewDirection}
+                className="w-full [&>*]:mx-auto"
               >
                 {renderedView}
-              </AppViewStage>
-            </AnimatePresence>
-          )}
-        </m.div>
-      </AppShell>
+              </div>
+            ) : (
+              <AnimatePresence mode="popLayout" initial={false} custom={viewDirection}>
+                <AppViewStage
+                  key={viewKey}
+                  viewKey={viewKey}
+                  direction={viewDirection}
+                  variants={viewVariants}
+                >
+                  {renderedView}
+                </AppViewStage>
+              </AnimatePresence>
+            )}
+          </m.div>
+        </AppShell>
 
-      <SyncSettingsModal
-        open={syncOpen}
-        onClose={() => setSyncOpen(false)}
-        initialSection={syncSection}
-        onToast={pushToast}
-      />
+        <SyncSettingsModal
+          open={syncOpen}
+          onClose={() => setSyncOpen(false)}
+          initialSection={syncSection}
+          onToast={pushToast}
+        />
+      </WordLookupProvider>
 
       <ToastViewport
         toasts={toasts}
