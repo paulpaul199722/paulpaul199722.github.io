@@ -5,16 +5,20 @@ import { TOPIC_LIST, TOPIC_META, VOCAB_LIST } from '../../data/vocab';
 import { useSpeech, type SpeechAudioKey } from '../../hooks/useSpeech';
 import {
   AnimatePresence,
+  AnimatedNumber,
+  AudioWaveform,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   MotionPop,
   SPRING_DELIGHT,
   SPRING_PILL,
+  SparkleBurst,
   TRANSITION_REDUCED,
   animate,
   m,
   useReducedMotion,
 } from '../../lib/motion';
+import { playSparkle, playSwitch, playTap } from '../../lib/soundFx';
 import {
   BOX_INTERVAL_DAYS,
   MATURE_BOX_LEVEL,
@@ -36,6 +40,9 @@ type MasteryFilter = 'all' | 'unseen' | 'learning' | 'mature' | 'starred';
 
 const BATCH_SIZE = 30;
 const MS_PER_DAY = 86_400_000;
+
+const formatVocabHitCount = (count: number): string =>
+  `${count} / ${VOCAB_LIST.length}`;
 
 const TOPIC_FILTER_OPTIONS: ReadonlyArray<{ id: TopicScopeFilter; label: string }> = [
   { id: 'all', label: '全部主題' },
@@ -228,7 +235,15 @@ export function VocabBankView() {
   }
   const displayWord = selectedWord ?? (IS_TEST_ENV ? null : lastWordRef.current);
 
-  const [starPulse, setStarPulse] = useState<{ wordId: string; seq: number } | null>(null);
+  const [starPulse, setStarPulse] = useState<{
+    wordId: string;
+    seq: number;
+    source: 'list' | 'modal';
+  } | null>(null);
+  const [box5Burst, setBox5Burst] = useState<{
+    wordId: string;
+    seq: number;
+  } | null>(null);
   const [activeRateTrigger, setActiveRateTrigger] = useState<{
     wordId: string;
     kind: SpeechAudioKey['kind'];
@@ -276,12 +291,50 @@ export function VocabBankView() {
     [state.starredIds],
   );
 
-  const handleToggleStar = (wordId: string) => {
+  const handleToggleStar = (wordId: string, source: 'list' | 'modal') => {
     const willBeStarred = !starredSet.has(wordId);
     toggleStarred(wordId);
     if (willBeStarred) {
-      setStarPulse((prev) => ({ wordId, seq: (prev?.seq ?? 0) + 1 }));
+      playSparkle();
+      setStarPulse((prev) => ({ wordId, seq: (prev?.seq ?? 0) + 1, source }));
+    } else {
+      playTap();
+      setStarPulse((prev) => (prev?.wordId === wordId ? null : prev));
     }
+  };
+
+  const handleTopicFilterChange = (next: TopicScopeFilter) => {
+    if (next !== topicFilter) {
+      playTap();
+    }
+    setTopicFilter(next);
+    setVisibleCount(BATCH_SIZE);
+  };
+
+  const handleMasteryFilterChange = (next: MasteryFilter) => {
+    if (next !== masteryFilter) {
+      playSwitch();
+    }
+    setMasteryFilter(next);
+    setVisibleCount(BATCH_SIZE);
+  };
+
+  const handleMarkBox5 = (
+    wordId: string,
+    prevProgress: WordProgress | undefined,
+  ) => {
+    recordWordReview(wordId, buildManualMasteredProgress(prevProgress));
+    playSparkle();
+    setBox5Burst((prev) => ({ wordId, seq: (prev?.seq ?? 0) + 1 }));
+  };
+
+  const handleResetBox0 = (
+    wordId: string,
+    prevProgress: WordProgress | undefined,
+  ) => {
+    recordWordReview(wordId, buildManualResetBox0Progress(prevProgress));
+    playTap();
+    setBox5Burst((prev) => (prev?.wordId === wordId ? null : prev));
   };
 
   const matureCount = useMemo(
@@ -330,6 +383,7 @@ export function VocabBankView() {
     masteryFilter !== 'all';
 
   const resetFilters = () => {
+    playTap();
     setSearchQuery('');
     setTopicFilter('all');
     setMasteryFilter('all');
@@ -411,6 +465,7 @@ export function VocabBankView() {
         size="icon"
         aria-label="清除搜尋內容"
         onClick={() => {
+          playTap();
           setSearchQuery('');
           setVisibleCount(BATCH_SIZE);
         }}
@@ -441,12 +496,7 @@ export function VocabBankView() {
           variant="primary"
           size="sm"
           leftIcon={<CheckCircle2 className="size-4" />}
-          onClick={() =>
-            recordWordReview(
-              displayWord.id,
-              buildManualMasteredProgress(displayWordProgress),
-            )
-          }
+          onClick={() => handleMarkBox5(displayWord.id, displayWordProgress)}
         >
           標記 Box 5
         </Button>
@@ -458,7 +508,17 @@ export function VocabBankView() {
         y={4}
         initialScale={0.92}
         data-box5-delight="true"
+        className="relative inline-flex"
       >
+        <SparkleBurst
+          burstKey={
+            displayWordMature && box5Burst?.wordId === displayWord.id
+              ? box5Burst.seq
+              : 0
+          }
+          tone="pine"
+          size={44}
+        />
         <Badge tone="ok" size="md">
           <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
           <span>已達 Box 5 熟字</span>
@@ -518,7 +578,10 @@ export function VocabBankView() {
             aria-live="polite"
             className="inline-flex min-h-12 shrink-0 items-center rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3 font-ipa text-xs text-ink-tertiary tabular-nums-data whitespace-nowrap"
           >
-            {filteredEntries.length} / {VOCAB_LIST.length}
+            <AnimatedNumber
+              value={filteredEntries.length}
+              format={formatVocabHitCount}
+            />
           </span>
         </div>
       </div>
@@ -540,10 +603,7 @@ export function VocabBankView() {
                   key={opt.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => {
-                    setTopicFilter(opt.id);
-                    setVisibleCount(BATCH_SIZE);
-                  }}
+                  onClick={() => handleTopicFilterChange(opt.id)}
                   className={topicChipClassName(active)}
                 >
                   {opt.label}
@@ -573,10 +633,7 @@ export function VocabBankView() {
                   key={opt.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => {
-                    setMasteryFilter(opt.id);
-                    setVisibleCount(BATCH_SIZE);
-                  }}
+                  onClick={() => handleMasteryFilterChange(opt.id)}
                   className={masteryChipClassName(active)}
                 >
                   {active && (
@@ -646,7 +703,7 @@ export function VocabBankView() {
               return (
                 <li
                   key={entry.id}
-                  className="group relative flex flex-col rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none ui-card-interactive"
+                  className="group relative flex flex-col rounded-[var(--radius-card)] bg-paper-surface border border-hairline-default shadow-[var(--shadow-card)] dark:shadow-none ui-card-interactive ui-vellum-sheen"
                 >
                   {/* Top Row: Serif Headword + Soft IPA Audio Capsule | Box Badge + >=44px Star */}
                   <div className="flex items-start justify-between gap-2 px-4 pt-3.5 sm:px-5 sm:pt-4">
@@ -691,7 +748,15 @@ export function VocabBankView() {
                             className="pointer-events-none absolute inset-0 rounded-full border border-pine-solid/55 ui-audio-ripple motion-reduce:animate-none"
                           />
                         )}
-                        <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        {isRowWordPlaying ? (
+                          <AudioWaveform
+                            active
+                            bars={3}
+                            className="h-3.5 w-3.5 shrink-0"
+                          />
+                        ) : (
+                          <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        )}
                         <span className="truncate">{entry.ipa}</span>
                       </button>
                     </div>
@@ -703,22 +768,39 @@ export function VocabBankView() {
                       <Button
                         variant="ghost"
                         size="icon"
+                        multiline
                         aria-label={
                           isStarred ? `取消收藏 ${entry.word}` : `收藏 ${entry.word}`
                         }
                         aria-pressed={isStarred}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleToggleStar(entry.id);
+                          handleToggleStar(entry.id, 'list');
                         }}
                         className={[
                           'min-h-11 min-w-11 rounded-full',
                           isStarred ? 'text-status-warn-text' : 'text-ink-tertiary',
                         ].join(' ')}
                       >
+                        <SparkleBurst
+                          burstKey={
+                            isStarred &&
+                            starPulse?.wordId === entry.id &&
+                            starPulse.source === 'list'
+                              ? starPulse.seq
+                              : 0
+                          }
+                          tone="gold"
+                          size={36}
+                        />
                         <StarBounceIcon
                           starred={isStarred}
-                          pulseSeq={starPulse?.wordId === entry.id ? starPulse.seq : 0}
+                          pulseSeq={
+                            starPulse?.wordId === entry.id &&
+                            starPulse.source === 'list'
+                              ? starPulse.seq
+                              : 0
+                          }
                           reducedMotion={reducedMotion}
                         />
                       </Button>
@@ -773,6 +855,7 @@ export function VocabBankView() {
         onClose={() => {
           stop();
           setSelectedWord(null);
+          setBox5Burst(null);
         }}
         title={
           displayWord
@@ -797,10 +880,7 @@ export function VocabBankView() {
                     size="sm"
                     leftIcon={<RotateCcw className="size-4" />}
                     onClick={() =>
-                      recordWordReview(
-                        displayWord.id,
-                        buildManualResetBox0Progress(displayWordProgress),
-                      )
+                      handleResetBox0(displayWord.id, displayWordProgress)
                     }
                   >
                     重設 Box 0
@@ -866,7 +946,17 @@ export function VocabBankView() {
                   <Button
                     variant={isSelectedWordNormalPlaying ? 'pine' : 'secondary'}
                     size="sm"
-                    leftIcon={<Volume2 className="size-4" />}
+                    leftIcon={
+                      isSelectedWordNormalPlaying ? (
+                        <AudioWaveform
+                          active
+                          bars={3}
+                          className="h-4 w-4 shrink-0"
+                        />
+                      ) : (
+                        <Volume2 className="size-4" />
+                      )
+                    }
                     data-playing={isSelectedWordNormalPlaying ? 'true' : undefined}
                     onClick={() =>
                       handlePlayAudio(displayWord.word, {
@@ -889,6 +979,15 @@ export function VocabBankView() {
                   <Button
                     variant={isSelectedWordSlowPlaying ? 'pine' : 'secondary'}
                     size="sm"
+                    leftIcon={
+                      isSelectedWordSlowPlaying ? (
+                        <AudioWaveform
+                          active
+                          bars={3}
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
+                      ) : undefined
+                    }
                     aria-label="0.85x 慢速發音"
                     data-playing={isSelectedWordSlowPlaying ? 'true' : undefined}
                     onClick={() =>
@@ -909,13 +1008,14 @@ export function VocabBankView() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  multiline
                   aria-label={
                     displayWordStarred
                       ? `取消收藏 ${displayWord.word}`
                       : `收藏 ${displayWord.word}`
                   }
                   aria-pressed={displayWordStarred}
-                  onClick={() => handleToggleStar(displayWord.id)}
+                  onClick={() => handleToggleStar(displayWord.id, 'modal')}
                   className={[
                     'rounded-full border',
                     displayWordStarred
@@ -923,9 +1023,25 @@ export function VocabBankView() {
                       : 'border-hairline-default text-ink-tertiary',
                   ].join(' ')}
                 >
+                  <SparkleBurst
+                    burstKey={
+                      displayWordStarred &&
+                      starPulse?.wordId === displayWord.id &&
+                      starPulse.source === 'modal'
+                        ? starPulse.seq
+                        : 0
+                    }
+                    tone="gold"
+                    size={36}
+                  />
                   <StarBounceIcon
                     starred={displayWordStarred}
-                    pulseSeq={starPulse?.wordId === displayWord.id ? starPulse.seq : 0}
+                    pulseSeq={
+                      starPulse?.wordId === displayWord.id &&
+                      starPulse.source === 'modal'
+                        ? starPulse.seq
+                        : 0
+                    }
                     reducedMotion={reducedMotion}
                   />
                 </Button>
@@ -1027,7 +1143,17 @@ export function VocabBankView() {
                       <Button
                         variant={isSelectedExampleNormalPlaying ? 'pine' : 'secondary'}
                         size="sm"
-                        leftIcon={<Volume2 className="size-4" />}
+                        leftIcon={
+                          isSelectedExampleNormalPlaying ? (
+                            <AudioWaveform
+                              active
+                              bars={3}
+                              className="h-4 w-4 shrink-0"
+                            />
+                          ) : (
+                            <Volume2 className="size-4" />
+                          )
+                        }
                         data-playing={isSelectedExampleNormalPlaying ? 'true' : undefined}
                         onClick={() =>
                           handlePlayAudio(displayWord.exampleSentence, {
@@ -1050,6 +1176,15 @@ export function VocabBankView() {
                       <Button
                         variant={isSelectedExampleSlowPlaying ? 'pine' : 'ghost'}
                         size="sm"
+                        leftIcon={
+                          isSelectedExampleSlowPlaying ? (
+                            <AudioWaveform
+                              active
+                              bars={3}
+                              className="h-3.5 w-3.5 shrink-0"
+                            />
+                          ) : undefined
+                        }
                         aria-label="0.85x 慢速朗讀例句"
                         data-playing={isSelectedExampleSlowPlaying ? 'true' : undefined}
                         onClick={() =>

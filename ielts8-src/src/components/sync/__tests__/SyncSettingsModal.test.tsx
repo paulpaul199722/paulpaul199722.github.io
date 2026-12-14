@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AppStoreProvider } from '../../../context/AppStore';
+import * as soundFx from '../../../lib/soundFx';
 import {
   AI_KEY_STORAGE_KEY,
   createDefaultAppState,
@@ -83,6 +84,7 @@ describe('SyncSettingsModal', () => {
   afterEach(() => {
     cleanup();
     setSupabaseClientOverride(null);
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -602,5 +604,211 @@ describe('SyncSettingsModal', () => {
     expect(activePanel.className).not.toContain('pointer-events-none');
     expect(activePanel.style.pointerEvents).not.toBe('none');
     expect(screen.getByRole('button', { name: '立即同步' })).toBeTruthy();
+  });
+
+  it('triggers soundFx on tabs, 3 segmented radio groups, copy & save, celebrates synced status with pine SparkleBurst, and renders 3-bar AudioWaveform during speech preview', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    class FakePreviewUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      voice: SpeechSynthesisVoice | null = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+
+    const spokenUtterances: FakePreviewUtterance[] = [];
+    vi.stubGlobal('SpeechSynthesisUtterance', FakePreviewUtterance);
+    vi.stubGlobal('speechSynthesis', {
+      getVoices: () => [
+        {
+          name: 'Serena (Enhanced)',
+          voiceURI: 'Serena (Enhanced)',
+          lang: 'en-GB',
+          default: true,
+          localService: true,
+        } satisfies SpeechSynthesisVoice,
+      ],
+      cancel: vi.fn(),
+      resume: vi.fn(),
+      speak: vi.fn((u: FakePreviewUtterance) => {
+        spokenUtterances.push(u);
+      }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      onvoiceschanged: null,
+    });
+
+    const tapSpy = vi.spyOn(soundFx, 'playTap').mockImplementation(() => {});
+    const switchSpy = vi.spyOn(soundFx, 'playSwitch').mockImplementation(() => {});
+    const sparkleSpy = vi.spyOn(soundFx, 'playSparkle').mockImplementation(() => {});
+
+    render(
+      <AppStoreProvider>
+        <SyncSettingsModal open onClose={vi.fn()} initialSection="sync" />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 1. Background mount sync settles to 已同步 without firing manual-sync sparkle or chime
+    const syncBadgeSlot = document.querySelector('[data-sync-badge="true"]');
+    expect(syncBadgeSlot).not.toBeNull();
+    expect(syncBadgeSlot?.textContent).toContain('已同步');
+    expect(syncBadgeSlot?.querySelector('[data-sparkle-burst="true"]')).toBeNull();
+    expect(sparkleSpy).toHaveBeenCalledTimes(0);
+
+    // 2. Clicking "立即同步" and completing into 已同步 blooms pine SparkleBurst + playSparkle()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '立即同步' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(sparkleSpy).toHaveBeenCalledTimes(1);
+    const syncPineBurst = document
+      .querySelector('[data-sync-badge="true"]')
+      ?.querySelector('[data-sparkle-burst="true"][data-tone="pine"]');
+    expect(syncPineBurst).not.toBeNull();
+    expect(syncPineBurst?.querySelectorAll('[data-sparkle-ray]')).toHaveLength(6);
+
+    // 3. Copy profile button plays playTap()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '複製目前同步代號' }));
+      await Promise.resolve();
+    });
+    expect(tapSpy).toHaveBeenCalledTimes(1);
+
+    // 4. Switching between the 3 settings tabs triggers playSwitch() once per change
+    fireEvent.click(screen.getByRole('tab', { name: '發音與 AI' }));
+    expect(switchSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: '發音與 AI' }));
+    expect(switchSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: '備份與重設' }));
+    expect(switchSpy).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('tab', { name: '發音與 AI' }));
+    expect(switchSpy).toHaveBeenCalledTimes(3);
+
+    // 5. All 3 Segmented RadioGroups (Accent / Speech Rate / AI Provider) trigger playSwitch()
+    fireEvent.click(screen.getByRole('radio', { name: '美式 en-US' }));
+    expect(switchSpy).toHaveBeenCalledTimes(4);
+    fireEvent.click(screen.getByRole('radio', { name: '美式 en-US' }));
+    expect(switchSpy).toHaveBeenCalledTimes(4);
+
+    fireEvent.click(screen.getByRole('radio', { name: '0.85x' }));
+    expect(switchSpy).toHaveBeenCalledTimes(5);
+
+    fireEvent.click(screen.getByText('進階：自備 API Key 直連').closest('summary')!);
+    fireEvent.click(screen.getByRole('radio', { name: 'OpenAI' }));
+    expect(switchSpy).toHaveBeenCalledTimes(6);
+
+    // 6. Save AI settings button triggers playTap()
+    fireEvent.click(screen.getByRole('button', { name: '儲存設定' }));
+    expect(tapSpy).toHaveBeenCalledTimes(2);
+
+    // 7. Audio preview button renders active 3-bar AudioWaveform + .ui-audio-ripple while speaking
+    const previewBtn = screen.getByRole('button', { name: '試聽語音' });
+    expect(previewBtn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+    expect(previewBtn.getAttribute('data-playing')).toBeNull();
+
+    act(() => {
+      fireEvent.click(previewBtn);
+    });
+    expect(spokenUtterances).toHaveLength(1);
+    expect(previewBtn.getAttribute('data-playing')).toBe('true');
+    const previewWave = previewBtn.querySelector(
+      '[data-audio-waveform="true"][data-active="true"]',
+    );
+    expect(previewWave).not.toBeNull();
+    expect(previewWave?.querySelectorAll('[data-waveform-bar]')).toHaveLength(3);
+    expect(previewBtn.parentElement?.querySelector('.ui-audio-ripple')).not.toBeNull();
+
+    act(() => {
+      spokenUtterances[0].onend?.();
+    });
+    expect(previewBtn.getAttribute('data-playing')).toBeNull();
+    expect(previewBtn.querySelector('[data-audio-waveform="true"]')).toBeNull();
+    expect(previewBtn.parentElement?.querySelector('.ui-audio-ripple')).toBeNull();
+  });
+
+  it('does not trigger sync sparkle or chime when manual sync fails offline', async () => {
+    const state = createDefaultAppState('default');
+    saveLocalState(state);
+
+    const failingClient = {
+      from() {
+        return {
+          select() {
+            const chain = {
+              eq: () => chain,
+              order: () => chain,
+              then: (
+                resolve: (val: {
+                  data: null;
+                  error: { message: string };
+                }) => void,
+              ) =>
+                Promise.resolve({
+                  data: null,
+                  error: { message: 'Failed to fetch' },
+                }).then(resolve),
+            };
+            return chain;
+          },
+          upsert: async () => ({ error: { message: 'Failed to fetch' } }),
+          delete: () => ({
+            eq: () => ({
+              then: (r: (v: { error: { message: string } }) => void) =>
+                Promise.resolve({ error: { message: 'Failed to fetch' } }).then(r),
+            }),
+          }),
+        };
+      },
+      channel() {
+        const ch = { on: () => ch, subscribe: () => ch };
+        return ch;
+      },
+      removeChannel: async () => 'ok',
+    } as unknown as SupabaseClient;
+
+    setSupabaseClientOverride(failingClient);
+    const sparkleSpy = vi.spyOn(soundFx, 'playSparkle').mockImplementation(() => {});
+
+    render(
+      <AppStoreProvider>
+        <SyncSettingsModal open onClose={vi.fn()} initialSection="sync" />
+      </AppStoreProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '立即同步' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(sparkleSpy).toHaveBeenCalledTimes(0);
+    expect(
+      document
+        .querySelector('[data-sync-badge="true"]')
+        ?.querySelector('[data-sparkle-burst="true"]'),
+    ).toBeNull();
   });
 });

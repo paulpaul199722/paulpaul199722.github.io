@@ -27,10 +27,12 @@ import { useAppStore } from '../../context/AppStore';
 import { useSpeech } from '../../hooks/useSpeech';
 import {
   AnimatePresence,
+  AudioWaveform,
   EASE_OUT_EXPO,
   IS_TEST_ENV,
   MotionCollapse,
   SPRING_PILL,
+  SparkleBurst,
   TRANSITION_REDUCED,
   VIEW_SWAP_REDUCED_VARIANTS,
   m,
@@ -39,6 +41,7 @@ import {
   type Variants,
   type ViewDirection,
 } from '../../lib/motion';
+import { playSparkle, playSwitch, playTap } from '../../lib/soundFx';
 import {
   DEFAULT_AI_MODELS,
   DEFAULT_GEMINI_SKILL_NAME,
@@ -249,7 +252,7 @@ export function SyncSettingsModal({
     resetActiveProfile,
   } = useAppStore();
 
-  const { speak } = useSpeech({
+  const { speak, stop, isSpeaking } = useSpeech({
     accent: state.settings.accent,
     rate: state.settings.speechRate,
   });
@@ -264,6 +267,7 @@ export function SyncSettingsModal({
   const [profileInput, setProfileInput] = useState(state.settings.profileId);
   const [isSwitchingProfile, setIsSwitchingProfile] = useState(false);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
+  const [syncBurstKey, setSyncBurstKey] = useState(0);
   const [copiedProfile, setCopiedProfile] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{
     text: string;
@@ -300,6 +304,9 @@ export function SyncSettingsModal({
   const wasOpenRef = useRef(false);
   const lastProfileIdRef = useRef(state.settings.profileId);
   const aiDirtyRef = useRef(false);
+  const pendingSyncCelebrateRef = useRef(false);
+  const syncStatusRef = useRef(syncStatus);
+  syncStatusRef.current = syncStatus;
   const copiedTimerRef = useRef<number | null>(null);
   const lastSyncMessageRef = useRef<typeof syncMessage>(null);
   const lastDataMessageRef = useRef<typeof dataMessage>(null);
@@ -335,10 +342,19 @@ export function SyncSettingsModal({
   // Only reset active tab, draft fields, and inline banners when modal transitions closed -> open
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current;
+    const justClosed = !open && wasOpenRef.current;
     wasOpenRef.current = open;
-    if (!justOpened) return;
+    if (justClosed) {
+      pendingSyncCelebrateRef.current = false;
+      setSyncBurstKey(0);
+      stop();
+      return undefined;
+    }
+    if (!justOpened) return undefined;
 
     lastProfileIdRef.current = state.settings.profileId;
+    pendingSyncCelebrateRef.current = false;
+    setSyncBurstKey(0);
     setAiDirtyState(false);
 
     setActiveTab(initialSection);
@@ -378,7 +394,22 @@ export function SyncSettingsModal({
     state.settings.aiModel,
     state.settings.aiCustomBaseUrl,
     state.settings.aiApiKeyLocalOnly,
+    stop,
   ]);
+
+  // Trigger subtle pine sparkle + chime when manual "立即同步" settles into synced state
+  useEffect(() => {
+    if (
+      open &&
+      pendingSyncCelebrateRef.current &&
+      !isSyncingNow &&
+      syncStatus.state === 'synced'
+    ) {
+      pendingSyncCelebrateRef.current = false;
+      setSyncBurstKey((prev) => prev + 1);
+      playSparkle();
+    }
+  }, [open, isSyncingNow, syncStatus.state]);
 
   // Keep draft inputs aligned if the active profile ID changes while open, WITHOUT bouncing activeTab or clearing notices
   useEffect(() => {
@@ -404,7 +435,22 @@ export function SyncSettingsModal({
     state.settings.aiModel,
     state.settings.aiCustomBaseUrl,
     state.settings.aiApiKeyLocalOnly,
+    stop,
   ]);
+
+  // Trigger subtle pine sparkle + chime when manual "立即同步" settles into synced state
+  useEffect(() => {
+    if (
+      open &&
+      pendingSyncCelebrateRef.current &&
+      !isSyncingNow &&
+      syncStatus.state === 'synced'
+    ) {
+      pendingSyncCelebrateRef.current = false;
+      setSyncBurstKey((prev) => prev + 1);
+      playSparkle();
+    }
+  }, [open, isSyncingNow, syncStatus.state]);
 
   // Smoothly scroll the two-step inline danger confirmation into view when expanded
   useEffect(() => {
@@ -470,6 +516,7 @@ export function SyncSettingsModal({
   };
 
   const handleModalClose = () => {
+    stop();
     // Flush unsaved AI edits (e.g. pasted API key followed by Escape) with explicit feedback
     if (aiDirtyRef.current) {
       commitAiDraft('auto');
@@ -478,6 +525,7 @@ export function SyncSettingsModal({
   };
 
   const handleCopyProfile = async () => {
+    playTap();
     const ok = await copyText(state.settings.profileId);
     if (ok) {
       if (copiedTimerRef.current !== null) {
@@ -523,6 +571,7 @@ export function SyncSettingsModal({
   const handleSyncNow = async () => {
     setSyncMessage(null);
     setIsSyncingNow(true);
+    pendingSyncCelebrateRef.current = true;
     const ok = await syncNow();
     setIsSyncingNow(false);
 
@@ -530,14 +579,37 @@ export function SyncSettingsModal({
       const msg = '同步完成';
       setSyncMessage({ text: msg, tone: 'ok' });
       onToast?.(msg, 'success');
+      if (
+        pendingSyncCelebrateRef.current &&
+        syncStatusRef.current.state === 'synced'
+      ) {
+        pendingSyncCelebrateRef.current = false;
+        setSyncBurstKey((prev) => prev + 1);
+        playSparkle();
+      }
     } else {
+      pendingSyncCelebrateRef.current = false;
       const msg = '未能連接雲端，進度已保留於本機。';
       setSyncMessage({ text: msg, tone: 'warn' });
       onToast?.(msg, 'warning');
     }
   };
 
+  const handleAccentChange = (nextAccent: AccentLocale) => {
+    if (nextAccent === state.settings.accent) return;
+    playSwitch();
+    updateSettings({ accent: nextAccent });
+  };
+
+  const handleSpeechRateChange = (nextRate: SpeechRate) => {
+    if (nextRate === state.settings.speechRate) return;
+    playSwitch();
+    updateSettings({ speechRate: nextRate });
+  };
+
   const handleProviderChange = (nextProvider: AiProvider) => {
+    if (nextProvider === aiProvider) return;
+    playSwitch();
     const currentDefault = DEFAULT_AI_MODELS[aiProvider];
     const nextModel =
       !aiModel.trim() || aiModel.trim() === currentDefault
@@ -552,6 +624,7 @@ export function SyncSettingsModal({
   const handleSaveAiSettings = (event?: FormEvent) => {
     event?.preventDefault();
     if (!aiDirtyRef.current) return;
+    playTap();
     commitAiDraft('manual');
   };
 
@@ -685,6 +758,8 @@ export function SyncSettingsModal({
 
   const handleTabChange = (next: SyncModalSection) => {
     if (next === activeTab) return;
+    playSwitch();
+    setSyncBurstKey(0);
     setTabDirection(
       SETTINGS_TAB_ORDER[next] > SETTINGS_TAB_ORDER[activeTab] ? 1 : -1,
     );
@@ -705,9 +780,19 @@ export function SyncSettingsModal({
                 aria-hidden="true"
               />
               <span className="type-label text-ink-primary">同步狀態</span>
-              <Badge tone={getSyncBadgeTone(syncStatus.state)} size="sm">
-                {syncStatus.label}
-              </Badge>
+              <span
+                className="relative inline-flex items-center"
+                data-sync-badge="true"
+              >
+                <SparkleBurst
+                  burstKey={isSynced ? syncBurstKey : 0}
+                  tone="pine"
+                  size={34}
+                />
+                <Badge tone={getSyncBadgeTone(syncStatus.state)} size="sm">
+                  {syncStatus.label}
+                </Badge>
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 type-caption tabular-nums-data">
@@ -924,10 +1009,13 @@ export function SyncSettingsModal({
                   role="radio"
                   aria-checked={selected}
                   tabIndex={selected ? 0 : -1}
-                  onClick={() => updateSettings({ accent: val })}
+                  onClick={() => handleAccentChange(val)}
                   onKeyDown={(e) =>
-                    handleRadioGroupKeyDown(e, ACCENT_OPTIONS, idx, (next) =>
-                      updateSettings({ accent: next }),
+                    handleRadioGroupKeyDown(
+                      e,
+                      ACCENT_OPTIONS,
+                      idx,
+                      handleAccentChange,
                     )
                   }
                   className={segmentedOptionClass(selected, 'flex-1 sm:flex-none')}
@@ -967,10 +1055,13 @@ export function SyncSettingsModal({
                   role="radio"
                   aria-checked={selected}
                   tabIndex={selected ? 0 : -1}
-                  onClick={() => updateSettings({ speechRate: val })}
+                  onClick={() => handleSpeechRateChange(val)}
                   onKeyDown={(e) =>
-                    handleRadioGroupKeyDown(e, SPEECH_RATE_OPTIONS, idx, (next) =>
-                      updateSettings({ speechRate: next }),
+                    handleRadioGroupKeyDown(
+                      e,
+                      SPEECH_RATE_OPTIONS,
+                      idx,
+                      handleSpeechRateChange,
                     )
                   }
                   className={segmentedOptionClass(
@@ -1000,16 +1091,36 @@ export function SyncSettingsModal({
             <p className="type-caption">即時測試目前口音與語速設定。</p>
           </div>
           <div className="shrink-0">
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<Volume2 className="size-4" />}
-              onClick={() =>
-                speak('Consistent daily mitigation builds lasting lexical precision.')
-              }
-            >
-              試聽語音
-            </Button>
+            <span className="relative inline-flex">
+              {isSpeaking && (
+                <span
+                  aria-hidden="true"
+                  data-audio-ripple="true"
+                  className="pointer-events-none absolute inset-0 rounded-[var(--radius-control)] border border-pine-solid/55 ui-audio-ripple motion-reduce:animate-none"
+                />
+              )}
+              <Button
+                variant={isSpeaking ? 'pine' : 'secondary'}
+                size="sm"
+                data-playing={isSpeaking ? 'true' : undefined}
+                leftIcon={
+                  isSpeaking ? (
+                    <AudioWaveform
+                      active
+                      bars={3}
+                      className="h-4 w-4 shrink-0"
+                    />
+                  ) : (
+                    <Volume2 className="size-4" />
+                  )
+                }
+                onClick={() =>
+                  speak('Consistent daily mitigation builds lasting lexical precision.')
+                }
+              >
+                試聽語音
+              </Button>
+            </span>
           </div>
         </div>
       </div>
