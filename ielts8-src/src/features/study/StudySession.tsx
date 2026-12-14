@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ArrowLeft, CheckCircle2, Pause, Play } from 'lucide-react';
 import type {
   AccentLocale,
@@ -10,6 +18,19 @@ import type {
 import { useAppStore } from '../../context/AppStore';
 import { VOCAB_LIST } from '../../data/vocab';
 import { useSpeech, type UseSpeechReturn } from '../../hooks/useSpeech';
+import {
+  AnimatePresence,
+  DUR_FAST,
+  EASE_OUT_EXPO,
+  IS_TEST_ENV,
+  MotionCollapse,
+  MotionPop,
+  SPRING_SNAPPY,
+  TRANSITION_REDUCED,
+  m,
+  useIsPresent,
+  useReducedMotion,
+} from '../../lib/motion';
 import {
   FLOOR2_CARD_COUNT,
   MATURE_BOX_LEVEL,
@@ -45,6 +66,55 @@ function formatTimer(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+interface StudyCardTransitionSlotProps {
+  reducedMotion: boolean;
+  children: ReactNode;
+}
+
+const StudyCardTransitionSlot = forwardRef<HTMLDivElement, StudyCardTransitionSlotProps>(
+  function StudyCardTransitionSlot({ reducedMotion, children }, ref) {
+    const isPresent = useIsPresent();
+
+    return (
+      <m.div
+        ref={ref}
+        aria-hidden={!isPresent || undefined}
+        initial={
+          reducedMotion
+            ? { opacity: 0 }
+            : { x: 20, opacity: 0, scale: 0.985 }
+        }
+        animate={{
+          x: 0,
+          opacity: 1,
+          scale: 1,
+          transition: reducedMotion
+            ? TRANSITION_REDUCED
+            : {
+                ...SPRING_SNAPPY,
+                opacity: { duration: 0.17, ease: EASE_OUT_EXPO },
+              },
+        }}
+        exit={
+          reducedMotion
+            ? {
+                opacity: 0,
+                transition: { duration: 0.12, ease: EASE_OUT_EXPO },
+              }
+            : {
+                x: -16,
+                opacity: 0,
+                transition: { duration: DUR_FAST, ease: EASE_OUT_EXPO },
+              }
+        }
+        className={isPresent ? 'w-full' : 'w-full pointer-events-none select-none'}
+      >
+        {children}
+      </m.div>
+    );
+  }
+);
+
 export function StudySession({
   mode,
   allowExtraNew = false,
@@ -53,6 +123,7 @@ export function StudySession({
   onSessionComplete,
   onToast,
 }: StudySessionProps) {
+  const reducedMotion = useReducedMotion();
   const { state, recordWordReview, recordSessionComplete, toggleStarred, updateSettings } =
     useAppStore();
 
@@ -94,6 +165,7 @@ export function StudySession({
   const learnedNewIdsRef = useRef<Set<string>>(new Set());
   const nextAttemptKeyRef = useRef<number>(queue.length + 1);
   const completedSavedRef = useRef<boolean>(false);
+  const gradedAttemptKeysRef = useRef<Set<number>>(new Set());
 
   // Scroll cleanly to top whenever card index or completion state changes
   useEffect(() => {
@@ -206,6 +278,8 @@ export function StudySession({
   const handleGrade = useCallback(
     (rating: GradeRating, objectiveCorrect: boolean) => {
       if (!currentCard || isComplete) return;
+      if (gradedAttemptKeysRef.current.has(currentCard.attemptKey)) return;
+      gradedAttemptKeysRef.current.add(currentCard.attemptKey);
 
       const now = new Date();
       const prevProgress = latestProgressRef.current[currentCard.entry.id];
@@ -366,30 +440,32 @@ export function StudySession({
   if (queue.length === 0) {
     return (
       <div className="mx-auto max-w-2xl py-8 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
-        <Card elevation="raised" padding="lg" className="text-center space-y-5">
-          <div className="mx-auto inline-flex size-12 items-center justify-center rounded-full bg-pine-tint border border-pine-tint-border text-pine-ink">
-            <CheckCircle2 className="size-6" strokeWidth={1.75} aria-hidden="true" />
-          </div>
-          <div className="space-y-1.5">
-            <h1 className="type-title text-ink-primary">未有到期詞彙</h1>
-            <p className="type-body text-ink-secondary">
-              今日待溫詞單已全部完成，可返回首頁或查看進度儀表板。
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row justify-center gap-2.5 pt-1">
-            <Button variant="primary" size="md" onClick={onExit} className="sm:min-w-36 min-h-12">
-              返回
-            </Button>
-            <Button
-              variant="secondary"
-              size="md"
-              onClick={onNavigateDashboard}
-              className="sm:min-w-36 min-h-12"
-            >
-              儀表板
-            </Button>
-          </div>
-        </Card>
+        <MotionPop y={8} initialScale={0.97}>
+          <Card elevation="raised" padding="lg" className="text-center space-y-5">
+            <div className="mx-auto inline-flex size-12 items-center justify-center rounded-full bg-pine-tint border border-pine-tint-border text-pine-ink">
+              <CheckCircle2 className="size-6" strokeWidth={1.75} aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="type-title text-ink-primary">未有到期詞彙</h1>
+              <p className="type-body text-ink-secondary">
+                今日待溫詞單已全部完成，可返回首頁或查看進度儀表板。
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row justify-center gap-2.5 pt-1">
+              <Button variant="primary" size="md" onClick={onExit} className="sm:min-w-36 min-h-12">
+                返回
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={onNavigateDashboard}
+                className="sm:min-w-36 min-h-12"
+              >
+                儀表板
+              </Button>
+            </div>
+          </Card>
+        </MotionPop>
       </div>
     );
   }
@@ -515,61 +591,84 @@ export function StudySession({
           </div>
         </div>
 
-        {remainingSec === 0 && (
-          <p className="mt-2 text-center text-xs font-medium text-pine-ink">時間到</p>
-        )}
+        <MotionCollapse open={remainingSec === 0}>
+          <p className="pt-2 text-center text-xs font-medium text-pine-ink">時間到</p>
+        </MotionCollapse>
 
         {/* Inline 2-Step Early Exit Confirmation Bar (protects commute progress & streak) */}
-        {confirmExitOpen && (
-          <div
-            role="region"
-            aria-label="確認離開訓練"
-            className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text ui-answer-reveal"
-          >
-            <div className="min-w-0 space-y-0.5">
-              <p className="font-medium leading-snug">
-                {cardsReviewed > 0 ? `已完成 ${cardsReviewed} 張，確定離開？` : '確定離開？'}
-              </p>
-              {cardsReviewed > 0 && !existingTodayLog && (
-                <p className="text-xs leading-snug opacity-90">
-                  {cardsReviewed >= FLOOR2_CARD_COUNT
-                    ? '將保留今日打卡'
-                    : `再完成 ${FLOOR2_CARD_COUNT - cardsReviewed} 張即可打卡`}
+        <MotionCollapse open={confirmExitOpen}>
+          <div className="pt-3">
+            <div
+              role="region"
+              aria-label="確認離開訓練"
+              className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-[var(--radius-inner)] bg-status-warn-bg border border-status-warn-border px-4 py-3 text-sm text-status-warn-text"
+            >
+              <div className="min-w-0 space-y-0.5">
+                <p className="font-medium leading-snug">
+                  {cardsReviewed > 0 ? `已完成 ${cardsReviewed} 張，確定離開？` : '確定離開？'}
                 </p>
-              )}
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setConfirmExitOpen(false)}
-              >
-                繼續
-              </Button>
-              <Button
-                variant={cardsReviewed > 0 ? 'primary' : 'danger'}
-                size="sm"
-                onClick={handleConfirmSaveAndExit}
-              >
-                {cardsReviewed > 0 ? '儲存離開' : '離開'}
-              </Button>
+                {cardsReviewed > 0 && !existingTodayLog && (
+                  <p className="text-xs leading-snug opacity-90">
+                    {cardsReviewed >= FLOOR2_CARD_COUNT
+                      ? '將保留今日打卡'
+                      : `再完成 ${FLOOR2_CARD_COUNT - cardsReviewed} 張即可打卡`}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setConfirmExitOpen(false)}
+                >
+                  繼續
+                </Button>
+                <Button
+                  variant={cardsReviewed > 0 ? 'primary' : 'danger'}
+                  size="sm"
+                  onClick={handleConfirmSaveAndExit}
+                >
+                  {cardsReviewed > 0 ? '儲存離開' : '離開'}
+                </Button>
+              </div>
             </div>
           </div>
-        )}
+        </MotionCollapse>
       </header>
 
-      {/* Active Study Card */}
+      {/* Active Study Card with Directional Forward Slide Transition */}
       {currentCard && (
-        <StudyCardPrompt
-          key={`${currentCard.entry.id}-${currentCard.attemptKey}`}
-          item={currentCard}
-          isStarred={starredSet.has(currentCard.entry.id)}
-          onToggleStar={toggleStarred}
-          speech={speech}
-          geminiSkillName={state.settings.geminiSkillName}
-          onGrade={handleGrade}
-          onDraftChange={setHasUnsavedDraft}
-        />
+        <div className="relative -mx-1 px-1 pb-1 overflow-x-clip">
+          {IS_TEST_ENV ? (
+            <StudyCardPrompt
+              key={`${currentCard.entry.id}-${currentCard.attemptKey}`}
+              item={currentCard}
+              isStarred={starredSet.has(currentCard.entry.id)}
+              onToggleStar={toggleStarred}
+              speech={speech}
+              geminiSkillName={state.settings.geminiSkillName}
+              onGrade={handleGrade}
+              onDraftChange={setHasUnsavedDraft}
+            />
+          ) : (
+            <AnimatePresence mode="popLayout" initial={false}>
+              <StudyCardTransitionSlot
+                key={`${currentCard.entry.id}-${currentCard.attemptKey}`}
+                reducedMotion={Boolean(reducedMotion)}
+              >
+                <StudyCardPrompt
+                  item={currentCard}
+                  isStarred={starredSet.has(currentCard.entry.id)}
+                  onToggleStar={toggleStarred}
+                  speech={speech}
+                  geminiSkillName={state.settings.geminiSkillName}
+                  onGrade={handleGrade}
+                  onDraftChange={setHasUnsavedDraft}
+                />
+              </StudyCardTransitionSlot>
+            </AnimatePresence>
+          )}
+        </div>
       )}
     </div>
   );
