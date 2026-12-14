@@ -1,7 +1,7 @@
 import { Award, BarChart3, Calendar, CheckCircle2, Home, Volume2 } from 'lucide-react';
 import type { SessionMode, VocabEntry } from '../../types/ielts';
 import type { UseSpeechReturn } from '../../hooks/useSpeech';
-import { Badge, Button, type BadgeTone } from '../../components/ui';
+import { Badge, Button, Card, type BadgeTone } from '../../components/ui';
 
 export type ReviewOutcome =
   | 'matured'
@@ -74,58 +74,74 @@ export function StudyCompleteView({
   );
 
   const duration = splitStudyDuration(durationSec);
-  const streakDisplay = typeof currentStreak === 'number' && currentStreak > 0 ? currentStreak : null;
+  const streakDisplay =
+    typeof currentStreak === 'number' && currentStreak > 0 ? currentStreak : null;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8 py-4">
-      {/* Museum-Editorial Completion Plate */}
-      <section className="arch-sheet bg-paper-surface border border-hairline-default rounded-none p-6 sm:p-9 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-hairline-default">
-          <Badge tone="ok" size="md" className="rounded-[2px]">
-            <CheckCircle2 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+    <div className="mx-auto max-w-2xl space-y-6 py-4 sm:py-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
+      {/* Ceremonial Centered Completion Folio Card (Brilliant & stoic. iOS cadence) */}
+      <Card
+        as="section"
+        elevation="raised"
+        padding="lg"
+        className="space-y-6 sm:p-8"
+      >
+        {/* Centered Oxford Pine Seal + Title + Focal Streak/Accuracy Number */}
+        <div className="flex flex-col items-center text-center space-y-3">
+          <div className="inline-flex size-16 items-center justify-center rounded-full bg-pine-tint border border-pine-tint-border text-pine-ink">
+            <CheckCircle2 className="size-8" strokeWidth={1.75} aria-hidden="true" />
+          </div>
+
+          <Badge tone="ok" size="md">
             <span>{mode === 'daily10' ? '10 分鐘完成' : '2 分鐘完成'}</span>
           </Badge>
 
-          <span
-            translate="no"
-            className="font-ipa text-xs text-ink-muted tabular-nums-data tracking-wide"
-          >
-            BAND 8.0
-          </span>
-        </div>
-
-        {/* Monumental Session Summary Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
           <h1 className="type-title text-ink-primary">訓練完成</h1>
 
-          <div className="shrink-0 sm:text-right border-l sm:border-l-0 border-hairline-default pl-4 sm:pl-0">
-            <p className="type-caption text-ink-tertiary">
-              {streakDisplay !== null ? '連續' : '準確率'}
-            </p>
+          {/* Calm Focal Metric (Streak or Accuracy) */}
+          <div className="pt-1 space-y-0.5">
             {streakDisplay !== null ? (
-              <p className="mt-0.5 flex items-baseline sm:justify-end gap-1">
-                <span translate="no" className="type-display-num text-ink-primary">
-                  {String(streakDisplay).padStart(2, '0')}
-                </span>
-                <span className="font-sans text-sm text-ink-tertiary">日</span>
-              </p>
+              <>
+                <p className="type-caption text-ink-tertiary">連續學習</p>
+                <p className="flex items-baseline justify-center gap-1.5">
+                  <span
+                    translate="no"
+                    className="type-kpi text-4xl sm:text-[2.5rem] text-pine-ink"
+                  >
+                    {String(streakDisplay).padStart(2, '0')}
+                  </span>
+                  <span className="font-sans text-base font-medium text-ink-secondary">
+                    日
+                  </span>
+                </p>
+                <p className="type-caption text-ink-tertiary tabular-nums-data">
+                  本次準確率 {accuracyPercent}%
+                </p>
+              </>
             ) : (
-              <p className="mt-0.5 flex items-baseline sm:justify-end gap-0.5">
-                <span translate="no" className="type-display-num text-ink-primary">
-                  {accuracyPercent}
-                </span>
-                <span className="font-ipa text-base text-ink-tertiary">%</span>
-              </p>
+              <>
+                <p className="type-caption text-ink-tertiary">本次準確率</p>
+                <p className="flex items-baseline justify-center gap-0.5">
+                  <span
+                    translate="no"
+                    className="type-kpi text-4xl sm:text-[2.5rem] text-pine-ink"
+                  >
+                    {accuracyPercent}
+                  </span>
+                  <span className="font-ipa text-lg font-medium text-ink-secondary">%</span>
+                </p>
+              </>
             )}
           </div>
         </div>
 
+        {/* Box 5 Mature Graduation Callout */}
         {newlyMaturedEntries.length > 0 && (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-[2px] bg-pine-tint border border-pine-tint-border px-4 py-3 text-sm font-medium text-pine-ink"
+            className="flex items-start gap-2.5 rounded-[var(--radius-inner)] bg-pine-tint border border-pine-tint-border px-4 py-3 text-sm font-medium text-pine-ink"
           >
-            <Award className="size-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
+            <Award className="size-4 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
             <p className="min-w-0 leading-relaxed">
               晉升 Box 5 熟字（{newlyMaturedEntries.length}）：
               <span lang="en">
@@ -135,44 +151,44 @@ export function StudyCompleteView({
           </div>
         )}
 
-        {/* 1px Hairline Breakdown Ledger (Bodoni Moda numerals strictly for Latin/Arabic digits) */}
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] sm:grid-cols-4 gap-px bg-hairline-default border-y border-hairline-default">
-          <div className="bg-paper-surface py-4 px-3 sm:px-3.5 min-w-0">
-            <p className="type-caption text-ink-secondary truncate">卡片</p>
-            <p translate="no" className="mt-1.5 type-display-num text-ink-primary">
+        {/* Symmetrical Recessed Metric Grid (zero icons inside KPI tiles, zero nested cards) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0">
+            <p className="type-caption text-ink-tertiary truncate">複習張數</p>
+            <p translate="no" className="mt-1.5 type-kpi text-ink-primary">
               {cardsReviewed}
             </p>
           </div>
 
-          <div className="bg-paper-surface py-4 px-3 sm:px-3.5 min-w-0">
-            <p className="type-caption text-ink-secondary truncate">新詞</p>
-            <p translate="no" className="mt-1.5 type-display-num text-ink-primary">
+          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0">
+            <p className="type-caption text-ink-tertiary truncate">新詞數</p>
+            <p translate="no" className="mt-1.5 type-kpi text-ink-primary">
               {newWordsLearned}
             </p>
           </div>
 
-          <div className="bg-paper-surface py-4 px-3 sm:px-3.5 min-w-0">
-            <p className="type-caption text-ink-secondary truncate">準確率</p>
+          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0">
+            <p className="type-caption text-ink-tertiary truncate">準確率</p>
             <p className="mt-1.5 flex items-baseline gap-0.5">
-              <span translate="no" className="type-display-num text-ink-primary">
+              <span translate="no" className="type-kpi text-ink-primary">
                 {accuracyPercent}
               </span>
               <span className="font-ipa text-sm text-ink-tertiary">%</span>
             </p>
           </div>
 
-          <div className="bg-paper-surface py-4 px-3 sm:px-3.5 min-w-0">
-            <p className="type-caption text-ink-secondary truncate">時間</p>
+          <div className="rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-3.5 py-3.5 min-w-0">
+            <p className="type-caption text-ink-tertiary truncate">用時</p>
             <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1">
               {duration.mins > 0 && (
                 <>
-                  <span translate="no" className="type-display-num text-ink-primary">
+                  <span translate="no" className="type-kpi text-ink-primary">
                     {duration.mins}
                   </span>
                   <span className="font-sans text-xs text-ink-tertiary">分</span>
                 </>
               )}
-              <span translate="no" className="type-display-num text-ink-primary">
+              <span translate="no" className="type-kpi text-ink-primary">
                 {duration.mins > 0 ? String(duration.secs).padStart(2, '0') : duration.secs}
               </span>
               <span className="font-sans text-xs text-ink-tertiary">秒</span>
@@ -180,69 +196,80 @@ export function StudyCompleteView({
           </div>
         </div>
 
-        {/* Tomorrow Due Count (shown only when > 0) */}
+        {/* Tomorrow Due Preview Strip */}
         {typeof tomorrowDueCount === 'number' && tomorrowDueCount > 0 && (
-          <div className="flex items-center gap-2 text-sm text-ink-secondary">
-            <Calendar
-              className="size-4 shrink-0 text-pine-ink"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-            <p className="min-w-0 tabular-nums-data">
-              明日到期{' '}
-              <span className="font-medium text-ink-primary">{tomorrowDueCount} 詞</span>
-            </p>
+          <div className="flex items-center justify-between gap-3 rounded-[var(--radius-inner)] bg-paper-recessed border border-hairline-subtle px-4 py-3 text-sm">
+            <div className="flex items-center gap-2 text-ink-secondary min-w-0">
+              <Calendar
+                className="size-4 shrink-0 text-pine-ink"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span className="truncate">明日待溫預告</span>
+            </div>
+            <span className="font-medium text-ink-primary tabular-nums-data shrink-0">
+              {tomorrowDueCount} 詞
+            </span>
           </div>
         )}
 
-        {/* Crisp Primary & Secondary Return Actions */}
-        <div className="flex flex-col sm:flex-row gap-3 pt-1">
+        {/* Dual Return Actions: Primary CTA + Calm Secondary */}
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
           <Button
             variant="primary"
             size="md"
-            leftIcon={<Home className="size-4" strokeWidth={1.5} />}
+            leftIcon={<Home className="size-4" strokeWidth={1.75} />}
             onClick={onReturnHome}
-            className="sm:flex-1 min-h-12 rounded-[2px]"
+            className="sm:flex-1 min-h-12 text-base"
           >
-            返回
+            返回今日
           </Button>
           <Button
             variant="secondary"
             size="md"
-            leftIcon={<BarChart3 className="size-4" strokeWidth={1.5} />}
+            leftIcon={<BarChart3 className="size-4" strokeWidth={1.75} />}
             onClick={onNavigateDashboard}
-            className="sm:flex-1 min-h-12 rounded-[2px]"
+            className="sm:flex-1 min-h-12 text-base"
           >
-            儀表板
+            查看儀表板
           </Button>
         </div>
-      </section>
+      </Card>
 
-      {/* Open Hairline Ledger of Reviewed Words */}
+      {/* Session Vocabulary Recap List */}
       {reviewedEntries.length > 0 && (
-        <section
+        <Card
+          as="section"
+          elevation="raised"
+          padding="none"
           aria-labelledby="session-reviewed-heading"
-          className="arch-section border-t border-hairline-strong pt-6 space-y-3"
+          className="overflow-hidden"
         >
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 px-5 py-4 border-b border-hairline-subtle">
             <h2
               id="session-reviewed-heading"
               className="type-section text-ink-primary"
             >
-              本輪詞彙（{reviewedEntries.length}）
+              本輪詞彙回顧
             </h2>
+            <Badge tone="neutral" size="sm">
+              {reviewedEntries.length} 詞
+            </Badge>
           </div>
 
-          <ul className="arch-ledger divide-y divide-hairline-default border-y border-hairline-default bg-paper-surface">
+          <ul className="divide-y divide-hairline-subtle">
             {reviewedEntries.map((item) => {
               const { entry } = item;
               const outcome = resolveOutcome(item);
               const badgeMeta = OUTCOME_BADGE[outcome];
 
               return (
-                <li key={entry.id} className="px-4 sm:px-5 py-3.5 space-y-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0 flex-1 pt-1.5">
+                <li
+                  key={entry.id}
+                  className="px-5 py-3.5 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                       <span
                         lang="en"
                         className="type-ledger-word text-ink-primary break-words [overflow-wrap:anywhere]"
@@ -253,35 +280,39 @@ export function StudyCompleteView({
                         {entry.ipa}
                       </span>
                     </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge
-                        tone={badgeMeta.tone}
-                        size="sm"
-                        className="rounded-[2px] whitespace-nowrap"
-                      >
-                        {badgeMeta.label}
-                      </Badge>
-                      {speech.isSupported && (
-                        <button
-                          type="button"
-                          aria-label={`朗讀 ${entry.word}`}
-                          onClick={() => speech.speak(entry.word)}
-                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[2px] text-ink-secondary cursor-pointer ui-pressable motion-reduce:transition-none hover:bg-paper-hover hover:text-ink-primary"
-                        >
-                          <Volume2 className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
+                    <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
+                      {entry.zhMeaning}
+                    </p>
                   </div>
-                  <p className="text-sm text-ink-secondary leading-relaxed">
-                    {entry.zhMeaning}
-                  </p>
+
+                  <div className="flex items-center gap-2 shrink-0 pt-0.5">
+                    <Badge
+                      tone={badgeMeta.tone}
+                      size="sm"
+                      className="whitespace-nowrap"
+                    >
+                      {badgeMeta.label}
+                    </Badge>
+                    {speech.isSupported && (
+                      <button
+                        type="button"
+                        aria-label={`朗讀 ${entry.word}`}
+                        onClick={() => speech.speak(entry.word)}
+                        className="relative inline-flex min-h-11 min-w-11 pointer-fine:min-h-9 pointer-fine:min-w-9 items-center justify-center rounded-full border border-hairline-subtle bg-paper-recessed text-ink-secondary cursor-pointer ui-pressable ui-hover-control motion-reduce:transition-none"
+                      >
+                        <span
+                          className="pointer-fine:hidden absolute top-1/2 left-1/2 size-[max(100%,3rem)] -translate-x-1/2 -translate-y-1/2"
+                          aria-hidden="true"
+                        />
+                        <Volume2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 </li>
               );
             })}
           </ul>
-        </section>
+        </Card>
       )}
     </div>
   );
