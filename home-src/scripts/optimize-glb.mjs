@@ -46,8 +46,11 @@ const HOME_SRC_DIR = path.resolve(SCRIPT_DIR, '..');
 const DEFAULT_INPUT = path.join(HOME_SRC_DIR, 'blender', 'nordic_cabin_raw.glb');
 const DEFAULT_OUTPUT = path.join(HOME_SRC_DIR, 'public', 'models', 'nordic_cabin.glb');
 const DEFAULT_OUTPUT_MOBILE = path.join(HOME_SRC_DIR, 'public', 'models', 'nordic_cabin_mobile.glb');
-const DEFAULT_LIGHTMAP_SRC = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap.png');
+const DEFAULT_LIGHTMAP_PNG = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap.png');
 const DEFAULT_LIGHTMAP_DESKTOP = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap.webp');
+const DEFAULT_LIGHTMAP_SRC = fs.existsSync(DEFAULT_LIGHTMAP_PNG)
+  ? DEFAULT_LIGHTMAP_PNG
+  : DEFAULT_LIGHTMAP_DESKTOP;
 const DEFAULT_LIGHTMAP_MOBILE = path.join(HOME_SRC_DIR, 'public', 'textures', 'cabin_lightmap_mobile.webp');
 const DESKTOP_LIGHTMAP_QUALITY = 76;
 const DESKTOP_LIGHTMAP_MAX_BYTES = 520_000;

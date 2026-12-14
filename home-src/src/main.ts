@@ -562,6 +562,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     cutawayFactor: 0,
     isInterior: false,
     isMobile: initialReducedQuality,
+    cameraDistance: 32,
   };
 
   const japanWorldFrame: Mutable<JapanWorldFrameParams> = {
@@ -732,6 +733,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
     particlesFrame.cutawayFactor = 0;
     particlesFrame.isInterior = false;
     particlesFrame.isMobile = isReducedQuality;
+    particlesFrame.cameraDistance = originDistance;
     activeParticles.update(particlesFrame);
 
     // 4) Japanese Sanctuary world: Koi swimming, Shishi-odoshi 9s clack, Onsen steam & lanterns.
