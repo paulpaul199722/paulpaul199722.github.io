@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="仙台・藏王 2027">
+  <defs>
+    <linearGradient id="washi-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDFBF7" />
+      <stop offset="55%" stop-color="#F8F6F1" />
+      <stop offset="100%" stop-color="#F1ECE1" />
+    </linearGradient>
+    <linearGradient id="ridge-wash" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#1C1B19" stop-opacity="0.06" />
+      <stop offset="80%" stop-color="#1C1B19" stop-opacity="0.015" />
+      <stop offset="100%" stop-color="#1C1B19" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed warm unbleached washi paper -->
+  <rect width="512" height="512" fill="url(#washi-bg)" />
+
+  <!-- Subtle inset editorial frame hairline -->
+  <rect
+    x="34"
+    y="34"
+    width="444"
+    height="444"
+    rx="56"
+    fill="none"
+    stroke="#E5DFD2"
+    stroke-width="3"
+  />
+
+  <!-- Soft tapered ink wash beneath Zao ridge -->
+  <path
+    d="M 74 352 C 126 328 164 274 219 224 C 234 210 250 210 265 224 C 308 265 342 296 376 276 C 398 263 418 292 438 314 C 398 352 332 372 256 376 C 180 380 116 372 74 352 Z"
+    fill="url(#ridge-wash)"
+  />
+
+  <!-- Distant Ou mountain back contour -->
+  <path
+    d="M 88 308 C 136 286 170 260 208 244 C 244 229 280 242 326 268 C 364 290 398 258 430 278"
+    fill="none"
+    stroke="#9E988C"
+    stroke-width="4.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    stroke-opacity="0.7"
+  />
+
+  <!-- Primary sumi-ink mountain ridge contour -->
+  <path
+    d="M 74 352 C 126 328 164 274 219 224 C 234 210 250 210 265 224 C 308 265 342 296 376 276 C 398 263 418 292 438 314"
+    fill="none"
+    stroke="#1C1B19"
+    stroke-width="11"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Delicate snow-field topographic elevation lines -->
+  <path
+    d="M 108 380 C 166 356 210 330 258 346 C 308 363 356 346 408 364"
+    fill="none"
+    stroke="#6C675E"
+    stroke-width="4"
+    stroke-linecap="round"
+    stroke-opacity="0.72"
+  />
+  <path
+    d="M 154 404 C 216 388 292 390 364 402"
+    fill="none"
+    stroke="#9E988C"
+    stroke-width="3"
+    stroke-linecap="round"
+    stroke-opacity="0.6"
+  />
+
+  <!-- Vermilion hanko seal stamp (upper right negative space) -->
+  <g transform="translate(324, 100)">
+    <rect x="0" y="0" width="84" height="84" rx="10" fill="#B63A2B" />
+    <rect
+      x="8"
+      y="8"
+      width="68"
+      height="68"
+      rx="5"
+      fill="none"
+      stroke="#FDFBF7"
+      stroke-width="2.5"
+      stroke-opacity="0.88"
+    />
+    <!-- Minimalist carved snow-crest seal geometry -->
+    <g stroke="#FDFBF7" stroke-width="4.2" stroke-linecap="round" fill="none">
+      <line x1="42" y1="20" x2="42" y2="64" />
+      <line x1="23" y1="31" x2="61" y2="53" />
+      <line x1="61" y1="31" x2="23" y2="53" />
+      <circle cx="42" cy="42" r="5" fill="#B63A2B" stroke="#FDFBF7" stroke-width="3.2" />
+    </g>
+  </g>
+</svg>

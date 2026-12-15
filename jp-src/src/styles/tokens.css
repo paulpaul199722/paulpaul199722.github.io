@@ -1,0 +1,89 @@
+/* ==========================================================================
+   Washi Editorial & Nocturne Design Tokens
+   Default theme: [data-theme="washi"] (和紙墨韻)
+   Dark theme:    [data-theme="nocturne"] (銀山夜雪)
+   ========================================================================== */
+
+:root,
+[data-theme="washi"] {
+  color-scheme: light;
+
+  /* Core Washi surfaces & ink */
+  --w-bg: #F8F6F1;
+  --w-paper: #FDFBF7;
+  --w-map: #F3EFE6;
+  --w-sea: #EDE8DC;
+  --w-line: #E5DFD2;
+  --w-ink: #1C1B19;
+  --w-sub: #6C675E;
+  --w-faint: #9E988C;
+
+  /* Single vermilion stamp accent */
+  --w-accent: #B63A2B;
+  --w-accent-ink: #FFFFFF;
+  --w-accent-soft: rgba(182, 58, 43, 0.08);
+
+  /* Frosted paper glass & subtle elevation */
+  --w-glass: rgba(253, 251, 247, 0.94);
+  --w-shadow: 0 12px 32px rgba(28, 27, 25, 0.08);
+  --w-shadow-sm: 0 4px 14px rgba(28, 27, 25, 0.06);
+
+  /* Topographic map cartography */
+  --w-contour: rgba(28, 27, 25, 0.075);
+  --w-rail: rgba(28, 27, 25, 0.16);
+  --w-pin-halo: rgba(182, 58, 43, 0.42);
+
+  /* Interactive states */
+  --w-hover-bg: rgba(28, 27, 25, 0.04);
+  --w-active-bg: rgba(28, 27, 25, 0.07);
+  --w-focus-ring: rgba(182, 58, 43, 0.5);
+
+  /* Typography */
+  --w-font-serif: "Noto Serif TC", "Hiragino Mincho ProN", "Songti TC", Georgia, serif;
+  --w-font-sans: "Noto Sans TC", -apple-system, BlinkMacSystemFont, "PingFang HK", sans-serif;
+  --w-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Motion & layout */
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-press: 110ms;
+  --dur-fast: 160ms;
+  --dur-base: 220ms;
+  --dur-cam: 650ms;
+  --header-h: 48px;
+}
+
+[data-theme="nocturne"] {
+  color-scheme: dark;
+
+  /* Nocturne surfaces & ink */
+  --w-bg: #0D1117;
+  --w-paper: #141A23;
+  --w-map: #0A0E14;
+  --w-sea: #0E1622;
+  --w-line: rgba(230, 237, 243, 0.11);
+  --w-ink: #EDF2F7;
+  --w-sub: #8E9BAE;
+  --w-faint: #5C697B;
+
+  /* Warm lantern gold accent */
+  --w-accent: #D6A55C;
+  --w-accent-ink: #0D1117;
+  --w-accent-soft: rgba(214, 165, 92, 0.14);
+
+  /* Frosted night glass & elevation */
+  --w-glass: rgba(20, 26, 35, 0.92);
+  --w-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  --w-shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32);
+
+  /* Topographic map cartography */
+  --w-contour: rgba(237, 242, 247, 0.065);
+  --w-rail: rgba(237, 242, 247, 0.14);
+  --w-pin-halo: rgba(214, 165, 92, 0.45);
+
+  /* Interactive states */
+  --w-hover-bg: rgba(237, 242, 247, 0.06);
+  --w-active-bg: rgba(237, 242, 247, 0.10);
+  --w-focus-ring: rgba(214, 165, 92, 0.55);
+}

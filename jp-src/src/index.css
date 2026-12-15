@@ -1,0 +1,410 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+@import "./styles/tokens.css";
+
+@theme inline {
+  --font-serif: var(--w-font-serif);
+  --font-sans: var(--w-font-sans);
+  --font-mono: var(--w-font-mono);
+
+  --color-washi-bg: var(--w-bg);
+  --color-washi-paper: var(--w-paper);
+  --color-washi-map: var(--w-map);
+  --color-washi-sea: var(--w-sea);
+  --color-washi-line: var(--w-line);
+  --color-washi-ink: var(--w-ink);
+  --color-washi-sub: var(--w-sub);
+  --color-washi-faint: var(--w-faint);
+  --color-washi-accent: var(--w-accent);
+  --color-washi-accent-ink: var(--w-accent-ink);
+  --color-washi-accent-soft: var(--w-accent-soft);
+}
+
+/* ==========================================================================
+   Base Platform & Mobile-Native Layer
+   ========================================================================== */
+
+@layer base {
+  html {
+    block-size: 100%;
+    background-color: var(--w-bg);
+    color: var(--w-ink);
+    font-family: var(--w-font-sans);
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+    text-wrap: pretty;
+    line-break: strict;
+    scroll-padding-block-start: 4rem;
+  }
+
+  body {
+    margin: 0;
+    min-block-size: 100dvh;
+    background-color: var(--w-bg);
+    color: var(--w-ink);
+    overscroll-behavior: none;
+    overflow-x: clip;
+  }
+
+  #root {
+    min-block-size: 100dvh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role="button"] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--w-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--w-accent-soft);
+    color: var(--w-ink);
+  }
+}
+
+/* Prevent iOS Safari auto-zoom on coarse-pointer inputs without disabling zoom */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1rem);
+  }
+}
+
+/* ==========================================================================
+   Typography, Scroll & Safe-Area Utilities
+   ========================================================================== */
+
+.font-serif {
+  font-family: var(--w-font-serif);
+}
+
+.font-sans {
+  font-family: var(--w-font-sans);
+}
+
+.font-mono {
+  font-family: var(--w-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.scroll-contain {
+  overscroll-behavior: contain;
+}
+
+.app-dvh {
+  block-size: 100dvh;
+}
+
+.app-main-dvh {
+  block-size: calc(100dvh - var(--header-h));
+}
+
+.safe-top {
+  padding-block-start: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-block-end: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-bottom-pad {
+  padding-block-end: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+.safe-bottom-margin {
+  margin-block-end: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-x {
+  padding-inline-start: env(safe-area-inset-left, 0px);
+  padding-inline-end: env(safe-area-inset-right, 0px);
+}
+
+.washi-press {
+  transition: transform var(--dur-press) var(--ease-out),
+    opacity var(--dur-press) ease,
+    background-color var(--dur-fast) ease;
+}
+
+.washi-press:active {
+  transform: scale(0.97);
+}
+
+/* ==========================================================================
+   Map Camera & Quiet Entrance Animations
+   ========================================================================== */
+
+.map-cam {
+  transition: transform var(--dur-cam) var(--ease-out-expo);
+}
+
+.soft-in {
+  animation: washi-soft-in var(--dur-base) var(--ease-out-expo);
+}
+
+@keyframes washi-soft-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes washi-pulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+@keyframes washi-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.pin-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: washi-pulse 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* ==========================================================================
+   Leaflet Washi & Nocturne Tile Filters, Pins & Attribution
+   ========================================================================== */
+
+.leaflet-container {
+  background-color: var(--w-map);
+  font-family: var(--w-font-sans);
+  color: var(--w-ink);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.leaflet-container:focus-visible {
+  outline: 2px solid var(--w-accent);
+  outline-offset: -2px;
+}
+
+.leaflet-washi-tiles .leaflet-tile-pane {
+  filter: sepia(0.24) saturate(0.68) brightness(0.99) contrast(0.95);
+}
+
+.leaflet-nocturne-tiles .leaflet-tile-pane {
+  filter: invert(0.94) hue-rotate(196deg) saturate(0.62) brightness(0.86) contrast(0.94);
+}
+
+/* Strip Leaflet default divIcon white box so custom pins stay razor-clean */
+.leaflet-div-icon.washi-pin-icon,
+.leaflet-div-icon.washi-pin-wrapper,
+.leaflet-div-icon.washi-pin {
+  background: transparent;
+  border: 0;
+}
+
+.washi-pin {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 9999px;
+  background-color: var(--w-paper);
+  border: 1.5px solid var(--w-ink);
+  color: var(--w-ink);
+  font-family: var(--w-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(28, 27, 25, 0.14);
+  transition: transform var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: pointer;
+}
+
+.washi-pin:active {
+  transform: scale(0.94);
+}
+
+.washi-pin--active,
+.washi-pin.is-active {
+  inline-size: 32px;
+  block-size: 32px;
+  background-color: var(--w-accent);
+  border-color: var(--w-accent);
+  color: var(--w-accent-ink);
+  font-size: 12px;
+  box-shadow: 0 4px 12px rgba(28, 27, 25, 0.22);
+}
+
+.washi-pin-halo {
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  background-color: var(--w-accent);
+  opacity: 0.42;
+  pointer-events: none;
+  animation: washi-pulse 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.washi-pin--active:not(:has(.washi-pin-halo))::before,
+.washi-pin.is-active:not(:has(.washi-pin-halo))::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  background-color: var(--w-accent);
+  opacity: 0.42;
+  pointer-events: none;
+  animation: washi-pulse 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.washi-pin-label {
+  position: absolute;
+  inset-block-end: calc(100% + 7px);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-family: var(--w-font-serif);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--w-ink);
+  text-shadow:
+    0 0 4px var(--w-map),
+    0 0 4px var(--w-map),
+    1px 1px 0 var(--w-map),
+    -1px -1px 0 var(--w-map),
+    1px -1px 0 var(--w-map),
+    -1px 1px 0 var(--w-map);
+  pointer-events: none;
+}
+
+/* Minimal editorial Leaflet attribution */
+.leaflet-control-attribution {
+  background: var(--w-glass) !important;
+  color: var(--w-faint) !important;
+  font-family: var(--w-font-sans);
+  font-size: 10px !important;
+  line-height: 1.4 !important;
+  padding-block: 2px !important;
+  padding-inline: 6px !important;
+  border-start-start-radius: 6px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.leaflet-control-attribution a {
+  color: var(--w-sub) !important;
+  text-decoration: none;
+}
+
+.leaflet-control-attribution svg.leaflet-attribution-flag {
+  display: none !important;
+}
+
+/* ==========================================================================
+   Pointer-Capability Gated Hover Rules (Zero Sticky Hover on Touch)
+   ========================================================================== */
+
+@media (hover: hover) and (pointer: fine) {
+  .washi-pin:hover {
+    transform: scale(1.08);
+  }
+
+  .washi-interactive:hover {
+    background-color: var(--w-hover-bg);
+  }
+
+  .washi-link:hover {
+    opacity: 0.72;
+  }
+
+  .leaflet-control-attribution a:hover {
+    color: var(--w-ink) !important;
+    text-decoration: underline;
+  }
+}
+
+/* ==========================================================================
+   Reduced Motion Guard (Keep Subtle Opacity Cues, Drop Movement/Loops)
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .washi-pin-halo,
+  .washi-pin--active:not(:has(.washi-pin-halo))::before,
+  .washi-pin.is-active:not(:has(.washi-pin-halo))::before,
+  .pin-ring {
+    animation: none !important;
+    opacity: 0.22;
+  }
+
+  .map-cam {
+    transition-duration: 0.01ms !important;
+  }
+
+  .soft-in {
+    animation: washi-fade-only 140ms ease-out !important;
+  }
+
+  .washi-press,
+  .washi-pin {
+    transition-duration: 0.01ms !important;
+  }
+}

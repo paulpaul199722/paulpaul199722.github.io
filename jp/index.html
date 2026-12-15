@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-HK" data-theme="washi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <title>仙台・藏王 2027 — 冬日旅程手冊</title>
+    <meta
+      name="description"
+      content="仙台、藏王樹冰、銀山溫泉、松島與秋保 6 日冬日旅程手冊，內建離線和紙地圖、景點美食索引、搶票倒數與日文電郵生成器。"
+    />
+
+    <!-- Adaptive Washi / Nocturne Theme Chrome -->
+    <meta name="color-scheme" content="light dark" />
+    <meta id="meta-theme-color" name="theme-color" content="#F8F6F1" />
+
+    <!-- Apple iOS Home Screen PWA Meta Tags -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="仙台・藏王 2027" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/jp/apple-touch-icon.png" />
+
+    <!-- Icons & PWA Manifest -->
+    <link rel="icon" type="image/svg+xml" href="/jp/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/jp/icon-192.png" />
+    <link rel="manifest" href="/jp/manifest.json" />
+
+    <!-- Zero-FOUC Theme Bootstrap -->
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('jp_sendai_2027_state_v1');
+          if (!raw) return;
+          var parsed = JSON.parse(raw);
+          if (parsed && parsed.theme === 'nocturne') {
+            document.documentElement.dataset.theme = 'nocturne';
+            var metaTheme = document.getElementById('meta-theme-color');
+            if (metaTheme) metaTheme.setAttribute('content', '#0D1117');
+            var appleStatus = document.querySelector(
+              'meta[name="apple-mobile-web-app-status-bar-style"]'
+            );
+            if (appleStatus) appleStatus.setAttribute('content', 'black-translucent');
+          }
+        } catch (e) {
+          // Ignore storage exceptions in restricted webviews
+        }
+      })();
+    </script>
+
+    <!-- Washi Editorial Typography: Noto Serif TC & Noto Sans TC -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@500;600;700&display=swap"
+    />
+    <script type="module" crossorigin src="/jp/assets/index-GI9h6zbp.js"></script>
+    <link rel="modulepreload" crossorigin href="/jp/assets/vendor-PY8vvcCh.js">
+    <link rel="modulepreload" crossorigin href="/jp/assets/trip-data-B3ZNe_k1.js">
+    <link rel="modulepreload" crossorigin href="/jp/assets/supabase-BrMsc3Or.js">
+    <link rel="modulepreload" crossorigin href="/jp/assets/motion-DzqJpe7B.js">
+    <link rel="modulepreload" crossorigin href="/jp/assets/leaflet-B4HE5FAY.js">
+    <link rel="stylesheet" crossorigin href="/jp/assets/index-DsCPNvlL.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

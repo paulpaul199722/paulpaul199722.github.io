@@ -1,0 +1,32 @@
+{
+  "name": "仙台・藏王 2027 — 冬日旅程手冊",
+  "short_name": "仙台・藏王",
+  "description": "仙台、藏王樹冰、銀山溫泉、松島與秋保 6 日冬日旅程手冊與離線地圖。",
+  "lang": "zh-HK",
+  "start_url": "/jp/",
+  "scope": "/jp/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F8F6F1",
+  "theme_color": "#F8F6F1",
+  "icons": [
+    {
+      "src": "/jp/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/jp/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/jp/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
