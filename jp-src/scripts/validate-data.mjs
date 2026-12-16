@@ -22,31 +22,33 @@ const VAULT_PATH = path.join(SRC_DIR, 'data', 'igVault.json');
 const COORDS_SENDAI_PATH = path.join(SRC_DIR, 'data', 'coordsSendai.ts');
 const COORDS_YAMAGATA_PATH = path.join(SRC_DIR, 'data', 'coordsYamagata.ts');
 const HOTEL_PICKER_PATH = path.join(SRC_DIR, 'data', 'hotelPickerData.ts');
+const HOTELS_FEATURE_DIR = path.join(SRC_DIR, 'features', 'hotels');
+const HOTELS_PUBLIC_DIR = path.join(PUBLIC_DIR, 'images', 'hotels');
 
 const EXPECTED_PLACE_COUNT = 49; // 48 original + 榴岡天満宮 (place-tsutsujigaoka-tenmangu)
 const EXPECTED_FOOD_COUNT = 26;
 const EXPECTED_SHARED_GROUP_COUNT = 3;
 const EXPECTED_SHARED_LINK_COUNT = 18;
-const EXPECTED_HOTEL_PICKER_COUNT = 11;
-const EXPECTED_HOTEL_PHOTO_COUNT = 33;
-const VALID_HOTEL_AVAILABILITIES = new Set([
-  'available',
-  'official_only',
-  'sold_out_watch',
-  'check_live',
-]);
+const MIN_HOTEL_PHOTOS = 6;
+const MAX_HOTEL_PHOTOS = 8;
+const MIN_HOTEL_PHOTO_BYTES = 12288;
+const VALID_LIVE_HOTEL_AVAILABILITIES = new Set(['available', 'official_only']);
 const EXPECTED_HOTEL_ORDER = [
   'sendai-metropolitan-east',
-  'zao-rurikura',
-  'zao-wakamatsuya',
-  'zao-kokusai',
-  'zao-shiki',
-  'zao-tsuruya',
-  'zao-miyamaso',
-  'zao-sou',
-  'zao-oomiya',
+  'zao-zenshichi',
   'zao-waldberg',
-  'zao-lucent',
+  'zao-astoria',
+  'zao-largent',
+  'zao-hakuginso',
+  'zao-oomiya',
+];
+const FORBIDDEN_HOTEL_V2_RULES = [
+  { label: 'jpy-symbol', re: /[¥￥]/ },
+  { label: 'jpy-code', re: /\bJPY\b/i },
+  { label: 'jpy-zh', re: /(?:日圓|日元|円)/ },
+  { label: 'couple-private-onsen', re: /情侶私湯/ },
+  { label: 'sold-out-label', re: /暫滿/ },
+  { label: 'sold-out-status', re: /sold_out_watch/ },
 ];
 
 const VALID_DAY_IDS = new Set(['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'BACKUP']);
@@ -188,11 +190,28 @@ function loadHotelPickerItems(filePath) {
 
 function validateHotelPickerData(errors) {
   let validatedHotels = 0;
+  let validatedSendai = 0;
+  let validatedZao = 0;
   let validatedPhotos = 0;
 
   if (!fs.existsSync(HOTEL_PICKER_PATH)) {
     errors.push(`Missing hotelPickerData.ts at ${HOTEL_PICKER_PATH}`);
-    return { validatedHotels, validatedPhotos };
+    return { validatedHotels, validatedSendai, validatedZao, validatedPhotos };
+  }
+
+  // Scan hotelPickerData.ts & src/features/hotels/*.tsx for V2 forbidden strings (0 JPY/¥/日圓/情侶私湯/暫滿)
+  const hotelV2Files = [
+    HOTEL_PICKER_PATH,
+    ...walkFiles(HOTELS_FEATURE_DIR).filter((f) => f.endsWith('.tsx') || f.endsWith('.ts')),
+  ];
+  for (const filePath of hotelV2Files) {
+    const rel = path.relative(JP_SRC_ROOT, filePath).split(path.sep).join('/');
+    const sourceText = fs.readFileSync(filePath, 'utf8');
+    for (const rule of FORBIDDEN_HOTEL_V2_RULES) {
+      if (rule.re.test(sourceText)) {
+        errors.push(`Hotel V2 forbidden token (${rule.label}) found in ${rel}`);
+      }
+    }
   }
 
   let items;
@@ -200,17 +219,17 @@ function validateHotelPickerData(errors) {
     items = loadHotelPickerItems(HOTEL_PICKER_PATH);
   } catch (err) {
     errors.push(`Failed to load HOTEL_PICKER_ITEMS from ${HOTEL_PICKER_PATH}: ${err.message}`);
-    return { validatedHotels, validatedPhotos };
+    return { validatedHotels, validatedSendai, validatedZao, validatedPhotos };
   }
 
   if (!Array.isArray(items)) {
     errors.push('HOTEL_PICKER_ITEMS must be an array');
-    return { validatedHotels, validatedPhotos };
+    return { validatedHotels, validatedSendai, validatedZao, validatedPhotos };
   }
 
-  if (items.length !== EXPECTED_HOTEL_PICKER_COUNT) {
+  if (items.length !== EXPECTED_HOTEL_ORDER.length) {
     errors.push(
-      `Expected exact ${EXPECTED_HOTEL_PICKER_COUNT} hotels in HOTEL_PICKER_ITEMS, found ${items.length}`,
+      `Expected exact ${EXPECTED_HOTEL_ORDER.length} live-available hotels in HOTEL_PICKER_ITEMS, found ${items.length}`,
     );
   }
 
@@ -222,6 +241,7 @@ function validateHotelPickerData(errors) {
   }
 
   const seenIds = new Set();
+  const seenTripIds = new Set();
   for (let idx = 0; idx < items.length; idx += 1) {
     const item = items[idx];
     const id = item?.id || `index-${idx}`;
@@ -236,6 +256,11 @@ function validateHotelPickerData(errors) {
     const emojiMatches = serialized.match(EMOJI_RE);
     if (emojiMatches && emojiMatches.length > 0) {
       errors.push(`Emoji violation in HOTEL_PICKER_ITEMS[${id}]: ${[...new Set(emojiMatches)].join(', ')}`);
+    }
+    for (const rule of FORBIDDEN_HOTEL_V2_RULES) {
+      if (rule.re.test(serialized)) {
+        errors.push(`Hotel V2 forbidden token (${rule.label}) in HOTEL_PICKER_ITEMS[${id}]`);
+      }
     }
 
     for (const field of ['nameZh', 'nameJp']) {
@@ -256,8 +281,10 @@ function validateHotelPickerData(errors) {
       errors.push(`Hotel ${id} expected guests === 2, got ${item.guests}`);
     }
 
-    if (!VALID_HOTEL_AVAILABILITIES.has(item.availability)) {
-      errors.push(`Invalid availability "${item.availability}" on hotel ${id}`);
+    if (!VALID_LIVE_HOTEL_AVAILABILITIES.has(item.availability)) {
+      errors.push(
+        `Hotel ${id} must have live availability (available/official_only), got "${item.availability}"`,
+      );
     }
     if (typeof item.availabilityLabel !== 'string' || !item.availabilityLabel.trim()) {
       errors.push(`Missing availabilityLabel on hotel ${id}`);
@@ -265,8 +292,8 @@ function validateHotelPickerData(errors) {
     if (typeof item.mealPlan !== 'string' || !item.mealPlan.trim()) {
       errors.push(`Missing mealPlan on hotel ${id}`);
     }
-    if (typeof item.priceNote !== 'string' || !item.priceNote.trim()) {
-      errors.push(`Missing priceNote on hotel ${id}`);
+    if (typeof item.priceNote !== 'string') {
+      errors.push(`Invalid priceNote on hotel ${id}`);
     }
     if (typeof item.ropewayDistance !== 'string' || !item.ropewayDistance.trim()) {
       errors.push(`Missing ropewayDistance on hotel ${id}`);
@@ -280,11 +307,14 @@ function validateHotelPickerData(errors) {
     if (typeof item.privateOnsenLabel !== 'string' || !item.privateOnsenLabel.trim()) {
       errors.push(`Missing privateOnsenLabel on hotel ${id}`);
     }
-    if (!Array.isArray(item.highlights) || item.highlights.length < 2 || item.highlights.length > 3) {
-      errors.push(`Hotel ${id} must have 2–3 highlights, found ${item.highlights?.length ?? 0}`);
+    if (!Array.isArray(item.highlights) || item.highlights.length > 1) {
+      errors.push(`Hotel ${id} V2 highlights must have 0–1 short item, found ${item.highlights?.length ?? 'non-array'}`);
+    } else if (item.highlights.length === 1 && [...item.highlights[0]].length > 14) {
+      errors.push(`Hotel ${id} highlight exceeds 14 chars: "${item.highlights[0]}"`);
     }
 
     if (item.region === 'sendai') {
+      validatedSendai += 1;
       if (item.checkIn !== '2027-01-27' || item.checkOut !== '2027-01-30' || item.nights !== 3) {
         errors.push(`Sendai hotel ${id} must be 2027-01-27..2027-01-30 (3N)`);
       }
@@ -295,17 +325,17 @@ function validateHotelPickerData(errors) {
         errors.push(`Sendai hotel ${id} has unexpected addressJp: "${item.addressJp}"`);
       }
     } else if (item.region === 'zao') {
+      validatedZao += 1;
       if (item.checkIn !== '2027-01-30' || item.checkOut !== '2027-02-01' || item.nights !== 2) {
         errors.push(`Zao hotel ${id} must be 2027-01-30..2027-02-01 (2N)`);
       }
-      if (item.rank !== idx) {
-        errors.push(`Zao hotel ${id} expected rank ${idx}, got ${item.rank}`);
+      if (item.rank !== validatedZao) {
+        errors.push(`Zao hotel ${id} expected rank ${validatedZao}, got ${item.rank}`);
       }
       if (
         typeof item.addressJp !== 'string' ||
         !item.addressJp.startsWith('山形県山形市蔵王温泉') ||
-        item.addressJp.includes('宮城') ||
-        item.addressJp.includes('遠刈田')
+        /(?:宮城|遠刈田|蔵王町|刈田郡)/.test(item.addressJp)
       ) {
         errors.push(`Zao hotel ${id} addressJp must be Yamagata Zao Onsen only, got "${item.addressJp}"`);
       }
@@ -351,10 +381,13 @@ function validateHotelPickerData(errors) {
         if (params.get('adult') !== '2' || params.get('curr') !== 'HKD') {
           errors.push(`Hotel ${id} tripComUrl missing adult=2 or curr=HKD`);
         }
-        if (item.tripComHotelId) {
-          if (!/^\d+$/.test(item.tripComHotelId)) {
-            errors.push(`Hotel ${id} tripComHotelId must be numeric, got "${item.tripComHotelId}"`);
+        if (!item.tripComHotelId || !/^\d+$/.test(item.tripComHotelId)) {
+          errors.push(`Hotel ${id} tripComHotelId must be verified numeric string, got "${item.tripComHotelId}"`);
+        } else {
+          if (seenTripIds.has(item.tripComHotelId)) {
+            errors.push(`Duplicate tripComHotelId across HOTEL_PICKER_ITEMS: ${item.tripComHotelId}`);
           }
+          seenTripIds.add(item.tripComHotelId);
           if (params.get('hotelId') !== item.tripComHotelId) {
             errors.push(`Hotel ${id} tripComUrl hotelId does not match tripComHotelId`);
           }
@@ -368,25 +401,32 @@ function validateHotelPickerData(errors) {
       errors.push(`Invalid officialUrl on hotel ${id}: "${item.officialUrl}"`);
     }
 
-    // Local verified JPEG photo check (3 per hotel = 33 files total)
-    if (!Array.isArray(item.photos) || item.photos.length !== 3) {
-      errors.push(`Hotel ${id} must have exact 3 photos, found ${item.photos?.length ?? 0}`);
+    // Local verified JPEG photo check (6..8 per hotel, > 12KB valid JPEG)
+    if (
+      !Array.isArray(item.photos) ||
+      item.photos.length < MIN_HOTEL_PHOTOS ||
+      item.photos.length > MAX_HOTEL_PHOTOS
+    ) {
+      errors.push(
+        `Hotel ${id} must have ${MIN_HOTEL_PHOTOS}–${MAX_HOTEL_PHOTOS} photos, found ${item.photos?.length ?? 0}`,
+      );
     } else {
       item.photos.forEach((photo, photoIdx) => {
-        const expectedSrc = `/jp/images/hotels/${id}/0${photoIdx + 1}.jpg`;
+        const num = String(photoIdx + 1).padStart(2, '0');
+        const expectedSrc = `/jp/images/hotels/${id}/${num}.jpg`;
         if (photo?.src !== expectedSrc) {
           errors.push(`Hotel ${id} photo[${photoIdx}].src="${photo?.src}", expected "${expectedSrc}"`);
         }
         if (typeof photo?.caption !== 'string' || !photo.caption.trim()) {
           errors.push(`Hotel ${id} photo[${photoIdx}] missing caption`);
         }
-        const diskPath = path.join(PUBLIC_DIR, 'images', 'hotels', id, `0${photoIdx + 1}.jpg`);
+        const diskPath = path.join(HOTELS_PUBLIC_DIR, id, `${num}.jpg`);
         if (!fs.existsSync(diskPath)) {
           errors.push(`Missing local hotel photo on disk: ${path.relative(JP_SRC_ROOT, diskPath)}`);
         } else {
           const stat = fs.statSync(diskPath);
-          if (stat.size <= 10240) {
-            errors.push(`Hotel photo too small (<=10KB): ${diskPath} (${stat.size}B)`);
+          if (stat.size <= MIN_HOTEL_PHOTO_BYTES) {
+            errors.push(`Hotel photo too small (<=${MIN_HOTEL_PHOTO_BYTES}B): ${diskPath} (${stat.size}B)`);
           }
           const fd = fs.openSync(diskPath, 'r');
           const magic = Buffer.alloc(2);
@@ -402,13 +442,16 @@ function validateHotelPickerData(errors) {
     }
   }
 
-  if (validatedPhotos !== EXPECTED_HOTEL_PHOTO_COUNT) {
-    errors.push(
-      `Expected exact ${EXPECTED_HOTEL_PHOTO_COUNT} valid local hotel JPEGs, found ${validatedPhotos}`,
-    );
+  // Ensure zero orphan hotel photo directories exist under jp-src/public/images/hotels/
+  if (fs.existsSync(HOTELS_PUBLIC_DIR)) {
+    for (const entry of fs.readdirSync(HOTELS_PUBLIC_DIR, { withFileTypes: true })) {
+      if (entry.isDirectory() && !seenIds.has(entry.name)) {
+        errors.push(`Orphan hotel photo directory found in public/images/hotels/: ${entry.name}`);
+      }
+    }
   }
 
-  return { validatedHotels, validatedPhotos };
+  return { validatedHotels, validatedSendai, validatedZao, validatedPhotos };
 }
 
 function run() {
@@ -645,7 +688,7 @@ function run() {
       `  foods:        ${vaultSummary.foods.length} / ${EXPECTED_FOOD_COUNT}\n` +
       `  sharedPicks:  ${vaultSummary.sharedPicks.length} groups (${sharedLinks} links, 0 personal names)\n` +
       `  IG links:     ${placeLinks + foodLinks + sharedLinks} (${placeLinks} place + ${foodLinks} food + ${sharedLinks} shared, ${vaultSummary.meta.uniqueUrlCount} unique URLs)\n` +
-      `  hotelPicker:  ${hotelSummary.validatedHotels} / ${EXPECTED_HOTEL_PICKER_COUNT} hotels (1 Sendai + 10 Yamagata Zao, ${hotelSummary.validatedPhotos} / ${EXPECTED_HOTEL_PHOTO_COUNT} local JPEGs)\n` +
+      `  hotelPicker:  ${hotelSummary.validatedHotels} live hotels (${hotelSummary.validatedSendai} Sendai + ${hotelSummary.validatedZao} Yamagata Zao, ${hotelSummary.validatedPhotos} local JPEGs >= 6/hotel, 0 JPY, 0 sold-out, 0 orphan dirs)\n` +
       `  privacy scan: ${srcFiles.length} src files clean (0 bank/card/personal-ID tokens)\n` +
       `  emoji scan:   ${tsxCount} TSX files clean (0 UI emojis)`,
   );

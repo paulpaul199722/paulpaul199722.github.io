@@ -20,11 +20,7 @@ export interface HotelPhotoCarouselProps {
 }
 
 const SWIPE_THRESHOLD_PX = 36;
-const DRAG_CLAMP_PX = 34;
-
-function padTwo(value: number): string {
-  return String(value).padStart(2, '0');
-}
+const DRAG_CLAMP_PX = 36;
 
 function CloseIcon() {
   return (
@@ -40,25 +36,6 @@ function CloseIcon() {
       className="shrink-0"
     >
       <path d="M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5" />
-    </svg>
-  );
-}
-
-function ExpandIcon() {
-  return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <path d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5L9.25 6.75M2.5 13.5l4.25-4.25" />
     </svg>
   );
 }
@@ -80,17 +57,38 @@ export function HotelPhotoCarousel({
 
   const stageTriggerRef = useRef<HTMLButtonElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const thumbStripRef = useRef<HTMLDivElement>(null);
+  const lightboxStripRef = useRef<HTMLDivElement>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const swipedRecentlyRef = useRef(false);
   const lightboxTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const hasInteractedRef = useRef(false);
 
-  // Clamp index if photo list ever changes
   const clampedIndex = total > 0 ? Math.min(activeIndex, total - 1) : 0;
   const currentPhoto = total > 0 ? safePhotos[clampedIndex] : null;
+
+  const centerThumbInStrip = useCallback(
+    (strip: HTMLDivElement | null, idx: number) => {
+      if (!strip) return;
+      const target = strip.children[idx] as HTMLElement | undefined;
+      if (!target) return;
+      const targetLeft = target.offsetLeft;
+      const targetWidth = target.offsetWidth;
+      const stripWidth = strip.clientWidth;
+      if (stripWidth <= 0) return;
+      const nextLeft = Math.max(
+        0,
+        targetLeft - (stripWidth - targetWidth) / 2,
+      );
+      strip.scrollTo({ left: nextLeft, behavior: 'smooth' });
+    },
+    [],
+  );
 
   const goTo = useCallback(
     (nextIndex: number) => {
       if (total <= 1) return;
+      hasInteractedRef.current = true;
       const wrapped = ((nextIndex % total) + total) % total;
       setActiveIndex(wrapped);
     },
@@ -105,6 +103,14 @@ export function HotelPhotoCarousel({
     goTo(clampedIndex + 1);
   }, [clampedIndex, goTo]);
 
+  useEffect(() => {
+    if (!hasInteractedRef.current) return;
+    centerThumbInStrip(thumbStripRef.current, clampedIndex);
+    if (lightboxOpen) {
+      centerThumbInStrip(lightboxStripRef.current, clampedIndex);
+    }
+  }, [clampedIndex, lightboxOpen, centerThumbInStrip]);
+
   const closeLightbox = useCallback(() => {
     setLightboxOpen(false);
     setLightboxDragX(0);
@@ -113,7 +119,6 @@ export function HotelPhotoCarousel({
     });
   }, []);
 
-  // Keyboard & body scroll lock while lightbox is open
   useEffect(() => {
     if (!lightboxOpen || typeof document === 'undefined') return;
 
@@ -122,6 +127,7 @@ export function HotelPhotoCarousel({
 
     const focusTimer = window.requestAnimationFrame(() => {
       closeBtnRef.current?.focus();
+      centerThumbInStrip(lightboxStripRef.current, clampedIndex);
     });
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -143,9 +149,8 @@ export function HotelPhotoCarousel({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [lightboxOpen, closeLightbox, goPrev, goNext]);
+  }, [lightboxOpen, clampedIndex, centerThumbInStrip, closeLightbox, goPrev, goNext]);
 
-  // Inline carousel touch swipe (touch-action: pan-y keeps vertical scrolling 100% native)
   const handleStageTouchStart = (event: TouchEvent<HTMLDivElement>) => {
     if (total <= 1 || event.touches.length !== 1) return;
     const touch = event.touches[0];
@@ -162,8 +167,7 @@ export function HotelPhotoCarousel({
 
     if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
       swipedRecentlyRef.current = true;
-      const clamped = Math.max(-DRAG_CLAMP_PX, Math.min(DRAG_CLAMP_PX, dx * 0.45));
-      setDragOffsetX(clamped);
+      setDragOffsetX(Math.max(-DRAG_CLAMP_PX, Math.min(DRAG_CLAMP_PX, dx * 0.45)));
     }
   };
 
@@ -212,7 +216,6 @@ export function HotelPhotoCarousel({
     }
   };
 
-  // Lightbox swipe
   const handleLightboxTouchStart = (event: TouchEvent<HTMLDivElement>) => {
     if (total <= 1 || event.touches.length !== 1) return;
     const touch = event.touches[0];
@@ -250,14 +253,14 @@ export function HotelPhotoCarousel({
   if (!currentPhoto) {
     return (
       <div
-        className={`aspect-[16/10] w-full rounded-xl border border-[var(--w-line)] bg-[var(--w-map)] flex items-center justify-center text-xs text-[var(--w-faint)] ${className}`}
+        className={`flex aspect-[4/3] w-full items-center justify-center rounded-2xl border border-[var(--w-line)] bg-[var(--w-map)] text-xs text-[var(--w-faint)] sm:aspect-[16/10] ${className}`}
       >
         暫無相片
       </div>
     );
   }
 
-  const counterText = `${padTwo(clampedIndex + 1)} / ${padTwo(total)}`;
+  const counterText = `${clampedIndex + 1} / ${total}`;
 
   return (
     <div
@@ -265,9 +268,9 @@ export function HotelPhotoCarousel({
       data-hotel-carousel={hotelId}
       onKeyDown={handleStageKeyDown}
     >
-      {/* Main 16:10 Framed Photo Stage */}
+      {/* Full-bleed Photo Hero (4:3 mobile, 16:10 desktop) */}
       <div
-        className="group relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-[var(--w-line)] bg-[var(--w-map)]"
+        className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[var(--w-line)] bg-[var(--w-map)] sm:aspect-[16/10]"
         style={{ touchAction: 'pan-y' }}
         onTouchStart={handleStageTouchStart}
         onTouchMove={handleStageTouchMove}
@@ -280,7 +283,7 @@ export function HotelPhotoCarousel({
           onClick={handleOpenLightbox}
           data-carousel-trigger={hotelId}
           aria-label={`放大檢視 ${hotelName} 相片：${currentPhoto.caption}（第 ${clampedIndex + 1} 張，共 ${total} 張）`}
-          className="relative block h-full w-full cursor-zoom-in overflow-hidden bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--w-accent)]"
+          className="block h-full w-full cursor-zoom-in overflow-hidden bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--w-accent)]"
         >
           <img
             src={currentPhoto.src}
@@ -297,21 +300,7 @@ export function HotelPhotoCarousel({
           />
         </button>
 
-        {/* Quiet Top-Right Expand Cue */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border text-[#FDFBF7] opacity-75 transition-opacity duration-150 group-hover:opacity-100"
-          style={{
-            backgroundColor: 'rgba(20, 19, 17, 0.56)',
-            borderColor: 'rgba(255, 255, 255, 0.18)',
-            backdropFilter: 'blur(4px)',
-            WebkitBackdropFilter: 'blur(4px)',
-          }}
-        >
-          <ExpandIcon />
-        </span>
-
-        {/* Previous / Next Buttons (44px touch hit target) */}
+        {/* Minimal Prev / Next Buttons (44px touch target) */}
         {total > 1 && (
           <>
             <button
@@ -328,7 +317,7 @@ export function HotelPhotoCarousel({
                 aria-hidden="true"
                 className="flex h-8 w-8 items-center justify-center rounded-full border font-mono text-sm leading-none text-[#FDFBF7] transition-colors duration-150 hover:bg-black/80"
                 style={{
-                  backgroundColor: 'rgba(20, 19, 17, 0.64)',
+                  backgroundColor: 'rgba(20, 19, 17, 0.58)',
                   borderColor: 'rgba(255, 255, 255, 0.22)',
                   backdropFilter: 'blur(4px)',
                   WebkitBackdropFilter: 'blur(4px)',
@@ -352,7 +341,7 @@ export function HotelPhotoCarousel({
                 aria-hidden="true"
                 className="flex h-8 w-8 items-center justify-center rounded-full border font-mono text-sm leading-none text-[#FDFBF7] transition-colors duration-150 hover:bg-black/80"
                 style={{
-                  backgroundColor: 'rgba(20, 19, 17, 0.64)',
+                  backgroundColor: 'rgba(20, 19, 17, 0.58)',
                   borderColor: 'rgba(255, 255, 255, 0.22)',
                   backdropFilter: 'blur(4px)',
                   WebkitBackdropFilter: 'blur(4px)',
@@ -364,21 +353,19 @@ export function HotelPhotoCarousel({
           </>
         )}
 
-        {/* Bottom-Right Hairline Caption Pill */}
+        {/* Bottom-Right Subtle Counter & Caption Pill */}
         <div
           data-carousel-caption={hotelId}
           aria-live="polite"
           className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex max-w-[calc(100%-20px)] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] leading-none text-[#FDFBF7]"
           style={{
-            backgroundColor: 'rgba(20, 19, 17, 0.74)',
-            borderColor: 'rgba(255, 255, 255, 0.18)',
+            backgroundColor: 'rgba(20, 19, 17, 0.72)',
+            borderColor: 'rgba(255, 255, 255, 0.16)',
             backdropFilter: 'blur(6px)',
             WebkitBackdropFilter: 'blur(6px)',
           }}
         >
-          <span className="font-mono tabular-nums tracking-[0.03em] opacity-90">
-            {counterText}
-          </span>
+          <span className="font-mono tabular-nums">{counterText}</span>
           <span aria-hidden="true" className="opacity-45">
             ·
           </span>
@@ -388,12 +375,18 @@ export function HotelPhotoCarousel({
         </div>
       </div>
 
-      {/* 3-Column Mini Thumbnail Strip Underneath */}
+      {/* Horizontal Scrollable 6–8 Photo Thumbnail Filmstrip */}
       {total > 1 && (
         <div
+          ref={thumbStripRef}
           role="group"
-          aria-label={`${hotelName} 相片縮圖`}
-          className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2"
+          aria-label={`${hotelName} 全部 ${total} 張相片`}
+          data-carousel-strip={hotelId}
+          className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto pb-0.5"
+          style={{
+            overscrollBehaviorX: 'contain',
+            scrollSnapType: 'x proximity',
+          }}
         >
           {safePhotos.map((photo, idx) => {
             const isActive = idx === clampedIndex;
@@ -405,45 +398,29 @@ export function HotelPhotoCarousel({
                 aria-pressed={isActive}
                 aria-label={`切換至第 ${idx + 1} 張相片：${photo.caption}`}
                 data-carousel-thumb={`${hotelId}-${idx}`}
-                className="group/thumb flex min-h-[44px] min-w-0 cursor-pointer flex-col items-stretch rounded-lg p-0 text-left touch-manipulation select-none transition-transform duration-100 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                className={`relative h-[46px] w-[70px] shrink-0 cursor-pointer overflow-hidden rounded-lg border bg-[var(--w-map)] p-0 touch-manipulation select-none transition-[transform,opacity,border-color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--w-accent)] sm:h-[50px] sm:w-[76px] ${
+                  isActive ? 'opacity-100' : 'opacity-70 hover:opacity-100'
+                }`}
+                style={{
+                  scrollSnapAlign: 'start',
+                  borderColor: isActive ? 'var(--w-accent)' : 'var(--w-line)',
+                  boxShadow: isActive ? '0 0 0 1px var(--w-accent)' : undefined,
+                }}
               >
-                <span
-                  className="relative block aspect-[16/10] w-full overflow-hidden rounded-lg border transition-[border-color,opacity] duration-150"
-                  style={{
-                    borderColor: isActive ? 'var(--w-accent)' : 'var(--w-line)',
-                    boxShadow: isActive ? '0 0 0 1px var(--w-accent)' : undefined,
-                    opacity: isActive ? 1 : 0.72,
-                    backgroundColor: 'var(--w-map)',
-                  }}
-                >
-                  <img
-                    src={photo.src}
-                    alt={`${hotelName} ${photo.caption} 縮圖`}
-                    loading={eager ? 'eager' : 'lazy'}
-                    decoding="async"
-                    draggable={false}
-                    className="h-full w-full object-cover transition-opacity duration-150 group-hover/thumb:opacity-100"
-                  />
-                </span>
-                <span
-                  className="mt-1 flex items-center justify-center gap-1 px-0.5 text-[11px] leading-tight"
-                  style={{
-                    color: isActive ? 'var(--w-accent)' : 'var(--w-sub)',
-                    fontWeight: isActive ? 600 : 400,
-                  }}
-                >
-                  <span className="font-mono text-[10px] tabular-nums opacity-75">
-                    {padTwo(idx + 1)}
-                  </span>
-                  <span className="truncate">{photo.caption}</span>
-                </span>
+                <img
+                  src={photo.src}
+                  alt={`${hotelName} ${photo.caption}`}
+                  decoding="async"
+                  draggable={false}
+                  className="h-full w-full object-cover"
+                />
               </button>
             );
           })}
         </div>
       )}
 
-      {/* Full-Screen Editorial Lightbox */}
+      {/* Full-Screen Gallery Lightbox */}
       {typeof document !== 'undefined' &&
         createPortal(
           <AnimatePresence initial={false}>
@@ -461,7 +438,7 @@ export function HotelPhotoCarousel({
                 onClick={closeLightbox}
                 className="fixed inset-0 z-[900] flex flex-col text-[#F8F6F1]"
                 style={{
-                  backgroundColor: 'rgba(11, 13, 17, 0.94)',
+                  backgroundColor: 'rgba(11, 13, 17, 0.95)',
                   backdropFilter: 'blur(8px)',
                   WebkitBackdropFilter: 'blur(8px)',
                 }}
@@ -533,7 +510,7 @@ export function HotelPhotoCarousel({
                       alt={`${hotelName} — ${currentPhoto.caption}`}
                       decoding="async"
                       draggable={false}
-                      className="max-h-[68dvh] max-w-full rounded-xl border border-white/15 object-contain shadow-2xl select-none sm:max-h-[74dvh]"
+                      className="max-h-[66dvh] max-w-full rounded-xl border border-white/15 object-contain shadow-2xl select-none sm:max-h-[72dvh]"
                       style={
                         lightboxDragX !== 0
                           ? { transform: `translate3d(${lightboxDragX}px, 0, 0)` }
@@ -558,13 +535,17 @@ export function HotelPhotoCarousel({
                   )}
                 </div>
 
-                {/* Lightbox Bottom Thumbnail Bar */}
+                {/* Lightbox Scrollable Thumbnail Strip (6–8 Photos) */}
                 {total > 1 && (
                   <div
                     onClick={(event) => event.stopPropagation()}
                     className="safe-bottom shrink-0 border-t border-white/12 px-4 py-3"
                   >
-                    <div className="mx-auto flex max-w-md items-center justify-center gap-2.5">
+                    <div
+                      ref={lightboxStripRef}
+                      className="no-scrollbar mx-auto flex max-w-3xl items-center gap-2 overflow-x-auto sm:justify-center"
+                      style={{ overscrollBehaviorX: 'contain' }}
+                    >
                       {safePhotos.map((photo, idx) => {
                         const isActive = idx === clampedIndex;
                         return (
@@ -574,8 +555,9 @@ export function HotelPhotoCarousel({
                             onClick={() => goTo(idx)}
                             aria-pressed={isActive}
                             aria-label={`切換至第 ${idx + 1} 張相片：${photo.caption}`}
-                            className="flex min-h-[44px] w-24 cursor-pointer flex-col items-center gap-1 rounded-lg p-0 touch-manipulation select-none transition-[transform,opacity] duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)] sm:w-28"
-                            style={{ opacity: isActive ? 1 : 0.58 }}
+                            className={`flex min-h-[44px] w-[76px] shrink-0 cursor-pointer flex-col items-center gap-1 rounded-lg p-0 touch-manipulation select-none transition-[transform,opacity] duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)] sm:w-[88px] ${
+                              isActive ? 'opacity-100' : 'opacity-55 hover:opacity-90'
+                            }`}
                           >
                             <span
                               className="block aspect-[16/10] w-full overflow-hidden rounded-md border"

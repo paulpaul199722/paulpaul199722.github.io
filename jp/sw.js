@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jp-shell-8315ad5c';
+const CACHE_NAME = 'jp-shell-a194025d';
 const TILES_CACHE_NAME = 'jp-tiles-v1';
 const FONTS_CACHE_NAME = 'jp-fonts-v1';
 const MAX_TILE_ENTRIES = 320;
@@ -11,12 +11,12 @@ const PRECACHE_URLS = [
   '/jp/icon-192.png',
   '/jp/icon-512.png',
   '/jp/apple-touch-icon.png',
-  '/jp/assets/index-BXwwoBim.css',
-  '/jp/assets/index-voGh5rN0.js',
+  '/jp/assets/index-Bu-8Tcro.js',
+  '/jp/assets/index-D43yMwTy.css',
   '/jp/assets/leaflet-D4YAKVZ2.js',
   '/jp/assets/motion-Q4eW23ky.js',
   '/jp/assets/supabase-BrMsc3Or.js',
-  '/jp/assets/trip-data-Ai9g_FH8.js',
+  '/jp/assets/trip-data-BSujG-ih.js',
   '/jp/assets/vendor-C_JW_Gx2.js',
 ];
 

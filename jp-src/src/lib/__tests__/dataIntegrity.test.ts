@@ -23,26 +23,29 @@ import { formatPlaceName } from '../formatters';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const JP_SRC_PUBLIC_DIR = path.resolve(__dirname, '../../../public');
+const JP_SRC_ROOT = path.resolve(__dirname, '../../..');
+const JP_SRC_PUBLIC_DIR = path.join(JP_SRC_ROOT, 'public');
+const HOTELS_PUBLIC_DIR = path.join(JP_SRC_PUBLIC_DIR, 'images', 'hotels');
+const HOTELS_FEATURE_DIR = path.join(JP_SRC_ROOT, 'src', 'features', 'hotels');
+const HOTEL_PICKER_DATA_FILE = path.join(JP_SRC_ROOT, 'src', 'data', 'hotelPickerData.ts');
 
-const VALID_HOTEL_AVAILABILITIES = new Set([
-  'available',
-  'official_only',
-  'sold_out_watch',
-  'check_live',
-]);
+const VALID_LIVE_HOTEL_AVAILABILITIES = new Set(['available', 'official_only']);
 const EXPECTED_HOTEL_PICKER_ORDER = [
   'sendai-metropolitan-east',
-  'zao-rurikura',
-  'zao-wakamatsuya',
-  'zao-kokusai',
-  'zao-shiki',
-  'zao-tsuruya',
-  'zao-miyamaso',
-  'zao-sou',
-  'zao-oomiya',
+  'zao-zenshichi',
   'zao-waldberg',
-  'zao-lucent',
+  'zao-astoria',
+  'zao-largent',
+  'zao-hakuginso',
+  'zao-oomiya',
+];
+const FORBIDDEN_HOTEL_V2_PATTERNS: ReadonlyArray<[string, RegExp]> = [
+  ['jpy-symbol', /[¥￥]/],
+  ['jpy-code', /\bJPY\b/i],
+  ['jpy-zh', /(?:日圓|日元|円)/],
+  ['couple-private-onsen', /情侶私湯/],
+  ['sold-out-label', /暫滿/],
+  ['sold-out-status', /sold_out_watch/],
 ];
 
 const VALID_DAY_IDS = new Set(['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'BACKUP']);
@@ -283,21 +286,47 @@ describe('data integrity & editorial anti-clutter invariants', () => {
     }
   });
 
-  it('validates HOTEL_PICKER_ITEMS: 11 curated hotels (1 Sendai + 10 Yamagata Zao), exact HKD math, Trip.com links, and 33 local JPEGs', () => {
-    expect(HOTEL_PICKER_ITEMS).toHaveLength(11);
+  it('validates HOTEL_PICKER_ITEMS V2: live-available hotels only (1 Sendai + 6 Yamagata Zao), 100% HKD (0 JPY/couple/sold-out), exact math, Trip.com links, and >= 6 local JPEGs each', () => {
+    expect(HOTEL_PICKER_ITEMS).toHaveLength(EXPECTED_HOTEL_PICKER_ORDER.length);
     expect(HOTEL_PICKER_ITEMS.map((item) => item.id)).toEqual(EXPECTED_HOTEL_PICKER_ORDER);
 
     const sendaiHotels = HOTEL_PICKER_ITEMS.filter((item) => item.region === 'sendai');
     const zaoHotels = HOTEL_PICKER_ITEMS.filter((item) => item.region === 'zao');
     expect(sendaiHotels).toHaveLength(1);
-    expect(zaoHotels).toHaveLength(10);
-    expect(zaoHotels.map((item) => item.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(zaoHotels).toHaveLength(6);
+    expect(zaoHotels.map((item) => item.rank)).toEqual([1, 2, 3, 4, 5, 6]);
 
+    // Scan hotelPickerData.ts and src/features/hotels/*.tsx for 0 JPY/¥/日圓/情侶私湯/暫滿/sold_out_watch & 0 emojis
+    const hotelSourceFiles = [
+      HOTEL_PICKER_DATA_FILE,
+      ...fs
+        .readdirSync(HOTELS_FEATURE_DIR)
+        .filter((name) => name.endsWith('.tsx') || name.endsWith('.ts'))
+        .map((name) => path.join(HOTELS_FEATURE_DIR, name)),
+    ];
+    expect(hotelSourceFiles.length).toBeGreaterThanOrEqual(4);
+    for (const filePath of hotelSourceFiles) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      for (const [label, pattern] of FORBIDDEN_HOTEL_V2_PATTERNS) {
+        expect(pattern.test(content), `${path.basename(filePath)} violated V2 rule ${label}`).toBe(
+          false,
+        );
+      }
+      expect(SURROGATE_EMOJI_RE.test(content), `${path.basename(filePath)} contains emoji`).toBe(
+        false,
+      );
+    }
+
+    const seenIds = new Set<string>();
+    const seenTripIds = new Set<string>();
     let totalLocalPhotos = 0;
 
     for (const item of HOTEL_PICKER_ITEMS) {
+      expect(seenIds.has(item.id)).toBe(false);
+      seenIds.add(item.id);
       expect(item.guests).toBe(2);
-      expect(VALID_HOTEL_AVAILABILITIES.has(item.availability)).toBe(true);
+      expect(VALID_LIVE_HOTEL_AVAILABILITIES.has(item.availability)).toBe(true);
+      expect(item.availability).not.toBe('sold_out_watch');
       expect(item.availabilityLabel.trim().length).toBeGreaterThan(0);
       expect(item.nameZh.trim().length).toBeGreaterThan(0);
       expect(item.nameJp.trim().length).toBeGreaterThan(0);
@@ -305,8 +334,15 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       expect(item.nameZh).not.toContain('…');
       expect(item.nameJp).not.toContain('...');
       expect(item.nameJp).not.toContain('…');
-      expect(item.highlights.length).toBeGreaterThanOrEqual(2);
-      expect(item.highlights.length).toBeLessThanOrEqual(3);
+      expect(item.highlights.length).toBeLessThanOrEqual(1);
+      if (item.highlights.length === 1) {
+        expect([...item.highlights[0]].length).toBeLessThanOrEqual(14);
+      }
+
+      const serialized = JSON.stringify(item);
+      for (const [label, pattern] of FORBIDDEN_HOTEL_V2_PATTERNS) {
+        expect(pattern.test(serialized), `${item.id} violated V2 rule ${label}`).toBe(false);
+      }
 
       // Geography & stay duration invariants
       if (item.region === 'sendai') {
@@ -319,8 +355,7 @@ describe('data integrity & editorial anti-clutter invariants', () => {
         expect(item.checkOut).toBe('2027-02-01');
         expect(item.nights).toBe(2);
         expect(item.addressJp.startsWith('山形県山形市蔵王温泉')).toBe(true);
-        expect(item.addressJp).not.toContain('宮城');
-        expect(item.addressJp).not.toContain('遠刈田');
+        expect(/(?:宮城|遠刈田|蔵王町|刈田郡)/.test(item.addressJp)).toBe(false);
       }
 
       // Exact per-person-per-night HKD math
@@ -339,23 +374,25 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       expect(parsedTripUrl.searchParams.get('adult')).toBe('2');
       expect(parsedTripUrl.searchParams.get('curr')).toBe('HKD');
       expect(parsedTripUrl.searchParams.get('locale')).toBe('zh-HK');
-      if (item.tripComHotelId) {
-        expect(item.tripComHotelId).toMatch(/^\d+$/);
-        expect(parsedTripUrl.searchParams.get('hotelId')).toBe(item.tripComHotelId);
-      }
+      expect(item.tripComHotelId).toMatch(/^\d+$/);
+      expect(seenTripIds.has(item.tripComHotelId!)).toBe(false);
+      seenTripIds.add(item.tripComHotelId!);
+      expect(parsedTripUrl.searchParams.get('hotelId')).toBe(item.tripComHotelId);
       expect(item.officialUrl.startsWith('https://')).toBe(true);
 
-      // Exact 3 verified local JPEG photos per hotel (33 files total)
-      expect(item.photos).toHaveLength(3);
+      // Verified 6..8 local JPEG photos per hotel (> 12KB each)
+      expect(item.photos.length).toBeGreaterThanOrEqual(6);
+      expect(item.photos.length).toBeLessThanOrEqual(8);
       item.photos.forEach((photo, idx) => {
-        const expectedSrc = `/jp/images/hotels/${item.id}/0${idx + 1}.jpg`;
+        const num = String(idx + 1).padStart(2, '0');
+        const expectedSrc = `/jp/images/hotels/${item.id}/${num}.jpg`;
         expect(photo.src).toBe(expectedSrc);
         expect(photo.caption.trim().length).toBeGreaterThan(0);
 
-        const diskPath = path.join(JP_SRC_PUBLIC_DIR, 'images', 'hotels', item.id, `0${idx + 1}.jpg`);
+        const diskPath = path.join(HOTELS_PUBLIC_DIR, item.id, `${num}.jpg`);
         expect(fs.existsSync(diskPath), `Missing local photo ${diskPath}`).toBe(true);
         const stat = fs.statSync(diskPath);
-        expect(stat.size, `Photo ${diskPath} must be > 10KB`).toBeGreaterThan(10240);
+        expect(stat.size, `Photo ${diskPath} must be > 12KB`).toBeGreaterThan(12288);
         const header = fs.readFileSync(diskPath).subarray(0, 2);
         expect(header[0]).toBe(0xff);
         expect(header[1]).toBe(0xd8);
@@ -363,6 +400,13 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       });
     }
 
-    expect(totalLocalPhotos).toBe(33);
+    // Zero orphan hotel photo folders on disk
+    const diskDirs = fs
+      .readdirSync(HOTELS_PUBLIC_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    expect(diskDirs).toEqual([...EXPECTED_HOTEL_PICKER_ORDER].sort());
+    expect(totalLocalPhotos).toBe(50);
   });
 });
