@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jp-shell-c3140cba';
+const CACHE_NAME = 'jp-shell-8315ad5c';
 const TILES_CACHE_NAME = 'jp-tiles-v1';
 const FONTS_CACHE_NAME = 'jp-fonts-v1';
 const MAX_TILE_ENTRIES = 320;
@@ -11,13 +11,13 @@ const PRECACHE_URLS = [
   '/jp/icon-192.png',
   '/jp/icon-512.png',
   '/jp/apple-touch-icon.png',
-  '/jp/assets/index-DsCPNvlL.css',
-  '/jp/assets/index-GI9h6zbp.js',
-  '/jp/assets/leaflet-B4HE5FAY.js',
-  '/jp/assets/motion-DzqJpe7B.js',
+  '/jp/assets/index-BXwwoBim.css',
+  '/jp/assets/index-voGh5rN0.js',
+  '/jp/assets/leaflet-D4YAKVZ2.js',
+  '/jp/assets/motion-Q4eW23ky.js',
   '/jp/assets/supabase-BrMsc3Or.js',
-  '/jp/assets/trip-data-B3ZNe_k1.js',
-  '/jp/assets/vendor-PY8vvcCh.js',
+  '/jp/assets/trip-data-Ai9g_FH8.js',
+  '/jp/assets/vendor-C_JW_Gx2.js',
 ];
 
 const TILE_HOSTS = [
@@ -203,7 +203,7 @@ self.addEventListener('fetch', (event) => {
   // Cache-first for Vite content-hashed assets and precached static files
   if (
     isHashedStaticAsset(url) ||
-    /\.(?:js|css|svg|png|webp|woff2|json)$/i.test(url.pathname)
+    /\.(?:js|css|svg|png|jpg|jpeg|webp|woff2|json)$/i.test(url.pathname)
   ) {
     event.respondWith(
       caches.match(request).then((cached) => {

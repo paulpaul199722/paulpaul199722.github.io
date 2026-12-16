@@ -257,7 +257,7 @@ self.addEventListener('fetch', (event) => {
   // Cache-first for Vite content-hashed assets and precached static files
   if (
     isHashedStaticAsset(url) ||
-    /\\.(?:js|css|svg|png|webp|woff2|json)$/i.test(url.pathname)
+    /\\.(?:js|css|svg|png|jpg|jpeg|webp|woff2|json)$/i.test(url.pathname)
   ) {
     event.respondWith(
       caches.match(request).then((cached) => {

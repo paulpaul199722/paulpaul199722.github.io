@@ -8,21 +8,46 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const JP_SRC_ROOT = path.resolve(__dirname, '..');
 const SRC_DIR = path.join(JP_SRC_ROOT, 'src');
+const PUBLIC_DIR = path.join(JP_SRC_ROOT, 'public');
 const VAULT_PATH = path.join(SRC_DIR, 'data', 'igVault.json');
 const COORDS_SENDAI_PATH = path.join(SRC_DIR, 'data', 'coordsSendai.ts');
 const COORDS_YAMAGATA_PATH = path.join(SRC_DIR, 'data', 'coordsYamagata.ts');
+const HOTEL_PICKER_PATH = path.join(SRC_DIR, 'data', 'hotelPickerData.ts');
 
 const EXPECTED_PLACE_COUNT = 49; // 48 original + 榴岡天満宮 (place-tsutsujigaoka-tenmangu)
 const EXPECTED_FOOD_COUNT = 26;
 const EXPECTED_SHARED_GROUP_COUNT = 3;
 const EXPECTED_SHARED_LINK_COUNT = 18;
+const EXPECTED_HOTEL_PICKER_COUNT = 11;
+const EXPECTED_HOTEL_PHOTO_COUNT = 33;
+const VALID_HOTEL_AVAILABILITIES = new Set([
+  'available',
+  'official_only',
+  'sold_out_watch',
+  'check_live',
+]);
+const EXPECTED_HOTEL_ORDER = [
+  'sendai-metropolitan-east',
+  'zao-rurikura',
+  'zao-wakamatsuya',
+  'zao-kokusai',
+  'zao-shiki',
+  'zao-tsuruya',
+  'zao-miyamaso',
+  'zao-sou',
+  'zao-oomiya',
+  'zao-waldberg',
+  'zao-lucent',
+];
 
 const VALID_DAY_IDS = new Set(['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'BACKUP']);
 const VALID_CATEGORIES = new Set(['stay', 'spot', 'food', 'transit']);
@@ -144,6 +169,246 @@ function validateLinkList(links, ownerLabel, errors) {
     }
   }
   return count;
+}
+
+function loadHotelPickerItems(filePath) {
+  const source = fs.readFileSync(filePath, 'utf8');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+
+  const sandbox = { exports: {}, module: { exports: {} } };
+  sandbox.module.exports = sandbox.exports;
+  vm.runInNewContext(transpiled, sandbox, { filename: filePath });
+  return sandbox.exports.HOTEL_PICKER_ITEMS ?? sandbox.module.exports.HOTEL_PICKER_ITEMS;
+}
+
+function validateHotelPickerData(errors) {
+  let validatedHotels = 0;
+  let validatedPhotos = 0;
+
+  if (!fs.existsSync(HOTEL_PICKER_PATH)) {
+    errors.push(`Missing hotelPickerData.ts at ${HOTEL_PICKER_PATH}`);
+    return { validatedHotels, validatedPhotos };
+  }
+
+  let items;
+  try {
+    items = loadHotelPickerItems(HOTEL_PICKER_PATH);
+  } catch (err) {
+    errors.push(`Failed to load HOTEL_PICKER_ITEMS from ${HOTEL_PICKER_PATH}: ${err.message}`);
+    return { validatedHotels, validatedPhotos };
+  }
+
+  if (!Array.isArray(items)) {
+    errors.push('HOTEL_PICKER_ITEMS must be an array');
+    return { validatedHotels, validatedPhotos };
+  }
+
+  if (items.length !== EXPECTED_HOTEL_PICKER_COUNT) {
+    errors.push(
+      `Expected exact ${EXPECTED_HOTEL_PICKER_COUNT} hotels in HOTEL_PICKER_ITEMS, found ${items.length}`,
+    );
+  }
+
+  const actualIds = items.map((item) => item?.id);
+  if (JSON.stringify(actualIds) !== JSON.stringify(EXPECTED_HOTEL_ORDER)) {
+    errors.push(
+      `HOTEL_PICKER_ITEMS order/slugs mismatch. Expected [${EXPECTED_HOTEL_ORDER.join(', ')}], got [${actualIds.join(', ')}]`,
+    );
+  }
+
+  const seenIds = new Set();
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const item = items[idx];
+    const id = item?.id || `index-${idx}`;
+    validatedHotels += 1;
+
+    if (seenIds.has(id)) {
+      errors.push(`Duplicate hotel picker id: ${id}`);
+    }
+    seenIds.add(id);
+
+    const serialized = JSON.stringify(item);
+    const emojiMatches = serialized.match(EMOJI_RE);
+    if (emojiMatches && emojiMatches.length > 0) {
+      errors.push(`Emoji violation in HOTEL_PICKER_ITEMS[${id}]: ${[...new Set(emojiMatches)].join(', ')}`);
+    }
+
+    for (const field of ['nameZh', 'nameJp']) {
+      const value = item[field];
+      if (typeof value !== 'string' || !value.trim()) {
+        errors.push(`Empty ${field} on hotel ${id}`);
+      } else {
+        if (value.includes('...') || value.includes('…')) {
+          errors.push(`Truncated ${field} on hotel ${id}: "${value}"`);
+        }
+        if (hasDuplicatedName(value)) {
+          errors.push(`Duplicated ${field} on hotel ${id}: "${value}"`);
+        }
+      }
+    }
+
+    if (item.guests !== 2) {
+      errors.push(`Hotel ${id} expected guests === 2, got ${item.guests}`);
+    }
+
+    if (!VALID_HOTEL_AVAILABILITIES.has(item.availability)) {
+      errors.push(`Invalid availability "${item.availability}" on hotel ${id}`);
+    }
+    if (typeof item.availabilityLabel !== 'string' || !item.availabilityLabel.trim()) {
+      errors.push(`Missing availabilityLabel on hotel ${id}`);
+    }
+    if (typeof item.mealPlan !== 'string' || !item.mealPlan.trim()) {
+      errors.push(`Missing mealPlan on hotel ${id}`);
+    }
+    if (typeof item.priceNote !== 'string' || !item.priceNote.trim()) {
+      errors.push(`Missing priceNote on hotel ${id}`);
+    }
+    if (typeof item.ropewayDistance !== 'string' || !item.ropewayDistance.trim()) {
+      errors.push(`Missing ropewayDistance on hotel ${id}`);
+    }
+    if (typeof item.ropewayMinutes !== 'number' || !Number.isFinite(item.ropewayMinutes) || item.ropewayMinutes < 0) {
+      errors.push(`Invalid ropewayMinutes on hotel ${id}: ${item.ropewayMinutes}`);
+    }
+    if (typeof item.hasPrivateOnsen !== 'boolean') {
+      errors.push(`Invalid hasPrivateOnsen on hotel ${id}`);
+    }
+    if (typeof item.privateOnsenLabel !== 'string' || !item.privateOnsenLabel.trim()) {
+      errors.push(`Missing privateOnsenLabel on hotel ${id}`);
+    }
+    if (!Array.isArray(item.highlights) || item.highlights.length < 2 || item.highlights.length > 3) {
+      errors.push(`Hotel ${id} must have 2–3 highlights, found ${item.highlights?.length ?? 0}`);
+    }
+
+    if (item.region === 'sendai') {
+      if (item.checkIn !== '2027-01-27' || item.checkOut !== '2027-01-30' || item.nights !== 3) {
+        errors.push(`Sendai hotel ${id} must be 2027-01-27..2027-01-30 (3N)`);
+      }
+      if (item.rank !== undefined) {
+        errors.push(`Sendai hotel ${id} should not define rank`);
+      }
+      if (typeof item.addressJp !== 'string' || !item.addressJp.startsWith('宮城県仙台市')) {
+        errors.push(`Sendai hotel ${id} has unexpected addressJp: "${item.addressJp}"`);
+      }
+    } else if (item.region === 'zao') {
+      if (item.checkIn !== '2027-01-30' || item.checkOut !== '2027-02-01' || item.nights !== 2) {
+        errors.push(`Zao hotel ${id} must be 2027-01-30..2027-02-01 (2N)`);
+      }
+      if (item.rank !== idx) {
+        errors.push(`Zao hotel ${id} expected rank ${idx}, got ${item.rank}`);
+      }
+      if (
+        typeof item.addressJp !== 'string' ||
+        !item.addressJp.startsWith('山形県山形市蔵王温泉') ||
+        item.addressJp.includes('宮城') ||
+        item.addressJp.includes('遠刈田')
+      ) {
+        errors.push(`Zao hotel ${id} addressJp must be Yamagata Zao Onsen only, got "${item.addressJp}"`);
+      }
+    } else {
+      errors.push(`Invalid region "${item.region}" on hotel ${id}`);
+    }
+
+    // Exact per-person-per-night HKD math check
+    if (
+      !Number.isInteger(item.totalHkdMin) ||
+      !Number.isInteger(item.totalHkdMax) ||
+      item.totalHkdMin <= 0 ||
+      item.totalHkdMin > item.totalHkdMax
+    ) {
+      errors.push(`Invalid totalHkdMin/Max on hotel ${id}: ${item.totalHkdMin}..${item.totalHkdMax}`);
+    } else {
+      const expectedPppnMin = Math.round(item.totalHkdMin / 2 / item.nights);
+      const expectedPppnMax = Math.round(item.totalHkdMax / 2 / item.nights);
+      if (item.perPersonPerNightHkdMin !== expectedPppnMin) {
+        errors.push(
+          `Hotel ${id} perPersonPerNightHkdMin=${item.perPersonPerNightHkdMin}, expected ${expectedPppnMin}`,
+        );
+      }
+      if (item.perPersonPerNightHkdMax !== expectedPppnMax) {
+        errors.push(
+          `Hotel ${id} perPersonPerNightHkdMax=${item.perPersonPerNightHkdMax}, expected ${expectedPppnMax}`,
+        );
+      }
+    }
+
+    // Trip.com & official URL check
+    if (typeof item.tripComUrl !== 'string' || !item.tripComUrl.startsWith('https://hk.trip.com/')) {
+      errors.push(`Invalid tripComUrl on hotel ${id}: "${item.tripComUrl}"`);
+    } else {
+      try {
+        const parsed = new URL(item.tripComUrl);
+        const params = parsed.searchParams;
+        const urlCheckIn = params.get('checkIn') ?? params.get('checkin')?.replaceAll('/', '-');
+        const urlCheckOut = params.get('checkOut') ?? params.get('checkout')?.replaceAll('/', '-');
+        if (urlCheckIn !== item.checkIn || urlCheckOut !== item.checkOut) {
+          errors.push(`Hotel ${id} tripComUrl dates mismatch (${urlCheckIn}..${urlCheckOut})`);
+        }
+        if (params.get('adult') !== '2' || params.get('curr') !== 'HKD') {
+          errors.push(`Hotel ${id} tripComUrl missing adult=2 or curr=HKD`);
+        }
+        if (item.tripComHotelId) {
+          if (!/^\d+$/.test(item.tripComHotelId)) {
+            errors.push(`Hotel ${id} tripComHotelId must be numeric, got "${item.tripComHotelId}"`);
+          }
+          if (params.get('hotelId') !== item.tripComHotelId) {
+            errors.push(`Hotel ${id} tripComUrl hotelId does not match tripComHotelId`);
+          }
+        }
+      } catch (err) {
+        errors.push(`Malformed tripComUrl on hotel ${id}: ${err.message}`);
+      }
+    }
+
+    if (typeof item.officialUrl !== 'string' || !item.officialUrl.startsWith('https://')) {
+      errors.push(`Invalid officialUrl on hotel ${id}: "${item.officialUrl}"`);
+    }
+
+    // Local verified JPEG photo check (3 per hotel = 33 files total)
+    if (!Array.isArray(item.photos) || item.photos.length !== 3) {
+      errors.push(`Hotel ${id} must have exact 3 photos, found ${item.photos?.length ?? 0}`);
+    } else {
+      item.photos.forEach((photo, photoIdx) => {
+        const expectedSrc = `/jp/images/hotels/${id}/0${photoIdx + 1}.jpg`;
+        if (photo?.src !== expectedSrc) {
+          errors.push(`Hotel ${id} photo[${photoIdx}].src="${photo?.src}", expected "${expectedSrc}"`);
+        }
+        if (typeof photo?.caption !== 'string' || !photo.caption.trim()) {
+          errors.push(`Hotel ${id} photo[${photoIdx}] missing caption`);
+        }
+        const diskPath = path.join(PUBLIC_DIR, 'images', 'hotels', id, `0${photoIdx + 1}.jpg`);
+        if (!fs.existsSync(diskPath)) {
+          errors.push(`Missing local hotel photo on disk: ${path.relative(JP_SRC_ROOT, diskPath)}`);
+        } else {
+          const stat = fs.statSync(diskPath);
+          if (stat.size <= 10240) {
+            errors.push(`Hotel photo too small (<=10KB): ${diskPath} (${stat.size}B)`);
+          }
+          const fd = fs.openSync(diskPath, 'r');
+          const magic = Buffer.alloc(2);
+          fs.readSync(fd, magic, 0, 2, 0);
+          fs.closeSync(fd);
+          if (magic[0] !== 0xff || magic[1] !== 0xd8) {
+            errors.push(`Hotel photo is not a valid JPEG (bad SOI header): ${diskPath}`);
+          } else {
+            validatedPhotos += 1;
+          }
+        }
+      });
+    }
+  }
+
+  if (validatedPhotos !== EXPECTED_HOTEL_PHOTO_COUNT) {
+    errors.push(
+      `Expected exact ${EXPECTED_HOTEL_PHOTO_COUNT} valid local hotel JPEGs, found ${validatedPhotos}`,
+    );
+  }
+
+  return { validatedHotels, validatedPhotos };
 }
 
 function run() {
@@ -329,6 +594,9 @@ function run() {
     }
   }
 
+  // 2.5 Validate curated hotel picker dataset & 33 local JPEG photos
+  const hotelSummary = validateHotelPickerData(errors);
+
   // 3 & 4. Scan jp-src/src/ for forbidden privacy/card/personal-name strings & UI emojis in *.tsx
   const srcFiles = walkFiles(SRC_DIR).filter((f) => /\.(ts|tsx|json|css)$/.test(f));
 
@@ -377,6 +645,7 @@ function run() {
       `  foods:        ${vaultSummary.foods.length} / ${EXPECTED_FOOD_COUNT}\n` +
       `  sharedPicks:  ${vaultSummary.sharedPicks.length} groups (${sharedLinks} links, 0 personal names)\n` +
       `  IG links:     ${placeLinks + foodLinks + sharedLinks} (${placeLinks} place + ${foodLinks} food + ${sharedLinks} shared, ${vaultSummary.meta.uniqueUrlCount} unique URLs)\n` +
+      `  hotelPicker:  ${hotelSummary.validatedHotels} / ${EXPECTED_HOTEL_PICKER_COUNT} hotels (1 Sendai + 10 Yamagata Zao, ${hotelSummary.validatedPhotos} / ${EXPECTED_HOTEL_PHOTO_COUNT} local JPEGs)\n` +
       `  privacy scan: ${srcFiles.length} src files clean (0 bank/card/personal-ID tokens)\n` +
       `  emoji scan:   ${tsxCount} TSX files clean (0 UI emojis)`,
   );

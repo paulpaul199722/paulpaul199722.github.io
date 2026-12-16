@@ -4,6 +4,7 @@ import { TripProvider, useTripStore } from './context/TripStore';
 import { AppShell } from './components/layout/AppShell';
 import { Toast } from './components/ui/Toast';
 import { ItineraryPage } from './features/itinerary/ItineraryPage';
+import { HotelPickerView } from './features/hotels/HotelPickerView';
 import { IndexView } from './features/index/IndexView';
 import { ToolkitView } from './features/toolkit/ToolkitView';
 
@@ -24,6 +25,7 @@ function AppContent() {
     <>
       <AppShell>
         {activeTab === 'itinerary' && <ItineraryPage />}
+        {activeTab === 'hotels' && <HotelPickerView />}
         {activeTab === 'index' && <IndexView />}
         {activeTab === 'toolkit' && <ToolkitView />}
       </AppShell>

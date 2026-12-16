@@ -11,6 +11,7 @@ export interface AppShellProps {
 
 const NAV_TABS: ReadonlyArray<{ id: ActiveTab; label: string }> = [
   { id: 'itinerary', label: '行程' },
+  { id: 'hotels', label: '選宿' },
   { id: 'index', label: '索引' },
   { id: 'toolkit', label: '工具' },
 ];
@@ -93,12 +94,12 @@ export function AppShell({ children }: AppShellProps) {
           borderColor: 'var(--w-line)',
         }}
       >
-        <div className="mx-auto grid h-full w-full grid-cols-[1fr_auto_1fr] items-center px-3 sm:px-5">
+        <div className="mx-auto grid h-full w-full grid-cols-[auto_1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2 px-2.5 sm:px-5">
           <button
             type="button"
             onClick={() => setActiveTab('itinerary')}
             aria-label="返回東北 2027 行程"
-            className="justify-self-start min-w-0 font-serif text-[13px] sm:text-sm font-semibold tracking-[0.04em] whitespace-nowrap cursor-pointer transition-opacity duration-150 select-none hover:opacity-75 active:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+            className="justify-self-start flex h-full items-center min-w-0 font-serif text-[12.5px] sm:text-sm font-semibold tracking-[0.03em] sm:tracking-[0.04em] whitespace-nowrap cursor-pointer transition-opacity duration-150 select-none hover:opacity-75 active:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
             style={{ color: 'var(--w-ink)' }}
           >
             東北 · 2027
@@ -107,7 +108,7 @@ export function AppShell({ children }: AppShellProps) {
           <LayoutGroup id="jp-top-nav">
             <nav
               aria-label="主導覽"
-              className="justify-self-center flex h-full items-center gap-1 sm:gap-2"
+              className="justify-self-center flex h-full items-center gap-0.5 sm:gap-2"
             >
               {NAV_TABS.map((tab) => {
                 const isActive = activeTab === tab.id;
@@ -118,7 +119,7 @@ export function AppShell({ children }: AppShellProps) {
                     onClick={() => setActiveTab(tab.id)}
                     aria-current={isActive ? 'page' : undefined}
                     data-nav-tab={tab.id}
-                    className={`relative flex h-full items-center px-2.5 sm:px-4 text-[13px] sm:text-sm tracking-[0.04em] whitespace-nowrap cursor-pointer transition-colors duration-150 select-none focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--w-accent)] ${
+                    className={`relative flex h-full min-w-[44px] items-center justify-center px-1.5 sm:px-4 text-[13px] sm:text-sm tracking-[0.03em] sm:tracking-[0.04em] whitespace-nowrap cursor-pointer transition-colors duration-150 select-none focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--w-accent)] ${
                       isActive
                         ? 'font-medium text-[var(--w-ink)]'
                         : 'font-normal text-[var(--w-sub)] hover:text-[var(--w-ink)]'
@@ -130,7 +131,7 @@ export function AppShell({ children }: AppShellProps) {
                         layoutId="jp-nav-active-underline"
                         transition={SPRING_PILL}
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-2 sm:inset-x-3 bottom-0 h-[1.5px] rounded-full"
+                        className="pointer-events-none absolute inset-x-1.5 sm:inset-x-3 bottom-0 h-[1.5px] rounded-full"
                         style={{ backgroundColor: 'var(--w-accent)' }}
                       />
                     )}
@@ -140,7 +141,7 @@ export function AppShell({ children }: AppShellProps) {
             </nav>
           </LayoutGroup>
 
-          <div className="justify-self-end flex items-center gap-2">
+          <div className="justify-self-end flex items-center gap-1.5 sm:gap-2">
             <ThemeToggle />
             <span
               role="status"

@@ -70,6 +70,37 @@ const THEME_META_COLOR: Record<ThemeMode, string> = {
 
 const TripStoreContext = createContext<TripStoreContextValue | null>(null);
 
+function parseTabFromHash(hash: string): ActiveTab {
+  const normalized = hash.replace(/^#/, '').trim().toLowerCase();
+  if (normalized === 'hotels') return 'hotels';
+  if (normalized === 'index') return 'index';
+  if (normalized === 'toolkit') return 'toolkit';
+  if (normalized === 'itinerary') return 'itinerary';
+  return 'itinerary';
+}
+
+function getInitialActiveTab(): ActiveTab {
+  if (typeof window === 'undefined' || !window.location) {
+    return 'itinerary';
+  }
+  return parseTabFromHash(window.location.hash ?? '');
+}
+
+function syncTabToUrlHash(tab: ActiveTab): void {
+  if (typeof window === 'undefined' || !window.location) return;
+  const targetUrl =
+    tab === 'itinerary'
+      ? `${window.location.pathname}${window.location.search}`
+      : `#${tab}`;
+  try {
+    if (window.history && typeof window.history.replaceState === 'function') {
+      window.history.replaceState(null, '', targetUrl);
+    }
+  } catch {
+    // Safe fallback in jsdom/SSR/sandboxed environments where history is restricted
+  }
+}
+
 function recordsEqual(
   a: Record<string, boolean>,
   b: Record<string, boolean>
@@ -156,7 +187,9 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
     loadUserState().roomCode ? 'syncing' : 'local'
   );
-  const [activeTab, setActiveTabState] = useState<ActiveTab>('itinerary');
+  const [activeTab, setActiveTabState] = useState<ActiveTab>(() =>
+    getInitialActiveTab()
+  );
   const [selectedDayId, setSelectedDayId] = useState<DayId>('D1');
   const [selectedStopIdx, setSelectedStopIdx] = useState<number>(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -171,6 +204,18 @@ export function TripProvider({ children }: { children: ReactNode }) {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Sync activeTab with browser URL hashchange (Back/Forward & direct #hotels links)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleHashChange = () => {
+      setActiveTabState(parseTabFromHash(window.location.hash ?? ''));
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+  }, []);
 
   // Persist TripUserState locally whenever it changes
   useEffect(() => {
@@ -376,6 +421,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
 
   const setActiveTab = useCallback((tab: ActiveTab) => {
     setActiveTabState(tab);
+    syncTabToUrlHash(tab);
   }, []);
 
   const selectDay = useCallback((dayId: DayId) => {
@@ -397,6 +443,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
     (dayId: DayId, placeId?: string, stopId?: string) => {
       const resolved = resolveDayAndStop(dayId, placeId, stopId);
       setActiveTabState('itinerary');
+      syncTabToUrlHash('itinerary');
       setSelectedDayId(resolved.dayId);
       setSelectedStopIdx(resolved.stopIdx);
     },

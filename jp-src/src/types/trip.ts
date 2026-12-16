@@ -1,5 +1,5 @@
 export type DayId = 'D1' | 'D2' | 'D3' | 'D4' | 'D5' | 'D6' | 'BACKUP';
-export type ActiveTab = 'itinerary' | 'index' | 'toolkit';
+export type ActiveTab = 'itinerary' | 'hotels' | 'index' | 'toolkit';
 export type ThemeMode = 'washi' | 'nocturne';
 export type MapMode = 'street' | 'topo';
 export type TransitMode = 'jr' | 'bus' | 'walk' | 'taxi' | 'boat' | 'flight' | 'none';
@@ -154,4 +154,46 @@ export interface TripUserState {
   mapMode: MapMode;              // default 'street'
   roomCode: string;              // optional Supabase sync room code
   updatedAt: number;
+}
+
+export type HotelAvailability =
+  | 'available'      // 即時實查有房（Trip.com / 官網）
+  | 'official_only'  // 官網可查／Trip.com 暫無房
+  | 'sold_out_watch' // 1/30 週六暫滿（附參考價，建議刷退房）
+  | 'check_live';    // 動態浮動（附旺季參考價，按 Trip.com 睇實價）
+
+export interface HotelPhoto {
+  src: string;       // relative URL under /jp/, e.g. "/jp/images/hotels/zao-wakamatsuya/01.jpg"
+  caption: string;   // 2-6 concise chars, e.g. "雪見露天風呂", "和室客室", "旅館外觀"
+}
+
+export interface HotelPickerItem {
+  id: string;                      // slug, e.g. "zao-wakamatsuya"
+  region: 'sendai' | 'zao';
+  rank?: number;                   // 1..10 for Zao hotels
+  badge?: string;                  // e.g. "已初選" | "首選推薦" | "最靠近纜車" | "免費私湯" | "巴士站直結"
+  nameZh: string;                  // e.g. "和歌之宿 若松屋"
+  nameJp: string;                  // e.g. "和歌の宿 わかまつや"
+  checkIn: string;                 // "2027-01-27" or "2027-01-30"
+  checkOut: string;                // "2027-01-30" or "2027-02-01"
+  nights: number;                  // 3 for Sendai, 2 for Zao
+  guests: number;                  // 2
+  availability: HotelAvailability;
+  availabilityLabel: string;       // concise e.g. "12/16 實查有房" | "1/30 暫滿·參考價"
+  mealPlan: string;                // e.g. "一泊二食（包早晚餐）" | "素泊（不含餐）"
+  totalHkdMin: number;             // Total HKD for ALL nights for 2 adults (integer)
+  totalHkdMax: number;             // Equal to totalHkdMin when exact live price found
+  perPersonPerNightHkdMin: number; // Math.round(totalHkdMin / 2 / nights)
+  perPersonPerNightHkdMax: number; // Math.round(totalHkdMax / 2 / nights)
+  priceNote: string;               // e.g. "12/16 Trip.com 實查（連稅）" or "12/16 官網實查（約 ¥173,800／2晚）"
+  ropewayDistance: string;         // e.g. "專車 3 分鐘（免費接送夜車）" or "步約 1–3 分鐘"
+  ropewayMinutes: number;          // numeric minutes for sorting (Sendai = 0)
+  hasPrivateOnsen: boolean;        // true if dedicated 貸切風呂 available
+  privateOnsenLabel: string;       // e.g. "2 間 24h 免費免預約" | "付費預約貸切" | "無獨立貸切（可選風呂房）"
+  highlights: string[];            // 2-3 ultra-concise bullet phrases (10-22 chars each, 0 emojis)
+  addressJp: string;               // VERIFIED Yamagata Zao / Sendai address (NEVER Miyagi Zao / 遠刈田!)
+  tripComUrl: string;              // EXACT Trip.com link with checkIn/checkOut/adult=2/curr=HKD/locale=zh-HK
+  tripComHotelId?: string;         // verified numeric Trip.com hotelId if found
+  officialUrl: string;             // verified official site URL
+  photos: HotelPhoto[];            // 3 verified local photos in jp-src/public/images/hotels/<id>/01..03.jpg
 }
