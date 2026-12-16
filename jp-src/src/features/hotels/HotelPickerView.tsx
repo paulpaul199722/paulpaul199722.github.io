@@ -5,8 +5,9 @@ import { useTripStore } from '../../context/TripStore';
 import { EASE_OUT_EXPO } from '../../lib/motion';
 import type { HotelPickerItem } from '../../types/trip';
 import { HotelPickerCard, formatHkdRange } from './HotelPickerCard';
+import { HotelCompareTable } from './HotelCompareTable';
 
-type PickerSegment = 'zao' | 'sendai' | 'starred';
+type PickerSegment = 'zao' | 'compare' | 'sendai' | 'starred';
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -179,9 +180,10 @@ export function HotelPickerView() {
   }, [starredHotels, showToast]);
 
   const segments: ReadonlyArray<{ id: PickerSegment; label: string }> = [
-    { id: 'zao', label: `藏王（${zaoHotels.length}）` },
-    { id: 'sendai', label: `仙台（${sendaiHotels.length}）` },
-    { id: 'starred', label: `心水（${starredHotels.length}）` },
+    { id: 'zao', label: `藏王 (${zaoHotels.length})` },
+    { id: 'compare', label: '對比' },
+    { id: 'sendai', label: `仙台 (${sendaiHotels.length})` },
+    { id: 'starred', label: `心水 (${starredHotels.length})` },
   ];
 
   const hasFloatingBar = starredHotels.length > 0;
@@ -212,7 +214,7 @@ export function HotelPickerView() {
         <div
           role="tablist"
           aria-label="住宿分頁"
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex flex-wrap items-center gap-1"
         >
           {segments.map((seg) => {
             const isActive = segment === seg.id;
@@ -226,7 +228,7 @@ export function HotelPickerView() {
                 aria-controls="hotel-picker-panel"
                 data-hotel-segment={seg.id}
                 onClick={() => setSegment(seg.id)}
-                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full px-3.5 text-[13px] tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full px-3 text-[13px] tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
                 style={
                   isActive
                     ? {
@@ -341,6 +343,13 @@ export function HotelPickerView() {
               ))}
             </div>
           ))}
+
+        {segment === 'compare' && (
+          <HotelCompareTable
+            zaoHotels={zaoHotels}
+            starredHotels={starredHotels}
+          />
+        )}
 
         {segment === 'sendai' && (
           <div data-hotel-sendai-grid="" className="space-y-8">

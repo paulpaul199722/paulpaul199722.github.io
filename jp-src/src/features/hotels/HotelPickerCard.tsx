@@ -65,9 +65,9 @@ export function formatHkdRange(min: number, max: number): string {
   const high = Math.max(safeMin, safeMax);
 
   if (low === high) {
-    return `HK$${low.toLocaleString('en-US')}`;
+    return `HK$${low}`;
   }
-  return `HK$${low.toLocaleString('en-US')}–$${high.toLocaleString('en-US')}`;
+  return `HK$${low}–$${high}`;
 }
 
 function buildCompactSpecs(item: HotelPickerItem): {
