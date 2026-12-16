@@ -232,11 +232,11 @@
 }
 
 .leaflet-washi-tiles .leaflet-tile-pane {
-  filter: sepia(0.24) saturate(0.68) brightness(0.99) contrast(0.95);
+  filter: sepia(0.28) saturate(0.75) brightness(0.99) contrast(1.06);
 }
 
 .leaflet-nocturne-tiles .leaflet-tile-pane {
-  filter: invert(0.94) hue-rotate(196deg) saturate(0.62) brightness(0.86) contrast(0.94);
+  filter: invert(0.92) hue-rotate(196deg) saturate(0.72) brightness(0.84) contrast(1.08);
 }
 
 /* Strip Leaflet default divIcon white box so custom pins stay razor-clean */

@@ -9,8 +9,8 @@ export const BOOKING_DEADLINES: BookingDeadline[] = [
   {
     id: 'deadline-wakamatsuya',
     phaseLabel: '即訂',
-    title: '預訂 1/29 藏王「和歌の宿 わかまつや」',
-    cue: 'A5 山形牛一泊二食（¥86,900／2人），24 小時免費貸切私湯；僅餘 10 疊禁煙和室，60 日前起設取消費',
+    title: '預訂 1/29 藏王「若松屋溫泉旅館」',
+    cue: 'A5 山形牛一泊二食（¥86,900／2人），24 小時免費私湯；僅餘 10 疊禁煙和室，60 日前起設取消費',
     officialUrl: 'https://www.wakamatuya.co.jp/',
     officialLabel: '若松屋官網',
   },
@@ -59,7 +59,7 @@ export const BOOKING_DEADLINES: BookingDeadline[] = [
   {
     id: 'deadline-hananoyu',
     phaseLabel: '1 月上旬',
-    title: '預約 1/31 秋保「ホテル華乃湯」11:30 貸切露天私湯',
+    title: '預約 1/31 秋保「華乃湯酒店」11:30 露天私湯',
     cue: '日歸溪景露天私湯 1 小時連 3 疊和室（兩人共 ¥5,400），出發前 2–3 星期經表單或致電 022-397-3141 預約',
     officialUrl: 'https://www.hananoyu.com/',
     officialLabel: '華乃湯官網',
@@ -67,7 +67,7 @@ export const BOOKING_DEADLINES: BookingDeadline[] = [
   {
     id: 'deadline-dining-tsubasa',
     phaseLabel: '1 月上旬',
-    title: '預訂餐廳（閣・仔虎・善治郎）＋山形新幹線翼號 e-ticket',
+    title: '預訂餐廳（閣 · 仔虎 · 善治郎）＋山形新幹線翼號 e-ticket',
     cue: '1/27 閣牛舌（TableCheck）、1/30 仔虎 19:00、2/1 善治郎 11:00（平日電訂 022-723-1877）及 1/28 翼號閑散期 ¥1,810',
     officialUrl: 'https://www.team-toranomon.com/location/ekimae/',
     officialLabel: '仔虎仙台站前店',
@@ -155,7 +155,7 @@ export const GEAR_ITEMS: GearItem[] = [
     id: 'gear-winter-accessories',
     group: 'clothing',
     groupLabel: '洋蔥穿搭',
-    label: '蓋耳冷帽／耳罩・防風觸控手套・頸巾面罩',
+    label: '蓋耳冷帽／耳罩 · 防風觸控手套 · 頸巾面罩',
     cue: '保護雙耳與臉部防凍傷；浸藏王酸性硫磺泉前須除下銀飾及金屬配件',
   },
   {
@@ -183,7 +183,7 @@ export const GEAR_ITEMS: GearItem[] = [
     id: 'gear-sendai-apps',
     group: 'devices',
     groupLabel: '電力與聯絡',
-    label: '安裝仙台叫車 App「GO」及「どこバス仙台」',
+    label: '安裝仙台叫車 App「GO」及仙台實時巴士 App',
     cue: 'Day 6 瑞鳳殿叫的士返站、Day 5 查雪天秋保巴士實時班次極實用',
   },
   {
@@ -227,9 +227,9 @@ export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
   {
     id: 'dormy',
     label: 'Dormy Inn 寄喼',
-    recipient: '天然温泉 萩の湯 ドーミーイン仙台駅前',
+    recipient: 'Dormy Inn 仙台站前（天然溫泉 萩之湯）',
     usageCue:
-      '訂完 Stay A（1/27–29）及 Stay B（1/30–2/1）後，經官網「お問い合わせ」表單或訂房平台訊息傳送，確認 1/29 隔夜寄存大喼。',
+      '中文摘要：查詢 1/29 去藏王當晚可否免費隔夜寄存大喼。訂完 Stay A 及 Stay B 後經官網查詢表單或訂房平台訊息傳送。',
     subjectTemplate:
       '宿泊予約の間のスーツケースお預かりについて（1月27日〜29日・1月30日〜2月1日）',
     bodyTemplate: `天然温泉 萩の湯 ドーミーイン仙台駅前 ご担当者様
@@ -250,9 +250,9 @@ export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
   {
     id: 'wakamatsuya',
     label: '若松屋 晚餐與雪車',
-    recipient: '和歌の宿 わかまつや',
+    recipient: '藏王溫泉 若松屋溫泉旅館',
     usageCue:
-      '訂完 1/29 房間後（或 1/22 搶到 20:00 雪上車後），經官網查詢表單或訂房備註傳送，確認早到寄袋、18:00 晚餐及免費接駁車。',
+      '中文摘要：預約 1/29 朝早寄存行李、18:00 晚餐及 20:00 夜間雪上車免費專車接送。訂房或搶到雪上車後傳送。',
     subjectTemplate:
       '1月29日宿泊のご連絡（荷物預かり・夕食時間・樹氷幻想回廊送迎のお願い）',
     bodyTemplate: `和歌の宿 わかまつや ご担当者様
@@ -275,9 +275,9 @@ export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
   {
     id: 'hananoyu',
     label: '華乃湯 私湯預約',
-    recipient: '秋保温泉 ホテル華乃湯',
+    recipient: '秋保溫泉 華乃湯酒店',
     usageCue:
-      '出發前 2–3 星期經官網表單查詢，或請 Dormy Inn 前台代致電 022-397-3141 預約 1/31 週日 11:30 日歸溪景露天貸切風呂。',
+      '中文摘要：預約 1/31（日）11:30 溪景露天私湯 1 小時（2 位成人）。出發前 2–3 星期經官網查詢或致電 022-397-3141。',
     subjectTemplate: '1月31日（日）日帰り貸切露天風呂のご予約について',
     bodyTemplate: `秋保温泉 ホテル華乃湯 ご担当者様
 
@@ -316,7 +316,7 @@ export const BUDGET_ROWS: BudgetRow[] = [
   },
   {
     id: 'budget-wakamatsuya',
-    category: '藏王わかまつや（1 晚）',
+    category: '藏王若松屋（1 晚）',
     detail: '1/29 A5 山形牛一泊二食 ¥86,900 ÷ 2 ＝ ¥43,450／人（含稅及服務費）',
     perPersonHkd: 'HK$2,130',
     minHkd: 2130,
@@ -344,14 +344,14 @@ export const BUDGET_ROWS: BudgetRow[] = [
     id: 'budget-dining',
     category: '餐飲（6 日）',
     detail:
-      '已扣 Day 3 晚／Day 4 早；含閣牛舌、善治郎、仔虎燒肉、松島烤牡蠣海鮮、秋保酒莊午餐及試飲、さいち飯糰、朝市、青山文庫、ホシヤマ珈琲店、芹菜鍋居酒屋（另包 4 晚免費宵夜拉麵）',
+      '已扣 Day 3 晚／Day 4 早；含閣牛舌、善治郎、仔虎燒肉、松島烤牡蠣海鮮、秋保酒莊午餐及試飲、Saichi 紅豆飯糰、朝市、青山文庫、星山咖啡店、水芹鍋居酒屋（另包 4 晚免費宵夜拉麵）',
     perPersonHkd: 'HK$2,250 – $2,700',
     minHkd: 2250,
     maxHkd: 2700,
   },
   {
     id: 'budget-misc',
-    category: '稅項・雪地補貨・保險與手信',
+    category: '稅項 · 雪地補貨 · 保險與手信',
     detail:
       '仙台住宿稅（¥300×4 晚＝¥1,200）＋ 藏王入湯稅 ¥150 ＋ Day 1 冰爪暖包補貨（約 HK$250）＋ 暴雪保險及 eSIM（HK$300）＋ 藥妝手信（HK$1,000–$1,500）',
     perPersonHkd: 'HK$1,600 – $2,150',

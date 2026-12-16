@@ -506,7 +506,8 @@ function HotelRow({
   onJumpMap,
   onCopy,
 }: HotelRowProps) {
-  const displayName = formatPlaceName(hotel.name, hotel.jpName);
+  const [showAddressJp, setShowAddressJp] = useState(false);
+  const displayName = formatPlaceName(hotel.name);
   const linkedPlace = hotel.placeId ? IG_PLACE_BY_ID[hotel.placeId] : undefined;
   const hotelLinks = linkedPlace?.links ?? [];
   const mapsUrl = buildGoogleMapsUrl(
@@ -646,38 +647,65 @@ function HotelRow({
             backgroundColor: 'var(--w-paper)',
           }}
         >
-          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 py-1.5">
-            <div className="min-w-0 flex items-baseline gap-2.5">
-              <span
-                className="font-mono text-[11px] shrink-0 w-8"
-                style={{ color: 'var(--w-faint)' }}
-              >
-                住所
-              </span>
-              <span
-                className="text-xs sm:text-[13px] leading-relaxed select-all break-words"
+          <div className="py-1.5">
+            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+              <div className="min-w-0 flex items-baseline gap-2.5">
+                <span
+                  className="font-mono text-[11px] shrink-0 w-8"
+                  style={{ color: 'var(--w-faint)' }}
+                >
+                  地址
+                </span>
+                <span
+                  className="text-xs sm:text-[13px] leading-relaxed break-words"
+                  style={{ color: 'var(--w-sub)' }}
+                >
+                  給司機或填表用日文地址
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-hotel-addr-toggle={hotel.id}
+                  aria-expanded={showAddressJp}
+                  aria-controls={`hotel-addr-jp-${hotel.id}`}
+                  onClick={() => setShowAddressJp((prev) => !prev)}
+                  className="inline-flex min-h-[30px] items-center gap-1 px-2 py-1 rounded text-xs cursor-pointer select-none transition-colors duration-150 text-[var(--w-sub)] hover:text-[var(--w-ink)] active:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                >
+                  <span>{showAddressJp ? '收起' : '展開'}</span>
+                  <span aria-hidden="true" className="text-[10px]">
+                    {showAddressJp ? '▴' : '▾'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCopy(addrKey, hotel.addressJp, '已複製日本地址')
+                  }
+                  aria-label={`複製 ${displayName} 日文地址`}
+                  className="inline-flex min-h-[30px] items-center px-2.5 py-1 rounded border text-xs shrink-0 cursor-pointer select-none transition-colors duration-150 hover:opacity-75 active:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                  style={{
+                    borderColor: addrCopied ? 'var(--w-accent)' : 'var(--w-line)',
+                    color: addrCopied ? 'var(--w-accent)' : 'var(--w-sub)',
+                    backgroundColor: addrCopied
+                      ? 'var(--w-accent-soft)'
+                      : 'transparent',
+                  }}
+                >
+                  {addrCopied ? '已複製 ✓' : '複製地址'}
+                </button>
+              </div>
+            </div>
+            {showAddressJp && (
+              <p
+                id={`hotel-addr-jp-${hotel.id}`}
+                data-hotel-addr-jp={hotel.id}
+                className="mt-1.5 pl-[2.625rem] text-xs sm:text-[13px] leading-relaxed select-all break-words"
                 style={{ color: 'var(--w-ink)' }}
               >
                 {hotel.addressJp}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                onCopy(addrKey, hotel.addressJp, '已複製日本地址')
-              }
-              aria-label={`複製 ${displayName} 地址`}
-              className="inline-flex min-h-[30px] items-center px-2.5 py-1 rounded border text-xs shrink-0 cursor-pointer select-none transition-colors duration-150 hover:opacity-75 active:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
-              style={{
-                borderColor: addrCopied ? 'var(--w-accent)' : 'var(--w-line)',
-                color: addrCopied ? 'var(--w-accent)' : 'var(--w-sub)',
-                backgroundColor: addrCopied
-                  ? 'var(--w-accent-soft)'
-                  : 'transparent',
-              }}
-            >
-              {addrCopied ? '已複製 ✓' : '複製地址'}
-            </button>
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 py-1.5">
@@ -686,7 +714,7 @@ function HotelRow({
                 className="font-mono text-[11px] shrink-0 w-8"
                 style={{ color: 'var(--w-faint)' }}
               >
-                TEL
+                電話
               </span>
               <span
                 className="font-mono text-xs sm:text-[13px] tabular-nums select-all"

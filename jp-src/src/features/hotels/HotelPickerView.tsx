@@ -84,7 +84,7 @@ function CheckIcon() {
 }
 
 function buildShortlistText(items: HotelPickerItem[]): string {
-  const lines: string[] = ['【選宿心水清單｜2 人・港幣】', ''];
+  const lines: string[] = ['【選宿心水清單｜2 人 · 港幣】', ''];
 
   items.forEach((hotel, idx) => {
     const regionLabel = hotel.region === 'sendai' ? '仙台 3 晚' : '藏王 2 晚';

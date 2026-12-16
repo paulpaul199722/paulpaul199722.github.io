@@ -69,7 +69,7 @@ export const HOTEL_PICKER_ITEMS: HotelPickerItem[] = [
     ropewayMinutes: 1,
     hasPrivateOnsen: false,
     privateOnsenLabel: '無私湯',
-    highlights: ['正對藏王纜車站・附室內泳池'],
+    highlights: ['正對藏王纜車站 · 附泳池'],
     addressJp: '山形県山形市蔵王温泉三度川1118-7',
     tripComUrl:
       'https://hk.trip.com/hotels/detail/?hotelId=1676107&checkIn=2027-01-30&checkOut=2027-02-01&adult=2&children=0&crn=1&curr=HKD&locale=zh-HK',
@@ -391,7 +391,7 @@ export const HOTEL_PICKER_ITEMS: HotelPickerItem[] = [
     ropewayMinutes: 12,
     hasPrivateOnsen: false,
     privateOnsenLabel: '無私湯',
-    highlights: ['館內源泉風呂・正對下湯'],
+    highlights: ['館內源泉風呂 · 正對下湯'],
     addressJp: '山形県山形市蔵王温泉21',
     tripComUrl:
       'https://hk.trip.com/hotels/list?city=6776&keyword=%E8%94%B5%E7%8E%8B%E6%B8%A9%E6%B3%89+%E6%9E%97%E6%AA%8E%E5%B1%8B&checkIn=2027-01-30&checkOut=2027-02-01&adult=2&children=0&crn=1&curr=HKD&locale=zh-HK',
@@ -436,7 +436,7 @@ export const HOTEL_PICKER_ITEMS: HotelPickerItem[] = [
     ropewayMinutes: 7,
     hasPrivateOnsen: false,
     privateOnsenLabel: '無私湯',
-    highlights: ['雪道直連・含早免費取消'],
+    highlights: ['雪道直連 · 含早免費取消'],
     addressJp: '山形県山形市蔵王温泉826',
     tripComUrl:
       'https://hk.trip.com/hotels/detail/?hotelId=21847434&checkIn=2027-01-30&checkOut=2027-02-01&adult=2&children=0&crn=1&curr=HKD&locale=zh-HK',
@@ -481,7 +481,7 @@ export const HOTEL_PICKER_ITEMS: HotelPickerItem[] = [
     ropewayMinutes: 15,
     hasPrivateOnsen: false,
     privateOnsenLabel: '無私湯',
-    highlights: ['上之台雪道口・雙床連餐室'],
+    highlights: ['上之台雪道口 · 雙床餐室'],
     addressJp: '山形県山形市蔵王温泉上の台758',
     tripComUrl:
       'https://hk.trip.com/hotels/list?city=6776&keyword=Sailer+H%C3%BCtte+%E8%94%B5%E7%8E%8B&checkIn=2027-01-30&checkOut=2027-02-01&adult=2&children=0&crn=1&curr=HKD&locale=zh-HK',

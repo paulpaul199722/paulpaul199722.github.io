@@ -130,6 +130,7 @@ export function EmailGeneratorSection() {
     EMAIL_TEMPLATES[0]?.id ?? 'dormy'
   );
   const [copiedKind, setCopiedKind] = useState<CopiedKind>(null);
+  const [showJpPreview, setShowJpPreview] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -331,35 +332,30 @@ export function EmailGeneratorSection() {
             <p className="text-[var(--w-sub)]">{activeTemplate.usageCue}</p>
           </div>
 
-          {/* Crisp Letter Block: Subject + Body */}
+          {/* Crisp Letter Card: HK Summary + Direct Copy Bar + Collapsible Japanese Original */}
           <div className="rounded-xl border border-[var(--w-line)] bg-[var(--w-paper)] overflow-hidden">
-            {/* Subject Block */}
-            <div className="px-4 py-3.5 sm:px-5 border-b border-[var(--w-line)] space-y-1">
-              <div className="font-mono text-[10px] tracking-wider uppercase text-[var(--w-faint)]">
-                SUBJECT · 主旨
+            {/* Quiet Action Bar (Always Ready to Copy Without Reading Japanese) */}
+            <div className="px-4 py-3.5 sm:px-5 bg-[var(--w-bg)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                <span className="text-xs text-[var(--w-sub)]">
+                  {hasUnfilledPlaceholders
+                    ? '尚有方括號欄位待填，上方輸入會即時套用'
+                    : '已套用本機欄位，可直接複製貼上寄出'}
+                </span>
+                <button
+                  type="button"
+                  data-email-jp-toggle=""
+                  aria-expanded={showJpPreview}
+                  aria-controls={`email-jp-preview-${activeTemplate.id}`}
+                  onClick={() => setShowJpPreview((prev) => !prev)}
+                  className="inline-flex min-h-[32px] items-center gap-1 text-xs font-medium text-[var(--w-sub)] underline underline-offset-4 decoration-[var(--w-line)] cursor-pointer touch-manipulation select-none transition-colors hover:text-[var(--w-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--w-accent)] rounded-sm"
+                >
+                  <span>{showJpPreview ? '收起日文原文' : '展開日文原文'}</span>
+                  <span aria-hidden="true" className="text-[10px]">
+                    {showJpPreview ? '▴' : '▾'}
+                  </span>
+                </button>
               </div>
-              <p className="font-serif text-sm font-medium leading-relaxed text-[var(--w-ink)] break-words select-text">
-                {interpolatedSubject}
-              </p>
-            </div>
-
-            {/* Body Block */}
-            <div className="px-4 py-4 sm:px-5 sm:py-5">
-              <div className="font-mono text-[10px] tracking-wider uppercase text-[var(--w-faint)] mb-2">
-                BODY · 內文
-              </div>
-              <pre className="font-serif text-[13.5px] sm:text-sm leading-[1.85] text-[var(--w-ink)] whitespace-pre-wrap break-words m-0 select-text tabular-nums">
-                {interpolatedBody}
-              </pre>
-            </div>
-
-            {/* Quiet Action Bar */}
-            <div className="px-4 py-3 sm:px-5 border-t border-[var(--w-line)] bg-[var(--w-bg)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <span className="text-xs text-[var(--w-sub)]">
-                {hasUnfilledPlaceholders
-                  ? '尚有方括號欄位待填，上方輸入會即時套用'
-                  : '已套用本機欄位，可直接貼上寄出'}
-              </span>
 
               <div className="flex items-center gap-2 shrink-0">
                 <button
@@ -378,6 +374,34 @@ export function EmailGeneratorSection() {
                 </button>
               </div>
             </div>
+
+            {showJpPreview ? (
+              <div
+                id={`email-jp-preview-${activeTemplate.id}`}
+                data-email-jp-preview=""
+                className="border-t border-[var(--w-line)]"
+              >
+                {/* Subject Block */}
+                <div className="px-4 py-3.5 sm:px-5 border-b border-[var(--w-line)] space-y-1">
+                  <div className="font-mono text-[10px] tracking-wider uppercase text-[var(--w-faint)]">
+                    SUBJECT · 日文主旨
+                  </div>
+                  <p className="font-serif text-sm font-medium leading-relaxed text-[var(--w-ink)] break-words select-text">
+                    {interpolatedSubject}
+                  </p>
+                </div>
+
+                {/* Body Block */}
+                <div className="px-4 py-4 sm:px-5 sm:py-5">
+                  <div className="font-mono text-[10px] tracking-wider uppercase text-[var(--w-faint)] mb-2">
+                    BODY · 日文內文
+                  </div>
+                  <pre className="font-serif text-[13.5px] sm:text-sm leading-[1.85] text-[var(--w-ink)] whitespace-pre-wrap break-words m-0 select-text tabular-nums">
+                    {interpolatedBody}
+                  </pre>
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

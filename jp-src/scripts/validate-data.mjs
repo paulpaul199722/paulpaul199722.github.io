@@ -80,6 +80,7 @@ const IG_URL_RE = /^https:\/\/www\.instagram\.com\/(reel|p)\/[A-Za-z0-9_-]+\/?$/
 const HANDLE_RE = /^@[A-Za-z0-9._]+$/;
 const NOISE_TAG_RE = /(reel|post|中文未確認|未確認|重用|連結|https?:\/\/)/i;
 const EMOJI_RE = /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|[\u{1F000}-\u{1FAFF}])/gu;
+const JP_KANA_RE = /[\u3040-\u309F\u30A0-\u30FA\u30FC-\u30FF]/;
 
 // Dynamically assembled so static scanners never false-positive on validator source itself.
 const FORBIDDEN_PRIVACY_RULES = [
@@ -175,6 +176,9 @@ function validateLinkList(links, ownerLabel, errors) {
     const tagLen = [...tag].length;
     if (!tag || tagLen < 3 || tagLen > 6 || NOISE_TAG_RE.test(tag)) {
       errors.push(`Invalid shortTag on ${ownerLabel} (${l.url}): "${l.shortTag}"`);
+    }
+    if (JP_KANA_RE.test(tag)) {
+      errors.push(`Visible Japanese kana in shortTag on ${ownerLabel}: "${l.shortTag}"`);
     }
   }
   return count;
@@ -281,6 +285,28 @@ function validateHotelPickerData(errors) {
         if (hasDuplicatedName(value)) {
           errors.push(`Duplicated ${field} on hotel ${id}: "${value}"`);
         }
+      }
+    }
+
+    // Pure HK Traditional Chinese visible fields check on HOTEL_PICKER_ITEMS (0 Hiragana/Katakana)
+    const visibleHotelStrings = [
+      ['nameZh', item.nameZh],
+      ['badge', item.badge],
+      ['availabilityLabel', item.availabilityLabel],
+      ['mealPlan', item.mealPlan],
+      ['priceNote', item.priceNote],
+      ['ropewayDistance', item.ropewayDistance],
+      ['privateOnsenLabel', item.privateOnsenLabel],
+      ...(Array.isArray(item.highlights)
+        ? item.highlights.map((h, i) => [`highlights[${i}]`, h])
+        : []),
+      ...(Array.isArray(item.photos)
+        ? item.photos.map((p, i) => [`photos[${i}].caption`, p?.caption])
+        : []),
+    ];
+    for (const [fieldName, value] of visibleHotelStrings) {
+      if (typeof value === 'string' && JP_KANA_RE.test(value)) {
+        errors.push(`Visible Japanese kana in HOTEL_PICKER_ITEMS[${id}].${fieldName}: "${value}"`);
       }
     }
 
@@ -536,6 +562,15 @@ function run() {
         if (hasDuplicatedName(p.name)) {
           errors.push(`Duplicated place name on ${p.id}: "${p.name}"`);
         }
+        if (JP_KANA_RE.test(p.name)) {
+          errors.push(`Visible Japanese kana in place name on ${p.id}: "${p.name}"`);
+        }
+      }
+      if (typeof p.cue === 'string' && JP_KANA_RE.test(p.cue)) {
+        errors.push(`Visible Japanese kana in place cue on ${p.id}: "${p.cue}"`);
+      }
+      if (typeof p.note === 'string' && JP_KANA_RE.test(p.note)) {
+        errors.push(`Visible Japanese kana in place note on ${p.id}: "${p.note}"`);
       }
       if (!p.jpName || !p.jpName.trim()) {
         errors.push(`Empty jpName on place ${p.id}`);
@@ -585,6 +620,12 @@ function run() {
         if (hasDuplicatedName(f.name)) {
           errors.push(`Duplicated food name on ${f.id}: "${f.name}"`);
         }
+        if (JP_KANA_RE.test(f.name)) {
+          errors.push(`Visible Japanese kana in food name on ${f.id}: "${f.name}"`);
+        }
+      }
+      if (typeof f.cue === 'string' && JP_KANA_RE.test(f.cue)) {
+        errors.push(`Visible Japanese kana in food cue on ${f.id}: "${f.cue}"`);
       }
 
       if (!Array.isArray(f.links) || f.links.length === 0) {
@@ -602,6 +643,11 @@ function run() {
       }
       if (!g.title || !g.title.trim()) {
         errors.push(`Empty title on sharedPick ${g.id}`);
+      } else if (JP_KANA_RE.test(g.title)) {
+        errors.push(`Visible Japanese kana in sharedPick title on ${g.id}: "${g.title}"`);
+      }
+      if (typeof g.cue === 'string' && JP_KANA_RE.test(g.cue)) {
+        errors.push(`Visible Japanese kana in sharedPick cue on ${g.id}: "${g.cue}"`);
       }
       if (!Array.isArray(g.links) || g.links.length === 0) {
         errors.push(`sharedPick ${g.id} has 0 links`);
@@ -692,6 +738,68 @@ function run() {
         const unique = [...new Set(matches)].join(', ');
         errors.push(`UI emoji violation in ${rel}: ${unique}`);
       }
+      if (JP_KANA_RE.test(content)) {
+        errors.push(`Visible Japanese kana violation in UI component ${rel}`);
+      }
+    }
+
+    // Ensure tripDays.ts / hotelsData.ts have 0 kana outside hidden jpName/addressJp fields
+    if (rel === 'src/data/tripDays.ts' || rel === 'src/data/hotelsData.ts') {
+      content.split('\n').forEach((line, lineIdx) => {
+        const trimmed = line.trim();
+        if (
+          trimmed.startsWith('jpName:') ||
+          trimmed.startsWith('addressJp:') ||
+          trimmed.startsWith('//') ||
+          trimmed.startsWith('*')
+        ) {
+          return;
+        }
+        if (JP_KANA_RE.test(trimmed)) {
+          errors.push(`Visible Japanese kana in ${rel}:${lineIdx + 1}: ${trimmed}`);
+        }
+      });
+    }
+  }
+
+  // Validate toolkitData.ts visible fields (excluding authentic Japanese email subjectTemplate/bodyTemplate)
+  const toolkitPath = path.join(SRC_DIR, 'data', 'toolkitData.ts');
+  if (fs.existsSync(toolkitPath)) {
+    const source = fs.readFileSync(toolkitPath, 'utf8');
+    const transpiled = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const sandbox = { exports: {}, module: { exports: {} } };
+    sandbox.module.exports = sandbox.exports;
+    vm.runInNewContext(transpiled, sandbox, { filename: toolkitPath });
+    const toolkitExports = sandbox.exports;
+    const toolkitVisibleEntries = [
+      ...(toolkitExports.BOOKING_DEADLINES || []).flatMap((d) => [
+        [`deadline[${d.id}].phaseLabel`, d.phaseLabel],
+        [`deadline[${d.id}].title`, d.title],
+        [`deadline[${d.id}].cue`, d.cue],
+        [`deadline[${d.id}].officialLabel`, d.officialLabel],
+      ]),
+      ...(toolkitExports.GEAR_ITEMS || []).flatMap((g) => [
+        [`gear[${g.id}].groupLabel`, g.groupLabel],
+        [`gear[${g.id}].label`, g.label],
+        [`gear[${g.id}].cue`, g.cue],
+      ]),
+      ...(toolkitExports.EMAIL_TEMPLATES || []).flatMap((e) => [
+        [`email[${e.id}].label`, e.label],
+        [`email[${e.id}].recipient`, e.recipient],
+        [`email[${e.id}].usageCue`, e.usageCue],
+      ]),
+      ...(toolkitExports.BUDGET_ROWS || []).flatMap((b) => [
+        [`budget[${b.id}].category`, b.category],
+        [`budget[${b.id}].detail`, b.detail],
+        [`budget[${b.id}].perPersonHkd`, b.perPersonHkd],
+      ]),
+    ];
+    for (const [label, val] of toolkitVisibleEntries) {
+      if (typeof val === 'string' && JP_KANA_RE.test(val)) {
+        errors.push(`Visible Japanese kana in toolkitData.${label}: "${val}"`);
+      }
     }
   }
 
@@ -717,7 +825,8 @@ function run() {
       `  IG links:     ${placeLinks + foodLinks + sharedLinks} (${placeLinks} place + ${foodLinks} food + ${sharedLinks} shared, ${vaultSummary.meta.uniqueUrlCount} unique URLs)\n` +
       `  hotelPicker:  ${hotelSummary.validatedHotels} live hotels (${hotelSummary.validatedSendai} Sendai + ${hotelSummary.validatedZao} Yamagata Zao, ${hotelSummary.validatedPhotos} local JPEGs >= ${MIN_HOTEL_PHOTOS}/hotel, 0 JPY, 0 comma HKD, 0 sold-out, 0 orphan dirs)\n` +
       `  privacy scan: ${srcFiles.length} src files clean (0 bank/card/personal-ID tokens)\n` +
-      `  emoji scan:   ${tsxCount} TSX files clean (0 UI emojis)`,
+      `  emoji scan:   ${tsxCount} TSX files clean (0 UI emojis)\n` +
+      `  hk-zh scan:   0 visible Japanese kana across tripDays, igVault, hotels, hotelPicker, toolkit & ${tsxCount} TSX files`,
   );
 }
 

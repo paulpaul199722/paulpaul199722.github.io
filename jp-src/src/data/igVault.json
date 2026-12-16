@@ -67,11 +67,11 @@
     {
       "id": "place-wakamatsuya",
       "indexNum": 2,
-      "name": "和歌の宿 わかまつや",
+      "name": "若松屋溫泉旅館",
       "jpName": "和歌の宿 わかまつや",
       "dayId": "D3",
       "category": "stay",
-      "note": "藏王若松屋 · 24h 免費貸切私湯",
+      "note": "藏王若松屋 · 24h 免費私湯",
       "links": [
         {
           "id": "place-wakamatsuya-ig-1",
@@ -219,7 +219,7 @@
     {
       "id": "place-metropolitan-east",
       "indexNum": 5,
-      "name": "Hotel Metropolitan 仙台 East",
+      "name": "東仙台大都會酒店",
       "jpName": "ホテルメトロポリタン仙台イースト",
       "dayId": "D1",
       "category": "stay",
@@ -272,11 +272,11 @@
     {
       "id": "place-tsuruya-zao",
       "indexNum": 6,
-      "name": "五感の湯 つるや",
+      "name": "五感之湯 鶴屋",
       "jpName": "五感の湯 つるや",
       "dayId": "D3",
       "category": "stay",
-      "note": "藏王備用 · 貸切強酸性硫磺泉",
+      "note": "藏王備用 · 強酸性硫磺私湯",
       "links": [
         {
           "id": "place-tsuruya-zao-ig-1",
@@ -318,7 +318,7 @@
     {
       "id": "place-miyamaso-takamiya",
       "indexNum": 7,
-      "name": "深山荘 高見屋",
+      "name": "深山莊 高見屋",
       "jpName": "深山荘 高見屋",
       "dayId": "D3",
       "category": "stay",
@@ -477,7 +477,7 @@
     {
       "id": "place-zunda-saryo",
       "indexNum": 10,
-      "name": "ずんだ茶寮 仙台站小径店",
+      "name": "毛豆茶寮 仙台站毛豆小徑店",
       "jpName": "ずんだ茶寮 仙台駅ずんだ小径店",
       "dayId": "D1",
       "category": "food",
@@ -530,7 +530,7 @@
     {
       "id": "place-snow-gear",
       "indexNum": 11,
-      "name": "雪地裝備採購（Loft・Mont-bell・Donki）",
+      "name": "雪地裝備採購（Loft · Mont-bell · Donki）",
       "jpName": "仙台ロフト・モンベル仙台店",
       "dayId": "D1",
       "category": "spot",
@@ -569,7 +569,7 @@
     {
       "id": "place-kaku-gyutan",
       "indexNum": 12,
-      "name": "牛たん料理 閣 ブランドーム本店",
+      "name": "閣 牛舌本店",
       "jpName": "牛たん料理 閣 ブランドーム本店",
       "dayId": "D1",
       "category": "food",
@@ -607,7 +607,7 @@
           "id": "place-kaku-gyutan-ig-5",
           "url": "https://www.instagram.com/reel/DJ3bbaXRLtB/",
           "handle": "@vernafood.812",
-          "shortTag": "初恋通り",
+          "shortTag": "初戀通店",
           "type": "reel"
         },
         {
@@ -622,11 +622,11 @@
     {
       "id": "place-aoyama-bunko",
       "indexNum": 13,
-      "name": "喫茶と食事 青山文庫",
+      "name": "青山文庫咖啡館",
       "jpName": "喫茶と食事 青山文庫",
       "dayId": "D1",
       "category": "food",
-      "note": "書牆復古喫茶與手沖咖啡",
+      "note": "書牆復古咖啡館與手沖咖啡",
       "links": [
         {
           "id": "place-aoyama-bunko-ig-1",
@@ -728,7 +728,7 @@
     {
       "id": "place-yamadera-temple",
       "indexNum": 15,
-      "name": "宝珠山 立石寺（山寺・五大堂）",
+      "name": "寶珠山 立石寺（山寺 · 五大堂）",
       "jpName": "宝珠山 立石寺・山寺 五大堂",
       "dayId": "D2",
       "category": "spot",
@@ -1021,7 +1021,7 @@
     {
       "id": "place-zao-ropeway",
       "indexNum": 20,
-      "name": "藏王纜車・日間樹冰",
+      "name": "藏王纜車 · 日間樹冰",
       "jpName": "蔵王ロープウェイ・樹氷",
       "dayId": "D3",
       "category": "spot",
@@ -1088,7 +1088,7 @@
     {
       "id": "place-zao-night-cruiser",
       "indexNum": 21,
-      "name": "藏王樹冰夜間點燈・雪上車幻想回廊",
+      "name": "藏王樹冰夜間點燈 · 雪上車幻想回廊",
       "jpName": "蔵王樹氷ライトアップ・樹氷幻想回廊",
       "dayId": "D3",
       "category": "spot",
@@ -1254,11 +1254,11 @@
     {
       "id": "place-matsushima-kakimasa",
       "indexNum": 24,
-      "name": "海鮮・浜焼き 牡蠣将",
+      "name": "牡蠣將 海鮮炭烤牡蠣",
       "jpName": "海鮮・浜焼き 牡蠣将",
       "dayId": "D4",
       "category": "food",
-      "note": "現蒸大蠔與炭火浜焼き海鮮",
+      "note": "現蒸大蠔與炭火烤海鮮",
       "links": [
         {
           "id": "place-matsushima-kakimasa-ig-1",
@@ -1572,7 +1572,7 @@
     {
       "id": "place-kotora-ekimae",
       "indexNum": 30,
-      "name": "米沢牛焼肉 仔虎 仙台駅前店",
+      "name": "仔虎 米澤牛燒肉（仙台站前店）",
       "jpName": "米沢牛焼肉 仔虎 仙台駅前店",
       "dayId": "D4",
       "category": "food",
@@ -1678,11 +1678,11 @@
     {
       "id": "place-akiu-hananoyu",
       "indexNum": 32,
-      "name": "秋保溫泉 ホテル華乃湯",
+      "name": "秋保溫泉 華乃湯酒店",
       "jpName": "秋保温泉 ホテル華乃湯",
       "dayId": "D5",
       "category": "spot",
-      "note": "秋保華乃湯 · 11:30 貸切私湯",
+      "note": "秋保華乃湯 · 11:30 露天私湯",
       "links": [
         {
           "id": "place-akiu-hananoyu-ig-1",
@@ -1784,7 +1784,7 @@
     {
       "id": "place-akiu-saichi",
       "indexNum": 34,
-      "name": "主婦の店 さいち",
+      "name": "Saichi 秋保紅豆飯糰",
       "jpName": "主婦の店 さいち",
       "dayId": "D5",
       "category": "food",
@@ -1837,7 +1837,7 @@
     {
       "id": "place-akiu-rairaikyo",
       "indexNum": 35,
-      "name": "磊磊峽・覗橋",
+      "name": "磊磊峽 · 覗橋",
       "jpName": "磊々峡",
       "dayId": "D5",
       "category": "spot",
@@ -1890,7 +1890,7 @@
     {
       "id": "place-jozenji-ichibancho",
       "indexNum": 36,
-      "name": "定禪寺通・一番町",
+      "name": "定禪寺通 · 一番町",
       "jpName": "定禅寺通・一番町",
       "dayId": "D5",
       "category": "spot",
@@ -1943,11 +1943,11 @@
     {
       "id": "place-hoshiyama-coffee",
       "indexNum": 37,
-      "name": "ホシヤマ珈琲店 本店",
+      "name": "星山咖啡店 本店",
       "jpName": "ホシヤマ珈琲店 本店",
       "dayId": "D5",
       "category": "food",
-      "note": "星山復古喫茶 · 百款骨瓷杯牆",
+      "note": "星山復古咖啡館 · 百款骨瓷杯牆",
       "links": [
         {
           "id": "place-hoshiyama-coffee-ig-1",
@@ -2049,7 +2049,7 @@
     {
       "id": "place-kuranosho",
       "indexNum": 39,
-      "name": "伊達のいろり焼 蔵の庄",
+      "name": "藏之庄 爐端燒水芹鍋",
       "jpName": "伊達のいろり焼 蔵の庄",
       "dayId": "D5",
       "category": "food",
@@ -2208,7 +2208,7 @@
     {
       "id": "place-zenjiro",
       "indexNum": 42,
-      "name": "たんや善治郎 仙台駅前本店",
+      "name": "善治郎牛舌（仙台站前本店）",
       "jpName": "たんや善治郎 仙台駅前本店",
       "dayId": "D6",
       "category": "food",
@@ -2420,7 +2420,7 @@
     {
       "id": "place-senrei-zushi",
       "indexNum": 46,
-      "name": "仙令鮨 仙台站 3F 立食壽司",
+      "name": "仙令鮨 仙台站 3 樓立食壽司",
       "jpName": "仙令鮨 仙台駅3階店",
       "dayId": "BACKUP",
       "category": "food",
@@ -2533,7 +2533,7 @@
     {
       "id": "place-bunka-yokocho",
       "indexNum": 48,
-      "name": "文化横丁・壱弐参横丁",
+      "name": "文化橫丁 · 壹貳參橫丁",
       "jpName": "文化横丁・壱弐参横丁",
       "dayId": "BACKUP",
       "category": "spot",
@@ -2586,7 +2586,7 @@
     {
       "id": "place-tsutsujigaoka-tenmangu",
       "indexNum": 49,
-      "name": "榴岡天満宮",
+      "name": "榴岡天滿宮",
       "jpName": "榴岡天満宮",
       "dayId": "BACKUP",
       "category": "spot",
@@ -2606,11 +2606,11 @@
     {
       "id": "food-d1-zunda",
       "indexNum": 1,
-      "name": "ずんだ茶寮 毛豆奶昔",
+      "name": "毛豆茶寮 毛豆奶昔",
       "jpName": "ずんだシェイク",
       "dayId": "D1",
       "placeId": "place-zunda-saryo",
-      "cue": "仙台站 3F ずんだ小径店必飲",
+      "cue": "仙台站 3 樓毛豆小徑店必飲",
       "links": [
         {
           "id": "food-d1-zunda-ig-1",
@@ -2659,11 +2659,11 @@
     {
       "id": "food-d1-kaku",
       "indexNum": 2,
-      "name": "牛たん料理 閣 厚切牛舌・半生刺身",
+      "name": "閣 厚切牛舌 · 半生牛舌刺身",
       "jpName": "牛たん料理 閣 たんたたき・厚切り牛たん",
       "dayId": "D1",
       "placeId": "place-kaku-gyutan",
-      "cue": "TableCheck 網訂 · 必點たたき與蕃茄沙律",
+      "cue": "TableCheck 網訂 · 必點半生牛舌與蕃茄沙律",
       "links": [
         {
           "id": "food-d1-kaku-ig-1",
@@ -2716,7 +2716,7 @@
       "jpName": "喫茶と食事 青山文庫 珈琲・スイーツ",
       "dayId": "D1",
       "placeId": "place-aoyama-bunko",
-      "cue": "書牆復古喫茶 · 燒杯冰咖啡與吐司",
+      "cue": "書牆復古咖啡館 · 燒杯冰咖啡與吐司",
       "links": [
         {
           "id": "food-d1-aoyama-ig-1",
@@ -2818,7 +2818,7 @@
     {
       "id": "food-d2-konnyaku",
       "indexNum": 5,
-      "name": "山寺 力こんにゃく 玉蒟蒻丸",
+      "name": "山寺 力蒟蒻丸",
       "jpName": "山寺 力こんにゃく",
       "dayId": "D2",
       "placeId": "place-yamadera-temple",
@@ -2850,7 +2850,7 @@
     {
       "id": "food-d2-yamagata-soba",
       "indexNum": 6,
-      "name": "山形板蕎麥麵・山形拉麵",
+      "name": "山形板蕎麥麵 · 山形拉麵",
       "jpName": "山形 板そば・肉そば",
       "dayId": "D2",
       "placeId": "place-jr-yamagata",
@@ -2860,7 +2860,7 @@
           "id": "food-d2-yamagata-soba-ig-1",
           "url": "https://www.instagram.com/reel/DW8d_9rEsPN/",
           "handle": "@kanoh1029",
-          "shortTag": "さい藤麵",
+          "shortTag": "齋藤拉麵",
           "type": "reel"
         },
         {
@@ -2881,7 +2881,7 @@
           "id": "food-d2-yamagata-soba-ig-4",
           "url": "https://www.instagram.com/reel/DYt52QNSMqZ/",
           "handle": "@kanoh1029",
-          "shortTag": "肉そば麵",
+          "shortTag": "冷肉蕎麥",
           "type": "reel"
         }
       ]
@@ -2889,11 +2889,11 @@
     {
       "id": "food-d2-gyuniku-bento",
       "indexNum": 7,
-      "name": "牛肉どまん中 米澤牛便當",
+      "name": "米澤牛火車便當",
       "jpName": "米沢名物 牛肉どまん中 駅弁",
       "dayId": "D2",
       "placeId": "place-jr-yamagata",
-      "cue": "山形站買人氣牛肉駅弁車上享用",
+      "cue": "山形站買人氣牛肉便當車上享用",
       "links": [
         {
           "id": "food-d2-gyuniku-bento-ig-1",
@@ -2946,7 +2946,7 @@
       "jpName": "銀山温泉 カリーパン・野川とうふや",
       "dayId": "D2",
       "placeId": "place-ginzan-onsen",
-      "cue": "はいからさん咖哩包 · 河邊企食熱豆腐",
+      "cue": "人氣炸咖哩包 · 河邊企食熱豆腐",
       "links": [
         {
           "id": "food-d2-ginzan-curry-ig-1",
@@ -2995,7 +2995,7 @@
     {
       "id": "food-d2-sendai-ramen",
       "indexNum": 9,
-      "name": "仙台拉麵 味よし・だし廊",
+      "name": "仙台拉麵 味吉 · 鮮湯廊",
       "jpName": "仙台ラーメン 味よし・だし廊",
       "dayId": "D2",
       "placeId": "place-jr-sendai",
@@ -3048,7 +3048,7 @@
     {
       "id": "food-d3-robata-lamb",
       "indexNum": 10,
-      "name": "藏王成吉思汗烤羊肉 ろばた",
+      "name": "藏王成吉思汗烤羊肉 爐端",
       "jpName": "ジンギスカン・シロー ろばた",
       "dayId": "D3",
       "placeId": "place-zao-onsen-street",
@@ -3133,7 +3133,7 @@
     {
       "id": "food-d3-wakamatsuya-dinner",
       "indexNum": 12,
-      "name": "和歌の宿 わかまつや A5山形牛會席",
+      "name": "若松屋 A5 山形牛會席",
       "jpName": "和歌の宿 わかまつや 山形牛会席",
       "dayId": "D3",
       "placeId": "place-wakamatsuya",
@@ -3165,7 +3165,7 @@
     {
       "id": "food-d4-wakamatsuya-breakfast",
       "indexNum": 13,
-      "name": "和歌の宿 わかまつや 和式朝食",
+      "name": "若松屋 和式早餐",
       "jpName": "和歌の宿 わかまつや 朝食",
       "dayId": "D4",
       "placeId": "place-wakamatsuya",
@@ -3190,11 +3190,11 @@
     {
       "id": "food-d4-matsushima-oyster",
       "indexNum": 14,
-      "name": "松島炭烤牡蠣 牡蠣将・魚市場",
+      "name": "松島炭烤牡蠣 牡蠣將 · 魚市場",
       "jpName": "松島 焼き牡蠣・蒸し牡蠣",
       "dayId": "D4",
       "placeId": "place-matsushima-kakimasa",
-      "cue": "1 月當造肥美 · 蒸蠔與炭火浜焼き",
+      "cue": "1 月當造肥美 · 蒸蠔與炭火烤海鮮",
       "links": [
         {
           "id": "food-d4-matsushima-oyster-ig-1",
@@ -3282,7 +3282,7 @@
     {
       "id": "food-d4-kamaboko",
       "indexNum": 16,
-      "name": "松島 手烤魚板 笹かまぼこ",
+      "name": "松島 手烤竹葉魚板",
       "jpName": "松島 手焼き笹かまぼこ体験",
       "dayId": "D4",
       "placeId": "place-matsushima-godaido",
@@ -3441,7 +3441,7 @@
     {
       "id": "food-d5-saichi-ohagi",
       "indexNum": 19,
-      "name": "さいち 秋保おはぎ 紅豆飯糰",
+      "name": "Saichi 秋保紅豆飯糰",
       "jpName": "主婦の店 さいち 秋保おはぎ",
       "dayId": "D5",
       "placeId": "place-akiu-saichi",
@@ -3494,7 +3494,7 @@
     {
       "id": "food-d5-hoshiyama",
       "indexNum": 20,
-      "name": "ホシヤマ珈琲 手沖咖啡與厚多士",
+      "name": "星山咖啡 手沖咖啡與厚多士",
       "jpName": "ホシヤマ珈琲店 ハンドドリップ珈琲",
       "dayId": "D5",
       "placeId": "place-hoshiyama-coffee",
@@ -3547,7 +3547,7 @@
     {
       "id": "food-d5-kuranosho",
       "indexNum": 21,
-      "name": "蔵の庄 仙台水芹鍋與爐端燒",
+      "name": "藏之庄 仙台水芹鍋與爐端燒",
       "jpName": "伊達のいろり焼 蔵の庄 せり鍋",
       "dayId": "D5",
       "placeId": "place-kuranosho",
@@ -3657,7 +3657,7 @@
       "jpName": "仙台朝市 斎藤惣菜店 ころっけ",
       "dayId": "D6",
       "placeId": "place-sendai-morning-market",
-      "cue": "¥100 現炸じゃがじゃが薯餅",
+      "cue": "¥100 現炸馬鈴薯餅",
       "links": [
         {
           "id": "food-d6-asaichi-croquette-ig-1",
@@ -3706,11 +3706,11 @@
     {
       "id": "food-d6-zenjiro",
       "indexNum": 24,
-      "name": "たんや善治郎 真中たん極厚牛舌",
+      "name": "善治郎 極厚真中牛舌",
       "jpName": "たんや善治郎 真中たん定食",
       "dayId": "D6",
       "placeId": "place-zenjiro",
-      "cue": "週一訂 11:00 或轉去站內 3F 牛舌通",
+      "cue": "週一訂 11:00 或轉去站內 3 樓牛舌通",
       "links": [
         {
           "id": "food-d6-zenjiro-ig-1",
@@ -3752,7 +3752,7 @@
     {
       "id": "food-d6-souvenir",
       "indexNum": 25,
-      "name": "仙台手信 萩の月・毛豆麻糬・牛舌脆餅",
+      "name": "仙台手信 萩之月 · 毛豆麻糬 · 牛舌脆餅",
       "jpName": "仙台お土産 萩の月・ずんだ餅",
       "dayId": "D6",
       "placeId": "place-spal-sendai",
@@ -3798,7 +3798,7 @@
     {
       "id": "food-d6-senrei-sushi",
       "indexNum": 26,
-      "name": "仙令鮨 仙台站 3F 立食壽司",
+      "name": "仙令鮨 仙台站 3 樓立食壽司",
       "jpName": "仙令鮨 仙台駅3階店",
       "dayId": "BACKUP",
       "placeId": "place-senrei-zushi",
@@ -3854,7 +3854,7 @@
       "id": "shared-strategy",
       "category": "strategy",
       "title": "行程攻略",
-      "cue": "銀山預約制・藏王優先券・山寺雪階提醒",
+      "cue": "銀山預約制 · 藏王優先券 · 山寺雪階提醒",
       "links": [
         {
           "id": "shared-strategy-ig-1",
@@ -3904,7 +3904,7 @@
       "id": "shared-inspiration",
       "category": "inspiration",
       "title": "新靈感",
-      "cue": "榴岡天満宮・仙台周邊與山形冬景備選",
+      "cue": "榴岡天滿宮 · 仙台周邊與山形冬景備選",
       "links": [
         {
           "id": "shared-inspiration-ig-1",
@@ -3975,7 +3975,7 @@
       "id": "shared-tips",
       "category": "tips",
       "title": "實用貼士",
-      "cue": "旅日必載 App・退稅新制・雪地構圖",
+      "cue": "旅日必載 App · 退稅新制 · 雪地構圖",
       "links": [
         {
           "id": "shared-tips-ig-1",

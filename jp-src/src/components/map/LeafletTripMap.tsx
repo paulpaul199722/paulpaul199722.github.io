@@ -13,9 +13,10 @@ export interface LeafletTripMapProps {
   fitCmd?: number;
 }
 
-const GSI_PALE_TILE_URL = 'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png';
-const GSI_ATTRIBUTION =
-  '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener noreferrer">地理院タイル</a>';
+const ESRI_NOLABEL_TILE_URL =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+const ESRI_ATTRIBUTION =
+  '<a href="https://www.esri.com/" target="_blank" rel="noopener noreferrer">Esri 地圖底圖</a>';
 const FALLBACK_CENTER: L.LatLngTuple = [38.2601, 140.8824];
 const NARROW_BREAKPOINT_PX = 1024;
 const MOBILE_FOCUS_OFFSET_Y_PX = 82;
@@ -63,7 +64,7 @@ function hasNearbyStop(day: TripDay, activeIdx: number): boolean {
 }
 
 function createStopDivIcon(stop: TripStop, idx: number, isActive: boolean): L.DivIcon {
-  const displayName = formatPlaceName(stop.name, stop.jpName);
+  const displayName = formatPlaceName(stop.name);
   const safeName = escapeHtml(displayName);
   const stopNumber = idx + 1;
 
@@ -196,7 +197,7 @@ export function LeafletTripMap({
       center: initialCenter,
       zoom: initialZoom,
       minZoom: 5,
-      maxZoom: 19,
+      maxZoom: 18,
       zoomControl: false,
       attributionControl: false,
       zoomSnap: 0.5,
@@ -212,18 +213,18 @@ export function LeafletTripMap({
       })
       .addTo(map);
 
-    // Mount official zero-key Japan GSI Pale tile layer once so theme switches incur 0ms tile reload.
+    // Mount zero-key Esri no-label light-gray canvas base tiles once so theme switches incur 0ms reload and 0 Japanese kana clutter.
     let hasLoadedAnyTile = false;
     let consecutiveErrors = 0;
     let initialLoadErrors = 0;
     let errorReported = false;
 
-    const tileLayer = L.tileLayer(GSI_PALE_TILE_URL, {
+    const tileLayer = L.tileLayer(ESRI_NOLABEL_TILE_URL, {
       minZoom: 5,
-      maxNativeZoom: 18,
-      maxZoom: 19,
+      maxNativeZoom: 16,
+      maxZoom: 18,
       crossOrigin: true,
-      attribution: GSI_ATTRIBUTION,
+      attribution: ESRI_ATTRIBUTION,
       keepBuffer: 2,
     });
 

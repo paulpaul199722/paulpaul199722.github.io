@@ -75,6 +75,7 @@ ${serializedUrls}
 ];
 
 const TILE_HOSTS = [
+  'server.arcgisonline.com',
   'basemaps.cartocdn.com',
   'tile.openstreetmap.org',
   'tile.opentopomap.org',

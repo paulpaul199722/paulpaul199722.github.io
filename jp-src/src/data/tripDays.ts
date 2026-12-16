@@ -42,7 +42,7 @@ export const TRIP_DAYS: TripDay[] = [
     dateLabel: '1/27',
     weekday: '三',
     area: '仙台初見',
-    subtitle: '抵達・補裝・閣牛舌・天然溫泉',
+    subtitle: '抵達 · 補裝 · 閣牛舌 · 天然溫泉',
     scope: 'city',
     stops: [
       makeStop({
@@ -73,7 +73,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd1-zunda',
         time: '16:15',
-        name: 'ずんだ茶寮 仙台站',
+        name: '毛豆茶寮 仙台站',
         jpName: 'ずんだ茶寮 仙台駅ずんだ小径店',
         placeId: 'place-zunda-saryo',
         foodIds: ['food-d1-zunda'],
@@ -91,14 +91,14 @@ export const TRIP_DAYS: TripDay[] = [
         placeId: 'place-snow-gear',
         fallbackLat: 38.2608,
         fallbackLon: 140.8805,
-        cue: 'Loft・Donki 補冰爪鞋套暖包',
+        cue: 'Loft · Donki 補冰爪鞋套暖包',
         nextLabel: '步行 10分',
         nextMode: 'walk',
       }),
       makeStop({
         id: 'd1-kaku',
         time: '18:30',
-        name: '牛たん料理 閣 ブランドーム本店',
+        name: '閣 牛舌本店',
         jpName: '牛たん料理 閣 ブランドーム本店',
         placeId: 'place-kaku-gyutan',
         foodIds: ['food-d1-kaku'],
@@ -111,13 +111,13 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd1-aoyama',
         time: '20:30',
-        name: '喫茶と食事 青山文庫',
+        name: '青山文庫咖啡館',
         jpName: '喫茶と食事 青山文庫',
         placeId: 'place-aoyama-bunko',
         foodIds: ['food-d1-aoyama'],
         fallbackLat: 38.2628,
         fallbackLon: 140.8794,
-        cue: '書牆喫茶開至 23:00 · 手沖咖啡',
+        cue: '書牆咖啡館開至 23:00 · 手沖咖啡',
         nextLabel: '步行 5分返溫泉',
         nextMode: 'walk',
       }),
@@ -129,7 +129,7 @@ export const TRIP_DAYS: TripDay[] = [
     dateLabel: '1/28',
     weekday: '四',
     area: '山寺與銀山',
-    subtitle: '立石寺雪景・銀山溫泉藍調',
+    subtitle: '立石寺雪景 · 銀山溫泉藍調',
     scope: 'region',
     stops: [
       makeStop({
@@ -159,7 +159,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd2-yamadera',
         time: '09:40',
-        name: '宝珠山 立石寺（山寺）',
+        name: '寶珠山 立石寺（山寺）',
         jpName: '宝珠山 立石寺',
         placeId: 'place-yamadera-temple',
         foodIds: ['food-d2-konnyaku'],
@@ -210,7 +210,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd2-sendai-ramen',
         time: '21:30',
-        name: '仙台站宵夜拉麵・返溫泉',
+        name: '仙台站宵夜拉麵 · 返溫泉',
         jpName: '天然温泉 萩の湯 ドーミーイン仙台駅前',
         placeId: 'place-dormy-ekimae',
         foodIds: ['food-d2-sendai-ramen'],
@@ -227,7 +227,7 @@ export const TRIP_DAYS: TripDay[] = [
     dateLabel: '1/29',
     weekday: '五',
     area: '藏王溫泉',
-    subtitle: '日間樹冰・A5 山形牛・雪上車・私湯',
+    subtitle: '日間樹冰 · A5 山形牛 · 雪上車 · 私湯',
     scope: 'region',
     stops: [
       makeStop({
@@ -245,7 +245,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd3-wakamatsuya',
         time: '09:35',
-        name: '和歌の宿 わかまつや',
+        name: '若松屋溫泉旅館',
         jpName: '和歌の宿 わかまつや',
         placeId: 'place-wakamatsuya',
         foodIds: ['food-d3-wakamatsuya-dinner'],
@@ -258,7 +258,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd3-ropeway',
         time: '10:30',
-        name: '藏王纜車・日間樹冰',
+        name: '藏王纜車 · 日間樹冰',
         jpName: '蔵王ロープウェイ 山麓駅',
         placeId: 'place-zao-ropeway',
         fallbackLat: 38.161659,
@@ -300,13 +300,13 @@ export const TRIP_DAYS: TripDay[] = [
     dateLabel: '1/30',
     weekday: '六',
     area: '藏王與松島',
-    subtitle: '朝湯・烤牡蠣・五大堂日落・仔虎燒肉',
+    subtitle: '朝湯 · 烤牡蠣 · 五大堂日落 · 仔虎燒肉',
     scope: 'region',
     stops: [
       makeStop({
         id: 'd4-wakamatsuya-am',
         time: '08:00',
-        name: 'わかまつや 朝湯與早餐',
+        name: '若松屋 朝湯與早餐',
         jpName: '和歌の宿 わかまつや',
         placeId: 'place-wakamatsuya',
         foodIds: ['food-d4-wakamatsuya-breakfast'],
@@ -331,7 +331,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd4-oyster-lunch',
         time: '13:35',
-        name: '海鮮・浜焼き 牡蠣将',
+        name: '牡蠣將 海鮮炭烤牡蠣',
         jpName: '海鮮・浜焼き 牡蠣将',
         placeId: 'place-matsushima-kakimasa',
         foodIds: ['food-d4-matsushima-oyster', 'food-d4-matsushima-don'],
@@ -344,7 +344,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd4-godaido',
         time: '14:20',
-        name: '松島 五大堂・瑞巖寺參道',
+        name: '松島 五大堂 · 瑞巖寺參道',
         jpName: '松島 五大堂',
         placeId: 'place-matsushima-godaido',
         foodIds: ['food-d4-kamaboko'],
@@ -369,7 +369,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd4-kotora',
         time: '19:00',
-        name: '米沢牛焼肉 仔虎 仙台駅前店',
+        name: '仔虎 米澤牛燒肉（仙台站前店）',
         jpName: '米沢牛焼肉 仔虎 仙台駅前店',
         placeId: 'place-kotora-ekimae',
         foodIds: ['food-d4-kotora'],
@@ -386,7 +386,7 @@ export const TRIP_DAYS: TripDay[] = [
     dateLabel: '1/31',
     weekday: '日',
     area: '秋保溫泉',
-    subtitle: 'Area Pass・大瀑布・溪景私湯・水芹鍋',
+    subtitle: 'Area Pass · 大瀑布 · 溪景私湯 · 水芹鍋',
     scope: 'region',
     stops: [
       makeStop({
@@ -404,19 +404,19 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd5-hananoyu',
         time: '11:30',
-        name: '秋保溫泉 ホテル華乃湯',
+        name: '秋保溫泉 華乃湯酒店',
         jpName: '秋保温泉 ホテル華乃湯',
         placeId: 'place-akiu-hananoyu',
         fallbackLat: 38.2279,
         fallbackLon: 140.7209,
-        cue: '預約溪景貸切私湯 ¥5,400 連和室',
+        cue: '預約溪景私湯 ¥5,400 連和室',
         nextLabel: '步行 10分',
         nextMode: 'walk',
       }),
       makeStop({
         id: 'd5-winery',
         time: '12:45',
-        name: '秋保ワイナリー（秋保酒莊）',
+        name: '秋保酒莊',
         jpName: '秋保ワイナリー',
         placeId: 'place-akiu-winery',
         foodIds: ['food-d5-akiu-winery'],
@@ -429,7 +429,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd5-saichi',
         time: '13:45',
-        name: '主婦の店 さいち',
+        name: 'Saichi 秋保紅豆飯糰',
         jpName: '主婦の店 さいち',
         placeId: 'place-akiu-saichi',
         foodIds: ['food-d5-saichi-ohagi'],
@@ -454,7 +454,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd5-hoshiyama',
         time: '16:00',
-        name: 'ホシヤマ珈琲店 本店（定禪寺通）',
+        name: '星山咖啡店 本店（定禪寺通）',
         jpName: 'ホシヤマ珈琲店 本店',
         placeId: 'place-hoshiyama-coffee',
         foodIds: ['food-d5-hoshiyama'],
@@ -473,20 +473,20 @@ export const TRIP_DAYS: TripDay[] = [
         foodIds: ['food-d6-souvenir'],
         fallbackLat: 38.2597,
         fallbackLon: 140.8825,
-        cue: '萩の月・毛豆麻糬・牛舌脆餅手信',
+        cue: '萩之月 · 毛豆麻糬 · 牛舌脆餅手信',
         nextLabel: '步行 6分',
         nextMode: 'walk',
       }),
       makeStop({
         id: 'd5-kuranosho',
         time: '19:30',
-        name: '伊達のいろり焼 蔵の庄',
+        name: '藏之庄 爐端燒水芹鍋',
         jpName: '伊達のいろり焼 蔵の庄',
         placeId: 'place-kuranosho',
         foodIds: ['food-d5-kuranosho'],
         fallbackLat: 38.2614,
         fallbackLon: 140.8797,
-        cue: '侘び助週日休 · 必鎖蔵の庄水芹鍋',
+        cue: '侘助週日休 · 必鎖藏之庄水芹鍋',
         nextMode: 'none',
       }),
     ],
@@ -497,7 +497,7 @@ export const TRIP_DAYS: TripDay[] = [
     dateLabel: '2/1',
     weekday: '一',
     area: '仙台告別',
-    subtitle: '朝市・瑞鳳殿雪景・善治郎・返港',
+    subtitle: '朝市 · 瑞鳳殿雪景 · 善治郎 · 返港',
     scope: 'city',
     stops: [
       makeStop({
@@ -528,7 +528,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'd6-zenjiro',
         time: '11:00',
-        name: 'たんや善治郎 仙台駅前本店',
+        name: '善治郎牛舌（仙台站前本店）',
         jpName: 'たんや善治郎 仙台駅前本店',
         placeId: 'place-zenjiro',
         foodIds: ['food-d6-zenjiro'],
@@ -559,24 +559,24 @@ export const TRIP_DAYS: TripDay[] = [
     dateLabel: '備用',
     weekday: '隨時',
     area: '彈性備選',
-    subtitle: '水族館・Outlet・狐狸村・天満宮・橫丁',
+    subtitle: '水族館 · Outlet · 狐狸村 · 天滿宮 · 橫丁',
     scope: 'region',
     stops: [
       makeStop({
         id: 'bk-aquarium',
         time: '備用',
-        name: '仙台うみの杜水族館',
+        name: '仙台海洋森林水族館',
         jpName: '仙台うみの杜水族館',
         placeId: 'place-sendai-aquarium',
         fallbackLat: 38.2719,
         fallbackLon: 140.9803,
-        cue: '仙石線中野栄站 · 雨雪室內備案',
+        cue: '仙石線中野榮站 · 雨雪室內備案',
         nextMode: 'none',
       }),
       makeStop({
         id: 'bk-outlet',
         time: '備用',
-        name: '三井アウトレットパーク 仙台港',
+        name: '三井 Outlet 仙台港',
         jpName: '三井アウトレットパーク 仙台港',
         placeId: 'place-mitsui-outlet',
         fallbackLat: 38.2738,
@@ -587,7 +587,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'bk-fox-village',
         time: '備用',
-        name: '宮城蔵王キツネ村',
+        name: '宮城藏王狐狸村',
         jpName: '宮城蔵王キツネ村',
         placeId: 'place-zao-fox-village',
         fallbackLat: 38.040906,
@@ -598,7 +598,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'bk-senrei',
         time: '備用',
-        name: '仙令鮨 仙台駅3階店',
+        name: '仙令鮨 仙台站 3 樓立食壽司',
         jpName: '仙令鮨 仙台駅3階店',
         placeId: 'place-senrei-zushi',
         foodIds: ['food-d6-senrei-sushi'],
@@ -621,7 +621,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'bk-yokocho',
         time: '備用',
-        name: '文化横丁・壱弐参横丁',
+        name: '文化橫丁 · 壹貳參橫丁',
         jpName: '文化横丁・壱弐参横丁',
         placeId: 'place-bunka-yokocho',
         fallbackLat: 38.2604,
@@ -632,7 +632,7 @@ export const TRIP_DAYS: TripDay[] = [
       makeStop({
         id: 'bk-tsutsujigaoka',
         time: '備用',
-        name: '榴岡天満宮',
+        name: '榴岡天滿宮',
         jpName: '榴岡天満宮',
         placeId: 'place-tsutsujigaoka-tenmangu',
         fallbackLat: 38.2602,

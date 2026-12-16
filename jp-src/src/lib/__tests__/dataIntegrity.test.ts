@@ -88,6 +88,7 @@ const FORBIDDEN_PERSONAL_PATTERNS = [
 ];
 
 const SURROGATE_EMOJI_RE = /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|[\u{1F000}-\u{1FAFF}])/u;
+const VISIBLE_JP_KANA_RE = /[\u3040-\u309F\u30A0-\u30FA\u30FC-\u30FF]/;
 
 describe('data integrity & editorial anti-clutter invariants', () => {
   it('contains 49 IG places (incl. Tsutsujigaoka Tenmangu), 26 IG foods, and 3 neutral IG_SHARED_PICKS groups (18 links)', () => {
@@ -441,5 +442,104 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       .sort();
     expect(diskDirs).toEqual([...EXPECTED_HOTEL_PICKER_ORDER].sort());
     expect(totalLocalPhotos).toBe(152);
+  });
+
+  it('enforces 100% Hong Kong Traditional Chinese visible copy with zero Hiragana/Katakana across all datasets & UI TSX files', () => {
+    // 1. Trip days & stops visible copy (jpName stays hidden underneath for Google Maps)
+    for (const day of TRIP_DAYS) {
+      expect(VISIBLE_JP_KANA_RE.test(day.area), `day ${day.id} area`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(day.subtitle), `day ${day.id} subtitle`).toBe(false);
+      for (const stop of day.stops) {
+        expect(VISIBLE_JP_KANA_RE.test(stop.name), `stop ${stop.id} name: ${stop.name}`).toBe(false);
+        expect(VISIBLE_JP_KANA_RE.test(stop.cue), `stop ${stop.id} cue: ${stop.cue}`).toBe(false);
+        if (stop.nextLabel) {
+          expect(VISIBLE_JP_KANA_RE.test(stop.nextLabel), `stop ${stop.id} nextLabel`).toBe(false);
+        }
+        // Hidden jpName must remain populated for accurate Google Maps navigation
+        expect(stop.jpName.trim().length).toBeGreaterThan(0);
+      }
+    }
+
+    // 2. IG places, foods, shared picks & shortTags (jpName stays hidden underneath)
+    for (const place of IG_PLACES) {
+      expect(VISIBLE_JP_KANA_RE.test(place.name), `place ${place.id} name: ${place.name}`).toBe(false);
+      if (place.note) {
+        expect(VISIBLE_JP_KANA_RE.test(place.note), `place ${place.id} note`).toBe(false);
+      }
+      for (const link of place.links) {
+        expect(VISIBLE_JP_KANA_RE.test(link.shortTag), `place ${place.id} tag: ${link.shortTag}`).toBe(false);
+      }
+    }
+    for (const food of IG_FOODS) {
+      expect(VISIBLE_JP_KANA_RE.test(food.name), `food ${food.id} name: ${food.name}`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(food.cue ?? ''), `food ${food.id} cue: ${food.cue ?? ''}`).toBe(false);
+      for (const link of food.links) {
+        expect(VISIBLE_JP_KANA_RE.test(link.shortTag), `food ${food.id} tag: ${link.shortTag}`).toBe(false);
+      }
+    }
+    for (const group of IG_SHARED_PICKS) {
+      expect(VISIBLE_JP_KANA_RE.test(group.title), `shared ${group.id} title`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(group.cue), `shared ${group.id} cue`).toBe(false);
+      for (const link of group.links) {
+        expect(VISIBLE_JP_KANA_RE.test(link.shortTag), `shared ${group.id} tag: ${link.shortTag}`).toBe(false);
+      }
+    }
+
+    // 3. Index hotels & Hotel Picker visible copy (addressJp/nameJp stay hidden underneath)
+    for (const hotel of STAY_HOTELS) {
+      expect(VISIBLE_JP_KANA_RE.test(hotel.name), `hotel ${hotel.id} name: ${hotel.name}`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(hotel.nightsLabel), `hotel ${hotel.id} nightsLabel`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(hotel.cue), `hotel ${hotel.id} cue`).toBe(false);
+      expect(hotel.addressJp.trim().length).toBeGreaterThan(0);
+    }
+    for (const item of HOTEL_PICKER_ITEMS) {
+      expect(VISIBLE_JP_KANA_RE.test(item.nameZh), `picker ${item.id} nameZh: ${item.nameZh}`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(item.mealPlan), `picker ${item.id} mealPlan`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(item.ropewayDistance), `picker ${item.id} ropewayDistance`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(item.privateOnsenLabel), `picker ${item.id} privateOnsenLabel`).toBe(false);
+      for (const h of item.highlights) {
+        expect(VISIBLE_JP_KANA_RE.test(h), `picker ${item.id} highlight: ${h}`).toBe(false);
+      }
+      for (const photo of item.photos) {
+        expect(VISIBLE_JP_KANA_RE.test(photo.caption), `picker ${item.id} caption`).toBe(false);
+      }
+    }
+
+    // 4. Toolkit visible copy (email subjectTemplate/bodyTemplate remain authentic Japanese & collapsed by default)
+    for (const d of BOOKING_DEADLINES) {
+      expect(VISIBLE_JP_KANA_RE.test(d.title), `deadline ${d.id} title`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(d.cue), `deadline ${d.id} cue`).toBe(false);
+    }
+    for (const g of GEAR_ITEMS) {
+      expect(VISIBLE_JP_KANA_RE.test(g.label), `gear ${g.id} label`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(g.cue ?? ''), `gear ${g.id} cue`).toBe(false);
+    }
+    for (const tpl of EMAIL_TEMPLATES) {
+      expect(VISIBLE_JP_KANA_RE.test(tpl.label), `email ${tpl.id} label`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(tpl.recipient), `email ${tpl.id} recipient`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(tpl.usageCue), `email ${tpl.id} usageCue`).toBe(false);
+      // Authentic Japanese templates remain ready for copying/expanding
+      expect(VISIBLE_JP_KANA_RE.test(tpl.bodyTemplate), `email ${tpl.id} bodyTemplate should stay JP`).toBe(true);
+    }
+    for (const row of BUDGET_ROWS) {
+      expect(VISIBLE_JP_KANA_RE.test(row.category), `budget ${row.id} category`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(row.detail), `budget ${row.id} detail`).toBe(false);
+    }
+
+    // 5. All UI *.tsx files contain 0 hardcoded Hiragana/Katakana
+    const walkTsx = (dir: string, acc: string[] = []): string[] => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkTsx(full, acc);
+        else if (entry.name.endsWith('.tsx')) acc.push(full);
+      }
+      return acc;
+    };
+    const tsxFiles = walkTsx(path.join(JP_SRC_ROOT, 'src'));
+    expect(tsxFiles.length).toBeGreaterThanOrEqual(20);
+    for (const filePath of tsxFiles) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      expect(VISIBLE_JP_KANA_RE.test(content), `TSX component ${path.basename(filePath)} contains kana`).toBe(false);
+    }
   });
 });

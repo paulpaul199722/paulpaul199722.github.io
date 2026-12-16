@@ -9,53 +9,8 @@ export interface HotelPickerCardProps {
   eagerPhotos?: boolean;
 }
 
-const KANJI_EQUIV: Record<string, string> = {
-  溫: '温',
-  藏: '蔵',
-  莊: '荘',
-  國: '国',
-  驛: '駅',
-  站: '駅',
-  櫻: '桜',
-  廣: '広',
-  澤: '沢',
-  瀧: '滝',
-  寶: '宝',
-  萬: '万',
-  壽: '寿',
-};
-
-function normalizeTitle(raw: string): string {
-  return Array.from(raw.toLowerCase())
-    .map((ch) => KANJI_EQUIV[ch] ?? ch)
-    .join('')
-    .replace(/[\s\u3000・·/／\-—–()（）\[\]【】「」『』,，.。]+/g, '');
-}
-
-function getCardTitles(item: HotelPickerItem): {
-  primary: string;
-  secondary: string | null;
-} {
-  const cleanZh = formatPlaceName(item.nameZh);
-  const cleanJp = formatPlaceName(item.nameJp);
-
-  if (!cleanZh && !cleanJp) {
-    return { primary: item.id, secondary: null };
-  }
-  if (!cleanZh) {
-    return { primary: cleanJp, secondary: null };
-  }
-  if (!cleanJp) {
-    return { primary: cleanZh, secondary: null };
-  }
-
-  const normZh = normalizeTitle(cleanZh);
-  const normJp = normalizeTitle(cleanJp);
-  if (!normJp || normZh === normJp) {
-    return { primary: cleanZh, secondary: null };
-  }
-
-  return { primary: cleanZh, secondary: cleanJp };
+function getPrimaryTitle(item: HotelPickerItem): string {
+  return formatPlaceName(item.nameZh) || item.id;
 }
 
 export function formatHkdRange(min: number, max: number): string {
@@ -125,7 +80,7 @@ export function HotelPickerCard({
   const { state, toggleStar } = useTripStore();
   const starred = Boolean(state.starredItems[item.id]);
 
-  const { primary, secondary } = getCardTitles(item);
+  const primary = getPrimaryTitle(item);
   const { accentTag, specs } = buildCompactSpecs(item);
 
   const pppnText = formatHkdRange(
@@ -142,11 +97,6 @@ export function HotelPickerCard({
           <h3 className="font-serif text-[18px] font-semibold leading-snug tracking-[0.01em] text-[var(--w-ink)] break-words">
             {primary}
           </h3>
-          {secondary && (
-            <p className="mt-0.5 text-xs leading-snug text-[var(--w-faint)] break-words">
-              {secondary}
-            </p>
-          )}
         </div>
 
         <button

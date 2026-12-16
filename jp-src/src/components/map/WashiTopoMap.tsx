@@ -677,7 +677,7 @@ export function WashiTopoMap({
               letterSpacing={3.5 * pinScale}
               opacity={0.46}
             >
-              奥羽山脈
+              奧羽山脈
             </text>
             <text
               x={586}
@@ -697,7 +697,7 @@ export function WashiTopoMap({
                   letterSpacing={2.5 * pinScale}
                   opacity={0.5}
                 >
-                  広瀬川
+                  廣瀨川
                 </text>
                 <text
                   x={563}
@@ -707,7 +707,7 @@ export function WashiTopoMap({
                   letterSpacing={3 * pinScale}
                   opacity={0.44}
                 >
-                  青葉区
+                  青葉區
                 </text>
               </>
             )}
