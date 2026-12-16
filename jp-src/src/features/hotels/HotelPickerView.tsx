@@ -110,6 +110,7 @@ export function HotelPickerView() {
   const [segment, setSegment] = useState<PickerSegment>('zao');
   const [privateOnsenOnly, setPrivateOnsenOnly] = useState(false);
   const [sortPriceAsc, setSortPriceAsc] = useState(false);
+  const [sendaiSortPriceAsc, setSendaiSortPriceAsc] = useState(false);
   const [copiedShortlist, setCopiedShortlist] = useState(false);
 
   const copyTimerRef = useRef<number | null>(null);
@@ -156,6 +157,18 @@ export function HotelPickerView() {
         (a.rank ?? 99) - (b.rank ?? 99),
     );
   }, [zaoHotels, privateOnsenOnly, sortPriceAsc]);
+
+  const visibleSendaiHotels = useMemo(() => {
+    if (!sendaiSortPriceAsc) {
+      return sendaiHotels;
+    }
+
+    return [...sendaiHotels].sort(
+      (a, b) =>
+        a.perPersonPerNightHkdMin - b.perPersonPerNightHkdMin ||
+        a.totalHkdMin - b.totalHkdMin,
+    );
+  }, [sendaiHotels, sendaiSortPriceAsc]);
 
   const handleCopyShortlist = useCallback(async () => {
     if (starredHotels.length === 0) return;
@@ -306,6 +319,39 @@ export function HotelPickerView() {
             </button>
           </div>
         )}
+
+        {segment === 'sendai' && sendaiHotels.length > 1 && (
+          <div
+            role="group"
+            aria-label="仙台排序"
+            className="flex items-center gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => setSendaiSortPriceAsc((prev) => !prev)}
+              aria-pressed={sendaiSortPriceAsc}
+              data-hotel-sort="price_asc"
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+              style={
+                sendaiSortPriceAsc
+                  ? {
+                      borderColor: 'var(--w-accent)',
+                      backgroundColor: 'var(--w-accent-soft)',
+                      color: 'var(--w-accent)',
+                      fontWeight: 600,
+                    }
+                  : {
+                      borderColor: 'var(--w-line)',
+                      backgroundColor: 'var(--w-paper)',
+                      color: 'var(--w-sub)',
+                      fontWeight: 400,
+                    }
+              }
+            >
+              平至貴
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Active Segment Content */}
@@ -351,18 +397,32 @@ export function HotelPickerView() {
           />
         )}
 
-        {segment === 'sendai' && (
-          <div data-hotel-sendai-grid="" className="space-y-8">
-            {sendaiHotels.map((hotel) => (
-              <HotelPickerCard
-                key={hotel.id}
-                item={hotel}
-                featured
-                eagerPhotos
-              />
-            ))}
-          </div>
-        )}
+        {segment === 'sendai' &&
+          (visibleSendaiHotels.length > 1 ? (
+            <div
+              data-hotel-sendai-grid=""
+              className="grid grid-cols-1 gap-9 md:grid-cols-2 md:gap-x-7 md:gap-y-10"
+            >
+              {visibleSendaiHotels.map((hotel, idx) => (
+                <HotelPickerCard
+                  key={hotel.id}
+                  item={hotel}
+                  eagerPhotos={idx < 2}
+                />
+              ))}
+            </div>
+          ) : (
+            <div data-hotel-sendai-grid="" className="space-y-8">
+              {visibleSendaiHotels.map((hotel) => (
+                <HotelPickerCard
+                  key={hotel.id}
+                  item={hotel}
+                  featured
+                  eagerPhotos
+                />
+              ))}
+            </div>
+          ))}
 
         {segment === 'starred' &&
           (starredHotels.length === 0 ? (

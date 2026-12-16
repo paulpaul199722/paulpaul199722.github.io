@@ -36,6 +36,12 @@ const MIN_HOTEL_PHOTO_BYTES = 12288;
 const VALID_LIVE_HOTEL_AVAILABILITIES = new Set(['available', 'official_only']);
 const EXPECTED_HOTEL_ORDER = [
   'sendai-metropolitan-east',
+  'sendai-onyado-nono',
+  'sendai-daiwa-roynet-premier',
+  'sendai-metropolitan-west',
+  'sendai-grandbach',
+  'sendai-richmond-premier',
+  'sendai-dormy-inn-annex',
   'zao-rurikura',
   'zao-zenshichi',
   'zao-waldberg',
@@ -46,6 +52,10 @@ const EXPECTED_HOTEL_ORDER = [
   'zao-ringoya',
   'zao-christmas-rose',
   'zao-sailer',
+  'zao-shibamama',
+  'zao-base',
+  'zao-gsquare',
+  'zao-wonderful-ski-base',
 ];
 const FORBIDDEN_HOTEL_V2_RULES = [
   { label: 'jpy-symbol', re: /[¥￥]/ },

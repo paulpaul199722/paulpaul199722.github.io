@@ -34,6 +34,12 @@ const HOTEL_PICKER_DATA_FILE = path.join(JP_SRC_ROOT, 'src', 'data', 'hotelPicke
 const VALID_LIVE_HOTEL_AVAILABILITIES = new Set(['available', 'official_only']);
 const EXPECTED_HOTEL_PICKER_ORDER = [
   'sendai-metropolitan-east',
+  'sendai-onyado-nono',
+  'sendai-daiwa-roynet-premier',
+  'sendai-metropolitan-west',
+  'sendai-grandbach',
+  'sendai-richmond-premier',
+  'sendai-dormy-inn-annex',
   'zao-rurikura',
   'zao-zenshichi',
   'zao-waldberg',
@@ -44,6 +50,10 @@ const EXPECTED_HOTEL_PICKER_ORDER = [
   'zao-ringoya',
   'zao-christmas-rose',
   'zao-sailer',
+  'zao-shibamama',
+  'zao-base',
+  'zao-gsquare',
+  'zao-wonderful-ski-base',
 ];
 const FORBIDDEN_HOTEL_V2_PATTERNS: ReadonlyArray<[string, RegExp]> = [
   ['jpy-symbol', /[¥￥]/],
@@ -295,7 +305,7 @@ describe('data integrity & editorial anti-clutter invariants', () => {
     }
   });
 
-  it('validates HOTEL_PICKER_ITEMS V3: live-available hotels only (1 Sendai + 10 Yamagata Zao), 100% HKD (0 JPY/comma/couple/sold-out), exact math, Trip.com links, and >= 10 local JPEGs each', () => {
+  it('validates HOTEL_PICKER_ITEMS V4: live-available hotels only (7 Sendai + 14 Yamagata Zao), 100% HKD (0 JPY/comma/couple/sold-out), exact math, Trip.com links, and >= 10 local JPEGs each', () => {
     expect(HOTEL_PICKER_ITEMS).toHaveLength(EXPECTED_HOTEL_PICKER_ORDER.length);
     expect(HOTEL_PICKER_ITEMS.map((item) => item.id)).toEqual(EXPECTED_HOTEL_PICKER_ORDER);
 
@@ -306,9 +316,11 @@ describe('data integrity & editorial anti-clutter invariants', () => {
 
     const sendaiHotels = HOTEL_PICKER_ITEMS.filter((item) => item.region === 'sendai');
     const zaoHotels = HOTEL_PICKER_ITEMS.filter((item) => item.region === 'zao');
-    expect(sendaiHotels).toHaveLength(1);
-    expect(zaoHotels).toHaveLength(10);
-    expect(zaoHotels.map((item) => item.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(sendaiHotels).toHaveLength(7);
+    expect(zaoHotels).toHaveLength(14);
+    expect(zaoHotels.map((item) => item.rank)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    ]);
 
     // Scan hotelPickerData.ts and src/features/hotels/*.tsx (incl. HotelCompareTable.tsx)
     const hotelFeatureFiles = fs
@@ -441,7 +453,7 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       .map((entry) => entry.name)
       .sort();
     expect(diskDirs).toEqual([...EXPECTED_HOTEL_PICKER_ORDER].sort());
-    expect(totalLocalPhotos).toBe(152);
+    expect(totalLocalPhotos).toBe(272);
   });
 
   it('enforces 100% Hong Kong Traditional Chinese visible copy with zero Hiragana/Katakana across all datasets & UI TSX files', () => {
