@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useTripStore } from '../../context/TripStore';
+import { EASE_OUT_EXPO } from '../../lib/motion';
 import type { HotelPickerItem } from '../../types/trip';
 import { formatHkdRange } from './HotelPickerCard';
 
@@ -37,6 +39,307 @@ function getShortHotelName(nameZh: string): string {
     .trim();
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+interface ComparePhotoSheetProps {
+  hotel: HotelPickerItem;
+  starred: boolean;
+  onToggleStar: () => void;
+  onClose: () => void;
+}
+
+function ComparePhotoSheet({
+  hotel,
+  starred,
+  onToggleStar,
+  onClose,
+}: ComparePhotoSheetProps) {
+  const [activeIdx, setActiveIdx] = useState(0);
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const count = hotel.photos.length;
+  const safeIdx = count > 0 ? Math.min(activeIdx, count - 1) : 0;
+  const current = hotel.photos[safeIdx];
+
+  const goPrev = useCallback(() => {
+    if (count <= 1) return;
+    setActiveIdx((prev) => (prev - 1 + count) % count);
+  }, [count]);
+
+  const goNext = useCallback(() => {
+    if (count <= 1) return;
+    setActiveIdx((prev) => (prev + 1) % count);
+  }, [count]);
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [hotel.id]);
+
+  useEffect(() => {
+    closeBtnRef.current?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goPrev();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goNext();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose, goPrev, goNext]);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    touchStartX.current = e.touches[0].clientX;
+    touchStartY.current = e.touches[0].clientY;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null || touchStartY.current === null) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - touchStartX.current;
+    const dy = t.clientY - touchStartY.current;
+    touchStartX.current = null;
+    touchStartY.current = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (dx < 0) goNext();
+      else goPrev();
+    }
+  };
+
+  const pppn = formatHkdRange(
+    hotel.perPersonPerNightHkdMin,
+    hotel.perPersonPerNightHkdMax,
+  );
+  const total = formatHkdRange(hotel.totalHkdMin, hotel.totalHkdMax);
+
+  return (
+    <motion.div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${hotel.nameZh} 全部相片`}
+      data-compare-photo-sheet={hotel.id}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-[850] flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+    >
+      <motion.div
+        initial={{ y: '100%', opacity: 0.96 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={{ y: '100%', opacity: 0.96 }}
+        transition={{ duration: 0.26, ease: EASE_OUT_EXPO }}
+        className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[24px] border border-[var(--w-line)] bg-[var(--w-paper)] sm:max-h-[86dvh] sm:rounded-2xl"
+        style={{ boxShadow: 'var(--w-shadow)' }}
+      >
+        {/* Drag Handle Pill (Mobile) */}
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-2.5 mb-1 h-1 w-9 shrink-0 rounded-full bg-[var(--w-line)] sm:hidden"
+        />
+
+        {/* Sheet Header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--w-line)] px-4 pt-2 pb-3 sm:px-5 sm:pt-4">
+          <div className="min-w-0 flex-1">
+            <h3 className="font-serif text-[17px] font-semibold leading-snug text-[var(--w-ink)] break-words">
+              {hotel.nameZh}
+            </h3>
+            <div className="mt-1 space-y-0.5 font-mono text-xs tabular-nums text-[var(--w-sub)]">
+              <div
+                className="font-semibold"
+                style={{ color: 'var(--w-accent)' }}
+              >
+                {pppn} / 人 / 晚
+              </div>
+              <div className="text-[11px] text-[var(--w-sub)]">
+                {hotel.nights} 晚 {total} · 全 {count} 張
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleStar}
+              aria-pressed={starred}
+              data-sheet-star={hotel.id}
+              className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center gap-1 rounded-full border px-3 text-xs font-medium touch-manipulation select-none transition-colors duration-150"
+              style={
+                starred
+                  ? {
+                      borderColor: 'var(--w-accent)',
+                      backgroundColor: 'var(--w-accent)',
+                      color: 'var(--w-accent-ink)',
+                    }
+                  : {
+                      borderColor: 'var(--w-line)',
+                      backgroundColor: 'var(--w-bg)',
+                      color: 'var(--w-sub)',
+                    }
+              }
+            >
+              <HeartMiniIcon filled={starred} />
+              <span>{starred ? '已選' : '心水'}</span>
+            </button>
+
+            <button
+              ref={closeBtnRef}
+              type="button"
+              onClick={onClose}
+              data-sheet-close=""
+              className="inline-flex min-h-[38px] cursor-pointer items-center rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-3.5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-opacity duration-150 hover:opacity-80"
+            >
+              關閉
+            </button>
+          </div>
+        </div>
+
+        {/* Sheet Body: Large Hero Carousel + 3-Col Thumbnail Grid */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5 sm:py-4">
+          {current && (
+            <div
+              className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-[var(--w-line)] bg-[var(--w-bg)]"
+              style={{ touchAction: 'pan-y' }}
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+            >
+              <img
+                src={current.src}
+                alt={`${hotel.nameZh} ${current.caption}`}
+                data-sheet-hero-img=""
+                className="h-full w-full object-cover"
+              />
+
+              {count > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={goPrev}
+                    aria-label="上一張相片"
+                    data-sheet-prev=""
+                    className="absolute top-1/2 left-2.5 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-sm text-white backdrop-blur-sm transition-opacity duration-150 hover:bg-black/75"
+                  >
+                    ←
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goNext}
+                    aria-label="下一張相片"
+                    data-sheet-next=""
+                    className="absolute top-1/2 right-2.5 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/55 text-sm text-white backdrop-blur-sm transition-opacity duration-150 hover:bg-black/75"
+                  >
+                    →
+                  </button>
+                </>
+              )}
+
+              <div className="pointer-events-none absolute right-2.5 bottom-2.5 rounded-full bg-black/65 px-2.5 py-1 font-mono text-[11px] tabular-nums text-white backdrop-blur-sm">
+                {pad2(safeIdx + 1)} / {pad2(count)} · {current.caption}
+              </div>
+            </div>
+          )}
+
+          {/* 3-Column (Mobile) / 4-Column (Desktop) Thumbnail Grid */}
+          <div
+            data-sheet-thumb-grid=""
+            className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-2.5"
+          >
+            {hotel.photos.map((photo, idx) => {
+              const isSelected = idx === safeIdx;
+              return (
+                <button
+                  key={`${hotel.id}-sheet-thumb-${idx}`}
+                  type="button"
+                  onClick={() => setActiveIdx(idx)}
+                  aria-label={`檢視第 ${idx + 1} 張：${photo.caption}`}
+                  aria-current={isSelected ? 'true' : undefined}
+                  data-sheet-thumb={idx}
+                  className="group flex cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                  style={{
+                    borderColor: isSelected
+                      ? 'var(--w-accent)'
+                      : 'var(--w-line)',
+                    borderWidth: isSelected ? '1.5px' : '1px',
+                    backgroundColor: 'var(--w-bg)',
+                  }}
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden">
+                    <img
+                      src={photo.src}
+                      alt={photo.caption}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                    />
+                  </div>
+                  <span
+                    className="truncate px-1.5 py-1 text-[10px] leading-tight"
+                    style={{
+                      color: isSelected ? 'var(--w-accent)' : 'var(--w-sub)',
+                      fontWeight: isSelected ? 600 : 400,
+                    }}
+                  >
+                    {pad2(idx + 1)} {photo.caption}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Sticky Sheet Footer */}
+        <div className="flex shrink-0 items-center gap-2.5 border-t border-[var(--w-line)] bg-[var(--w-paper)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-5">
+          <a
+            href={hotel.tripComUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-full px-5 text-[13px] font-medium no-underline transition-opacity duration-150 hover:opacity-88"
+            style={{
+              backgroundColor: 'var(--w-ink)',
+              color: 'var(--w-bg)',
+            }}
+          >
+            <span>Trip.com</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+          <a
+            href={hotel.officialUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-4 text-[13px] font-medium text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
+          >
+            <span>官網</span>
+            <span aria-hidden="true" style={{ color: 'var(--w-accent)' }}>
+              ↗
+            </span>
+          </a>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
 export function HotelCompareTable({
   zaoHotels,
   starredHotels,
@@ -44,6 +347,8 @@ export function HotelCompareTable({
   const { state, toggleStar } = useTripStore();
   const [sortKey, setSortKey] = useState<CompareSortKey>('rank');
   const [scope, setScope] = useState<CompareScope>('all');
+  const [sheetHotelId, setSheetHotelId] = useState<string | null>(null);
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const starredZaoHotels = useMemo(
     () => starredHotels.filter((h) => h.region === 'zao'),
@@ -80,6 +385,29 @@ export function HotelCompareTable({
     if (rows.length === 0) return Infinity;
     return Math.min(...rows.map((r) => r.perPersonPerNightHkdMin));
   }, [rows]);
+
+  const activeSheetHotel = useMemo(
+    () =>
+      sheetHotelId
+        ? zaoHotels.find((h) => h.id === sheetHotelId) ?? null
+        : null,
+    [sheetHotelId, zaoHotels],
+  );
+
+  const handleOpenSheet = useCallback(
+    (hotelId: string, triggerEl: HTMLButtonElement | null) => {
+      lastTriggerRef.current = triggerEl;
+      setSheetHotelId(hotelId);
+    },
+    [],
+  );
+
+  const handleCloseSheet = useCallback(() => {
+    setSheetHotelId(null);
+    window.requestAnimationFrame(() => {
+      lastTriggerRef.current?.focus();
+    });
+  }, []);
 
   const sortOptions: ReadonlyArray<{ id: CompareSortKey; label: string }> = [
     { id: 'rank', label: '推薦' },
@@ -180,43 +508,70 @@ export function HotelCompareTable({
         </div>
       </div>
 
-      {/* Responsive Washi Hairline Comparison Table */}
-      <div className="overflow-x-auto rounded-2xl border border-[var(--w-line)] bg-[var(--w-paper)]">
-        <table className="w-full min-w-[640px] border-collapse text-left">
+      {/* Fixed-Left-Column Washi Table (iOS Safari border-separate solid mask) */}
+      <div
+        data-compare-scroll=""
+        className="overflow-x-auto rounded-2xl border border-[var(--w-line)] bg-[var(--w-paper)] [-webkit-overflow-scrolling:touch]"
+      >
+        <table className="w-full min-w-[660px] border-separate border-spacing-0 text-left">
           <thead>
-            <tr className="border-b border-[var(--w-line)] text-[11px] font-medium tracking-[0.04em] text-[var(--w-faint)]">
+            <tr className="text-[11px] font-medium tracking-[0.04em] text-[var(--w-faint)]">
               <th
                 scope="col"
-                className="sticky left-0 z-10 bg-[var(--w-paper)] py-3 pr-3 pl-4 font-medium"
+                className="sticky left-0 z-20 w-[112px] min-w-[112px] max-w-[112px] border-r border-b border-[var(--w-line)] bg-[var(--w-paper)] px-3 py-2.5 font-medium sm:w-[136px] sm:min-w-[136px] sm:max-w-[136px] sm:px-3.5"
+                style={{
+                  boxShadow: '6px 0 12px -8px rgba(28, 27, 25, 0.22)',
+                }}
               >
-                藏王酒店（1/30–2/1）
+                藏王酒店
               </th>
-              <th scope="col" className="px-3 py-3 text-right font-medium">
+              <th
+                scope="col"
+                className="border-b border-[var(--w-line)] bg-[var(--w-paper)] px-3.5 py-2.5 text-right font-medium whitespace-nowrap"
+              >
                 每人每晚
               </th>
-              <th scope="col" className="px-3 py-3 text-right font-medium">
+              <th
+                scope="col"
+                className="border-b border-[var(--w-line)] bg-[var(--w-paper)] px-3.5 py-2.5 text-right font-medium whitespace-nowrap"
+              >
                 2 晚總價
               </th>
-              <th scope="col" className="px-3 py-3 font-medium">
+              <th
+                scope="col"
+                className="border-b border-[var(--w-line)] bg-[var(--w-paper)] px-3.5 py-2.5 font-medium whitespace-nowrap"
+              >
                 私湯
               </th>
-              <th scope="col" className="px-3 py-3 font-medium">
+              <th
+                scope="col"
+                className="border-b border-[var(--w-line)] bg-[var(--w-paper)] px-3.5 py-2.5 font-medium whitespace-nowrap"
+              >
                 纜車
               </th>
-              <th scope="col" className="px-3 py-3 font-medium">
+              <th
+                scope="col"
+                className="border-b border-[var(--w-line)] bg-[var(--w-paper)] px-3.5 py-2.5 font-medium whitespace-nowrap"
+              >
                 餐食
               </th>
-              <th scope="col" className="py-3 pr-4 pl-3 text-right font-medium">
-                連結
+              <th
+                scope="col"
+                className="border-b border-[var(--w-line)] bg-[var(--w-paper)] py-2.5 pr-4 pl-3.5 text-right font-medium whitespace-nowrap"
+              >
+                心水 · 連結
               </th>
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-[var(--w-line)] text-[13px]">
-            {rows.map((hotel) => {
+          <tbody className="text-[13px]">
+            {rows.map((hotel, rowIdx) => {
+              const isLast = rowIdx === rows.length - 1;
+              const rowBorder = isLast ? '' : 'border-b border-[var(--w-line)]';
               const starred = Boolean(state.starredItems[hotel.id]);
               const isCheapest = hotel.perPersonPerNightHkdMin === lowestPppn;
               const thumb = hotel.photos[0];
+              const shortName = getShortHotelName(hotel.nameZh);
               const pppn = formatHkdRange(
                 hotel.perPersonPerNightHkdMin,
                 hotel.perPersonPerNightHkdMax,
@@ -227,61 +582,46 @@ export function HotelCompareTable({
               );
 
               return (
-                <tr
-                  key={hotel.id}
-                  data-compare-row={hotel.id}
-                  className="transition-colors duration-150 hover:bg-[var(--w-bg)]/60"
-                >
-                  {/* Sticky Hotel Cell */}
+                <tr key={hotel.id} data-compare-row={hotel.id}>
+                  {/* Solid-Masked Sticky Column: Thumbnail on Top + Hotel Name Underneath */}
                   <th
                     scope="row"
-                    className="sticky left-0 z-10 bg-[var(--w-paper)] py-3 pr-3 pl-4 font-normal"
+                    className={`sticky left-0 z-20 w-[112px] min-w-[112px] max-w-[112px] overflow-hidden border-r border-[var(--w-line)] bg-[var(--w-paper)] px-3 py-2.5 align-top font-normal sm:w-[136px] sm:min-w-[136px] sm:max-w-[136px] sm:px-3.5 ${rowBorder}`}
+                    style={{
+                      boxShadow: '6px 0 12px -8px rgba(28, 27, 25, 0.22)',
+                    }}
                   >
-                    <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={(e) => handleOpenSheet(hotel.id, e.currentTarget)}
+                      aria-label={`查看 ${hotel.nameZh} 全 ${hotel.photos.length} 張相片`}
+                      data-compare-photo-trigger={hotel.id}
+                      className="group flex w-full cursor-pointer flex-col items-start text-left touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                    >
                       {thumb && (
-                        <img
-                          src={thumb.src}
-                          alt={hotel.nameZh}
-                          loading="lazy"
-                          decoding="async"
-                          className="h-10 w-14 shrink-0 rounded-lg border border-[var(--w-line)] object-cover"
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <div className="font-serif text-[13px] font-semibold leading-snug text-[var(--w-ink)] whitespace-nowrap">
-                          {getShortHotelName(hotel.nameZh)}
+                        <div className="relative h-[54px] w-full overflow-hidden rounded-lg border border-[var(--w-line)] bg-[var(--w-bg)] sm:h-[64px]">
+                          <img
+                            src={thumb.src}
+                            alt={hotel.nameZh}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
+                          />
+                          <span className="pointer-events-none absolute right-1 bottom-1 rounded-full bg-black/70 px-1.5 py-[1px] font-mono text-[9.5px] leading-tight tabular-nums text-white">
+                            {hotel.photos.length}圖
+                          </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleStar(hotel.id)}
-                          aria-pressed={starred}
-                          data-compare-star={hotel.id}
-                          className="mt-1 inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] touch-manipulation select-none transition-colors duration-150"
-                          style={
-                            starred
-                              ? {
-                                  borderColor: 'var(--w-accent)',
-                                  backgroundColor: 'var(--w-accent)',
-                                  color: 'var(--w-accent-ink)',
-                                }
-                              : {
-                                  borderColor: 'var(--w-line)',
-                                  backgroundColor: 'transparent',
-                                  color: 'var(--w-sub)',
-                                }
-                          }
-                        >
-                          <HeartMiniIcon filled={starred} />
-                          <span>{starred ? '已選' : '心水'}</span>
-                        </button>
-                      </div>
-                    </div>
+                      )}
+                      <span className="mt-1.5 block w-full font-serif text-[12px] font-semibold leading-snug text-[var(--w-ink)] break-words group-hover:text-[var(--w-accent)]">
+                        {shortName}
+                      </span>
+                    </button>
                   </th>
 
                   {/* Per Person Per Night */}
                   <td
                     data-compare-pppn={hotel.id}
-                    className="px-3 py-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap"
+                    className={`px-3.5 py-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${rowBorder}`}
                     style={{
                       color: isCheapest ? 'var(--w-accent)' : 'var(--w-ink)',
                     }}
@@ -292,13 +632,13 @@ export function HotelCompareTable({
                   {/* 2-Night Total (2 Adults) */}
                   <td
                     data-compare-total={hotel.id}
-                    className="px-3 py-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-[var(--w-sub)]"
+                    className={`px-3.5 py-3 text-right font-mono text-xs tabular-nums whitespace-nowrap text-[var(--w-sub)] ${rowBorder}`}
                   >
                     {total}
                   </td>
 
                   {/* Private Onsen */}
-                  <td className="px-3 py-3 whitespace-nowrap">
+                  <td className={`px-3.5 py-3 whitespace-nowrap ${rowBorder}`}>
                     {hotel.hasPrivateOnsen ? (
                       <span
                         className="font-medium"
@@ -312,18 +652,48 @@ export function HotelCompareTable({
                   </td>
 
                   {/* Ropeway Distance */}
-                  <td className="px-3 py-3 whitespace-nowrap text-[var(--w-sub)]">
+                  <td
+                    className={`px-3.5 py-3 whitespace-nowrap text-[var(--w-sub)] ${rowBorder}`}
+                  >
                     {hotel.ropewayDistance.replace(/^纜車\s*/, '')}
                   </td>
 
                   {/* Meal Plan */}
-                  <td className="px-3 py-3 whitespace-nowrap text-[var(--w-sub)]">
+                  <td
+                    className={`px-3.5 py-3 whitespace-nowrap text-[var(--w-sub)] ${rowBorder}`}
+                  >
                     {hotel.mealPlan}
                   </td>
 
-                  {/* Links */}
-                  <td className="py-3 pr-4 pl-3 text-right whitespace-nowrap">
+                  {/* Heart + Links */}
+                  <td
+                    className={`py-3 pr-4 pl-3.5 text-right whitespace-nowrap ${rowBorder}`}
+                  >
                     <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleStar(hotel.id)}
+                        aria-pressed={starred}
+                        aria-label={`${starred ? '取消心水' : '加入心水'} ${hotel.nameZh}`}
+                        data-compare-star={hotel.id}
+                        className="inline-flex min-h-[34px] min-w-[34px] cursor-pointer items-center justify-center rounded-full border px-2 text-xs touch-manipulation select-none transition-colors duration-150"
+                        style={
+                          starred
+                            ? {
+                                borderColor: 'var(--w-accent)',
+                                backgroundColor: 'var(--w-accent)',
+                                color: 'var(--w-accent-ink)',
+                              }
+                            : {
+                                borderColor: 'var(--w-line)',
+                                backgroundColor: 'var(--w-bg)',
+                                color: 'var(--w-sub)',
+                              }
+                        }
+                      >
+                        <HeartMiniIcon filled={starred} />
+                      </button>
+
                       <a
                         href={hotel.tripComUrl}
                         target="_blank"
@@ -337,6 +707,7 @@ export function HotelCompareTable({
                       >
                         Trip ↗
                       </a>
+
                       <a
                         href={hotel.officialUrl}
                         target="_blank"
@@ -355,8 +726,21 @@ export function HotelCompareTable({
       </div>
 
       <p className="mt-2.5 text-[11px] text-[var(--w-faint)] sm:hidden">
-        左右滑動查看完整對比
+        點酒店縮圖彈出全部相片 · 左右滑動對比
       </p>
+
+      {/* Option 2 Bottom Photo Sheet (Hero Carousel + 3-Col Thumbnail Grid) */}
+      <AnimatePresence>
+        {activeSheetHotel && (
+          <ComparePhotoSheet
+            key={activeSheetHotel.id}
+            hotel={activeSheetHotel}
+            starred={Boolean(state.starredItems[activeSheetHotel.id])}
+            onToggleStar={() => toggleStar(activeSheetHotel.id)}
+            onClose={handleCloseSheet}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
