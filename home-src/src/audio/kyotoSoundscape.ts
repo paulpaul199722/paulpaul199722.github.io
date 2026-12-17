@@ -89,6 +89,7 @@ const seasonWeight = (s: number, c: number): number => {
   return d >= 1 ? 0 : Math.cos(d * Math.PI * 0.5);
 };
 const isDocHidden = (): boolean => typeof document !== 'undefined' && document.hidden === true;
+const needsResume = (ctx: AudioContext): boolean => (ctx.state as string) !== 'running' && ctx.state !== 'closed';
 const disconnectSafe = (n: AudioNode | null | undefined): void => { try { n?.disconnect(); } catch { /* ignore */ } };
 const stopAndDisconnect = (s: AudioScheduledSourceNode): void => { try { s.stop(); } catch { /* ignore */ } disconnectSafe(s); };
 
@@ -139,7 +140,8 @@ function buildNoiseBuffer(ctx: AudioContext, seconds: number, pink: boolean): Au
 }
 
 /** Creates the muted-by-default procedural Kyoto ambient + micro-SFX controller. */
-export function createKyotoSoundscape(): KyotoSoundscapeController {
+export function createKyotoSoundscape(preUnlockedCtx?: AudioContext | null): KyotoSoundscapeController {
+  let handoffCtx = preUnlockedCtx ?? null;
   let graph: SoundGraph | null = null;
   let muted = true, paused = false, disposed = false;
   let suspendTimer: ReturnType<typeof setTimeout> | null = null;
@@ -167,10 +169,13 @@ export function createKyotoSoundscape(): KyotoSoundscapeController {
 
   function ensureGraph(): SoundGraph | null {
     if (graph || disposed) return graph;
-    const Ctor = getAudioContextCtor();
-    if (!Ctor) return null;
-    let ctx: AudioContext;
-    try { ctx = new Ctor(); } catch { return null; }
+    let ctx: AudioContext | null = handoffCtx && handoffCtx.state !== 'closed' ? handoffCtx : null;
+    handoffCtx = null;
+    if (!ctx) {
+      const Ctor = getAudioContextCtor();
+      if (!Ctor) return null;
+      try { ctx = new Ctor(); } catch { return null; }
+    }
 
     const sources: AudioScheduledSourceNode[] = [];
     const nodes: AudioNode[] = [];
@@ -327,7 +332,7 @@ export function createKyotoSoundscape(): KyotoSoundscapeController {
     const g = ensureGraph();
     if (!g) return;
     let p: Promise<void> = Promise.resolve();
-    if (g.ctx.state === 'suspended') { try { p = g.ctx.resume(); } catch { return; } }
+    if (needsResume(g.ctx)) { try { p = g.ctx.resume(); } catch { return; } }
     try { await p; } catch { return; }
     if (disposed) return;
     if (isAudible()) applyTargets(true);
@@ -355,7 +360,7 @@ export function createKyotoSoundscape(): KyotoSoundscapeController {
       if (disposed) return;
       const g = ensureGraph();
       if (!g) return;
-      if (g.ctx.state === 'suspended') { try { await g.ctx.resume(); } catch { return; } }
+      if (needsResume(g.ctx)) { try { await g.ctx.resume(); } catch { return; } }
       if (!disposed) applyTargets(true);
     },
     setMuted(nextMuted: boolean): Promise<void> {
@@ -379,6 +384,7 @@ export function createKyotoSoundscape(): KyotoSoundscapeController {
       if (!graph || !isAudible() || graph.ctx.state === 'closed') return;
       const steps = SFX_RECIPES[id];
       if (!steps) return;
+      if (needsResume(graph.ctx)) void graph.ctx.resume().catch(() => {});
       try { for (const s of steps) playStep(s); } catch { /* ignore */ }
     },
     dispose(): void {
@@ -387,6 +393,10 @@ export function createKyotoSoundscape(): KyotoSoundscapeController {
       suspendTimer = clearTimer(suspendTimer); stopSchedulers(true);
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
       paramCache.clear();
+      if (handoffCtx) {
+        const h = handoffCtx; handoffCtx = null;
+        if (h.state !== 'closed') { try { void h.close().catch(() => {}); } catch { /* ignore */ } }
+      }
       if (!graph) return;
       const g = graph; graph = null;
       for (const s of g.sources) stopAndDisconnect(s);
