@@ -407,6 +407,7 @@ export function createCinemaHud(
   let scrubPointerId: number | null = null;
   let scrubDownX = 0;
   let scrubDidDrag = false;
+  let scrubListenersAttached = false;
   let suppressNextStopClick = false;
   let lastScrubEmittedStep = -1;
 
@@ -426,25 +427,33 @@ export function createCinemaHud(
     emitTimePhase(Math.round(phase * 1000) / 1000);
   };
 
-  const endScrubPointer = (event: PointerEvent): void => {
-    if (scrubPointerId === null || event.pointerId !== scrubPointerId) return;
-    const wasDrag = scrubDidDrag;
+  const cancelActiveScrub = (): void => {
+    const activeId = scrubPointerId;
     scrubPointerId = null;
     scrubDidDrag = false;
     lastScrubEmittedStep = -1;
     timeScrubber.classList.remove('is-scrubbing');
-    try {
-      if (timeScrubber.hasPointerCapture(event.pointerId)) {
-        timeScrubber.releasePointerCapture(event.pointerId);
+    if (activeId !== null) {
+      try {
+        if (timeScrubber.hasPointerCapture(activeId)) {
+          timeScrubber.releasePointerCapture(activeId);
+        }
+      } catch {
+        // Ignore synthetic events without active pointer capture.
       }
-    } catch {
-      // Ignore synthetic events without active pointer capture.
     }
-    if (typeof window !== 'undefined') {
+    if (scrubListenersAttached && typeof window !== 'undefined') {
       window.removeEventListener('pointermove', onScrubPointerMove);
       window.removeEventListener('pointerup', onScrubPointerUp);
       window.removeEventListener('pointercancel', onScrubPointerUp);
+      scrubListenersAttached = false;
     }
+  };
+
+  const endScrubPointer = (event: PointerEvent): void => {
+    if (scrubPointerId === null || event.pointerId !== scrubPointerId) return;
+    const wasDrag = scrubDidDrag;
+    cancelActiveScrub();
     if (wasDrag) {
       suppressNextStopClick = true;
       queueMicrotask(() => {
@@ -477,6 +486,7 @@ export function createCinemaHud(
   const onScrubPointerDown = (event: PointerEvent): void => {
     if (!event.isPrimary) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    cancelActiveScrub();
     scrubPointerId = event.pointerId;
     scrubDownX = event.clientX;
     scrubDidDrag = false;
@@ -485,7 +495,12 @@ export function createCinemaHud(
       window.addEventListener('pointermove', onScrubPointerMove, { passive: false });
       window.addEventListener('pointerup', onScrubPointerUp);
       window.addEventListener('pointercancel', onScrubPointerUp);
+      scrubListenersAttached = true;
     }
+  };
+
+  const onWindowBlur = (): void => {
+    cancelActiveScrub();
   };
 
   const onTimeScrubberClick = (event: MouseEvent): void => {
@@ -578,6 +593,7 @@ export function createCinemaHud(
   restoreBtn.addEventListener('click', onRestoreClick);
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onWindowKeyDown);
+    window.addEventListener('blur', onWindowBlur);
   }
 
   // --------------------------------------------------------------------------
@@ -843,6 +859,7 @@ export function createCinemaHud(
 
   const dispose = (): void => {
     unsubscribe();
+    cancelActiveScrub();
     flyBtn.removeEventListener('click', onFlyClick);
     chaptersGroup.removeEventListener('click', onChaptersClick);
     seasonsGroup.removeEventListener('click', onSeasonsClick);
@@ -855,10 +872,8 @@ export function createCinemaHud(
     hideBtn.removeEventListener('click', onHideClick);
     restoreBtn.removeEventListener('click', onRestoreClick);
     if (typeof window !== 'undefined') {
-      window.removeEventListener('pointermove', onScrubPointerMove);
-      window.removeEventListener('pointerup', onScrubPointerUp);
-      window.removeEventListener('pointercancel', onScrubPointerUp);
       window.removeEventListener('keydown', onWindowKeyDown);
+      window.removeEventListener('blur', onWindowBlur);
     }
     storyCaption.remove();
     dock.remove();
