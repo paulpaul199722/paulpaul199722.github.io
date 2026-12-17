@@ -60,6 +60,7 @@ function makeState(overrides: Partial<TripUserState> = {}): TripUserState {
   return {
     checkedStops: {},
     starredItems: {},
+    dismissedItems: {},
     watchedLinks: {},
     doneDeadlines: {},
     checkedGear: {},
@@ -95,6 +96,7 @@ describe('storage & two-phone sync state management', () => {
     expect(loaded.roomCode).toBe('');
     expect(loaded.checkedStops).toEqual({});
     expect(loaded.starredItems).toEqual({});
+    expect(loaded.dismissedItems).toEqual({});
     expect(loaded.watchedLinks).toEqual({});
     expect(loaded.doneDeadlines).toEqual({});
     expect(loaded.checkedGear).toEqual({});
@@ -104,6 +106,7 @@ describe('storage & two-phone sync state management', () => {
     const customState = makeState({
       checkedStops: { 'd1-airport': true, 'd3-wakamatsuya': true },
       starredItems: { 'place-wakamatsuya': true },
+      dismissedItems: { 'zao-oomiya': true },
       watchedLinks: { 'https://www.instagram.com/p/DTsLCqTEQOk/': true },
       doneDeadlines: { 'deadline-wakamatsuya': true },
       checkedGear: { 'gear-snow-boots': true },
@@ -124,6 +127,7 @@ describe('storage & two-phone sync state management', () => {
     expect(reloaded.roomCode).toBe('sendai-2027-ab');
     expect(reloaded.checkedStops['d3-wakamatsuya']).toBe(true);
     expect(reloaded.starredItems['place-wakamatsuya']).toBe(true);
+    expect(reloaded.dismissedItems['zao-oomiya']).toBe(true);
     expect(reloaded.doneDeadlines['deadline-wakamatsuya']).toBe(true);
     expect(reloaded.checkedGear['gear-snow-boots']).toBe(true);
 
@@ -147,6 +151,7 @@ describe('storage & two-phone sync state management', () => {
     const local = makeState({
       checkedStops: { 'd1-airport': true },
       starredItems: { 'place-wakamatsuya': true },
+      dismissedItems: { 'zao-oomiya': true },
       watchedLinks: { 'https://www.instagram.com/reel/local1/': true },
       doneDeadlines: { 'deadline-wakamatsuya': true },
       checkedGear: { 'gear-snow-boots': true },
@@ -160,6 +165,7 @@ describe('storage & two-phone sync state management', () => {
     const remote = makeState({
       checkedStops: { 'd2-yamadera': true },
       starredItems: { 'place-kaku-gyutan': true },
+      dismissedItems: { 'zao-sailer': true },
       watchedLinks: { 'https://www.instagram.com/reel/remote2/': true },
       doneDeadlines: { 'deadline-bus-to-zao': true },
       checkedGear: { 'gear-shoe-spikes': true },
@@ -176,6 +182,8 @@ describe('storage & two-phone sync state management', () => {
     expect(mergedRemoteNewer.checkedStops['d2-yamadera']).toBe(true);
     expect(mergedRemoteNewer.starredItems['place-wakamatsuya']).toBe(true);
     expect(mergedRemoteNewer.starredItems['place-kaku-gyutan']).toBe(true);
+    expect(mergedRemoteNewer.dismissedItems['zao-oomiya']).toBe(true);
+    expect(mergedRemoteNewer.dismissedItems['zao-sailer']).toBe(true);
     expect(mergedRemoteNewer.watchedLinks['https://www.instagram.com/reel/local1/']).toBe(true);
     expect(mergedRemoteNewer.watchedLinks['https://www.instagram.com/reel/remote2/']).toBe(true);
     expect(mergedRemoteNewer.doneDeadlines['deadline-wakamatsuya']).toBe(true);

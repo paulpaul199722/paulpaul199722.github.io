@@ -138,8 +138,12 @@ export function HotelPickerView() {
 
   const starredHotels = useMemo(() => {
     const ordered = [...zaoHotels, ...sendaiHotels];
-    return ordered.filter((item) => Boolean(state.starredItems[item.id]));
-  }, [zaoHotels, sendaiHotels, state.starredItems]);
+    return ordered.filter(
+      (item) =>
+        Boolean(state.starredItems[item.id]) &&
+        !state.dismissedItems[item.id],
+    );
+  }, [zaoHotels, sendaiHotels, state.starredItems, state.dismissedItems]);
 
   const visibleZaoHotels = useMemo(() => {
     const filtered = privateOnsenOnly

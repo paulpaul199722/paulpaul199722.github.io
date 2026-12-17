@@ -146,6 +146,7 @@ export interface BudgetRow {
 export interface TripUserState {
   checkedStops: Record<string, boolean>;
   starredItems: Record<string, boolean>;
+  dismissedItems: Record<string, boolean>;
   watchedLinks: Record<string, boolean>;
   doneDeadlines: Record<string, boolean>;
   checkedGear: Record<string, boolean>;

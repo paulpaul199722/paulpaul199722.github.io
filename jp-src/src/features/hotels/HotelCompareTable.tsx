@@ -32,6 +32,25 @@ function HeartMiniIcon({ filled }: { filled: boolean }) {
   );
 }
 
+function DismissMiniIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  );
+}
+
 function getShortHotelName(nameZh: string): string {
   return nameZh
     .replace(/^藏王溫泉\s*/, '')
@@ -46,14 +65,18 @@ function pad2(n: number): string {
 interface ComparePhotoSheetProps {
   hotel: HotelPickerItem;
   starred: boolean;
+  dismissed: boolean;
   onToggleStar: () => void;
+  onDismiss: () => void;
   onClose: () => void;
 }
 
 function ComparePhotoSheet({
   hotel,
   starred,
+  dismissed,
   onToggleStar,
+  onDismiss,
   onClose,
 }: ComparePhotoSheetProps) {
   const [activeIdx, setActiveIdx] = useState(0);
@@ -160,58 +183,85 @@ function ComparePhotoSheet({
         />
 
         {/* Sheet Header */}
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--w-line)] px-4 pt-2 pb-3 sm:px-5 sm:pt-4">
-          <div className="min-w-0 flex-1">
-            <h3 className="font-serif text-[17px] font-semibold leading-snug text-[var(--w-ink)] break-words">
+        <div className="shrink-0 space-y-2 border-b border-[var(--w-line)] px-4 pt-2 pb-3 sm:px-5 sm:pt-4">
+          <div className="flex items-start justify-between gap-3">
+            <h3 className="min-w-0 flex-1 pt-1 font-serif text-[17px] font-semibold leading-snug text-[var(--w-ink)] break-words">
               {hotel.nameZh}
             </h3>
-            <div className="mt-1 space-y-0.5 font-mono text-xs tabular-nums text-[var(--w-sub)]">
-              <div
-                className="font-semibold"
-                style={{ color: 'var(--w-accent)' }}
-              >
-                {pppn} / 人 / 晚
-              </div>
-              <div className="text-[11px] text-[var(--w-sub)]">
-                {hotel.nights} 晚 {total} · 全 {count} 張
-              </div>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleStar}
-              aria-pressed={starred}
-              data-sheet-star={hotel.id}
-              className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center gap-1 rounded-full border px-3 text-xs font-medium touch-manipulation select-none transition-colors duration-150"
-              style={
-                starred
-                  ? {
-                      borderColor: 'var(--w-accent)',
-                      backgroundColor: 'var(--w-accent)',
-                      color: 'var(--w-accent-ink)',
-                    }
-                  : {
-                      borderColor: 'var(--w-line)',
-                      backgroundColor: 'var(--w-bg)',
-                      color: 'var(--w-sub)',
-                    }
-              }
-            >
-              <HeartMiniIcon filled={starred} />
-              <span>{starred ? '已選' : '心水'}</span>
-            </button>
-
             <button
               ref={closeBtnRef}
               type="button"
               onClick={onClose}
               data-sheet-close=""
-              className="inline-flex min-h-[38px] cursor-pointer items-center rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-3.5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-opacity duration-150 hover:opacity-80"
+              className="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-3.5 text-xs font-medium text-[var(--w-ink)] whitespace-nowrap touch-manipulation select-none transition-opacity duration-150 hover:opacity-80"
             >
               關閉
             </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 font-mono text-xs tabular-nums text-[var(--w-sub)]">
+              <div
+                className="font-semibold whitespace-nowrap"
+                style={{ color: 'var(--w-accent)' }}
+              >
+                {pppn} / 人 / 晚
+              </div>
+              <div className="mt-0.5 text-[11px] whitespace-nowrap text-[var(--w-sub)]">
+                {hotel.nights} 晚 {total} · 全 {count} 張
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleStar}
+                aria-pressed={starred}
+                data-sheet-star={hotel.id}
+                className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center gap-1 rounded-full border px-3 text-xs font-medium whitespace-nowrap touch-manipulation select-none transition-colors duration-150"
+                style={
+                  starred
+                    ? {
+                        borderColor: 'var(--w-accent)',
+                        backgroundColor: 'var(--w-accent)',
+                        color: 'var(--w-accent-ink)',
+                      }
+                    : {
+                        borderColor: 'var(--w-line)',
+                        backgroundColor: 'var(--w-bg)',
+                        color: 'var(--w-sub)',
+                      }
+                }
+              >
+                <HeartMiniIcon filled={starred} />
+                <span>{starred ? '已選' : '心水'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onDismiss}
+                aria-pressed={dismissed}
+                aria-label={`${dismissed ? '還原' : '唔要'} ${hotel.nameZh}`}
+                data-sheet-dismiss={hotel.id}
+                className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center gap-1 rounded-full border px-3 text-xs font-medium whitespace-nowrap touch-manipulation select-none transition-colors duration-150"
+                style={
+                  dismissed
+                    ? {
+                        borderColor: 'var(--w-ink)',
+                        backgroundColor: 'var(--w-ink)',
+                        color: 'var(--w-bg)',
+                      }
+                    : {
+                        borderColor: 'var(--w-line)',
+                        backgroundColor: 'var(--w-bg)',
+                        color: 'var(--w-sub)',
+                      }
+                }
+              >
+                <DismissMiniIcon />
+                <span>{dismissed ? '已唔要' : '唔要'}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -344,22 +394,38 @@ export function HotelCompareTable({
   zaoHotels,
   starredHotels,
 }: HotelCompareTableProps) {
-  const { state, toggleStar } = useTripStore();
+  const { state, toggleStar, toggleDismissed, clearDismissed, showToast } =
+    useTripStore();
   const [sortKey, setSortKey] = useState<CompareSortKey>('rank');
   const [scope, setScope] = useState<CompareScope>('all');
   const [sheetHotelId, setSheetHotelId] = useState<string | null>(null);
+  const [showDismissedList, setShowDismissedList] = useState(false);
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
 
+  const activeZaoHotels = useMemo(
+    () => zaoHotels.filter((h) => !state.dismissedItems[h.id]),
+    [zaoHotels, state.dismissedItems],
+  );
+
+  const dismissedZaoHotels = useMemo(
+    () => zaoHotels.filter((h) => Boolean(state.dismissedItems[h.id])),
+    [zaoHotels, state.dismissedItems],
+  );
+
   const starredZaoHotels = useMemo(
-    () => starredHotels.filter((h) => h.region === 'zao'),
-    [starredHotels],
+    () =>
+      starredHotels.filter(
+        (h) => h.region === 'zao' && !state.dismissedItems[h.id],
+      ),
+    [starredHotels, state.dismissedItems],
   );
 
   const effectiveScope: CompareScope =
     scope === 'starred' && starredZaoHotels.length > 0 ? 'starred' : 'all';
 
   const rows = useMemo(() => {
-    const base = effectiveScope === 'starred' ? starredZaoHotels : zaoHotels;
+    const base =
+      effectiveScope === 'starred' ? starredZaoHotels : activeZaoHotels;
     const copy = [...base];
 
     if (sortKey === 'price') {
@@ -379,7 +445,7 @@ export function HotelCompareTable({
       copy.sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
     }
     return copy;
-  }, [effectiveScope, starredZaoHotels, zaoHotels, sortKey]);
+  }, [effectiveScope, starredZaoHotels, activeZaoHotels, sortKey]);
 
   const lowestPppn = useMemo(() => {
     if (rows.length === 0) return Infinity;
@@ -408,6 +474,29 @@ export function HotelCompareTable({
       lastTriggerRef.current?.focus();
     });
   }, []);
+
+  const handleDismissHotel = useCallback(
+    (hotel: HotelPickerItem, closeSheet = false) => {
+      const wasDismissed = Boolean(state.dismissedItems[hotel.id]);
+      toggleDismissed(hotel.id);
+      if (closeSheet) {
+        setSheetHotelId(null);
+      }
+      if (!wasDismissed) {
+        showToast(`已唔要「${getShortHotelName(hotel.nameZh)}」，對比表已隱藏`);
+      } else {
+        showToast(`已還原「${getShortHotelName(hotel.nameZh)}」`);
+      }
+    },
+    [state.dismissedItems, toggleDismissed, showToast],
+  );
+
+  const handleRestoreAllDismissed = useCallback(() => {
+    if (dismissedZaoHotels.length === 0) return;
+    clearDismissed(dismissedZaoHotels.map((h) => h.id));
+    setShowDismissedList(false);
+    showToast('已還原全部藏王酒店');
+  }, [dismissedZaoHotels, clearDismissed, showToast]);
 
   const sortOptions: ReadonlyArray<{ id: CompareSortKey; label: string }> = [
     { id: 'rank', label: '推薦' },
@@ -441,7 +530,7 @@ export function HotelCompareTable({
                   }
             }
           >
-            全部藏王 ({zaoHotels.length})
+            全部藏王 ({activeZaoHotels.length})
           </button>
 
           {starredZaoHotels.length > 0 && (
@@ -509,11 +598,29 @@ export function HotelCompareTable({
       </div>
 
       {/* Fixed-Left-Column Washi Table (iOS Safari border-separate solid mask) */}
-      <div
-        data-compare-scroll=""
-        className="overflow-x-auto rounded-2xl border border-[var(--w-line)] bg-[var(--w-paper)] [-webkit-overflow-scrolling:touch]"
-      >
-        <table className="w-full min-w-[660px] border-separate border-spacing-0 text-left">
+      {rows.length === 0 ? (
+        <div
+          data-compare-empty=""
+          className="rounded-2xl border border-[var(--w-line)] bg-[var(--w-paper)] px-6 py-14 text-center"
+        >
+          <p className="font-serif text-base text-[var(--w-sub)]">
+            全部藏王酒店已標為「唔要」
+          </p>
+          <button
+            type="button"
+            onClick={handleRestoreAllDismissed}
+            data-compare-restore-all=""
+            className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-75 active:scale-[0.96]"
+          >
+            還原全部藏王酒店 ({dismissedZaoHotels.length})
+          </button>
+        </div>
+      ) : (
+        <div
+          data-compare-scroll=""
+          className="overflow-x-auto rounded-2xl border border-[var(--w-line)] bg-[var(--w-paper)] [-webkit-overflow-scrolling:touch]"
+        >
+          <table className="w-full min-w-[700px] border-separate border-spacing-0 text-left">
           <thead>
             <tr className="text-[11px] font-medium tracking-[0.04em] text-[var(--w-faint)]">
               <th
@@ -559,7 +666,7 @@ export function HotelCompareTable({
                 scope="col"
                 className="border-b border-[var(--w-line)] bg-[var(--w-paper)] py-2.5 pr-4 pl-3.5 text-right font-medium whitespace-nowrap"
               >
-                心水 · 連結
+                心水 · 唔要 · 連結
               </th>
             </tr>
           </thead>
@@ -694,6 +801,17 @@ export function HotelCompareTable({
                         <HeartMiniIcon filled={starred} />
                       </button>
 
+                      <button
+                        type="button"
+                        onClick={() => handleDismissHotel(hotel)}
+                        aria-label={`唔要 ${hotel.nameZh}`}
+                        data-compare-dismiss={hotel.id}
+                        className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-2.5 text-xs text-[var(--w-sub)] touch-manipulation select-none transition-colors duration-150 hover:border-[var(--w-sub)] hover:text-[var(--w-ink)]"
+                      >
+                        <DismissMiniIcon />
+                        <span>唔要</span>
+                      </button>
+
                       <a
                         href={hotel.tripComUrl}
                         target="_blank"
@@ -724,10 +842,70 @@ export function HotelCompareTable({
           </tbody>
         </table>
       </div>
+      )}
 
-      <p className="mt-2.5 text-[11px] text-[var(--w-faint)] sm:hidden">
-        點酒店縮圖彈出全部相片 · 左右滑動對比
-      </p>
+      {rows.length > 0 && (
+        <p className="mt-2.5 text-[11px] text-[var(--w-faint)] sm:hidden">
+          點酒店縮圖彈出全部相片 · 左右滑動對比
+        </p>
+      )}
+
+      {/* Quiet Collapsible Restore Bar for Dismissed Hotels */}
+      {dismissedZaoHotels.length > 0 && rows.length > 0 && (
+        <div
+          data-compare-dismissed-bar=""
+          className="mt-4 rounded-xl border border-[var(--w-line)] bg-[var(--w-paper)] px-3.5 py-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowDismissedList((prev) => !prev)}
+              aria-expanded={showDismissedList}
+              data-compare-dismissed-toggle=""
+              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 text-xs text-[var(--w-sub)] touch-manipulation select-none transition-colors hover:text-[var(--w-ink)]"
+            >
+              <span>
+                已隱藏 {dismissedZaoHotels.length} 間「唔要」的藏王酒店
+              </span>
+              <span aria-hidden="true" className="text-[10px]">
+                {showDismissedList ? '▴' : '▾'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRestoreAllDismissed}
+              data-compare-restore-all=""
+              className="inline-flex min-h-[34px] cursor-pointer items-center text-xs font-medium text-[var(--w-ink)] underline underline-offset-4 decoration-[var(--w-line)] touch-manipulation select-none transition-opacity hover:opacity-75"
+            >
+              全部還原
+            </button>
+          </div>
+
+          {showDismissedList && (
+            <div
+              data-compare-dismissed-list=""
+              className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[var(--w-line)] pt-2.5"
+            >
+              {dismissedZaoHotels.map((hotel) => (
+                <button
+                  key={hotel.id}
+                  type="button"
+                  onClick={() => handleDismissHotel(hotel)}
+                  data-restore-hotel={hotel.id}
+                  aria-label={`還原 ${hotel.nameZh}`}
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-3 text-xs text-[var(--w-sub)] touch-manipulation select-none transition-colors hover:border-[var(--w-ink)] hover:text-[var(--w-ink)]"
+                >
+                  <span>{getShortHotelName(hotel.nameZh)}</span>
+                  <span aria-hidden="true" className="text-[var(--w-accent)]">
+                    ↺
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Option 2 Bottom Photo Sheet (Hero Carousel + 3-Col Thumbnail Grid) */}
       <AnimatePresence>
@@ -736,7 +914,9 @@ export function HotelCompareTable({
             key={activeSheetHotel.id}
             hotel={activeSheetHotel}
             starred={Boolean(state.starredItems[activeSheetHotel.id])}
+            dismissed={Boolean(state.dismissedItems[activeSheetHotel.id])}
             onToggleStar={() => toggleStar(activeSheetHotel.id)}
+            onDismiss={() => handleDismissHotel(activeSheetHotel, true)}
             onClose={handleCloseSheet}
           />
         )}

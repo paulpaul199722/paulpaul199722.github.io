@@ -48,6 +48,8 @@ export interface TripStoreContextValue {
   jumpToPlace: (dayId: DayId, placeId?: string, stopId?: string) => void;
   toggleStopChecked: (stopId: string) => void;
   toggleStar: (id: string) => void;
+  toggleDismissed: (id: string) => void;
+  clearDismissed: (ids: string[]) => void;
   markLinkWatched: (url: string) => void;
   toggleDeadline: (id: string) => void;
   toggleGear: (id: string) => void;
@@ -123,6 +125,7 @@ function statesEqual(a: TripUserState, b: TripUserState): boolean {
     a.updatedAt === b.updatedAt &&
     recordsEqual(a.checkedStops, b.checkedStops) &&
     recordsEqual(a.starredItems, b.starredItems) &&
+    recordsEqual(a.dismissedItems, b.dismissedItems) &&
     recordsEqual(a.watchedLinks, b.watchedLinks) &&
     recordsEqual(a.doneDeadlines, b.doneDeadlines) &&
     recordsEqual(a.checkedGear, b.checkedGear)
@@ -467,13 +470,65 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const toggleStar = useCallback(
     (id: string) => {
       if (!id) return;
-      commitLocalMutation((prev) => ({
-        ...prev,
-        starredItems: {
-          ...prev.starredItems,
-          [id]: !prev.starredItems[id],
-        },
-      }));
+      commitLocalMutation((prev) => {
+        const nextStarred = !prev.starredItems[id];
+        return {
+          ...prev,
+          starredItems: {
+            ...prev.starredItems,
+            [id]: nextStarred,
+          },
+          dismissedItems:
+            nextStarred && prev.dismissedItems[id]
+              ? {
+                  ...prev.dismissedItems,
+                  [id]: false,
+                }
+              : prev.dismissedItems,
+        };
+      });
+    },
+    [commitLocalMutation]
+  );
+
+  const toggleDismissed = useCallback(
+    (id: string) => {
+      if (!id) return;
+      commitLocalMutation((prev) => {
+        const nextDismissed = !prev.dismissedItems[id];
+        return {
+          ...prev,
+          dismissedItems: {
+            ...prev.dismissedItems,
+            [id]: nextDismissed,
+          },
+          starredItems:
+            nextDismissed && prev.starredItems[id]
+              ? {
+                  ...prev.starredItems,
+                  [id]: false,
+                }
+              : prev.starredItems,
+        };
+      });
+    },
+    [commitLocalMutation]
+  );
+
+  const clearDismissed = useCallback(
+    (ids: string[]) => {
+      if (!ids || ids.length === 0) return;
+      commitLocalMutation((prev) => {
+        let changed = false;
+        const nextDismissed = { ...prev.dismissedItems };
+        for (const id of ids) {
+          if (nextDismissed[id]) {
+            nextDismissed[id] = false;
+            changed = true;
+          }
+        }
+        return changed ? { ...prev, dismissedItems: nextDismissed } : prev;
+      });
     },
     [commitLocalMutation]
   );
@@ -600,6 +655,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
       jumpToPlace,
       toggleStopChecked,
       toggleStar,
+      toggleDismissed,
+      clearDismissed,
       markLinkWatched,
       toggleDeadline,
       toggleGear,
@@ -624,6 +681,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
       jumpToPlace,
       toggleStopChecked,
       toggleStar,
+      toggleDismissed,
+      clearDismissed,
       markLinkWatched,
       toggleDeadline,
       toggleGear,

@@ -72,13 +72,33 @@ function HeartIcon({ filled }: { filled: boolean }) {
   );
 }
 
+function DismissIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  );
+}
+
 export function HotelPickerCard({
   item,
   featured = false,
   eagerPhotos = false,
 }: HotelPickerCardProps) {
-  const { state, toggleStar } = useTripStore();
+  const { state, toggleStar, toggleDismissed } = useTripStore();
   const starred = Boolean(state.starredItems[item.id]);
+  const dismissed = Boolean(state.dismissedItems[item.id]);
 
   const primary = getPrimaryTitle(item);
   const { accentTag, specs } = buildCompactSpecs(item);
@@ -91,38 +111,71 @@ export function HotelPickerCard({
 
   const infoBlock = (
     <div className="flex min-w-0 flex-1 flex-col">
-      {/* Line 1: Hotel Name + Compact Heart Toggle */}
-      <div className="flex items-start justify-between gap-3">
+      {/* Line 1: Hotel Name + Compact Heart & Dismiss Toggles */}
+      <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0 flex-1 pt-0.5">
-          <h3 className="font-serif text-[18px] font-semibold leading-snug tracking-[0.01em] text-[var(--w-ink)] break-words">
+          <h3
+            className={`font-serif text-[18px] font-semibold leading-snug tracking-[0.01em] break-words transition-colors duration-150 ${
+              dismissed
+                ? 'text-[var(--w-sub)] line-through decoration-[var(--w-faint)]'
+                : 'text-[var(--w-ink)]'
+            }`}
+          >
             {primary}
           </h3>
         </div>
 
-        <button
-          type="button"
-          onClick={() => toggleStar(item.id)}
-          aria-pressed={starred}
-          aria-label={`${starred ? '取消心水' : '加入心水'} ${primary}`}
-          data-hotel-star={item.id}
-          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-medium touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
-          style={
-            starred
-              ? {
-                  borderColor: 'var(--w-accent)',
-                  backgroundColor: 'var(--w-accent)',
-                  color: 'var(--w-accent-ink)',
-                }
-              : {
-                  borderColor: 'var(--w-line)',
-                  backgroundColor: 'var(--w-paper)',
-                  color: 'var(--w-sub)',
-                }
-          }
-        >
-          <HeartIcon filled={starred} />
-          <span>{starred ? '已選' : '心水'}</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => toggleStar(item.id)}
+            aria-pressed={starred}
+            aria-label={`${starred ? '取消心水' : '加入心水'} ${primary}`}
+            data-hotel-star={item.id}
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)] sm:px-3"
+            style={
+              starred
+                ? {
+                    borderColor: 'var(--w-accent)',
+                    backgroundColor: 'var(--w-accent)',
+                    color: 'var(--w-accent-ink)',
+                  }
+                : {
+                    borderColor: 'var(--w-line)',
+                    backgroundColor: 'var(--w-paper)',
+                    color: 'var(--w-sub)',
+                  }
+            }
+          >
+            <HeartIcon filled={starred} />
+            <span>{starred ? '已選' : '心水'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleDismissed(item.id)}
+            aria-pressed={dismissed}
+            aria-label={`${dismissed ? '還原' : '唔要'} ${primary}`}
+            data-hotel-dismiss={item.id}
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)] sm:px-3"
+            style={
+              dismissed
+                ? {
+                    borderColor: 'var(--w-ink)',
+                    backgroundColor: 'var(--w-ink)',
+                    color: 'var(--w-bg)',
+                  }
+                : {
+                    borderColor: 'var(--w-line)',
+                    backgroundColor: 'var(--w-paper)',
+                    color: 'var(--w-sub)',
+                  }
+            }
+          >
+            <DismissIcon />
+            <span>{dismissed ? '已唔要' : '唔要'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Line 2: Single Dot-Separated Spec Line */}
@@ -213,14 +266,21 @@ export function HotelPickerCard({
         data-hotel-card={item.id}
         data-hotel-region={item.region}
         data-hotel-starred={starred ? 'true' : 'false'}
+        data-hotel-dismissed={dismissed ? 'true' : 'false'}
         className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)] lg:items-start lg:gap-8"
       >
-        <HotelPhotoCarousel
-          hotelId={item.id}
-          hotelName={primary}
-          photos={item.photos}
-          eager={eagerPhotos}
-        />
+        <div
+          className={`transition-opacity duration-200 ${
+            dismissed ? 'opacity-50 grayscale-[35%]' : ''
+          }`}
+        >
+          <HotelPhotoCarousel
+            hotelId={item.id}
+            hotelName={primary}
+            photos={item.photos}
+            eager={eagerPhotos}
+          />
+        </div>
         <div className="flex min-w-0 flex-col lg:pt-1">{infoBlock}</div>
       </article>
     );
@@ -231,14 +291,21 @@ export function HotelPickerCard({
       data-hotel-card={item.id}
       data-hotel-region={item.region}
       data-hotel-starred={starred ? 'true' : 'false'}
+      data-hotel-dismissed={dismissed ? 'true' : 'false'}
       className="flex h-full min-w-0 flex-col border-b border-[var(--w-line)] pb-7 last:border-b-0 last:pb-0 md:border-b-0 md:pb-0"
     >
-      <HotelPhotoCarousel
-        hotelId={item.id}
-        hotelName={primary}
-        photos={item.photos}
-        eager={eagerPhotos}
-      />
+      <div
+        className={`transition-opacity duration-200 ${
+          dismissed ? 'opacity-50 grayscale-[35%]' : ''
+        }`}
+      >
+        <HotelPhotoCarousel
+          hotelId={item.id}
+          hotelName={primary}
+          photos={item.photos}
+          eager={eagerPhotos}
+        />
+      </div>
       <div className="mt-3 flex flex-1 flex-col">{infoBlock}</div>
     </article>
   );

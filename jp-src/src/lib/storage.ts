@@ -13,6 +13,7 @@ export const DEFAULT_JPY_PER_100_HKD = 4.9;
 export const DEFAULT_USER_STATE: TripUserState = {
   checkedStops: {},
   starredItems: {},
+  dismissedItems: {},
   watchedLinks: {},
   doneDeadlines: {},
   checkedGear: {},
@@ -70,6 +71,7 @@ function cloneDefaultUserState(): TripUserState {
   return {
     checkedStops: {},
     starredItems: {},
+    dismissedItems: {},
     watchedLinks: {},
     doneDeadlines: {},
     checkedGear: {},
@@ -132,6 +134,7 @@ export function sanitizeUserState(raw: unknown): TripUserState {
   return {
     checkedStops: sanitizeBoolRecord(src.checkedStops),
     starredItems: sanitizeBoolRecord(src.starredItems),
+    dismissedItems: sanitizeBoolRecord(src.dismissedItems),
     watchedLinks: sanitizeBoolRecord(src.watchedLinks),
     doneDeadlines: sanitizeBoolRecord(src.doneDeadlines),
     checkedGear: sanitizeBoolRecord(src.checkedGear),
@@ -295,6 +298,12 @@ export function mergeTripStates(
     starredItems: mergeToggleMap(
       a.starredItems,
       b.starredItems,
+      remoteNewer,
+      localNewer
+    ),
+    dismissedItems: mergeToggleMap(
+      a.dismissedItems,
+      b.dismissedItems,
       remoteNewer,
       localNewer
     ),
