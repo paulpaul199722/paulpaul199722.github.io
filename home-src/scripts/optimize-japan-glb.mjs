@@ -3,8 +3,8 @@
  * Japanese Sanctuary Dual-Tier GLB Optimization & Self-Audit Pipeline
  *
  * Compresses `home-src/blender/japan_sanctuary_raw.glb` into BOTH:
- * - Desktop Ultra: `home-src/public/models/japan_sanctuary.glb` (<= 1.72 MB, <= 41 vis prims, 75k-88k tris, 1024px Detail Atlas < 160 KB)
- * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (<= 0.98 MB, <= 41 vis prims, 46k-56k tris, 512px Detail Atlas < 44 KB)
+ * - Desktop Ultra: `home-src/public/models/japan_sanctuary.glb` (< 1.85 MB, <= 45 vis prims, 75k-88k tris, 1024px Detail Atlas < 160 KB)
+ * - Mobile Eco:    `home-src/public/models/japan_sanctuary_mobile.glb` (< 0.85 MB, <= 44 vis prims, 46k-56k tris, 512px Detail Atlas < 44 KB)
  *
  * Key guarantees:
  * - Strips 100% of `KHR_materials_specular`, `KHR_materials_clearcoat`, and
@@ -20,10 +20,12 @@
  * - Merges static geometry in `Japan_Static` (including foliage trunks/culms),
  *   merges sibling seasonal foliage cards in `Japan_Foliage`, keeps `Emissive_JP_Vending_Display`,
  *   `Emissive_JP_Chochin`, and `Emissive_JP_Onsen_Glow` distinct in `Japan_Emissive`,
- *   and merges static sub-parts inside each `Prop_*` (`<= 48` visible primitives) while
+ *   and merges static sub-parts inside each `Prop_*` (<= 45 Desktop / <= 44 Mobile visible primitives) while
  *   strictly preserving all 7 structural groups, all 8 `Prop_*` pivots (`<= 1e-4m`),
- *   `Shishi_Arm_Pivot`, `Shrine_Suzu_Pivot`, `Koi_Fish_0..4`, `Collectible_Crane_0..7`,
- *   `Japan_Koi_Pond_Water`, `Japan_Onsen_Water`, and `Col_Japan_*` colliders.
+ *   `Japan_Cameras_POIs` (`Cam_Story_*`, `Cam_Target_*`, `POI_*` + glTF `extras`),
+ *   `Shishi_Arm_Pivot`, `Shrine_Suzu_Pivot`, `Furin_WindChime_Pivot` (`Detail_10_Tea_Furin`),
+ *   `Ukibune_Sake_Tray_Pivot` (`Detail_17_Floating_Sake_Tray`), `Koi_Fish_0..4`,
+ *   `Collectible_Crane_0..7`, `Japan_Koi_Pond_Water`, `Japan_Onsen_Water`, and `Col_Japan_*` colliders.
  * - ZERO UV STRIPING: Never passes `'Permissive'` to `MeshoptSimplifier.simplify`.
  *   Protects ALL `Japan_Detail_Atlas` meshes (`Vending`, `Ema`, `Torii`, `Inari`,
  *   `Tea`, `Chochin`, `Plaque`) and planar architecture from decimation (`LockBorder` only).
@@ -193,12 +195,26 @@ const CANONICAL_JAPAN_PROPS = [
 ];
 
 const REQUIRED_ANIMATED_PIVOTS = ['Shishi_Arm_Pivot', 'Shrine_Suzu_Pivot'];
+const OPTIONAL_ANIMATED_PIVOTS = ['Furin_WindChime_Pivot', 'Ukibune_Sake_Tray_Pivot'];
+const LIVE_ANIMATED_PIVOT_MESHES = ['Detail_10_Tea_Furin', 'Detail_17_Floating_Sake_Tray'];
+const CAMERA_POI_ANCHOR_RE = /^(?:Japan_Cameras_POIs|Cam_Story_|Cam_Target_|POI_)/;
+const LIVE_ANIMATED_PIVOT_RE =
+  /^(?:Furin_WindChime_Pivot|Ukibune_Sake_Tray_Pivot|Detail_10_Tea_Furin|Detail_17_Floating_Sake_Tray)/;
+const SEAMLESS_PBR_FOLD_LINEAR_RGB = {
+  Mat_JP_Cedar_Dark_Tex: [0.028, 0.014, 0.008],
+  Mat_JP_Vermilion_Lacquer: [0.2534, 0.0281, 0.0125],
+  Mat_JP_Cedar_Timber: [0.2261, 0.111, 0.0477],
+  Mat_JP_Granite_Dark: [0.025, 0.026, 0.024],
+  Mat_JP_Granite_Stone: [0.1888, 0.1904, 0.159],
+};
 const REQUIRED_KOI_NAMES = Array.from({ length: 5 }, (_, i) => `Koi_Fish_${i}`);
 const OPTIONAL_CRANE_NAMES = Array.from({ length: 8 }, (_, i) => `Collectible_Crane_${i}`);
 const REQUIRED_WATER_NAMES = ['Japan_Koi_Pond_Water', 'Japan_Onsen_Water'];
 const WATER_NAME_SET = new Set(REQUIRED_WATER_NAMES);
 const DYNAMIC_PROTECTED_EXACT = new Set([
   ...REQUIRED_ANIMATED_PIVOTS,
+  ...OPTIONAL_ANIMATED_PIVOTS,
+  ...LIVE_ANIMATED_PIVOT_MESHES,
   ...REQUIRED_KOI_NAMES,
   ...OPTIONAL_CRANE_NAMES,
   ...REQUIRED_WATER_NAMES,
@@ -220,10 +236,10 @@ const PROFILE_DEFAULTS = {
     maxSeamlessPbrBytes: SEAMLESS_PBR_DESKTOP_MAX_BYTES,
     maxProceduralTexSize: 512,
     webpQuality: 80,
-    maxSizeMb: 1.72,
-    warnSizeMb: 1.68,
+    maxSizeMb: 1.85,
+    warnSizeMb: 1.76,
     maxMaterials: 20,
-    maxVisiblePrims: 41,
+    maxVisiblePrims: 45,
     minTriangles: 75_000,
     maxTriangles: 88_000,
     softMinTriangles: 75_000,
@@ -238,10 +254,10 @@ const PROFILE_DEFAULTS = {
     maxSeamlessPbrBytes: SEAMLESS_PBR_MOBILE_MAX_BYTES,
     maxProceduralTexSize: 256,
     webpQuality: 72,
-    maxSizeMb: 0.98,
-    warnSizeMb: 0.94,
+    maxSizeMb: 0.85,
+    warnSizeMb: 0.81,
     maxMaterials: 20,
-    maxVisiblePrims: 41,
+    maxVisiblePrims: 44,
     minTriangles: 46_000,
     maxTriangles: 56_000,
     softMinTriangles: 46_000,
@@ -262,10 +278,10 @@ Options:
       --max-tex-size <px>          Max non-detail-atlas texture width/height (default: 512)
       --max-procedural-tex <px>    Max procedural normal/roughness size (desktop: 512, mobile: 256)
       --webp-quality <1-100>       WebP quality for generic sRGB textures (desktop: 80, mobile: 72)
-      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 1.72, mobile: 0.98)
-      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 1.66, mobile: 0.94)
+      --max-size-mb <mb>           Strict file size ceiling in MB (desktop: 1.85, mobile: 0.85)
+      --warn-size-mb <mb>          Soft warning threshold in MB (desktop: 1.76, mobile: 0.81)
       --max-materials <n>          Maximum allowed materials (default: 20)
-      --max-visible-prims <n>      Maximum allowed visible primitives (default: 41)
+      --max-visible-prims <n>      Maximum allowed visible primitives (desktop: 45, mobile: 44)
       --dry-test                   Run self-test on CC0 sample GLB into os.tmpdir() and clean up
       --json                       Emit pure JSON self-audit report
   -h, --help                       Show this help message`);
@@ -590,6 +606,14 @@ function isUv0ProtectedPath(name, ancestors, material) {
   return false;
 }
 
+function isCameraOrPoiAnchorName(name) {
+  return Boolean(name) && CAMERA_POI_ANCHOR_RE.test(name);
+}
+
+function isLiveAnimatedPivotOrChildName(name) {
+  return Boolean(name) && LIVE_ANIMATED_PIVOT_RE.test(name);
+}
+
 function isPivotProtectedName(name, protectedNames) {
   if (!name) return false;
   if (WATER_NAME_SET.has(name)) return false; // Keep water meshes direct THREE.Mesh nodes
@@ -598,7 +622,9 @@ function isPivotProtectedName(name, protectedNames) {
     name.startsWith('Prop_') ||
     name.startsWith('Koi_Fish_') ||
     name.startsWith('Collectible_Crane_') ||
-    REQUIRED_ANIMATED_PIVOTS.includes(name)
+    REQUIRED_ANIMATED_PIVOTS.includes(name) ||
+    isCameraOrPoiAnchorName(name) ||
+    isLiveAnimatedPivotOrChildName(name)
   );
 }
 
@@ -1939,7 +1965,10 @@ async function simplifyOrganicMeshes(doc, opts, alreadyCompressed = false) {
             t === 'Japan_Water' ||
             t === 'Japan_Emissive' ||
             t === 'Japan_Dynamic' ||
+            t === 'Japan_Cameras_POIs' ||
             DYNAMIC_PROTECTED_EXACT.has(t) ||
+            isCameraOrPoiAnchorName(t) ||
+            isLiveAnimatedPivotOrChildName(t) ||
             t.startsWith('Emissive_') ||
             t.startsWith('Col_') ||
             t.startsWith('Koi_Fish_') ||
@@ -2329,6 +2358,8 @@ function mergePrimitiveEntriesIntoTarget(doc, entries, targetParentNode, targetM
         entry.node.listChildren().length === 0 &&
         !CANONICAL_GROUP_SET.has(entry.node.getName() || '') &&
         !DYNAMIC_PROTECTED_EXACT.has(entry.node.getName() || '') &&
+        !isCameraOrPoiAnchorName(entry.node.getName() || '') &&
+        !isLiveAnimatedPivotOrChildName(entry.node.getName() || '') &&
         !(entry.node.getName() || '').startsWith('Prop_') &&
         entry.node.getName() !== 'Japan_Arch_Bridge'
       ) {
@@ -2344,7 +2375,9 @@ function isProtectedSubtreeNode(name, ancestors) {
   if (
     DYNAMIC_PROTECTED_EXACT.has(name) ||
     DISTINCT_EMISSIVE_NAMES.has(name) ||
-    DISTINCT_FABRIC_ART_NAMES.has(name)
+    DISTINCT_FABRIC_ART_NAMES.has(name) ||
+    isCameraOrPoiAnchorName(name) ||
+    isLiveAnimatedPivotOrChildName(name)
   ) {
     return true;
   }
@@ -2353,7 +2386,9 @@ function isProtectedSubtreeNode(name, ancestors) {
       (a) =>
         DYNAMIC_PROTECTED_EXACT.has(a) ||
         DISTINCT_EMISSIVE_NAMES.has(a) ||
-        DISTINCT_FABRIC_ART_NAMES.has(a),
+        DISTINCT_FABRIC_ART_NAMES.has(a) ||
+        isCameraOrPoiAnchorName(a) ||
+        isLiveAnimatedPivotOrChildName(a),
     )
   ) {
     return true;
@@ -2366,7 +2401,9 @@ function isProtectedSubtreeNode(name, ancestors) {
     name === 'Japan_Water' ||
     ancestors.includes('Japan_Water') ||
     name === 'Japan_Dynamic' ||
-    ancestors.includes('Japan_Dynamic')
+    ancestors.includes('Japan_Dynamic') ||
+    name === 'Japan_Cameras_POIs' ||
+    ancestors.includes('Japan_Cameras_POIs')
   ) {
     return true;
   }
@@ -2685,6 +2722,8 @@ function mergeStaticSiblings(doc) {
         !CANONICAL_GROUP_SET.has(name) &&
         !isPivotProtectedName(name) &&
         !isProtectedSubtreeNode(name, ancestors) &&
+        !isCameraOrPoiAnchorName(name) &&
+        !isLiveAnimatedPivotOrChildName(name) &&
         name !== 'Japan_Arch_Bridge' &&
         /^(?:Detail|W2)_\d+|^Emissive_(?:Detail|W2)_/i.test(name)
       ) {
@@ -2850,6 +2889,100 @@ function foldSmallPropAccents(doc, maxVisiblePrims = 48) {
       }
     }
     joinPrimitivesWithinMeshes(doc);
+    currentVis = countVisiblePrimitivesInScene(doc);
+  }
+
+  // Phase 3: Budget-driven dynamic pivot material folding (strictly when visible prims still
+  // exceed maxVisiblePrims, e.g. Detail_17_Floating_Sake_Tray's 3-material boat tray under
+  // Ukibune_Sake_Tray_Pivot -> consolidated into existing Mat_JP_Lacquer_Semi with calibrated
+  // linear RGB COLOR_0, keeping Desktop <= 45 and Mobile <= 44 while preserving Furin brass!).
+  if (currentVis > maxVisiblePrims) {
+    const lacquerSemiMat =
+      doc
+        .getRoot()
+        .listMaterials()
+        .find((m) => (m.getName() || '') === 'Mat_JP_Lacquer_Semi') ?? null;
+
+    if (lacquerSemiMat) {
+      const dynamicCandidates = [];
+      traverseScene(doc, (node, ancestors) => {
+        const mesh = node.getMesh();
+        if (!mesh) return;
+        const name = node.getName() || '';
+        const isUkibune =
+          name.includes('Ukibune_Sake_Tray') ||
+          name.includes('Detail_17_Floating_Sake_Tray') ||
+          ancestors.some(
+            (a) => a === 'Ukibune_Sake_Tray_Pivot' || a === 'Detail_17_Floating_Sake_Tray',
+          );
+        if (!isUkibune) return;
+        const prims = mesh.listPrimitives();
+        if (prims.length < 2) return;
+
+        for (const prim of prims) {
+          const mat = prim.getMaterial();
+          if (!mat || mat === lacquerSemiMat) continue;
+          const mName = mat.getName() || '';
+          if (
+            mat.getAlphaMode() !== 'OPAQUE' ||
+            mat.getMetallicFactor() >= 0.5 ||
+            isDetailAtlasMaterial(mat) ||
+            isFoliageProtectedMaterial(mat) ||
+            isEmissiveMaterial(mat) ||
+            /glass|water|collider|gold|brass/i.test(mName)
+          ) {
+            continue;
+          }
+          const priority =
+            mName === 'Mat_JP_Cedar_Dark_Tex'
+              ? 0
+              : mName === 'Mat_JP_Vermilion_Lacquer'
+                ? 1
+                : 2;
+          dynamicCandidates.push({
+            mesh,
+            prim,
+            mat,
+            mName,
+            priority,
+            tris: getPrimitiveTriangleCount(prim),
+          });
+        }
+      });
+
+      dynamicCandidates.sort((a, b) => a.priority - b.priority || a.tris - b.tris);
+      const stripDynamicUnusedUvs = (prim) => {
+        for (const sem of ['TEXCOORD_0', 'TEXCOORD_1', 'TANGENT']) {
+          const acc = prim.getAttribute(sem);
+          if (acc) {
+            prim.setAttribute(sem, null);
+            if (acc.listParents().length === 0) acc.dispose();
+          }
+        }
+      };
+
+      for (const c of dynamicCandidates) {
+        if (currentVis <= maxVisiblePrims) break;
+        const hadHostOnMesh = c.mesh
+          .listPrimitives()
+          .some((peer) => peer !== c.prim && peer.getMaterial() === lacquerSemiMat);
+        const foldRgb =
+          SEAMLESS_PBR_FOLD_LINEAR_RGB[c.mName] ?? c.mat.getBaseColorFactor().slice(0, 3);
+        stripDynamicUnusedUvs(c.prim);
+        applyMaterialColorToPrimitive(doc, c.prim, foldRgb);
+        c.prim.setMaterial(lacquerSemiMat);
+        for (const peer of c.mesh.listPrimitives()) {
+          if (peer.getMaterial() === lacquerSemiMat) {
+            stripDynamicUnusedUvs(peer);
+          }
+        }
+        foldedCount++;
+        if (hadHostOnMesh) currentVis--;
+      }
+      if (dynamicCandidates.length > 0) {
+        joinPrimitivesWithinMeshes(doc);
+      }
+    }
   }
 
   return foldedCount;
@@ -3632,10 +3765,186 @@ function countPrimitiveNonManifoldEdges(prim) {
   return nonManifold;
 }
 
+function clonePlainExtras(extras) {
+  if (!extras || typeof extras !== 'object') return {};
+  return JSON.parse(JSON.stringify(extras));
+}
+
+function canonicalizeJson(value) {
+  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      out[key] = canonicalizeJson(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function extrasEqual(a, b) {
+  return JSON.stringify(canonicalizeJson(a ?? {})) === JSON.stringify(canonicalizeJson(b ?? {}));
+}
+
+function quatDistance(a, b) {
+  let dPos = 0;
+  let dNeg = 0;
+  for (let i = 0; i < 4; i++) {
+    dPos = Math.max(dPos, Math.abs(a[i] - b[i]));
+    dNeg = Math.max(dNeg, Math.abs(a[i] + b[i]));
+  }
+  return Math.min(dPos, dNeg);
+}
+
+function vec3MaxDiff(a, b) {
+  return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+}
+
+function createSyntheticTestMesh(doc, name, material, buffer, yOffset = 0, radius = 0.14) {
+  const positions = new Float32Array([
+    0, yOffset + radius, 0,
+    -radius, yOffset - radius * 0.5, radius * 0.65,
+    radius, yOffset - radius * 0.5, radius * 0.65,
+    0, yOffset - radius * 0.5, -radius,
+  ]);
+  const normals = new Float32Array([
+    0, 1, 0,
+    -0.577, -0.577, 0.577,
+    0.577, -0.577, 0.577,
+    0, -0.577, -0.816,
+  ]);
+  const indices = new Uint16Array([
+    0, 1, 2,
+    0, 2, 3,
+    0, 3, 1,
+    1, 3, 2,
+  ]);
+  const posAcc = doc.createAccessor(`${name}_pos`).setType('VEC3').setArray(positions).setBuffer(buffer);
+  const normAcc = doc.createAccessor(`${name}_norm`).setType('VEC3').setArray(normals).setBuffer(buffer);
+  const idxAcc = doc.createAccessor(`${name}_idx`).setType('SCALAR').setArray(indices).setBuffer(buffer);
+  const prim = doc
+    .createPrimitive()
+    .setMode(4)
+    .setMaterial(material)
+    .setAttribute('POSITION', posAcc)
+    .setAttribute('NORMAL', normAcc)
+    .setIndices(idxAcc);
+  return doc.createMesh(name).addPrimitive(prim);
+}
+
+function injectDryTestSyntheticNodes(doc) {
+  const root = doc.getRoot();
+  const scene = root.getDefaultScene() ?? root.listScenes()[0] ?? doc.createScene('Scene');
+  const buffer = root.listBuffers()[0] ?? doc.createBuffer('DryTestBuffer');
+
+  const syntheticAnchorMat = doc
+    .createMaterial('Mat_DryTest_Accent')
+    .setBaseColorFactor([0.75, 0.24, 0.18, 1.0])
+    .setMetallicFactor(0.0)
+    .setRoughnessFactor(0.45);
+  const syntheticStaticMat = doc
+    .createMaterial('Mat_DryTest_Static')
+    .setBaseColorFactor([0.38, 0.34, 0.30, 1.0])
+    .setMetallicFactor(0.0)
+    .setRoughnessFactor(0.75);
+
+  const camerasGroup = doc
+    .createNode('Japan_Cameras_POIs')
+    .setTranslation([0, 0, 0])
+    .setExtras({ schemaVersion: '1.0.0', source: 'blender-dry-test' });
+  scene.addChild(camerasGroup);
+
+  const chapterSpecs = [
+    ['panorama', [0.0, 14.5, 25.0], [0.0, 1.8, 0.0], 44],
+    ['torii_vending', [-1.8, 3.2, 18.6], [-2.2, 1.8, 11.4], 42],
+    ['tea_zen', [19.5, 4.4, 9.2], [12.8, 1.4, 3.4], 40],
+    ['inari_shrine', [17.4, 4.8, -6.2], [12.2, 2.2, -12.4], 42],
+    ['onsen_bamboo', [-17.8, 3.6, -5.6], [-12.6, 0.75, -10.8], 42],
+    ['nordic_cabin', [9.2, 5.2, 11.4], [0.0, 2.4, -0.5], 44],
+  ];
+  chapterSpecs.forEach(([chapterId, camPos, targetPos, fov], idx) => {
+    const pad = String(idx).padStart(2, '0');
+    const camNode = doc
+      .createNode(`Cam_Story_${pad}`)
+      .setTranslation(camPos)
+      .setExtras({ chapterId, index: idx, fov });
+    if (idx === 0) {
+      camNode.setRotation([0, 0.3826834, 0, 0.9238795]);
+    }
+    const tgtNode = doc
+      .createNode(`Cam_Target_${pad}`)
+      .setTranslation(targetPos)
+      .setExtras({ chapterId, index: idx });
+    camerasGroup.addChild(camNode);
+    camerasGroup.addChild(tgtNode);
+  });
+
+  const poiSpecs = [
+    ['POI_01_Torii', 'torii', [-4.2, 2.2, 12.2], [2.5, 2.2, 1.4]],
+    ['POI_02_Vending', 'vending', [3.4, 1.15, 10.6], [0.95, 1.15, 0.75]],
+    ['POI_03_Tea_Pavilion', 'tea_pavilion', [13.4, 1.55, 5.2], [2.6, 1.9, 2.6]],
+    ['POI_04_Shishi_Koi', 'shishi_koi', [11.8, 0.55, 1.6], [2.2, 1.1, 2.6]],
+    ['POI_05_Inari_Shrine', 'inari_shrine', [12.2, 2.25, -12.4], [2.4, 2.1, 2.2]],
+    ['POI_06_Onsen', 'onsen', [-12.6, 0.75, -10.8], [2.7, 1.2, 2.5]],
+  ];
+  for (const [nodeName, poiId, pos, halfExtents] of poiSpecs) {
+    const poiNode = doc
+      .createNode(nodeName)
+      .setTranslation(pos)
+      .setExtras({ poiId, halfExtents });
+    camerasGroup.addChild(poiNode);
+  }
+
+  const dynamicGroup = doc.createNode('Japan_Dynamic').setTranslation([0, 0, 0]);
+  scene.addChild(dynamicGroup);
+
+  const furinPivot = doc
+    .createNode('Furin_WindChime_Pivot')
+    .setTranslation([11.46, 2.625, 7.68])
+    .setExtras({ pivotRole: 'furin_sway', axis: 'xz' });
+  const furinChild = doc
+    .createNode('Detail_10_Tea_Furin')
+    .setTranslation([0, 0, 0])
+    .setExtras({ animatedPart: 'furin' })
+    .setMesh(createSyntheticTestMesh(doc, 'Detail_10_Tea_Furin_Mesh', syntheticAnchorMat, buffer, -0.22, 0.08));
+  furinPivot.addChild(furinChild);
+  dynamicGroup.addChild(furinPivot);
+
+  const ukibunePivot = doc
+    .createNode('Ukibune_Sake_Tray_Pivot')
+    .setTranslation([-12.5, 0.22, -10.72])
+    .setExtras({ pivotRole: 'ukibune_bob', waterlineY: 0.22 });
+  const ukibuneChild = doc
+    .createNode('Detail_17_Floating_Sake_Tray')
+    .setTranslation([0, 0, 0])
+    .setExtras({ animatedPart: 'ukibune' })
+    .setMesh(createSyntheticTestMesh(doc, 'Detail_17_Floating_Sake_Tray_Mesh', syntheticAnchorMat, buffer, 0.02, 0.14));
+  ukibunePivot.addChild(ukibuneChild);
+  dynamicGroup.addChild(ukibunePivot);
+
+  const staticGroup = doc.createNode('Japan_Static').setTranslation([0, 0, 0]);
+  scene.addChild(staticGroup);
+
+  const mockStaticA = doc
+    .createNode('Detail_98_Mock_Static_A')
+    .setTranslation([1.5, 0.2, 1.5])
+    .setMesh(createSyntheticTestMesh(doc, 'Detail_98_Mock_Static_A_Mesh', syntheticStaticMat, buffer, 0.0, 0.12));
+  const mockStaticB = doc
+    .createNode('Detail_99_Mock_Static_B')
+    .setTranslation([-1.5, 0.2, -1.5])
+    .setMesh(createSyntheticTestMesh(doc, 'Detail_99_Mock_Static_B_Mesh', syntheticStaticMat, buffer, 0.0, 0.12));
+  staticGroup.addChild(mockStaticA);
+  staticGroup.addChild(mockStaticB);
+}
+
 async function collectMetrics(doc) {
   const root = doc.getRoot();
   const nodePositions = new Map();
+  const nodeRecords = new Map();
+  const nodeSubtreeTriangles = new Map();
   const directMeshNodes = new Set();
+  const anchorNodes = [];
+  const liveAnimatedPivotNodes = [];
 
   let meshNodeCount = 0;
   let totalTriangles = 0;
@@ -3658,11 +3967,24 @@ async function collectMetrics(doc) {
 
   traverseScene(doc, (node, ancestors) => {
     const name = node.getName() || '';
+    const mesh = node.getMesh();
     if (name && !nodePositions.has(name)) {
-      nodePositions.set(name, node.getWorldTranslation());
+      const worldTranslation = [...node.getWorldTranslation()];
+      nodePositions.set(name, worldTranslation);
+      nodeRecords.set(name, {
+        worldTranslation,
+        translation: [...node.getTranslation()],
+        rotation: [...node.getRotation()],
+        scale: [...node.getScale()],
+        parentName: ancestors.length > 0 ? ancestors[ancestors.length - 1] : null,
+        ancestors: [...ancestors],
+        hasMesh: Boolean(mesh),
+        extras: clonePlainExtras(node.getExtras()),
+      });
+      if (isCameraOrPoiAnchorName(name)) anchorNodes.push(name);
+      if (isLiveAnimatedPivotOrChildName(name)) liveAnimatedPivotNodes.push(name);
     }
 
-    const mesh = node.getMesh();
     if (!mesh) return;
     if (name) directMeshNodes.add(name);
 
@@ -3675,7 +3997,11 @@ async function collectMetrics(doc) {
     const inDynamic = name === 'Japan_Dynamic' || ancestors.includes('Japan_Dynamic');
     const inEmissive = name === 'Japan_Emissive' || ancestors.includes('Japan_Emissive') || name.startsWith('Emissive_');
     const inWater = name === 'Japan_Water' || ancestors.includes('Japan_Water') || WATER_NAME_SET.has(name);
-    if (/^(?:Emissive_)?(?:Detail|W2)_\d+/i.test(name)) {
+    if (
+      /^(?:Emissive_)?(?:Detail|W2)_\d+/i.test(name) &&
+      !isLiveAnimatedPivotOrChildName(name) &&
+      !inDynamic
+    ) {
       unmergedDetailNodes.push(name);
     }
 
@@ -3686,8 +4012,10 @@ async function collectMetrics(doc) {
     if (!inCollision) visibleDrawCalls += prims.length;
 
     let meshHasUv2 = false;
+    let nodeTris = 0;
     for (const prim of prims) {
       const primTris = getPrimitiveTriangleCount(prim);
+      nodeTris += primTris * instances;
       totalTriangles += primTris * instances;
       if (inFloors) colFloorsTris += primTris * instances;
       if (inBlockers) colBlockersTris += primTris * instances;
@@ -3736,6 +4064,12 @@ async function collectMetrics(doc) {
       }
     }
     if (meshHasUv2) uv2MeshCount++;
+    if (nodeTris > 0) {
+      if (name) nodeSubtreeTriangles.set(name, (nodeSubtreeTriangles.get(name) ?? 0) + nodeTris);
+      for (const anc of ancestors) {
+        if (anc) nodeSubtreeTriangles.set(anc, (nodeSubtreeTriangles.get(anc) ?? 0) + nodeTris);
+      }
+    }
   });
 
   const matsWithForbiddenExts = [];
@@ -3821,6 +4155,10 @@ async function collectMetrics(doc) {
     colNonManifoldEdges,
     extensionsUsed,
     nodePositions,
+    nodeRecords,
+    nodeSubtreeTriangles,
+    anchorNodes,
+    liveAnimatedPivotNodes,
     directMeshNodes,
     sceneBounds,
   };
@@ -4033,13 +4371,100 @@ function auditOutput({
   const preservedGroups = [];
   const preservedProps = [];
   const preservedAnimatedPivots = [];
+  const preservedCameraPoiAnchors = [];
+  const preservedLiveAnimatedPivots = [];
   const preservedKoi = [];
   const preservedCranes = [];
   const preservedWater = [];
+  let preservedAnchorExtrasCount = 0;
   let maxPivotDriftM = 0;
+
+  // Strictly verify 100% survival of Blender-authored camera/POI anchors & live animated pivots
+  // (names, transforms, hierarchy, glTF extras, and non-empty dynamic meshes) across both
+  // --dry-test and production builds.
+  for (const anchorName of inMetrics.anchorNodes) {
+    const inRec = inMetrics.nodeRecords.get(anchorName);
+    const outRec = outMetrics.nodeRecords.get(anchorName);
+    if (!outRec) {
+      errors.push(`Protected camera/POI anchor node dropped: ${anchorName}`);
+      continue;
+    }
+    preservedCameraPoiAnchors.push(anchorName);
+    const dPos = distance3(inRec.worldTranslation, outRec.worldTranslation);
+    if (dPos > maxPivotDriftM) maxPivotDriftM = dPos;
+    if (dPos > PIVOT_TOLERANCE_M) {
+      errors.push(
+        `Anchor world position drifted for ${anchorName}: ${dPos.toFixed(5)}m > ${PIVOT_TOLERANCE_M}m`,
+      );
+    }
+    const dRot = quatDistance(inRec.rotation, outRec.rotation);
+    if (dRot > 1e-4) {
+      errors.push(`Anchor rotation drifted for ${anchorName}: maxQuatDiff=${dRot.toFixed(5)}`);
+    }
+    const dScale = vec3MaxDiff(inRec.scale, outRec.scale);
+    if (dScale > 1e-4) {
+      errors.push(`Anchor scale drifted for ${anchorName}: maxScaleDiff=${dScale.toFixed(5)}`);
+    }
+    if (!extrasEqual(inRec.extras, outRec.extras)) {
+      errors.push(
+        `glTF extras altered or stripped on anchor ${anchorName}: in=${JSON.stringify(inRec.extras)} out=${JSON.stringify(outRec.extras)}`,
+      );
+    } else if (Object.keys(inRec.extras).length > 0) {
+      preservedAnchorExtrasCount++;
+    }
+    if (
+      anchorName !== 'Japan_Cameras_POIs' &&
+      inRec.ancestors.includes('Japan_Cameras_POIs') &&
+      !outRec.ancestors.includes('Japan_Cameras_POIs')
+    ) {
+      errors.push(`Anchor ${anchorName} lost parent Japan_Cameras_POIs`);
+    }
+  }
+
+  for (const dynName of inMetrics.liveAnimatedPivotNodes) {
+    const inRec = inMetrics.nodeRecords.get(dynName);
+    const outRec = outMetrics.nodeRecords.get(dynName);
+    if (!outRec) {
+      errors.push(`Protected live animated pivot/mesh dropped: ${dynName}`);
+      continue;
+    }
+    preservedLiveAnimatedPivots.push(dynName);
+    const dPos = distance3(inRec.worldTranslation, outRec.worldTranslation);
+    if (dPos > maxPivotDriftM) maxPivotDriftM = dPos;
+    if (dPos > PIVOT_TOLERANCE_M) {
+      errors.push(
+        `Live animated pivot drifted for ${dynName}: ${dPos.toFixed(5)}m > ${PIVOT_TOLERANCE_M}m`,
+      );
+    }
+    const dRot = quatDistance(inRec.rotation, outRec.rotation);
+    if (dRot > 1e-4) {
+      errors.push(`Live animated pivot rotation drifted for ${dynName}: maxQuatDiff=${dRot.toFixed(5)}`);
+    }
+    const dScale = vec3MaxDiff(inRec.scale, outRec.scale);
+    if (dScale > 1e-4) {
+      errors.push(`Live animated pivot scale drifted for ${dynName}: maxScaleDiff=${dScale.toFixed(5)}`);
+    }
+    if (!extrasEqual(inRec.extras, outRec.extras)) {
+      errors.push(
+        `glTF extras altered or stripped on live pivot ${dynName}: in=${JSON.stringify(inRec.extras)} out=${JSON.stringify(outRec.extras)}`,
+      );
+    }
+    if (inRec.ancestors.includes('Japan_Dynamic') && !outRec.ancestors.includes('Japan_Dynamic')) {
+      errors.push(`Live animated pivot ${dynName} escaped Japan_Dynamic`);
+    }
+    if (outRec.ancestors.includes('Japan_Static_Merged')) {
+      errors.push(`Live animated pivot ${dynName} was wrongly merged into Japan_Static_Merged`);
+    }
+    const inTris = inMetrics.nodeSubtreeTriangles.get(dynName) ?? 0;
+    const outTris = outMetrics.nodeSubtreeTriangles.get(dynName) ?? 0;
+    if (inTris > 0 && outTris <= 0) {
+      errors.push(`Live animated pivot ${dynName} lost its mesh triangles (in=${inTris}, out=${outTris})`);
+    }
+  }
 
   if (opts.dryTest) {
     for (const [name, inPos] of inMetrics.nodePositions.entries()) {
+      if (/^Detail_9[89]_Mock_Static_/i.test(name)) continue;
       const outPos = outMetrics.nodePositions.get(name);
       if (!outPos) {
         errors.push(`Named node dropped during dry-test optimization: ${name}`);
@@ -4050,6 +4475,46 @@ function auditOutput({
         const d = distance3(inPos, outPos);
         if (d > maxPivotDriftM) maxPivotDriftM = d;
         errors.push(`Node pivot drifted for ${name}: ${d.toFixed(5)}m > ${PIVOT_TOLERANCE_M}m`);
+      }
+    }
+    if (!outMetrics.nodeRecords.has('Japan_Static_Merged')) {
+      errors.push('Dry-test failed to merge static Detail_98/99 mock siblings into Japan_Static_Merged');
+    }
+    if (
+      outMetrics.nodeRecords.has('Detail_98_Mock_Static_A') ||
+      outMetrics.nodeRecords.has('Detail_99_Mock_Static_B')
+    ) {
+      errors.push('Dry-test static mock Detail_98/99 siblings remained unmerged');
+    }
+    if (outMetrics.unmergedDetailNodes.length > 0) {
+      errors.push(
+        `Dry-test unexpectedly flagged unmerged detail nodes: ${outMetrics.unmergedDetailNodes.join(', ')}`,
+      );
+    }
+    const requiredDryTestAnchors = [
+      'Japan_Cameras_POIs',
+      ...Array.from({ length: 6 }, (_, i) => `Cam_Story_0${i}`),
+      ...Array.from({ length: 6 }, (_, i) => `Cam_Target_0${i}`),
+      'POI_01_Torii',
+      'POI_02_Vending',
+      'POI_03_Tea_Pavilion',
+      'POI_04_Shishi_Koi',
+      'POI_05_Inari_Shrine',
+      'POI_06_Onsen',
+    ];
+    for (const reqAnchor of requiredDryTestAnchors) {
+      if (!preservedCameraPoiAnchors.includes(reqAnchor)) {
+        errors.push(`Dry-test missing preserved camera/POI anchor: ${reqAnchor}`);
+      }
+    }
+    for (const reqPivot of [
+      'Furin_WindChime_Pivot',
+      'Detail_10_Tea_Furin',
+      'Ukibune_Sake_Tray_Pivot',
+      'Detail_17_Floating_Sake_Tray',
+    ]) {
+      if (!preservedLiveAnimatedPivots.includes(reqPivot)) {
+        errors.push(`Dry-test missing preserved live animated pivot/mesh: ${reqPivot}`);
       }
     }
     if (outMetrics.totalTriangles <= 0) errors.push('Dry-test output contains 0 triangles');
@@ -4163,6 +4628,9 @@ function auditOutput({
     preservedGroups,
     preservedProps,
     preservedAnimatedPivots,
+    preservedCameraPoiAnchors,
+    preservedAnchorExtrasCount,
+    preservedLiveAnimatedPivots,
     preservedKoi,
     preservedCranes,
     preservedWater,
@@ -4198,6 +4666,7 @@ function printReport(report) {
     'Textures          :',
     ...texLines,
     `Groups / Props    : ${report.preservedGroups.length}/${report.expectedGroupsCount} groups, ${report.preservedProps.length}/${report.expectedPropsCount} props (maxDrift=${report.maxPivotDriftM.toExponential(2)}m)`,
+    `Anchors / Pivots  : cam/poi=${report.preservedCameraPoiAnchors.length} (extras=${report.preservedAnchorExtrasCount}), livePivots=${report.preservedLiveAnimatedPivots.length}`,
     `Dynamic / Water   : pivots=${report.preservedAnimatedPivots.length}/2, koi=${report.preservedKoi.length}/5, cranes=${report.preservedCranes.length} (optional), water=${report.preservedWater.length}/2`,
     `Colliders / UV    : floors=${report.colFloorsTris} tris, blockers=${report.colBlockersTris} tris, uv0Protected=${report.protectedUv0PrimsCount}, detailAtlasUv0=${report.detailAtlasUv0PrimsCount}, uv2Prims=${report.uv2PrimCount} (${report.uv2MeshCount} meshes)`,
     '------------------------------------------------------------------------',
@@ -4218,12 +4687,18 @@ async function runOptimizationPass(opts, contract, io) {
     ...contract.structuralGroups,
     ...contract.propNames,
     ...contract.animatedPivots,
+    ...OPTIONAL_ANIMATED_PIVOTS,
+    ...LIVE_ANIMATED_PIVOT_MESHES,
     ...contract.koiNames,
     ...contract.craneNames,
+    'Japan_Cameras_POIs',
   ]);
   const inputBytes = validateGlbHeader(opts.input);
   const doc = await io.read(opts.input);
   doc.setLogger(new Logger(Verbosity.WARN));
+  if (opts.dryTest) {
+    injectDryTestSyntheticNodes(doc);
+  }
   const inMetrics = await collectMetrics(doc);
 
   let cleanupTemp = false;
@@ -4410,6 +4885,9 @@ async function runOptimizationPass(opts, contract, io) {
       expectedPropsCount: opts.dryTest ? 0 : contract.propNames.length,
       preservedProps: audit.preservedProps,
       preservedAnimatedPivots: audit.preservedAnimatedPivots,
+      preservedCameraPoiAnchors: audit.preservedCameraPoiAnchors,
+      preservedAnchorExtrasCount: audit.preservedAnchorExtrasCount,
+      preservedLiveAnimatedPivots: audit.preservedLiveAnimatedPivots,
       preservedKoi: audit.preservedKoi,
       preservedCranes: audit.preservedCranes,
       preservedWater: audit.preservedWater,
