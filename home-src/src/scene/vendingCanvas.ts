@@ -426,13 +426,33 @@ export function createVendingDisplayController(
   texture.flipY = false;
   texture.needsUpdate = true;
 
-  // Remap GLB atlas UVs cleanly onto 256x256 texture (restored on dispose)
-  const originalGeometry = targetMesh.geometry;
-  const clonedGeometry = remapVendingAtlasGeometryIfNeeded(targetMesh);
-
   // Clone material preserving exact onBeforeCompile & customProgramCacheKey (+0 WebGL programs!)
   const originalMaterial = targetMesh.material;
   const sourceMat = Array.isArray(originalMaterial) ? originalMaterial[0] : originalMaterial;
+  const preserveVertexColors =
+    sourceMat instanceof THREE.MeshStandardMaterial ? Boolean(sourceMat.vertexColors) : false;
+
+  // Remap GLB atlas UVs cleanly onto 256x256 texture (restored on dispose)
+  const originalGeometry = targetMesh.geometry;
+  let clonedGeometry = remapVendingAtlasGeometryIfNeeded(targetMesh);
+
+  // If source material keeps vertexColors=true (USE_COLOR) and geometry lacks a color attribute,
+  // populate an opaque white vec3 color attribute on a cloned geometry so shader key stays identical.
+  if (preserveVertexColors && targetMesh.geometry && !targetMesh.geometry.getAttribute('color')) {
+    if (!clonedGeometry) {
+      clonedGeometry = originalGeometry.clone();
+      targetMesh.geometry = clonedGeometry;
+    }
+    const posAttr = clonedGeometry.getAttribute('position');
+    const uvAttr = clonedGeometry.getAttribute('uv');
+    const vertCount = posAttr ? posAttr.count : uvAttr ? uvAttr.count : 0;
+    if (vertCount > 0) {
+      const whiteColors = new Float32Array(vertCount * 3);
+      whiteColors.fill(1.0);
+      clonedGeometry.setAttribute('color', new THREE.Float32BufferAttribute(whiteColors, 3));
+    }
+  }
+
   const clonedMaterial =
     sourceMat instanceof THREE.MeshStandardMaterial
       ? sourceMat.clone()
@@ -454,7 +474,7 @@ export function createVendingDisplayController(
   clonedMaterial.emissive.setHex(0xffffff);
   clonedMaterial.roughness = 0.24;
   clonedMaterial.metalness = 0.04;
-  clonedMaterial.vertexColors = false;
+  clonedMaterial.vertexColors = preserveVertexColors;
   // Strictly AgX bloom-safe: toneMapped = true & emissiveIntensity <= 0.94
   clonedMaterial.toneMapped = true;
   clonedMaterial.emissiveIntensity = 0.88;
@@ -921,6 +941,9 @@ export function createVendingDisplayController(
     }
     clonedMaterial.dispose();
     texture.dispose();
+    // Zero out offscreen canvas backing store so WebKit frees IOSurface immediately
+    canvas.width = 0;
+    canvas.height = 0;
   };
 
   return {
