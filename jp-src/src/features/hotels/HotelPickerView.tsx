@@ -96,7 +96,15 @@ function buildShortlistText(items: HotelPickerItem[]): string {
 
     lines.push(`${idx + 1}. ${hotel.nameZh}（${regionLabel}）`);
     lines.push(`   每人每晚：${pppn}｜${hotel.nights} 晚總價：${total}`);
-    lines.push(`   Trip.com：${hotel.tripComUrl}`);
+    lines.push(`   ${hotel.primaryBooking.label}：${hotel.primaryBooking.url}`);
+    if (
+      hotel.secondaryBooking.url &&
+      hotel.secondaryBooking.url !== hotel.primaryBooking.url
+    ) {
+      lines.push(
+        `   ${hotel.secondaryBooking.label}：${hotel.secondaryBooking.url}`,
+      );
+    }
     if (idx < items.length - 1) {
       lines.push('');
     }

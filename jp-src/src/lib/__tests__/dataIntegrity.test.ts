@@ -415,6 +415,17 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       }
       expect(item.officialUrl.startsWith('https://')).toBe(true);
 
+      // Verified live booking CTA channels
+      expect(item.bookableOn.trim().length).toBeGreaterThan(0);
+      for (const [slotName, slot] of [
+        ['primaryBooking', item.primaryBooking],
+        ['secondaryBooking', item.secondaryBooking],
+      ] as const) {
+        expect(slot.label.trim().length, `${item.id} ${slotName}.label`).toBeGreaterThan(0);
+        expect(slot.url.startsWith('https://'), `${item.id} ${slotName}.url`).toBe(true);
+        expect(() => new URL(slot.url)).not.toThrow();
+      }
+
       // Verified 10..15 unique local JPEG photos per hotel (> 12KB each)
       expect(item.photos.length).toBeGreaterThanOrEqual(10);
       expect(item.photos.length).toBeLessThanOrEqual(15);
@@ -509,6 +520,9 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       expect(VISIBLE_JP_KANA_RE.test(item.mealPlan), `picker ${item.id} mealPlan`).toBe(false);
       expect(VISIBLE_JP_KANA_RE.test(item.ropewayDistance), `picker ${item.id} ropewayDistance`).toBe(false);
       expect(VISIBLE_JP_KANA_RE.test(item.privateOnsenLabel), `picker ${item.id} privateOnsenLabel`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(item.bookableOn), `picker ${item.id} bookableOn`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(item.primaryBooking.label), `picker ${item.id} primaryBooking.label`).toBe(false);
+      expect(VISIBLE_JP_KANA_RE.test(item.secondaryBooking.label), `picker ${item.id} secondaryBooking.label`).toBe(false);
       for (const h of item.highlights) {
         expect(VISIBLE_JP_KANA_RE.test(h), `picker ${item.id} highlight: ${h}`).toBe(false);
       }

@@ -58,6 +58,10 @@ function getShortHotelName(nameZh: string): string {
     .trim();
 }
 
+function formatCompareBookingLabel(label: string): string {
+  return label === 'Trip.com' ? 'Trip' : label;
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -361,25 +365,29 @@ function ComparePhotoSheet({
         {/* Sticky Sheet Footer */}
         <div className="flex shrink-0 items-center gap-2.5 border-t border-[var(--w-line)] bg-[var(--w-paper)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-5">
           <a
-            href={hotel.tripComUrl}
+            href={hotel.primaryBooking.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-full px-5 text-[13px] font-medium no-underline transition-opacity duration-150 hover:opacity-88"
+            data-sheet-primary-link={hotel.id}
+            aria-label={`於 ${hotel.primaryBooking.label} 查看 ${hotel.nameZh}`}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-full px-5 text-[13px] font-medium whitespace-nowrap no-underline transition-opacity duration-150 hover:opacity-88"
             style={{
               backgroundColor: 'var(--w-ink)',
               color: 'var(--w-bg)',
             }}
           >
-            <span>Trip.com</span>
+            <span>{hotel.primaryBooking.label}</span>
             <span aria-hidden="true">↗</span>
           </a>
           <a
-            href={hotel.officialUrl}
+            href={hotel.secondaryBooking.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-4 text-[13px] font-medium text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
+            data-sheet-secondary-link={hotel.id}
+            aria-label={`於 ${hotel.secondaryBooking.label} 查看 ${hotel.nameZh}`}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-4 text-[13px] font-medium whitespace-nowrap text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
           >
-            <span>官網</span>
+            <span>{hotel.secondaryBooking.label}</span>
             <span aria-hidden="true" style={{ color: 'var(--w-accent)' }}>
               ↗
             </span>
@@ -813,26 +821,30 @@ export function HotelCompareTable({
                       </button>
 
                       <a
-                        href={hotel.tripComUrl}
+                        href={hotel.primaryBooking.url}
                         target="_blank"
                         rel="noopener noreferrer"
                         data-compare-trip-link={hotel.id}
-                        className="inline-flex min-h-[34px] items-center rounded-full px-3 text-xs font-medium no-underline transition-opacity duration-150 hover:opacity-85"
+                        data-compare-primary-link={hotel.id}
+                        aria-label={`於 ${hotel.primaryBooking.label} 查看 ${hotel.nameZh}`}
+                        className="inline-flex min-h-[34px] items-center rounded-full px-3 text-xs font-medium whitespace-nowrap no-underline transition-opacity duration-150 hover:opacity-85"
                         style={{
                           backgroundColor: 'var(--w-ink)',
                           color: 'var(--w-bg)',
                         }}
                       >
-                        Trip ↗
+                        {formatCompareBookingLabel(hotel.primaryBooking.label)} ↗
                       </a>
 
                       <a
-                        href={hotel.officialUrl}
+                        href={hotel.secondaryBooking.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--w-line)] px-2.5 text-xs text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
+                        data-compare-secondary-link={hotel.id}
+                        aria-label={`於 ${hotel.secondaryBooking.label} 查看 ${hotel.nameZh}`}
+                        className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--w-line)] px-2.5 text-xs whitespace-nowrap text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
                       >
-                        官網 ↗
+                        {formatCompareBookingLabel(hotel.secondaryBooking.label)} ↗
                       </a>
                     </div>
                   </td>

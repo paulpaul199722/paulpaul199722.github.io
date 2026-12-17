@@ -225,33 +225,35 @@ export function HotelPickerCard({
         </span>
       </div>
 
-      {/* Line 4: Minimal Dual Actions */}
+      {/* Line 4: Minimal Dual Live Booking Actions */}
       <div className="mt-auto flex items-center gap-2.5 pt-4">
         <a
-          href={item.tripComUrl}
+          href={item.primaryBooking.url}
           target="_blank"
           rel="noopener noreferrer"
           data-hotel-trip-link={item.id}
-          aria-label={`於 Trip.com 查看 ${primary}`}
-          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-full px-5 text-[13px] font-medium tracking-[0.02em] no-underline touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-88 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+          data-hotel-primary-link={item.id}
+          aria-label={`於 ${item.primaryBooking.label} 查看 ${primary}`}
+          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-full px-5 text-[13px] font-medium tracking-[0.02em] whitespace-nowrap no-underline touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-88 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
           style={{
             backgroundColor: 'var(--w-ink)',
             color: 'var(--w-bg)',
           }}
         >
-          <span>Trip.com</span>
+          <span>{item.primaryBooking.label}</span>
           <span aria-hidden="true">↗</span>
         </a>
 
         <a
-          href={item.officialUrl}
+          href={item.secondaryBooking.url}
           target="_blank"
           rel="noopener noreferrer"
           data-hotel-official-link={item.id}
-          aria-label={`開啟 ${primary} 官方網站`}
-          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-paper)] px-4 text-[13px] font-medium text-[var(--w-sub)] no-underline touch-manipulation select-none transition-[transform,color,border-color] duration-150 hover:border-[var(--w-sub)] hover:text-[var(--w-ink)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+          data-hotel-secondary-link={item.id}
+          aria-label={`於 ${item.secondaryBooking.label} 查看 ${primary}`}
+          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-paper)] px-4 text-[13px] font-medium whitespace-nowrap text-[var(--w-sub)] no-underline touch-manipulation select-none transition-[transform,color,border-color] duration-150 hover:border-[var(--w-sub)] hover:text-[var(--w-ink)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
         >
-          <span>官網</span>
+          <span>{item.secondaryBooking.label}</span>
           <span aria-hidden="true" style={{ color: 'var(--w-accent)' }}>
             ↗
           </span>

@@ -307,6 +307,9 @@ function validateHotelPickerData(errors) {
       ['priceNote', item.priceNote],
       ['ropewayDistance', item.ropewayDistance],
       ['privateOnsenLabel', item.privateOnsenLabel],
+      ['bookableOn', item.bookableOn],
+      ['primaryBooking.label', item.primaryBooking?.label],
+      ['secondaryBooking.label', item.secondaryBooking?.label],
       ...(Array.isArray(item.highlights)
         ? item.highlights.map((h, i) => [`highlights[${i}]`, h])
         : []),
@@ -448,6 +451,32 @@ function validateHotelPickerData(errors) {
 
     if (typeof item.officialUrl !== 'string' || !item.officialUrl.startsWith('https://')) {
       errors.push(`Invalid officialUrl on hotel ${id}: "${item.officialUrl}"`);
+    }
+
+    // Verified live booking CTA channels (bookableOn + primaryBooking + secondaryBooking)
+    if (typeof item.bookableOn !== 'string' || !item.bookableOn.trim()) {
+      errors.push(`Missing bookableOn on hotel ${id}`);
+    }
+    for (const [slotName, slot] of [
+      ['primaryBooking', item.primaryBooking],
+      ['secondaryBooking', item.secondaryBooking],
+    ]) {
+      if (!slot || typeof slot !== 'object') {
+        errors.push(`Missing ${slotName} on hotel ${id}`);
+      } else {
+        if (typeof slot.label !== 'string' || !slot.label.trim()) {
+          errors.push(`Missing ${slotName}.label on hotel ${id}`);
+        }
+        if (typeof slot.url !== 'string' || !slot.url.startsWith('https://')) {
+          errors.push(`Invalid ${slotName}.url on hotel ${id}: "${slot.url}"`);
+        } else {
+          try {
+            new URL(slot.url);
+          } catch (err) {
+            errors.push(`Malformed ${slotName}.url on hotel ${id}: ${err.message}`);
+          }
+        }
+      }
     }
 
     // Local verified JPEG photo check (10..15 per hotel, > 12KB valid JPEG, zero duplicate hashes)
