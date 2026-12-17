@@ -15,20 +15,73 @@ import {
   type BoundsXZSpec,
   type Box3Spec,
   type CoordinateSystemSpec,
+  type PortalLinkSpec,
   type PropInspectPoseSpec,
   type Vec2Tuple,
   type Vec3Tuple,
 } from './cabinContract';
+import type { CinemaChapterId } from '../state/cabinStore';
 
 export { COORDINATE_SYSTEM, threeToBlenderPoint };
 export type {
   BoundsXZSpec,
   Box3Spec,
   CoordinateSystemSpec,
+  PortalLinkSpec,
   PropInspectPoseSpec,
   Vec2Tuple,
   Vec3Tuple,
 };
+
+export type SanctuaryPoiId =
+  | 'nordic_cabin'
+  | 'torii'
+  | 'vending'
+  | 'tea_pavilion'
+  | 'shishi_koi'
+  | 'inari_shrine'
+  | 'onsen';
+
+export type SanctuaryPoiNodeName =
+  | 'POI_00_Nordic_Cabin'
+  | 'POI_01_Torii'
+  | 'POI_02_Vending'
+  | 'POI_03_Tea_Pavilion'
+  | 'POI_04_Shishi_Koi'
+  | 'POI_05_Inari_Shrine'
+  | 'POI_06_Onsen';
+
+export type SanctuaryPoiReactionType =
+  | 'cabin_cutaway_hearth'
+  | 'lantern_wave'
+  | 'vending_dispense'
+  | 'furin_chime'
+  | 'shishi_clack'
+  | 'suzu_omikuji'
+  | 'onsen_steam';
+
+export interface SanctuaryPoiSpec {
+  readonly id: SanctuaryPoiId;
+  readonly blenderNodeName: SanctuaryPoiNodeName;
+  readonly center: Vec3Tuple;
+  readonly halfExtents: Vec3Tuple;
+  readonly focusCamPos: Vec3Tuple;
+  readonly focusTarget: Vec3Tuple;
+  readonly focusFov: number;
+  readonly chapterId: CinemaChapterId;
+  readonly reactionType: SanctuaryPoiReactionType;
+  readonly accentHex: string;
+  readonly portals?: readonly PortalLinkSpec[];
+}
+
+export type TimePhaseStopKey = 'blue_hour' | 'midnight' | 'dawn' | 'dusk';
+
+export interface TimePhaseStopSpec {
+  readonly key: TimePhaseStopKey;
+  readonly phase: number;
+  readonly zh: string;
+  readonly en: string;
+}
 
 export type JapanZoneId =
   | 'torii_plaza'
@@ -1657,6 +1710,194 @@ export const JAPAN_WORLD_LAYOUT: JapanWorldLayoutContract = {
   walkConstraints: JAPAN_WALK_CONSTRAINTS,
   minimap: JAPAN_MINIMAP_SPEC,
 };
+
+/**
+ * Verified ChillPark ecosystem portal links exposed via the Nordic Cabin POI inspect card.
+ */
+export const CHILLPARK_PORTALS: readonly PortalLinkSpec[] = [
+  {
+    id: 'chillpark',
+    labelEn: 'ChillPark',
+    labelZh: 'ChillPark 主頁',
+    url: '/',
+  },
+  {
+    id: 'onetake',
+    labelEn: '1TakePass',
+    labelZh: '1TakePass 學車筆試',
+    url: '/1takepass/',
+  },
+  {
+    id: 'workout',
+    labelEn: 'Workout',
+    labelZh: '健身訓練',
+    url: '/workout/',
+  },
+  {
+    id: 'pillsreminder',
+    labelEn: 'PillsReminder',
+    labelZh: '食藥提醒',
+    url: '/pillsreminder/',
+  },
+] as const;
+
+/**
+ * Canonical 4-stop Kyoto diurnal cycle presets for the continuous time-of-day scrubber.
+ */
+export const TIME_PHASE_STOPS: readonly TimePhaseStopSpec[] = [
+  { key: 'blue_hour', phase: 0.06, zh: '宵', en: 'Dusk' },
+  { key: 'midnight', phase: 0.28, zh: '夜', en: 'Night' },
+  { key: 'dawn', phase: 0.56, zh: '曉', en: 'Dawn' },
+  { key: 'dusk', phase: 0.84, zh: '夕', en: 'Sunset' },
+] as const;
+
+export const SANCTUARY_POI_ORDER: readonly SanctuaryPoiId[] = [
+  'nordic_cabin',
+  'torii',
+  'vending',
+  'tea_pavilion',
+  'shishi_koi',
+  'inari_shrine',
+  'onsen',
+] as const;
+
+/**
+ * 7 Interactive Tactile Diorama POIs strictly anchored to `home-src/blender/japan_layout.json`,
+ * `cabinContract.ts`, and `Japan_Cameras_POIs` Blender Empty nodes (`POI_00_*` .. `POI_06_*`).
+ * Every `focusCamPos -> focusTarget` sightline is cleared against perimeter trees, festoon poles,
+ * and Senbon-Torii arches.
+ */
+export const SANCTUARY_POIS: readonly SanctuaryPoiSpec[] = [
+  {
+    id: 'nordic_cabin',
+    blenderNodeName: 'POI_00_Nordic_Cabin',
+    center: [0.0, 2.6, 0.2],
+    halfExtents: [5.1, 3.35, 4.2],
+    focusCamPos: [9.8, 6.4, 11.8],
+    focusTarget: [-0.4, 2.55, 0.2],
+    focusFov: 41.5,
+    chapterId: 'nordic_cabin',
+    reactionType: 'cabin_cutaway_hearth',
+    accentHex: '#e6a55a',
+    portals: CHILLPARK_PORTALS,
+  },
+  {
+    id: 'torii',
+    blenderNodeName: 'POI_01_Torii',
+    center: [-4.2, 2.2, 12.2],
+    halfExtents: [2.6, 2.3, 1.4],
+    focusCamPos: [-3.4, 2.25, 17.4],
+    focusTarget: [-4.2, 2.05, 12.2],
+    focusFov: 43.5,
+    chapterId: 'torii_vending',
+    reactionType: 'lantern_wave',
+    accentHex: '#c93b2b',
+  },
+  {
+    id: 'vending',
+    blenderNodeName: 'POI_02_Vending',
+    center: [3.4, 1.15, 10.6],
+    halfExtents: [1.25, 1.2, 1.15],
+    focusCamPos: [1.95, 1.42, 13.35],
+    focusTarget: [3.4, 1.08, 10.6],
+    focusFov: 42.0,
+    chapterId: 'torii_vending',
+    reactionType: 'vending_dispense',
+    accentHex: '#f0c97a',
+  },
+  {
+    id: 'tea_pavilion',
+    blenderNodeName: 'POI_03_Tea_Pavilion',
+    center: [13.4, 1.55, 5.2],
+    halfExtents: [2.3, 1.75, 2.2],
+    focusCamPos: [7.9, 2.35, 8.1],
+    focusTarget: [13.4, 1.32, 5.1],
+    focusFov: 44.0,
+    chapterId: 'tea_zen',
+    reactionType: 'furin_chime',
+    accentHex: '#d4a657',
+  },
+  {
+    id: 'shishi_koi',
+    blenderNodeName: 'POI_04_Shishi_Koi',
+    center: [11.8, 0.55, 1.6],
+    halfExtents: [2.6, 1.15, 4.2],
+    focusCamPos: [8.9, 3.15, 0.45],
+    focusTarget: [12.1, 0.55, -2.2],
+    focusFov: 43.0,
+    chapterId: 'tea_zen',
+    reactionType: 'shishi_clack',
+    accentHex: '#7ca86e',
+  },
+  {
+    id: 'inari_shrine',
+    blenderNodeName: 'POI_05_Inari_Shrine',
+    center: [12.2, 2.25, -12.4],
+    halfExtents: [2.5, 2.0, 2.1],
+    focusCamPos: [9.3, 3.15, -8.7],
+    focusTarget: [11.6, 2.05, -12.2],
+    focusFov: 43.0,
+    chapterId: 'inari_shrine',
+    reactionType: 'suzu_omikuji',
+    accentHex: '#d98b38',
+  },
+  {
+    id: 'onsen',
+    blenderNodeName: 'POI_06_Onsen',
+    center: [-12.6, 0.75, -10.8],
+    halfExtents: [2.9, 1.1, 2.5],
+    focusCamPos: [-7.55, 2.85, -6.95],
+    focusTarget: [-12.6, 0.55, -10.8],
+    focusFov: 44.5,
+    chapterId: 'onsen_bamboo',
+    reactionType: 'onsen_steam',
+    accentHex: '#5ec7be',
+  },
+] as const;
+
+export const SANCTUARY_POIS_BY_ID: Readonly<
+  Record<SanctuaryPoiId, SanctuaryPoiSpec>
+> = {
+  nordic_cabin: SANCTUARY_POIS[0]!,
+  torii: SANCTUARY_POIS[1]!,
+  vending: SANCTUARY_POIS[2]!,
+  tea_pavilion: SANCTUARY_POIS[3]!,
+  shishi_koi: SANCTUARY_POIS[4]!,
+  inari_shrine: SANCTUARY_POIS[5]!,
+  onsen: SANCTUARY_POIS[6]!,
+};
+
+export const SANCTUARY_POIS_BY_NODE_NAME: Readonly<
+  Record<SanctuaryPoiNodeName, SanctuaryPoiSpec>
+> = {
+  POI_00_Nordic_Cabin: SANCTUARY_POIS[0]!,
+  POI_01_Torii: SANCTUARY_POIS[1]!,
+  POI_02_Vending: SANCTUARY_POIS[2]!,
+  POI_03_Tea_Pavilion: SANCTUARY_POIS[3]!,
+  POI_04_Shishi_Koi: SANCTUARY_POIS[4]!,
+  POI_05_Inari_Shrine: SANCTUARY_POIS[5]!,
+  POI_06_Onsen: SANCTUARY_POIS[6]!,
+};
+
+export function isSanctuaryPoiId(value: unknown): value is SanctuaryPoiId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(SANCTUARY_POIS_BY_ID, value)
+  );
+}
+
+export function getSanctuaryPoiById(id: SanctuaryPoiId): SanctuaryPoiSpec {
+  return SANCTUARY_POIS_BY_ID[id];
+}
+
+export function getSanctuaryPoiByNodeName(
+  nodeName: string,
+): SanctuaryPoiSpec | null {
+  if (Object.prototype.hasOwnProperty.call(SANCTUARY_POIS_BY_NODE_NAME, nodeName)) {
+    return SANCTUARY_POIS_BY_NODE_NAME[nodeName as SanctuaryPoiNodeName];
+  }
+  return null;
+}
 
 /** Returns `true` when `(x, z)` lies inside the central Nordic Cabin cutout (`X [-8.05, 8.05], Z [-7.55, 7.55]`). */
 export function isInsideCabinCutout(x: number, z: number): boolean {

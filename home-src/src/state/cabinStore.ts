@@ -6,6 +6,16 @@ import {
   type AreaId,
   type PropNodeName,
 } from '../scene/cabinContract';
+import {
+  OMIKUJI_FORTUNES,
+  TIME_PHASE_STOPS,
+  VENDING_DRINKS,
+  isSanctuaryPoiId,
+  type SanctuaryPoiId,
+  type TimePhaseStopKey,
+} from '../scene/japanContract';
+
+export type { SanctuaryPoiId, TimePhaseStopKey };
 
 export type SeasonName = 'spring' | 'summer' | 'autumn' | 'winter';
 export type ViewMode = 'isometric' | 'cutaway' | 'interior';
@@ -23,6 +33,25 @@ export type CinemaChapterId =
   | 'inari_shrine'
   | 'onsen_bamboo'
   | 'nordic_cabin';
+
+export interface TimePhaseAtmosphere {
+  readonly phase: number;
+  readonly sunElevationRad: number;
+  readonly sunAzimuthRad: number;
+  readonly sunDir: readonly [number, number, number];
+  readonly dayFactor: number;
+  readonly goldenFactor: number;
+  readonly midnightFactor: number;
+  readonly skyBounceWeight: number;
+  readonly warmGiWeight: number;
+  readonly lanternIntensity: number;
+  readonly fireflyIntensity: number;
+  readonly stopKey: TimePhaseStopKey;
+}
+
+export const DEFAULT_TIME_PHASE = 0.06;
+export const TIME_PHASE_BLUE_HOUR = 0.06;
+export const TIME_PHASE_MORNING = 0.6;
 
 export const CINEMA_CHAPTER_ORDER: readonly CinemaChapterId[] = [
   'panorama',
@@ -67,6 +96,7 @@ export interface LightingParams {
   time: number;
   seasonValue: number;
   dayFactor: number;
+  timePhase?: number;
   fireplaceOn: boolean;
   hearthIntensity: number;
   mainLightDimmer: number;
@@ -96,6 +126,7 @@ export interface CabinState {
   seasonAutoSynced: boolean;
   timeOfDay: TimeOfDay;
   dayFactor: number;
+  timePhase: number;
   weather: WeatherSnapshot;
 
   // Exploration & UI
@@ -108,11 +139,19 @@ export interface CabinState {
   qualityMode: QualityMode;
   cameraPerspective: CameraPerspective;
   audioEnabled: boolean;
+  audioMuted: boolean;
   reducedMotion: boolean;
   portalModalProp: PropNodeName | null;
   inspectingProp: PropNodeName | null;
   cinemaTourActive: boolean;
   discoveredProps: PropNodeName[];
+
+  // Tactile Sanctuary POI Diorama & Fusion interaction state
+  activePoiId: SanctuaryPoiId | null;
+  hoveredPoiId: SanctuaryPoiId | null;
+  roofCutaway: boolean;
+  vendingDrinkIndex: number;
+  activeOmikujiIndex: number | null;
 
   // Interactive cabin devices (19 props)
   frontDoorOpen: boolean;
@@ -167,13 +206,24 @@ export interface CabinStore {
   setSeason(season: SeasonName, opts?: { autoSynced?: boolean }): void;
   setSeasonContinuous(value: number): void;
   setTimeOfDay(timeOfDay: TimeOfDay): void;
+  toggleTimeOfDay(): void;
+  setTimePhase(phase: number): void;
   setQualityMode(mode: QualityMode): void;
   setCameraPerspective(perspective: CameraPerspective): void;
   setViewMode(viewMode: ViewMode, areaId?: AreaId | null): void;
   setAutoFly(enabled: boolean): void;
   setActiveChapter(chapter: CinemaChapterId): void;
   setUiHidden(hidden: boolean): void;
+  setActivePoi(poiId: SanctuaryPoiId | null): void;
+  setHoveredPoi(poiId: SanctuaryPoiId | null): void;
+  setRoofCutaway(enabled: boolean): void;
+  toggleRoofCutaway(): void;
   setHearthStage(stage: HearthStage): void;
+  cycleHearthStage(): HearthStage;
+  setAudioMuted(muted: boolean): void;
+  toggleAudioMuted(): boolean;
+  cycleVendingDrink(step?: number): number;
+  drawOmikuji(preferredIndex?: number): number;
   setVinylMood(mood: VinylMood): void;
   setInspectingProp(prop: PropNodeName | null): void;
   setCinemaTourActive(active: boolean): void;
@@ -287,6 +337,98 @@ function wrapSeasonValue(value: number): number {
   if (!Number.isFinite(value)) return 2;
   const mod = ((value % 4) + 4) % 4;
   return mod;
+}
+
+const SUN_MAX_DECL_SIN = Math.sin((38 * Math.PI) / 180);
+
+export function wrapTimePhase(phase: number): number {
+  if (!Number.isFinite(phase)) return DEFAULT_TIME_PHASE;
+  const mod = ((phase % 1) + 1) % 1;
+  return mod >= 1 ? 0 : mod;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 === edge0) return x < edge0 ? 0 : 1;
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function mix(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function normalizeDrinkIndex(index: number): number {
+  const count = VENDING_DRINKS.length;
+  if (count <= 0 || !Number.isFinite(index)) return 0;
+  const floored = Math.floor(index);
+  return ((floored % count) + count) % count;
+}
+
+function normalizeOmikujiIndex(index: number | null | undefined): number | null {
+  if (index === null || index === undefined || !Number.isFinite(index)) {
+    return null;
+  }
+  const count = OMIKUJI_FORTUNES.length;
+  if (count <= 0) return null;
+  const floored = Math.floor(index);
+  return ((floored % count) + count) % count;
+}
+
+/**
+ * Pure closed-form atmospheric lighting model evaluated over continuous Kyoto diurnal
+ * `phase` in `[0, 1)` (default `0.06` = Blue Hour twilight; canonical stops: `0.00/0.06` 宵,
+ * `0.25/0.28` 夜, `0.55/0.56` 曉, `0.68` noon, `0.80/0.84` 夕).
+ */
+export function evaluateTimePhaseAtmosphere(phase: number): TimePhaseAtmosphere {
+  const p = wrapTimePhase(phase);
+  const angle = 2 * Math.PI * (p - 0.43);
+  const sinA = clamp(SUN_MAX_DECL_SIN * Math.sin(angle) - 0.14, -0.99, 0.99);
+  const a = Math.asin(sinA);
+  const cosA = Math.cos(a);
+  const az = Math.atan2(Math.cos(angle), 0.42);
+  const sunDir: readonly [number, number, number] = [
+    cosA * Math.sin(az),
+    sinA,
+    cosA * Math.cos(az),
+  ];
+  const dayFactor = smoothstep(-0.1, 0.32, sinA);
+  const goldenDiff = sinA - 0.04;
+  const goldenFactor = Math.exp(-(goldenDiff * goldenDiff) / (2 * 0.13 * 0.13));
+  const midnightFactor = smoothstep(-0.06, -0.36, sinA);
+  const skyBounceWeight =
+    mix(0.22 - 0.08 * midnightFactor, 1.15, dayFactor) + 0.18 * goldenFactor;
+  const warmGiWeight = mix(
+    1.05 + 0.12 * midnightFactor,
+    0.18,
+    smoothstep(0.25, 0.85, dayFactor),
+  );
+  const lanternIntensity = mix(1.0, 0.12, smoothstep(0.3, 0.8, dayFactor));
+  const fireflyIntensity = 1.0 - smoothstep(0.08, 0.35, dayFactor);
+
+  let stopKey: TimePhaseStopKey = TIME_PHASE_STOPS[0]!.key;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const stop of TIME_PHASE_STOPS) {
+    const dist = Math.abs(shortestCyclicDelta(p, stop.phase, 1));
+    if (dist < bestDist) {
+      bestDist = dist;
+      stopKey = stop.key;
+    }
+  }
+
+  return {
+    phase: p,
+    sunElevationRad: a,
+    sunAzimuthRad: az,
+    sunDir,
+    dayFactor,
+    goldenFactor,
+    midnightFactor,
+    skyBounceWeight,
+    warmGiWeight,
+    lanternIntensity,
+    fireflyIntensity,
+    stopKey,
+  };
 }
 
 function roundTo1(value: number): number {
@@ -678,6 +820,7 @@ function createInitialState(): CabinState {
     seasonAutoSynced: false,
     timeOfDay: 'night',
     dayFactor: 0,
+    timePhase: DEFAULT_TIME_PHASE,
     weather: {
       source: 'fallback',
       locationEn: 'Hong Kong',
@@ -701,11 +844,18 @@ function createInitialState(): CabinState {
     qualityMode: resolveInitialQualityMode(),
     cameraPerspective: 'third',
     audioEnabled: false,
+    audioMuted: true,
     reducedMotion: detectReducedMotion(),
     portalModalProp: null,
     inspectingProp: null,
     cinemaTourActive: false,
     discoveredProps: loadDiscoveredProps(),
+
+    activePoiId: null,
+    hoveredPoiId: null,
+    roofCutaway: false,
+    vendingDrinkIndex: 0,
+    activeOmikujiIndex: null,
 
     frontDoorOpen: false,
     patioDoorOpen: false,
@@ -787,10 +937,35 @@ function normalizeInitialState(overrides?: Partial<CabinState>): CabinState {
     merged.qualityMode =
       normalizeQualityMode(overrides.qualityMode) ?? base.qualityMode;
   }
+  if (overrides.timePhase !== undefined) {
+    merged.timePhase = wrapTimePhase(overrides.timePhase);
+    const atm = evaluateTimePhaseAtmosphere(merged.timePhase);
+    if (overrides.dayFactor === undefined) {
+      merged.dayFactor = atm.dayFactor;
+    }
+    if (overrides.timeOfDay === undefined) {
+      merged.timeOfDay = atm.dayFactor >= 0.5 ? 'day' : 'night';
+    }
+  } else if (overrides.timeOfDay !== undefined) {
+    merged.timePhase =
+      overrides.timeOfDay === 'day' ? TIME_PHASE_MORNING : TIME_PHASE_BLUE_HOUR;
+  } else {
+    merged.timePhase = wrapTimePhase(merged.timePhase);
+  }
   merged.autoFly = Boolean(merged.autoFly);
   merged.activeChapter =
     normalizeCinemaChapterId(merged.activeChapter) ?? base.activeChapter;
   merged.uiHidden = Boolean(merged.uiHidden);
+  merged.activePoiId = isSanctuaryPoiId(merged.activePoiId)
+    ? merged.activePoiId
+    : null;
+  merged.hoveredPoiId = isSanctuaryPoiId(merged.hoveredPoiId)
+    ? merged.hoveredPoiId
+    : null;
+  merged.roofCutaway = Boolean(merged.roofCutaway);
+  merged.audioMuted = Boolean(merged.audioMuted);
+  merged.vendingDrinkIndex = normalizeDrinkIndex(merged.vendingDrinkIndex);
+  merged.activeOmikujiIndex = normalizeOmikujiIndex(merged.activeOmikujiIndex);
   merged.vinylMood = normalizeVinylMood(merged.vinylMood);
   merged.wellnessMirrorMode = normalizeMirrorHaloMode(merged.wellnessMirrorMode);
   merged.espressoBrewProgress = clamp(merged.espressoBrewProgress, 0, 1);
@@ -851,7 +1026,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
 
   // Internal simulation timing & unrounded accumulators (prevents 60fps rounding stall).
   let elapsedSimTime = 0;
-  let cutawayFactor = state.viewMode === 'cutaway' ? 1 : 0;
+  let cutawayFactor = state.roofCutaway || state.viewMode === 'cutaway' ? 1 : 0;
   let seasonManuallyOverridden = false;
   let lastNotifiedSnapshot = state;
   let notifyAccumulator = 0;
@@ -908,6 +1083,22 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       merged.qualityMode =
         normalizeQualityMode(merged.qualityMode) ?? state.qualityMode;
     }
+    const hasTimePhase = Object.prototype.hasOwnProperty.call(patch, 'timePhase');
+    const hasTimeOfDay = Object.prototype.hasOwnProperty.call(patch, 'timeOfDay');
+    const hasDayFactor = Object.prototype.hasOwnProperty.call(patch, 'dayFactor');
+    if (hasTimePhase) {
+      merged.timePhase = wrapTimePhase(merged.timePhase);
+      const atm = evaluateTimePhaseAtmosphere(merged.timePhase);
+      if (!hasDayFactor) {
+        merged.dayFactor = atm.dayFactor;
+      }
+      if (!hasTimeOfDay) {
+        merged.timeOfDay = atm.dayFactor >= 0.5 ? 'day' : 'night';
+      }
+    } else if (hasTimeOfDay) {
+      merged.timePhase =
+        merged.timeOfDay === 'day' ? TIME_PHASE_MORNING : TIME_PHASE_BLUE_HOUR;
+    }
     if (Object.prototype.hasOwnProperty.call(patch, 'autoFly')) {
       merged.autoFly = Boolean(merged.autoFly);
     }
@@ -917,6 +1108,28 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'uiHidden')) {
       merged.uiHidden = Boolean(merged.uiHidden);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'activePoiId')) {
+      merged.activePoiId = isSanctuaryPoiId(merged.activePoiId)
+        ? merged.activePoiId
+        : null;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'hoveredPoiId')) {
+      merged.hoveredPoiId = isSanctuaryPoiId(merged.hoveredPoiId)
+        ? merged.hoveredPoiId
+        : null;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'roofCutaway')) {
+      merged.roofCutaway = Boolean(merged.roofCutaway);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'audioMuted')) {
+      merged.audioMuted = Boolean(merged.audioMuted);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'vendingDrinkIndex')) {
+      merged.vendingDrinkIndex = normalizeDrinkIndex(merged.vendingDrinkIndex);
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'activeOmikujiIndex')) {
+      merged.activeOmikujiIndex = normalizeOmikujiIndex(merged.activeOmikujiIndex);
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'vinylMood')) {
       merged.vinylMood = normalizeVinylMood(merged.vinylMood);
@@ -988,7 +1201,26 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
   };
 
   const setTimeOfDay = (timeOfDay: TimeOfDay): void => {
-    setState({ timeOfDay });
+    setState({
+      timeOfDay,
+      timePhase: timeOfDay === 'day' ? TIME_PHASE_MORNING : TIME_PHASE_BLUE_HOUR,
+    });
+  };
+
+  const setTimePhase = (phase: number): void => {
+    const wrapped = wrapTimePhase(phase);
+    const atm = evaluateTimePhaseAtmosphere(wrapped);
+    setState({
+      timePhase: wrapped,
+      dayFactor: atm.dayFactor,
+      timeOfDay: atm.dayFactor >= 0.5 ? 'day' : 'night',
+    });
+  };
+
+  const toggleTimeOfDay = (): void => {
+    const nextPhase =
+      state.timeOfDay === 'day' ? TIME_PHASE_BLUE_HOUR : TIME_PHASE_MORNING;
+    setTimePhase(nextPhase);
   };
 
   const setQualityMode = (mode: QualityMode): void => {
@@ -1050,6 +1282,76 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       fireplaceOn: normalized > 0,
     });
     markPropDiscovered('Prop_Fireplace');
+  };
+
+  const cycleHearthStage = (): HearthStage => {
+    const nextStage: HearthStage =
+      state.hearthStage === 2 ? 1 : state.hearthStage === 1 ? 0 : 2;
+    setHearthStage(nextStage);
+    return nextStage;
+  };
+
+  const setActivePoi = (poiId: SanctuaryPoiId | null): void => {
+    const next = poiId !== null && isSanctuaryPoiId(poiId) ? poiId : null;
+    if (state.activePoiId === next) return;
+    setState({ activePoiId: next });
+  };
+
+  const setHoveredPoi = (poiId: SanctuaryPoiId | null): void => {
+    const next = poiId !== null && isSanctuaryPoiId(poiId) ? poiId : null;
+    if (state.hoveredPoiId === next) return;
+    setState({ hoveredPoiId: next });
+  };
+
+  const setRoofCutaway = (enabled: boolean): void => {
+    const next = Boolean(enabled);
+    if (state.roofCutaway === next) return;
+    setState({ roofCutaway: next });
+  };
+
+  const toggleRoofCutaway = (): void => {
+    setRoofCutaway(!state.roofCutaway);
+  };
+
+  const setAudioMuted = (muted: boolean): void => {
+    const next = Boolean(muted);
+    if (state.audioMuted === next) return;
+    setState({ audioMuted: next });
+  };
+
+  const toggleAudioMuted = (): boolean => {
+    const next = !state.audioMuted;
+    setAudioMuted(next);
+    return next;
+  };
+
+  const cycleVendingDrink = (step = 1): number => {
+    const delta = Number.isFinite(step) ? Math.trunc(step) : 1;
+    const nextIndex = normalizeDrinkIndex(state.vendingDrinkIndex + (delta === 0 ? 1 : delta));
+    setState({ vendingDrinkIndex: nextIndex });
+    return nextIndex;
+  };
+
+  const drawOmikuji = (preferredIndex?: number): number => {
+    const count = OMIKUJI_FORTUNES.length;
+    if (count <= 0) {
+      setState({ activeOmikujiIndex: null });
+      return 0;
+    }
+    let nextIndex: number;
+    if (preferredIndex !== undefined && Number.isFinite(preferredIndex)) {
+      nextIndex = normalizeOmikujiIndex(preferredIndex) ?? 0;
+    } else if (count === 1) {
+      nextIndex = 0;
+    } else {
+      const candidate = Math.floor(Math.random() * count);
+      nextIndex =
+        state.activeOmikujiIndex !== null && candidate === state.activeOmikujiIndex
+          ? (candidate + 1) % count
+          : candidate;
+    }
+    setState({ activeOmikujiIndex: nextIndex });
+    return nextIndex;
   };
 
   const setVinylMood = (mood: VinylMood): void => {
@@ -1369,7 +1671,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     const weights = computeSeasonWeights(nextSeasonValue);
 
     // 2. Smooth damping for dayFactor, hearthIntensity, chimneySmokeIntensity, cutawayFactor
-    const targetDayFactor = state.timeOfDay === 'day' ? 1 : 0;
+    const targetDayFactor = evaluateTimePhaseAtmosphere(state.timePhase).dayFactor;
     const nextDayFactor = dampScalar(
       state.dayFactor,
       targetDayFactor,
@@ -1396,7 +1698,8 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       state.reducedMotion,
     );
 
-    const targetCutaway = state.viewMode === 'cutaway' ? 1 : 0;
+    const targetCutaway =
+      state.roofCutaway || state.viewMode === 'cutaway' ? 1 : 0;
     cutawayFactor = dampScalar(
       cutawayFactor,
       targetCutaway,
@@ -1692,7 +1995,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
       (prev.seasonValue !== state.seasonValue &&
         state.seasonValue === state.targetSeasonValue) ||
       (prev.dayFactor !== state.dayFactor &&
-        (state.dayFactor === 0 || state.dayFactor === 1)) ||
+        state.dayFactor === targetDayFactor) ||
       (prev.hearthIntensity !== state.hearthIntensity &&
         state.hearthIntensity === targetHearth) ||
       (prev.chimneySmokeIntensity !== state.chimneySmokeIntensity &&
@@ -1720,6 +2023,7 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     time: elapsedSimTime,
     seasonValue: state.seasonValue,
     dayFactor: state.dayFactor,
+    timePhase: state.timePhase,
     fireplaceOn: state.fireplaceOn,
     hearthIntensity: state.hearthIntensity,
     mainLightDimmer: state.mainLightDimmer,
@@ -1758,13 +2062,24 @@ export function createCabinStore(initialOverrides?: Partial<CabinState>): CabinS
     setSeason,
     setSeasonContinuous,
     setTimeOfDay,
+    toggleTimeOfDay,
+    setTimePhase,
     setQualityMode,
     setCameraPerspective,
     setViewMode,
     setAutoFly,
     setActiveChapter,
     setUiHidden,
+    setActivePoi,
+    setHoveredPoi,
+    setRoofCutaway,
+    toggleRoofCutaway,
     setHearthStage,
+    cycleHearthStage,
+    setAudioMuted,
+    toggleAudioMuted,
+    cycleVendingDrink,
+    drawOmikuji,
     setVinylMood,
     setInspectingProp,
     setCinemaTourActive,
