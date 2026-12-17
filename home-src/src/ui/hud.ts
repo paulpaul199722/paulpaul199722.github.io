@@ -1,16 +1,24 @@
 import {
+  CINEMA_CHAPTER_ORDER,
   SEASON_ORDER,
+  evaluateTimePhaseAtmosphere,
+  wrapTimePhase,
   type CabinStore,
   type CinemaChapterId,
   type Lang,
   type QualityMode,
   type SeasonName,
-  type TimeOfDay,
 } from '../state/cabinStore';
+import {
+  TIME_PHASE_STOPS,
+  type TimePhaseStopKey,
+} from '../scene/japanContract';
 import {
   getCinemaChapterAriaLabel,
   getCinemaChapterLabel,
   getSeasonLabel,
+  getStoryChapterCopy,
+  getTimeStopLabel,
   t,
 } from '../i18n/strings';
 
@@ -18,8 +26,15 @@ export interface CinemaHudCallbacks {
   readonly onToggleAutoFly: () => void;
   readonly onSelectChapter: (chapter: CinemaChapterId) => void;
   readonly onSelectSeason: (season: SeasonName) => void;
-  readonly onToggleTimeOfDay: () => void;
+  /** Continuous Kyoto diurnal phase scrubber (`0..1`). Falls back to `store.setTimePhase(phase)`. */
+  readonly onSetTimePhase?: (phase: number) => void;
+  /** Legacy binary day/night toggle retained optional for Wave 1 integration compatibility. */
+  readonly onToggleTimeOfDay?: () => void;
+  /** Kyoto ambient soundscape & tactile SFX toggle (`🔇 / 🎐`). Falls back to `store.toggleAudioMuted()`. */
+  readonly onToggleAudio?: () => void;
   readonly onToggleQualityMode: () => void;
+  /** Bilingual `中 / EN` toggle. Falls back to toggling `store.lang`. */
+  readonly onToggleLang?: () => void;
   readonly onToggleUiHidden: (nextHidden: boolean) => void;
 }
 
@@ -28,14 +43,7 @@ export interface CinemaHud {
   dispose(): void;
 }
 
-const CHAPTER_ORDER: readonly CinemaChapterId[] = [
-  'panorama',
-  'torii_vending',
-  'tea_zen',
-  'inari_shrine',
-  'onsen_bamboo',
-  'nordic_cabin',
-] as const;
+const CHAPTER_ORDER: readonly CinemaChapterId[] = CINEMA_CHAPTER_ORDER;
 
 // Crisp minimalist inline SVG icons (matching 1.85-2px optical stroke, currentColor)
 const SVG_PAUSE =
@@ -43,12 +51,6 @@ const SVG_PAUSE =
 
 const SVG_PLAY =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.6 5.2a1.1 1.1 0 0 1 1.65-.95l10.2 6.8a1.1 1.1 0 0 1 0 1.9l-10.2 6.8a1.1 1.1 0 0 1-1.65-.95V5.2Z"/></svg>';
-
-const SVG_SUN =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>';
-
-const SVG_MOON =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.2 14.6A8.5 8.5 0 0 1 9.4 3.8a8.5 8.5 0 1 0 10.8 10.8Z"/></svg>';
 
 const SVG_QUALITY_ECO =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5h6.8L10 22l9.5-11.5h-6.8L13 2Z"/></svg>';
@@ -62,6 +64,9 @@ const SVG_EYE_OFF =
 const SVG_EYE_ON =
   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.8-7.5 10-7.5S22 12 22 12s-3.8 7.5-10 7.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
 
+const SCRUB_DRAG_THRESHOLD_PX = 5;
+const SCRUB_KEY_STEP = 0.04;
+
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || typeof HTMLElement === 'undefined') return false;
   if (!(target instanceof HTMLElement)) return false;
@@ -69,6 +74,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (target.isContentEditable) return true;
   return Boolean(target.closest('[contenteditable="true"]'));
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
 function setAttrIfChanged(el: Element, name: string, value: string): void {
@@ -83,17 +93,26 @@ function setTextIfChanged(el: Node, value: string): void {
   }
 }
 
+function formatChapterIndex(chapter: CinemaChapterId): string {
+  const idx = CHAPTER_ORDER.indexOf(chapter);
+  const oneBased = idx >= 0 ? idx + 1 : 1;
+  const total = CHAPTER_ORDER.length;
+  return `${String(oneBased).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+}
+
 /**
- * Whisper-quiet floating bottom Pure Cinema Viewing Dock.
+ * Editorial Cinema HUD & Whisper-Quiet Floating Viewing Dock.
  *
- * Mounts inside `#cinema-hud-root` with:
+ * Mounts inside `#cinema-hud-root` without clobbering sibling overlays (`#diorama-card`, `#poi-hover-pill`):
+ * - Whispered top-left editorial story caption (`#story-caption`, `pointer-events: none`)
  * - Flight pause/resume toggle (`[data-action="toggle-fly"]`)
  * - 6 curated camera glide chapters (`[data-chapter]`)
- * - 4 tiny 12px seasonal ambiance dots (`[data-season]`)
- * - Day/Night toggle (`[data-action="toggle-time"]`)
+ * - 4 seasonal ambiance dots (`[data-season]`)
+ * - 4-stop continuous diurnal scrubber pill (`[data-time-scrubber]`: 宵·夜·曉·夕 + horizontal pointer scrub)
+ * - Soundscape toggle (`[data-audio-toggle]`: `🔇 / 🎐`)
  * - Eco/Ultra Quality toggle (`[data-quality-toggle]`)
- * - Pure Borderless Hide-UI toggle (`[data-action="toggle-ui"]`, hotkey `H`)
- *   and subtle corner `#cinema-restore-btn`
+ * - Compact bilingual `中/EN` toggle (`[data-lang-toggle]`)
+ * - Borderless Cinema Hide/Restore toggle (`[data-action="toggle-ui"]`, hotkey `H`) & `#cinema-restore-btn`
  *
  * Strictly dirty-checked so idle frames emit 0 DOM mutations per second.
  */
@@ -117,14 +136,57 @@ export function createCinemaHud(
     host.appendChild(hudRoot);
     createdRoot = true;
   }
-  hudRoot.textContent = '';
 
-  // Floating bottom cinema dock
+  // Remove only stale HUD-owned elements so sibling diorama card stays intact regardless of mount order.
+  document.getElementById('story-caption')?.remove();
+  document.getElementById('cinema-dock')?.remove();
+  document.getElementById('cinema-restore-btn')?.remove();
+
+  // --------------------------------------------------------------------------
+  // 1. Whispered Top-Left Editorial Story Caption (#story-caption)
+  // --------------------------------------------------------------------------
+  const storyCaption = document.createElement('aside');
+  storyCaption.id = 'story-caption';
+  storyCaption.className = 'story-caption';
+  storyCaption.setAttribute('aria-live', 'polite');
+  storyCaption.setAttribute('aria-atomic', 'true');
+
+  const storyInner = document.createElement('div');
+  storyInner.className = 'story-caption__inner';
+
+  const storyMeta = document.createElement('div');
+  storyMeta.className = 'story-caption__meta';
+
+  const storyIndexEl = document.createElement('span');
+  storyIndexEl.className = 'story-caption__index';
+
+  const storySepEl = document.createElement('span');
+  storySepEl.className = 'story-caption__sep';
+  storySepEl.setAttribute('aria-hidden', 'true');
+  storySepEl.textContent = '·';
+
+  const storyEyebrowEl = document.createElement('span');
+  storyEyebrowEl.className = 'story-caption__eyebrow';
+
+  storyMeta.append(storyIndexEl, storySepEl, storyEyebrowEl);
+
+  const storyTitleEl = document.createElement('h1');
+  storyTitleEl.className = 'story-caption__title';
+
+  const storyLineEl = document.createElement('p');
+  storyLineEl.className = 'story-caption__line';
+
+  storyInner.append(storyMeta, storyTitleEl, storyLineEl);
+  storyCaption.appendChild(storyInner);
+
+  // --------------------------------------------------------------------------
+  // 2. Whisper-Quiet Floating Bottom Cinema Dock (#cinema-dock)
+  // --------------------------------------------------------------------------
   const dock = document.createElement('nav');
   dock.id = 'cinema-dock';
   dock.className = 'cinema-dock';
 
-  // 1. Flight toggle
+  // 2a. Flight toggle
   const flyWrap = document.createElement('div');
   flyWrap.className = 'cinema-dock__fly';
 
@@ -144,7 +206,7 @@ export function createCinemaHud(
   dividerAfterFly.className = 'cinema-dock__divider cinema-dock__divider--desktop';
   dividerAfterFly.setAttribute('aria-hidden', 'true');
 
-  // 2. 6 Chapter glide pills
+  // 2b. 6 Chapter glide pills
   const chaptersGroup = document.createElement('div');
   chaptersGroup.className = 'cinema-dock__chapters';
   chaptersGroup.setAttribute('role', 'group');
@@ -163,10 +225,45 @@ export function createCinemaHud(
   dividerAfterChapters.className = 'cinema-dock__divider cinema-dock__divider--desktop';
   dividerAfterChapters.setAttribute('aria-hidden', 'true');
 
-  // 3. Ambiance & utility cluster (4 season dots + Day/Night + Quality + Hide UI)
-  const ambianceCluster = document.createElement('div');
-  ambianceCluster.className = 'cinema-dock__ambiance';
+  // 2c. Ambiance row: 4-stop Continuous Time Scrubber + 4 Season Dots
+  const ambianceGroup = document.createElement('div');
+  ambianceGroup.className = 'cinema-dock__ambiance';
 
+  // 4-stop Continuous Time-of-Day Scrubber Pill (`宵 · 夜 · 曉 · 夕`, 0..1 drag scrub)
+  const timeScrubber = document.createElement('div');
+  timeScrubber.className = 'cinema-time-scrubber';
+  timeScrubber.setAttribute('data-time-scrubber', '');
+  timeScrubber.setAttribute('role', 'group');
+
+  const timeTrack = document.createElement('div');
+  timeTrack.className = 'cinema-time-scrubber__track';
+  timeTrack.setAttribute('aria-hidden', 'true');
+
+  const timeThumb = document.createElement('span');
+  timeThumb.className = 'cinema-time-scrubber__thumb';
+  timeTrack.appendChild(timeThumb);
+
+  const timeStopsRow = document.createElement('div');
+  timeStopsRow.className = 'cinema-time-scrubber__stops';
+
+  const timeStopButtons = new Map<TimePhaseStopKey, HTMLButtonElement>();
+  for (const stop of TIME_PHASE_STOPS) {
+    const stopBtn = document.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.className = 'cinema-time-stop';
+    stopBtn.setAttribute('data-time-stop', stop.key);
+    stopBtn.setAttribute('data-phase', String(stop.phase));
+    timeStopsRow.appendChild(stopBtn);
+    timeStopButtons.set(stop.key, stopBtn);
+  }
+
+  timeScrubber.append(timeTrack, timeStopsRow);
+
+  const dividerAfterTime = document.createElement('span');
+  dividerAfterTime.className = 'cinema-dock__divider cinema-dock__divider--compact';
+  dividerAfterTime.setAttribute('aria-hidden', 'true');
+
+  // 4 Tiny Seasonal Ambiance Dots
   const seasonsGroup = document.createElement('div');
   seasonsGroup.className = 'cinema-seasons';
   seasonsGroup.setAttribute('role', 'group');
@@ -187,23 +284,25 @@ export function createCinemaHud(
     seasonButtons.set(season, btn);
   }
 
+  ambianceGroup.append(timeScrubber, dividerAfterTime, seasonsGroup);
+
   const dividerBeforeUtils = document.createElement('span');
-  dividerBeforeUtils.className = 'cinema-dock__divider';
+  dividerBeforeUtils.className = 'cinema-dock__divider cinema-dock__divider--desktop';
   dividerBeforeUtils.setAttribute('aria-hidden', 'true');
 
+  // 2d. Utilities cluster: Audio (`🔇/🎐`) + Quality (`Eco/Ultra`) + Lang (`中/EN`) + Hide UI (`H`)
   const utilsGroup = document.createElement('div');
   utilsGroup.className = 'cinema-utilities';
 
-  // Day/Night toggle
-  const timeBtn = document.createElement('button');
-  timeBtn.type = 'button';
-  timeBtn.className = 'cinema-icon-btn cinema-time-btn';
-  timeBtn.setAttribute('data-action', 'toggle-time');
-  const timeIconEl = document.createElement('span');
-  timeIconEl.className = 'cinema-btn__icon';
-  timeBtn.appendChild(timeIconEl);
+  const audioBtn = document.createElement('button');
+  audioBtn.type = 'button';
+  audioBtn.className = 'cinema-icon-btn cinema-audio-btn';
+  audioBtn.setAttribute('data-audio-toggle', '');
+  const audioGlyphEl = document.createElement('span');
+  audioGlyphEl.className = 'cinema-audio-btn__glyph';
+  audioGlyphEl.setAttribute('aria-hidden', 'true');
+  audioBtn.appendChild(audioGlyphEl);
 
-  // Eco/Ultra Quality toggle
   const qualityBtn = document.createElement('button');
   qualityBtn.type = 'button';
   qualityBtn.className = 'cinema-btn cinema-quality-btn';
@@ -214,25 +313,32 @@ export function createCinemaHud(
   qualityLabelEl.className = 'cinema-btn__label';
   qualityBtn.append(qualityIconEl, qualityLabelEl);
 
-  // Hide-UI toggle
+  const langBtn = document.createElement('button');
+  langBtn.type = 'button';
+  langBtn.className = 'cinema-icon-btn cinema-lang-btn';
+  langBtn.setAttribute('data-lang-toggle', '');
+
   const hideBtn = document.createElement('button');
   hideBtn.type = 'button';
   hideBtn.className = 'cinema-icon-btn cinema-hide-btn';
   hideBtn.setAttribute('data-action', 'toggle-ui');
   hideBtn.innerHTML = SVG_EYE_OFF;
 
-  utilsGroup.append(timeBtn, qualityBtn, hideBtn);
-  ambianceCluster.append(seasonsGroup, dividerBeforeUtils, utilsGroup);
+  utilsGroup.append(audioBtn, qualityBtn, langBtn, hideBtn);
 
   dock.append(
     flyWrap,
     dividerAfterFly,
     chaptersGroup,
     dividerAfterChapters,
-    ambianceCluster,
+    ambianceGroup,
+    dividerBeforeUtils,
+    utilsGroup,
   );
 
-  // Subtle corner restore button shown ONLY when UI is hidden
+  // --------------------------------------------------------------------------
+  // 3. Subtle Corner Restore Button (#cinema-restore-btn)
+  // --------------------------------------------------------------------------
   const restoreBtn = document.createElement('button');
   restoreBtn.id = 'cinema-restore-btn';
   restoreBtn.type = 'button';
@@ -243,9 +349,40 @@ export function createCinemaHud(
   restoreBtn.tabIndex = -1;
   restoreBtn.innerHTML = SVG_EYE_ON;
 
-  hudRoot.append(dock, restoreBtn);
+  hudRoot.append(storyCaption, dock, restoreBtn);
 
+  // --------------------------------------------------------------------------
+  // Callback dispatchers with store fallbacks
+  // --------------------------------------------------------------------------
+  const emitTimePhase = (rawPhase: number): void => {
+    const phase = wrapTimePhase(rawPhase);
+    if (callbacks.onSetTimePhase) {
+      callbacks.onSetTimePhase(phase);
+    } else {
+      store.setTimePhase(phase);
+    }
+  };
+
+  const emitToggleAudio = (): void => {
+    if (callbacks.onToggleAudio) {
+      callbacks.onToggleAudio();
+    } else {
+      store.toggleAudioMuted();
+    }
+  };
+
+  const emitToggleLang = (): void => {
+    if (callbacks.onToggleLang) {
+      callbacks.onToggleLang();
+    } else {
+      const nextLang: Lang = store.getState().lang === 'zh' ? 'en' : 'zh';
+      store.setState({ lang: nextLang });
+    }
+  };
+
+  // --------------------------------------------------------------------------
   // Event handlers
+  // --------------------------------------------------------------------------
   const onFlyClick = (): void => {
     callbacks.onToggleAutoFly();
   };
@@ -266,12 +403,129 @@ export function createCinemaHud(
     callbacks.onSelectSeason(season);
   };
 
-  const onTimeClick = (): void => {
-    callbacks.onToggleTimeOfDay();
+  // Continuous horizontal pointer scrubber across 0..1 + discrete stop clicks
+  let scrubPointerId: number | null = null;
+  let scrubDownX = 0;
+  let scrubDidDrag = false;
+  let suppressNextStopClick = false;
+  let lastScrubEmittedStep = -1;
+
+  const computePhaseFromClientX = (clientX: number): number => {
+    const rect = timeScrubber.getBoundingClientRect();
+    if (rect.width <= 1) return store.getState().timePhase;
+    // Map full scrubber width [0..1] smoothly across the diurnal cycle [0..0.999]
+    const ratio = clamp01((clientX - rect.left) / rect.width);
+    return ratio >= 1 ? 0.999 : ratio;
+  };
+
+  const emitScrubClientX = (clientX: number): void => {
+    const phase = computePhaseFromClientX(clientX);
+    const quantized = Math.round(phase * 250);
+    if (quantized === lastScrubEmittedStep) return;
+    lastScrubEmittedStep = quantized;
+    emitTimePhase(Math.round(phase * 1000) / 1000);
+  };
+
+  const endScrubPointer = (event: PointerEvent): void => {
+    if (scrubPointerId === null || event.pointerId !== scrubPointerId) return;
+    const wasDrag = scrubDidDrag;
+    scrubPointerId = null;
+    scrubDidDrag = false;
+    lastScrubEmittedStep = -1;
+    timeScrubber.classList.remove('is-scrubbing');
+    try {
+      if (timeScrubber.hasPointerCapture(event.pointerId)) {
+        timeScrubber.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Ignore synthetic events without active pointer capture.
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', onScrubPointerMove);
+      window.removeEventListener('pointerup', onScrubPointerUp);
+      window.removeEventListener('pointercancel', onScrubPointerUp);
+    }
+    if (wasDrag) {
+      suppressNextStopClick = true;
+      queueMicrotask(() => {
+        suppressNextStopClick = false;
+      });
+    }
+  };
+
+  const onScrubPointerMove = (event: PointerEvent): void => {
+    if (scrubPointerId === null || event.pointerId !== scrubPointerId) return;
+    if (!scrubDidDrag && Math.abs(event.clientX - scrubDownX) >= SCRUB_DRAG_THRESHOLD_PX) {
+      scrubDidDrag = true;
+      timeScrubber.classList.add('is-scrubbing');
+      try {
+        timeScrubber.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable.
+      }
+    }
+    if (scrubDidDrag) {
+      event.preventDefault();
+      emitScrubClientX(event.clientX);
+    }
+  };
+
+  const onScrubPointerUp = (event: PointerEvent): void => {
+    endScrubPointer(event);
+  };
+
+  const onScrubPointerDown = (event: PointerEvent): void => {
+    if (!event.isPrimary) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    scrubPointerId = event.pointerId;
+    scrubDownX = event.clientX;
+    scrubDidDrag = false;
+    lastScrubEmittedStep = -1;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', onScrubPointerMove, { passive: false });
+      window.addEventListener('pointerup', onScrubPointerUp);
+      window.addEventListener('pointercancel', onScrubPointerUp);
+    }
+  };
+
+  const onTimeScrubberClick = (event: MouseEvent): void => {
+    if (suppressNextStopClick) {
+      suppressNextStopClick = false;
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    const stopBtn = target?.closest<HTMLButtonElement>('[data-time-stop]');
+    if (stopBtn) {
+      const raw = Number.parseFloat(stopBtn.getAttribute('data-phase') ?? '');
+      if (Number.isFinite(raw)) {
+        emitTimePhase(raw);
+      }
+      return;
+    }
+    // Clicked on scrubber track padding directly -> jump smoothly to clicked phase
+    emitTimePhase(computePhaseFromClientX(event.clientX));
+  };
+
+  const onTimeScrubberKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      emitTimePhase(store.getState().timePhase - SCRUB_KEY_STEP);
+    } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      emitTimePhase(store.getState().timePhase + SCRUB_KEY_STEP);
+    }
+  };
+
+  const onAudioClick = (): void => {
+    emitToggleAudio();
   };
 
   const onQualityClick = (): void => {
     callbacks.onToggleQualityMode();
+  };
+
+  const onLangClick = (): void => {
+    emitToggleLang();
   };
 
   const onHideClick = (): void => {
@@ -293,9 +547,16 @@ export function createCinemaHud(
       callbacks.onToggleUiHidden(!store.getState().uiHidden);
       return;
     }
-    if (event.key === 'Escape' && store.getState().uiHidden) {
-      event.preventDefault();
-      callbacks.onToggleUiHidden(false);
+    if (event.key === 'Escape') {
+      const state = store.getState();
+      if (state.activePoiId !== null) {
+        // Let dioramaCard handle Escape first when inspecting a landmark.
+        return;
+      }
+      if (state.uiHidden) {
+        event.preventDefault();
+        callbacks.onToggleUiHidden(false);
+      }
       return;
     }
     if (event.key === '6') {
@@ -307,22 +568,34 @@ export function createCinemaHud(
   flyBtn.addEventListener('click', onFlyClick);
   chaptersGroup.addEventListener('click', onChaptersClick);
   seasonsGroup.addEventListener('click', onSeasonsClick);
-  timeBtn.addEventListener('click', onTimeClick);
+  timeScrubber.addEventListener('pointerdown', onScrubPointerDown);
+  timeScrubber.addEventListener('click', onTimeScrubberClick);
+  timeScrubber.addEventListener('keydown', onTimeScrubberKeyDown);
+  audioBtn.addEventListener('click', onAudioClick);
   qualityBtn.addEventListener('click', onQualityClick);
+  langBtn.addEventListener('click', onLangClick);
   hideBtn.addEventListener('click', onHideClick);
   restoreBtn.addEventListener('click', onRestoreClick);
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onWindowKeyDown);
   }
 
-  // Dirty-check caches for strict 0/s idle DOM mutations
+  // --------------------------------------------------------------------------
+  // Strictly Dirty-Checked State Caches (0/s idle DOM mutations)
+  // --------------------------------------------------------------------------
   let lastAutoFly: boolean | null = null;
   let lastChapter: CinemaChapterId | null = null;
+  let lastStoryChapter: CinemaChapterId | null = null;
   let lastSeason: SeasonName | null = null;
-  let lastTimeOfDay: TimeOfDay | null = null;
+  let lastTimePhaseQuantized: number | null = null;
+  let lastTimeStopKey: TimePhaseStopKey | null = null;
+  let lastThemeDayBucket: boolean | null = null;
+  let lastAudioMuted: boolean | null = null;
   let lastQualityMode: QualityMode | null = null;
   let lastUiHidden: boolean | null = null;
+  let lastHasActivePoi: boolean | null = null;
   let lastLang: Lang | null = null;
+  let revealFlip = false;
 
   const update = (): void => {
     const state = store.getState();
@@ -335,6 +608,18 @@ export function createCinemaHud(
       setAttrIfChanged(dock, 'aria-label', dockAria);
       setAttrIfChanged(hudRoot, 'aria-label', dockAria);
 
+      const scrubberAria = t('time.scrubber.aria', lang);
+      setAttrIfChanged(timeScrubber, 'aria-label', scrubberAria);
+      setAttrIfChanged(timeScrubber, 'title', scrubberAria);
+
+      for (const stop of TIME_PHASE_STOPS) {
+        const stopBtn = timeStopButtons.get(stop.key)!;
+        setTextIfChanged(stopBtn, getTimeStopLabel(stop.key, lang, 'short'));
+        const fullLabel = getTimeStopLabel(stop.key, lang, 'full');
+        setAttrIfChanged(stopBtn, 'aria-label', fullLabel);
+        setAttrIfChanged(stopBtn, 'title', fullLabel);
+      }
+
       const hideAria = t('cinema.ui.hideAria', lang);
       setAttrIfChanged(hideBtn, 'aria-label', hideAria);
       setAttrIfChanged(hideBtn, 'title', `${t('cinema.ui.hide', lang)} (H)`);
@@ -343,13 +628,15 @@ export function createCinemaHud(
       setAttrIfChanged(restoreBtn, 'aria-label', restoreAria);
       setAttrIfChanged(restoreBtn, 'title', `${t('cinema.ui.restore', lang)} (H)`);
 
-      const timeAria = t('hud.time.toggle', lang);
-      setAttrIfChanged(timeBtn, 'aria-label', timeAria);
-      setAttrIfChanged(timeBtn, 'title', timeAria);
-
       const qualityAria = t('hud.qualityAria', lang);
       setAttrIfChanged(qualityBtn, 'aria-label', qualityAria);
       setAttrIfChanged(qualityBtn, 'title', qualityAria);
+
+      const nextLangLabel = lang === 'zh' ? 'EN' : '中';
+      const nextLangAria = lang === 'zh' ? 'Switch to English' : '切換為繁體中文';
+      setTextIfChanged(langBtn, nextLangLabel);
+      setAttrIfChanged(langBtn, 'aria-label', nextLangAria);
+      setAttrIfChanged(langBtn, 'title', nextLangAria);
 
       for (const chapterId of CHAPTER_ORDER) {
         const btn = chapterButtons.get(chapterId)!;
@@ -367,6 +654,35 @@ export function createCinemaHud(
       }
     }
 
+    // Whispered Top-Left Editorial Story Caption
+    if (lastStoryChapter !== state.activeChapter || langChanged) {
+      const chapterChanged =
+        lastStoryChapter !== null && lastStoryChapter !== state.activeChapter;
+      lastStoryChapter = state.activeChapter;
+
+      const copy = getStoryChapterCopy(state.activeChapter, lang);
+      setTextIfChanged(storyIndexEl, formatChapterIndex(state.activeChapter));
+      setTextIfChanged(storyEyebrowEl, copy.eyebrow);
+      setTextIfChanged(storyTitleEl, copy.title);
+      setTextIfChanged(storyLineEl, copy.caption);
+      setAttrIfChanged(storyCaption, 'data-chapter', state.activeChapter);
+
+      // Smooth fade+rise on chapter change using alternating animation classes (0 timers, 0 reflows)
+      if (chapterChanged && !state.reducedMotion) {
+        revealFlip = !revealFlip;
+        storyInner.classList.toggle('is-reveal-a', revealFlip);
+        storyInner.classList.toggle('is-reveal-b', !revealFlip);
+      }
+    }
+
+    // Auto-hide story caption on small viewports when POI inspect card is open
+    const hasActivePoi = state.activePoiId !== null;
+    if (lastHasActivePoi !== hasActivePoi) {
+      lastHasActivePoi = hasActivePoi;
+      storyCaption.classList.toggle('has-active-poi', hasActivePoi);
+    }
+
+    // Flight toggle
     if (lastAutoFly !== state.autoFly || langChanged) {
       const flying = Boolean(state.autoFly);
       if (lastAutoFly !== flying) {
@@ -385,6 +701,7 @@ export function createCinemaHud(
       setAttrIfChanged(flyBtn, 'title', aria);
     }
 
+    // 6 Chapter pills
     if (lastChapter !== state.activeChapter) {
       const activeChapter = state.activeChapter;
       if (lastChapter !== null) {
@@ -404,6 +721,7 @@ export function createCinemaHud(
       lastChapter = activeChapter;
     }
 
+    // 4 Season dots
     if (lastSeason !== state.season) {
       const activeSeason = state.season;
       if (lastSeason !== null) {
@@ -423,22 +741,62 @@ export function createCinemaHud(
       lastSeason = activeSeason;
     }
 
-    if (lastTimeOfDay !== state.timeOfDay) {
-      const isDay = state.timeOfDay === 'day';
-      lastTimeOfDay = state.timeOfDay;
-      timeIconEl.innerHTML = isDay ? SVG_SUN : SVG_MOON;
-      timeBtn.classList.toggle('is-day', isDay);
-      setAttrIfChanged(timeBtn, 'aria-pressed', isDay ? 'true' : 'false');
+    // 4-stop Continuous Time-of-Day Scrubber (quantized dirty-check: 0/s idle writes)
+    const phase = wrapTimePhase(state.timePhase);
+    const quantizedPhase = Math.round(phase * 200);
+    if (lastTimePhaseQuantized !== quantizedPhase) {
+      lastTimePhaseQuantized = quantizedPhase;
+      const pct = `${(phase * 100).toFixed(2)}%`;
+      timeScrubber.style.setProperty('--time-phase-pct', pct);
 
-      const metaTheme =
-        document.getElementById('meta-theme-color') ??
-        document.querySelector('meta[name="theme-color"]');
-      if (metaTheme) {
-        const nextThemeColor = isDay ? '#1a2230' : '#08090d';
-        setAttrIfChanged(metaTheme, 'content', nextThemeColor);
+      const atm = evaluateTimePhaseAtmosphere(phase);
+      if (lastTimeStopKey !== atm.stopKey) {
+        if (lastTimeStopKey !== null) {
+          const prevStopBtn = timeStopButtons.get(lastTimeStopKey);
+          if (prevStopBtn) {
+            prevStopBtn.classList.remove('is-active');
+            setAttrIfChanged(prevStopBtn, 'aria-pressed', 'false');
+          }
+        }
+        for (const [key, stopBtn] of timeStopButtons) {
+          const isActive = key === atm.stopKey;
+          if (lastTimeStopKey === null || isActive) {
+            stopBtn.classList.toggle('is-active', isActive);
+            setAttrIfChanged(stopBtn, 'aria-pressed', isActive ? 'true' : 'false');
+          }
+        }
+        lastTimeStopKey = atm.stopKey;
+        setAttrIfChanged(timeScrubber, 'data-time-stop-active', atm.stopKey);
+      }
+
+      const isDayBucket = atm.dayFactor >= 0.5;
+      if (lastThemeDayBucket !== isDayBucket) {
+        lastThemeDayBucket = isDayBucket;
+        const metaTheme =
+          document.getElementById('meta-theme-color') ??
+          document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) {
+          setAttrIfChanged(metaTheme, 'content', isDayBucket ? '#1a2230' : '#08090d');
+        }
       }
     }
 
+    // Audio soundscape toggle (`🔇 / 🎐`)
+    const audioMuted = Boolean(state.audioMuted);
+    if (lastAudioMuted !== audioMuted || langChanged) {
+      if (lastAudioMuted !== audioMuted) {
+        setTextIfChanged(audioGlyphEl, audioMuted ? '🔇' : '🎐');
+        audioBtn.classList.toggle('is-active', !audioMuted);
+        setAttrIfChanged(audioBtn, 'aria-pressed', audioMuted ? 'false' : 'true');
+      }
+      lastAudioMuted = audioMuted;
+      const statusLabel = t(audioMuted ? 'audio.muted' : 'audio.unmuted', lang);
+      const toggleAria = `${t('audio.toggleAria', lang)} (${statusLabel})`;
+      setAttrIfChanged(audioBtn, 'aria-label', toggleAria);
+      setAttrIfChanged(audioBtn, 'title', `${statusLabel} · ${t('audio.toggleAria', lang)}`);
+    }
+
+    // Quality mode toggle (Eco / Ultra)
     if (lastQualityMode !== state.qualityMode || langChanged) {
       const isEco = state.qualityMode === 'eco';
       if (lastQualityMode !== state.qualityMode) {
@@ -454,9 +812,13 @@ export function createCinemaHud(
       );
     }
 
+    // Borderless Cinema UI Hide/Restore
     if (lastUiHidden !== state.uiHidden) {
       const hidden = Boolean(state.uiHidden);
       lastUiHidden = hidden;
+
+      storyCaption.classList.toggle('is-hidden', hidden);
+      setAttrIfChanged(storyCaption, 'aria-hidden', hidden ? 'true' : 'false');
 
       dock.classList.toggle('is-hidden', hidden);
       setAttrIfChanged(dock, 'aria-hidden', hidden ? 'true' : 'false');
@@ -484,13 +846,21 @@ export function createCinemaHud(
     flyBtn.removeEventListener('click', onFlyClick);
     chaptersGroup.removeEventListener('click', onChaptersClick);
     seasonsGroup.removeEventListener('click', onSeasonsClick);
-    timeBtn.removeEventListener('click', onTimeClick);
+    timeScrubber.removeEventListener('pointerdown', onScrubPointerDown);
+    timeScrubber.removeEventListener('click', onTimeScrubberClick);
+    timeScrubber.removeEventListener('keydown', onTimeScrubberKeyDown);
+    audioBtn.removeEventListener('click', onAudioClick);
     qualityBtn.removeEventListener('click', onQualityClick);
+    langBtn.removeEventListener('click', onLangClick);
     hideBtn.removeEventListener('click', onHideClick);
     restoreBtn.removeEventListener('click', onRestoreClick);
     if (typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', onScrubPointerMove);
+      window.removeEventListener('pointerup', onScrubPointerUp);
+      window.removeEventListener('pointercancel', onScrubPointerUp);
       window.removeEventListener('keydown', onWindowKeyDown);
     }
+    storyCaption.remove();
     dock.remove();
     restoreBtn.remove();
     if (createdRoot) {
