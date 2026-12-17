@@ -408,6 +408,7 @@ export function HotelCompareTable({
     useTripStore();
   const [sortKey, setSortKey] = useState<CompareSortKey>('rank');
   const [scope, setScope] = useState<CompareScope>('all');
+  const [halfBoardOnly, setHalfBoardOnly] = useState(false);
   const [sheetHotelId, setSheetHotelId] = useState<string | null>(null);
   const [showDismissedList, setShowDismissedList] = useState(false);
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -436,31 +437,49 @@ export function HotelCompareTable({
   const rows = useMemo(() => {
     const base =
       effectiveScope === 'starred' ? starredZaoHotels : activeZaoHotels;
-    const copy = [...base];
+    const filtered = halfBoardOnly
+      ? base.filter((h) => Boolean(h.hasHalfBoard))
+      : base;
+    const copy = [...filtered];
+
+    const effTotal = (h: HotelPickerItem) =>
+      halfBoardOnly && typeof h.halfBoardTotalHkd === 'number'
+        ? h.halfBoardTotalHkd
+        : h.totalHkdMin;
+    const effPppn = (h: HotelPickerItem) =>
+      halfBoardOnly && typeof h.halfBoardTotalHkd === 'number'
+        ? Math.round(h.halfBoardTotalHkd / h.guests / h.nights)
+        : h.perPersonPerNightHkdMin;
 
     if (sortKey === 'price') {
       copy.sort(
         (a, b) =>
-          a.perPersonPerNightHkdMin - b.perPersonPerNightHkdMin ||
-          a.totalHkdMin - b.totalHkdMin ||
+          effPppn(a) - effPppn(b) ||
+          effTotal(a) - effTotal(b) ||
           (a.rank ?? 99) - (b.rank ?? 99),
       );
     } else if (sortKey === 'ropeway') {
       copy.sort(
         (a, b) =>
           a.ropewayMinutes - b.ropewayMinutes ||
-          a.perPersonPerNightHkdMin - b.perPersonPerNightHkdMin,
+          effPppn(a) - effPppn(b),
       );
     } else {
       copy.sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
     }
     return copy;
-  }, [effectiveScope, starredZaoHotels, activeZaoHotels, sortKey]);
+  }, [effectiveScope, starredZaoHotels, activeZaoHotels, halfBoardOnly, sortKey]);
 
   const lowestPppn = useMemo(() => {
     if (rows.length === 0) return Infinity;
-    return Math.min(...rows.map((r) => r.perPersonPerNightHkdMin));
-  }, [rows]);
+    return Math.min(
+      ...rows.map((r) =>
+        halfBoardOnly && typeof r.halfBoardTotalHkd === 'number'
+          ? Math.round(r.halfBoardTotalHkd / r.guests / r.nights)
+          : r.perPersonPerNightHkdMin,
+      ),
+    );
+  }, [rows, halfBoardOnly]);
 
   const activeSheetHotel = useMemo(
     () =>
@@ -568,6 +587,30 @@ export function HotelCompareTable({
               只對比心水 ({starredZaoHotels.length})
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setHalfBoardOnly((prev) => !prev)}
+            aria-pressed={halfBoardOnly}
+            data-compare-halfboard=""
+            className="inline-flex min-h-[38px] cursor-pointer items-center rounded-full border px-3 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-colors duration-150"
+            style={
+              halfBoardOnly
+                ? {
+                    borderColor: 'var(--w-accent)',
+                    backgroundColor: 'var(--w-accent-soft)',
+                    color: 'var(--w-accent)',
+                    fontWeight: 600,
+                  }
+                : {
+                    borderColor: 'var(--w-line)',
+                    backgroundColor: 'var(--w-paper)',
+                    color: 'var(--w-sub)',
+                  }
+            }
+          >
+            一泊二食
+          </button>
         </div>
 
         <div
@@ -614,16 +657,28 @@ export function HotelCompareTable({
           className="rounded-2xl border border-[var(--w-line)] bg-[var(--w-paper)] px-6 py-14 text-center"
         >
           <p className="font-serif text-base text-[var(--w-sub)]">
-            全部藏王酒店已標為「唔要」
+            {halfBoardOnly
+              ? '目前篩選未有一泊二食酒店'
+              : '全部藏王酒店已標為「唔要」'}
           </p>
-          <button
-            type="button"
-            onClick={handleRestoreAllDismissed}
-            data-compare-restore-all=""
-            className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-75 active:scale-[0.96]"
-          >
-            還原全部藏王酒店 ({dismissedZaoHotels.length})
-          </button>
+          {halfBoardOnly ? (
+            <button
+              type="button"
+              onClick={() => setHalfBoardOnly(false)}
+              className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-75 active:scale-[0.96]"
+            >
+              顯示全部藏王酒店
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleRestoreAllDismissed}
+              data-compare-restore-all=""
+              className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-75 active:scale-[0.96]"
+            >
+              還原全部藏王酒店 ({dismissedZaoHotels.length})
+            </button>
+          )}
         </div>
       ) : (
         <div
@@ -686,17 +741,29 @@ export function HotelCompareTable({
               const isLast = rowIdx === rows.length - 1;
               const rowBorder = isLast ? '' : 'border-b border-[var(--w-line)]';
               const starred = Boolean(state.starredItems[hotel.id]);
-              const isCheapest = hotel.perPersonPerNightHkdMin === lowestPppn;
+              const useHbPrice =
+                halfBoardOnly && typeof hotel.halfBoardTotalHkd === 'number';
+              const rowPppnMin = useHbPrice
+                ? Math.round(
+                    (hotel.halfBoardTotalHkd as number) /
+                      hotel.guests /
+                      hotel.nights,
+                  )
+                : hotel.perPersonPerNightHkdMin;
+              const rowPppnMax = useHbPrice
+                ? rowPppnMin
+                : hotel.perPersonPerNightHkdMax;
+              const rowTotalMin = useHbPrice
+                ? (hotel.halfBoardTotalHkd as number)
+                : hotel.totalHkdMin;
+              const rowTotalMax = useHbPrice
+                ? (hotel.halfBoardTotalHkd as number)
+                : hotel.totalHkdMax;
+              const isCheapest = rowPppnMin === lowestPppn;
               const thumb = hotel.photos[0];
               const shortName = getShortHotelName(hotel.nameZh);
-              const pppn = formatHkdRange(
-                hotel.perPersonPerNightHkdMin,
-                hotel.perPersonPerNightHkdMax,
-              );
-              const total = formatHkdRange(
-                hotel.totalHkdMin,
-                hotel.totalHkdMax,
-              );
+              const pppn = formatHkdRange(rowPppnMin, rowPppnMax);
+              const total = formatHkdRange(rowTotalMin, rowTotalMax);
 
               return (
                 <tr key={hotel.id} data-compare-row={hotel.id}>
@@ -777,9 +844,15 @@ export function HotelCompareTable({
 
                   {/* Meal Plan */}
                   <td
-                    className={`px-3.5 py-3 whitespace-nowrap text-[var(--w-sub)] ${rowBorder}`}
+                    className={`px-3.5 py-3 whitespace-nowrap ${
+                      hotel.hasHalfBoard
+                        ? 'font-medium text-[var(--w-ink)]'
+                        : 'text-[var(--w-sub)]'
+                    } ${rowBorder}`}
                   >
-                    {hotel.mealPlan}
+                    {useHbPrice && hotel.halfBoardNote
+                      ? `一泊二食 · ${hotel.halfBoardNote}`
+                      : hotel.mealPlan}
                   </td>
 
                   {/* Heart + Links */}

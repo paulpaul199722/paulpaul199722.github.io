@@ -117,6 +117,7 @@ function buildShortlistText(items: HotelPickerItem[]): string {
 export function HotelPickerView() {
   const { state, showToast } = useTripStore();
   const [segment, setSegment] = useState<PickerSegment>('zao');
+  const [halfBoardOnly, setHalfBoardOnly] = useState(false);
   const [privateOnsenOnly, setPrivateOnsenOnly] = useState(false);
   const [sortPriceAsc, setSortPriceAsc] = useState(false);
   const [sendaiSortPriceAsc, setSendaiSortPriceAsc] = useState(false);
@@ -155,21 +156,29 @@ export function HotelPickerView() {
   }, [zaoHotels, sendaiHotels, state.starredItems, state.dismissedItems]);
 
   const visibleZaoHotels = useMemo(() => {
-    const filtered = privateOnsenOnly
-      ? zaoHotels.filter((item) => item.hasPrivateOnsen)
-      : zaoHotels;
+    let filtered = zaoHotels;
+    if (halfBoardOnly) {
+      filtered = filtered.filter((item) => Boolean(item.hasHalfBoard));
+    }
+    if (privateOnsenOnly) {
+      filtered = filtered.filter((item) => item.hasPrivateOnsen);
+    }
 
     if (!sortPriceAsc) {
       return filtered;
     }
 
+    const effectiveTotal = (item: HotelPickerItem) =>
+      halfBoardOnly && typeof item.halfBoardTotalHkd === 'number'
+        ? item.halfBoardTotalHkd
+        : item.totalHkdMin;
+
     return [...filtered].sort(
       (a, b) =>
-        a.perPersonPerNightHkdMin - b.perPersonPerNightHkdMin ||
-        a.totalHkdMin - b.totalHkdMin ||
+        effectiveTotal(a) - effectiveTotal(b) ||
         (a.rank ?? 99) - (b.rank ?? 99),
     );
-  }, [zaoHotels, privateOnsenOnly, sortPriceAsc]);
+  }, [zaoHotels, halfBoardOnly, privateOnsenOnly, sortPriceAsc]);
 
   const visibleSendaiHotels = useMemo(() => {
     if (!sendaiSortPriceAsc) {
@@ -279,8 +288,33 @@ export function HotelPickerView() {
           <div
             role="group"
             aria-label="藏王篩選與排序"
-            className="flex items-center gap-1.5"
+            className="flex flex-wrap items-center gap-1.5"
           >
+            <button
+              type="button"
+              onClick={() => setHalfBoardOnly((prev) => !prev)}
+              aria-pressed={halfBoardOnly}
+              data-hotel-filter="half_board"
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+              style={
+                halfBoardOnly
+                  ? {
+                      borderColor: 'var(--w-accent)',
+                      backgroundColor: 'var(--w-accent-soft)',
+                      color: 'var(--w-accent)',
+                      fontWeight: 600,
+                    }
+                  : {
+                      borderColor: 'var(--w-line)',
+                      backgroundColor: 'var(--w-paper)',
+                      color: 'var(--w-sub)',
+                      fontWeight: 400,
+                    }
+              }
+            >
+              一泊二食
+            </button>
+
             <button
               type="button"
               onClick={() => setPrivateOnsenOnly((prev) => !prev)}
@@ -382,7 +416,10 @@ export function HotelPickerView() {
               </p>
               <button
                 type="button"
-                onClick={() => setPrivateOnsenOnly(false)}
+                onClick={() => {
+                  setHalfBoardOnly(false);
+                  setPrivateOnsenOnly(false);
+                }}
                 className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-75 active:scale-[0.96]"
               >
                 查看全部藏王住宿
@@ -398,6 +435,7 @@ export function HotelPickerView() {
                   key={hotel.id}
                   item={hotel}
                   eagerPhotos={idx < 2}
+                  halfBoardMode={halfBoardOnly}
                 />
               ))}
             </div>

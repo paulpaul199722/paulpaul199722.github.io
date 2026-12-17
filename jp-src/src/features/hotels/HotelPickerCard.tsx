@@ -7,6 +7,7 @@ export interface HotelPickerCardProps {
   item: HotelPickerItem;
   featured?: boolean;
   eagerPhotos?: boolean;
+  halfBoardMode?: boolean;
 }
 
 function getPrimaryTitle(item: HotelPickerItem): string {
@@ -25,7 +26,10 @@ export function formatHkdRange(min: number, max: number): string {
   return `HK$${low}–$${high}`;
 }
 
-function buildCompactSpecs(item: HotelPickerItem): {
+function buildCompactSpecs(
+  item: HotelPickerItem,
+  halfBoardMode = false,
+): {
   accentTag: string | null;
   specs: string[];
 } {
@@ -48,7 +52,11 @@ function buildCompactSpecs(item: HotelPickerItem): {
     pushUnique(onsenText);
   }
 
-  pushUnique(item.mealPlan);
+  if (halfBoardMode && item.hasHalfBoard) {
+    pushUnique(item.halfBoardNote ? `一泊二食（${item.halfBoardNote}）` : '一泊二食');
+  } else {
+    pushUnique(item.mealPlan);
+  }
 
   return { accentTag, specs };
 }
@@ -95,19 +103,34 @@ export function HotelPickerCard({
   item,
   featured = false,
   eagerPhotos = false,
+  halfBoardMode = false,
 }: HotelPickerCardProps) {
   const { state, toggleStar, toggleDismissed } = useTripStore();
   const starred = Boolean(state.starredItems[item.id]);
   const dismissed = Boolean(state.dismissedItems[item.id]);
 
   const primary = getPrimaryTitle(item);
-  const { accentTag, specs } = buildCompactSpecs(item);
+  const { accentTag, specs } = buildCompactSpecs(item, halfBoardMode);
 
-  const pppnText = formatHkdRange(
-    item.perPersonPerNightHkdMin,
-    item.perPersonPerNightHkdMax,
-  );
-  const totalText = formatHkdRange(item.totalHkdMin, item.totalHkdMax);
+  const showHalfBoardPrice =
+    halfBoardMode &&
+    Boolean(item.hasHalfBoard) &&
+    typeof item.halfBoardTotalHkd === 'number';
+  const displayTotalMin = showHalfBoardPrice
+    ? (item.halfBoardTotalHkd as number)
+    : item.totalHkdMin;
+  const displayTotalMax = showHalfBoardPrice
+    ? (item.halfBoardTotalHkd as number)
+    : item.totalHkdMax;
+  const displayPppnMin = showHalfBoardPrice
+    ? Math.round((item.halfBoardTotalHkd as number) / item.guests / item.nights)
+    : item.perPersonPerNightHkdMin;
+  const displayPppnMax = showHalfBoardPrice
+    ? displayPppnMin
+    : item.perPersonPerNightHkdMax;
+
+  const pppnText = formatHkdRange(displayPppnMin, displayPppnMax);
+  const totalText = formatHkdRange(displayTotalMin, displayTotalMax);
 
   const infoBlock = (
     <div className="flex min-w-0 flex-1 flex-col">

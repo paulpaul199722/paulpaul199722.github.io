@@ -527,6 +527,9 @@ describe('data integrity & editorial anti-clutter invariants', () => {
     for (const item of HOTEL_PICKER_ITEMS) {
       expect(VISIBLE_JP_KANA_RE.test(item.nameZh), `picker ${item.id} nameZh: ${item.nameZh}`).toBe(false);
       expect(VISIBLE_JP_KANA_RE.test(item.mealPlan), `picker ${item.id} mealPlan`).toBe(false);
+      if (item.halfBoardNote) {
+        expect(VISIBLE_JP_KANA_RE.test(item.halfBoardNote), `picker ${item.id} halfBoardNote`).toBe(false);
+      }
       expect(VISIBLE_JP_KANA_RE.test(item.ropewayDistance), `picker ${item.id} ropewayDistance`).toBe(false);
       expect(VISIBLE_JP_KANA_RE.test(item.privateOnsenLabel), `picker ${item.id} privateOnsenLabel`).toBe(false);
       expect(VISIBLE_JP_KANA_RE.test(item.bookableOn), `picker ${item.id} bookableOn`).toBe(false);

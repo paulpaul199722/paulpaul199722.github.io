@@ -312,6 +312,7 @@ function validateHotelPickerData(errors) {
       ['badge', item.badge],
       ['availabilityLabel', item.availabilityLabel],
       ['mealPlan', item.mealPlan],
+      ['halfBoardNote', item.halfBoardNote],
       ['priceNote', item.priceNote],
       ['ropewayDistance', item.ropewayDistance],
       ['privateOnsenLabel', item.privateOnsenLabel],

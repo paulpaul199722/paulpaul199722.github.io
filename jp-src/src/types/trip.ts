@@ -187,6 +187,9 @@ export interface HotelPickerItem {
   availability: HotelAvailability;
   availabilityLabel: string;       // concise e.g. "有房" | "剩 1 房"
   mealPlan: string;                // e.g. "一泊二食" | "含早餐" | "素泊"
+  hasHalfBoard?: boolean;          // true if verified live 一泊二食 (Dinner + Breakfast) on HK OTA
+  halfBoardTotalHkd?: number;      // verified live 2-adult total HKD for 一泊二食 plan specifically
+  halfBoardNote?: string;          // concise dinner highlight e.g. "藏王牛壽喜燒" | "山形牛會席"
   totalHkdMin: number;             // Total HKD for ALL nights for 2 adults (integer)
   totalHkdMax: number;             // Equal to totalHkdMin when exact live price found
   perPersonPerNightHkdMin: number; // Math.round(totalHkdMin / 2 / nights)
