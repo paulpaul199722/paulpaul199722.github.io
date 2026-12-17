@@ -276,8 +276,8 @@ export function createDioramaInspect(
   let lastHoverCheckMs = -Infinity;
   const hydratedPois = new Set<SanctuaryPoiId>();
 
-  // Zero-allocation active pointer tracking
-  let activePointerCount = 0;
+  // Zero-allocation active canvas pointer tracking (isolated by pointerId)
+  const activeCanvasPointers = new Set<number>();
   let primaryPointerId = -1;
   let downX = 0;
   let downY = 0;
@@ -497,8 +497,8 @@ export function createDioramaInspect(
     if (disposed) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
-    activePointerCount++;
-    if (activePointerCount === 1) {
+    activeCanvasPointers.add(event.pointerId);
+    if (activeCanvasPointers.size === 1) {
       primaryPointerId = event.pointerId;
       downX = event.clientX;
       downY = event.clientY;
@@ -516,7 +516,7 @@ export function createDioramaInspect(
   const onWindowPointerMove = (event: PointerEvent): void => {
     if (disposed) return;
 
-    if (activePointerCount > 0) {
+    if (activeCanvasPointers.size > 0) {
       if (event.pointerId === primaryPointerId) {
         const dx = event.clientX - downX;
         const dy = event.clientY - downY;
@@ -559,15 +559,18 @@ export function createDioramaInspect(
 
   const onWindowPointerUp = (event: PointerEvent): void => {
     if (disposed) return;
-    if (event.pointerType === 'mouse' && event.button !== 0 && event.pointerId !== primaryPointerId) {
+    if (event.pointerType === 'mouse' && event.button !== 0) {
       return;
     }
 
-    if (activePointerCount > 0) {
-      activePointerCount--;
+    if (!activeCanvasPointers.delete(event.pointerId)) {
+      return;
     }
 
     if (event.pointerId !== primaryPointerId) {
+      if (activeCanvasPointers.size === 0) {
+        wasMultiTouch = false;
+      }
       return;
     }
 
@@ -586,6 +589,9 @@ export function createDioramaInspect(
     isDragging = false;
     downStartedOnCanvas = false;
     maxTravelSq = 0;
+    if (activeCanvasPointers.size === 0) {
+      wasMultiTouch = false;
+    }
 
     if (!validTap) {
       return;
@@ -601,8 +607,8 @@ export function createDioramaInspect(
 
   const onWindowPointerCancel = (event: PointerEvent): void => {
     if (disposed) return;
-    if (activePointerCount > 0) {
-      activePointerCount--;
+    if (!activeCanvasPointers.delete(event.pointerId)) {
+      return;
     }
     if (event.pointerId === primaryPointerId) {
       primaryPointerId = -1;
@@ -610,7 +616,7 @@ export function createDioramaInspect(
       downStartedOnCanvas = false;
       maxTravelSq = 0;
     }
-    if (activePointerCount === 0) {
+    if (activeCanvasPointers.size === 0) {
       wasMultiTouch = false;
     }
   };
@@ -621,7 +627,7 @@ export function createDioramaInspect(
   };
 
   const onWindowBlur = (): void => {
-    activePointerCount = 0;
+    activeCanvasPointers.clear();
     primaryPointerId = -1;
     isDragging = false;
     wasMultiTouch = false;
@@ -651,6 +657,7 @@ export function createDioramaInspect(
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    activeCanvasPointers.clear();
     domElement.removeEventListener('pointerdown', onPointerDown);
     domElement.removeEventListener('pointerleave', onPointerLeaveCanvas);
     if (typeof window !== 'undefined') {

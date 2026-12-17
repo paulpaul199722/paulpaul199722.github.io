@@ -481,6 +481,7 @@ export function createCinemaFlightNavigation(
   let lastRawTiltBeta = 0;
   let lastRawTiltGamma = 0;
   let tiltIdleSec = TILT_IDLE_TIMEOUT_SEC + 1;
+  let useMobileTiltActive = false;
   let curParallaxX = 0;
   let curParallaxY = 0;
   let targetParallaxX = 0;
@@ -605,8 +606,7 @@ export function createCinemaFlightNavigation(
 
     const pointerIdle = pointerIdleSec >= PARALLAX_POINTER_IDLE_SEC;
     const tiltIdle = tiltIdleSec >= TILT_IDLE_TIMEOUT_SEC;
-    const externallyIdle =
-      externalIdle || (Boolean(isIdle?.()) && curParallaxX === 0 && curParallaxY === 0);
+    const externallyIdle = externalIdle || Boolean(isIdle?.());
     const suppressParallax =
       reduced || isPointerDown || externallyIdle || altScale <= 1e-4;
 
@@ -616,6 +616,8 @@ export function createCinemaFlightNavigation(
       (lastPointerWasTouch || isCoarsePointerDevice());
     const useDesktopPointer =
       hasPointerParallax && !pointerIdle && !lastPointerWasTouch;
+
+    useMobileTiltActive = !suppressParallax && useMobileTilt;
 
     if (suppressParallax) {
       targetParallaxX = 0;
@@ -632,6 +634,7 @@ export function createCinemaFlightNavigation(
     }
 
     if (reduced) {
+      useMobileTiltActive = false;
       curParallaxX = 0;
       curParallaxY = 0;
       appliedParallaxOffset.set(0, 0, 0);
@@ -642,7 +645,7 @@ export function createCinemaFlightNavigation(
       targetParallaxX === 0 &&
       targetParallaxY === 0 &&
       !isPointerDown &&
-      (pointerIdle || tiltIdle || externalIdle);
+      (pointerIdle || tiltIdle || externallyIdle);
     const lambda = isPointerDown
       ? PARALLAX_DRAG_ZERO_LAMBDA
       : returningToIdleZero
@@ -1357,13 +1360,15 @@ export function createCinemaFlightNavigation(
       return;
     }
 
+    // Consume unmodified wheel packets (including horizontal trackpad swipes where deltaY === 0)
+    // before checking deltaY so they never leak to OrbitControls and pause auto-fly.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
     const rawDeltaY = event.deltaY;
     if (!Number.isFinite(rawDeltaY) || Math.abs(rawDeltaY) < 1e-4) {
       return;
     }
-
-    event.preventDefault();
-    event.stopImmediatePropagation();
 
     const deltaPx =
       event.deltaMode === 1
@@ -1482,6 +1487,7 @@ export function createCinemaFlightNavigation(
     tiltNdcX = 0;
     tiltNdcY = 0;
     tiltIdleSec = TILT_IDLE_TIMEOUT_SEC + 1;
+    useMobileTiltActive = false;
   };
 
   controls.addEventListener('start', onControlsStart);
@@ -1964,8 +1970,11 @@ export function createCinemaFlightNavigation(
     keysDown.size > 0 ||
     scratchFloatVel.lengthSq() > FLOAT_VEL_EPS_SQ ||
     orbitSettlingTimer > 0 ||
-    Math.abs(targetParallaxX - curParallaxX) > PARALLAX_SETTLE_EPS ||
-    Math.abs(targetParallaxY - curParallaxY) > PARALLAX_SETTLE_EPS;
+    (!externalIdle &&
+      !isIdle?.() &&
+      !useMobileTiltActive &&
+      (Math.abs(targetParallaxX - curParallaxX) > PARALLAX_SETTLE_EPS ||
+        Math.abs(targetParallaxY - curParallaxY) > PARALLAX_SETTLE_EPS));
   const getCameraDistance = (): number =>
     camera.position.distanceTo(controls.target);
   const getFlightProgress = (): number => flightU;
