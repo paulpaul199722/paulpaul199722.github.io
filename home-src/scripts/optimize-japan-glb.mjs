@@ -2951,8 +2951,11 @@ function foldSmallPropAccents(doc, maxVisiblePrims = 48) {
       });
 
       dynamicCandidates.sort((a, b) => a.priority - b.priority || a.tris - b.tris);
-      const stripDynamicUnusedUvs = (prim) => {
-        for (const sem of ['TEXCOORD_0', 'TEXCOORD_1', 'TANGENT']) {
+      const stripDynamicUnusedUvs = (prim, preserveUv2) => {
+        const semantics = preserveUv2
+          ? ['TEXCOORD_0', 'TANGENT']
+          : ['TEXCOORD_0', 'TEXCOORD_1', 'TANGENT'];
+        for (const sem of semantics) {
           const acc = prim.getAttribute(sem);
           if (acc) {
             prim.setAttribute(sem, null);
@@ -2963,17 +2966,20 @@ function foldSmallPropAccents(doc, maxVisiblePrims = 48) {
 
       for (const c of dynamicCandidates) {
         if (currentVis <= maxVisiblePrims) break;
+        const preserveUv2 = c.mesh
+          .listPrimitives()
+          .every((p) => Boolean(p.getAttribute('TEXCOORD_1')));
         const hadHostOnMesh = c.mesh
           .listPrimitives()
           .some((peer) => peer !== c.prim && peer.getMaterial() === lacquerSemiMat);
         const foldRgb =
           SEAMLESS_PBR_FOLD_LINEAR_RGB[c.mName] ?? c.mat.getBaseColorFactor().slice(0, 3);
-        stripDynamicUnusedUvs(c.prim);
+        stripDynamicUnusedUvs(c.prim, preserveUv2);
         applyMaterialColorToPrimitive(doc, c.prim, foldRgb);
         c.prim.setMaterial(lacquerSemiMat);
         for (const peer of c.mesh.listPrimitives()) {
           if (peer.getMaterial() === lacquerSemiMat) {
-            stripDynamicUnusedUvs(peer);
+            stripDynamicUnusedUvs(peer, preserveUv2);
           }
         }
         foldedCount++;
