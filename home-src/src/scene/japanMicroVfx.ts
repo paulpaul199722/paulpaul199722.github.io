@@ -24,13 +24,19 @@ import * as THREE from 'three';
  *   and supports wide-diorama culling via `setMobileMode(isMobile, hideInWideDiorama)`.
  */
 
-export type JapanMicroVfxKind = 0 | 1 | 2;
+export type JapanMicroVfxKind = 0 | 1 | 2 | 3;
 
 export interface JapanMicroVfxLayerCounts {
   readonly fireflies: number;
   readonly incense: number;
   readonly waterRipples: number;
+  readonly inariBurst: number;
   readonly total: number;
+}
+
+export interface JapanMicroVfxUpdateOptions {
+  readonly fireflyIntensity?: number;
+  readonly koiRippleBoost?: number;
 }
 
 export interface JapanMicroVfxOptions {
@@ -47,8 +53,12 @@ export interface JapanMicroVfxUniforms {
   readonly uTime: THREE.IUniform<number>;
   readonly uDayFactor: THREE.IUniform<number>;
   readonly uFireflySeason: THREE.IUniform<number>;
+  readonly uFireflyEmergence: THREE.IUniform<number>;
   readonly uIncenseSeason: THREE.IUniform<number>;
   readonly uRippleSeason: THREE.IUniform<number>;
+  readonly uKoiRippleBoost: THREE.IUniform<number>;
+  readonly uInariBurstAge: THREE.IUniform<number>;
+  readonly uInariBurstSeed: THREE.IUniform<number>;
   readonly uAutumnWeight: THREE.IUniform<number>;
   readonly uWinterWeight: THREE.IUniform<number>;
   readonly uReducedMotion: THREE.IUniform<number>;
@@ -81,6 +91,11 @@ export interface JapanMicroVfxController {
    */
   setMobileMode(isMobile: boolean, hideInWideDiorama?: boolean): void;
   /**
+   * Triggers a 12-firefly golden sanctuary burst around the Inari Shrine brass Suzu bell
+   * (`+0` draw calls, `+0` shader programs, `0` per-frame buffer uploads).
+   */
+  triggerInariFireflyBurst(): void;
+  /**
    * Zero-allocation per-frame uniform update (0 CPU vertex loops).
    */
   update(
@@ -88,6 +103,7 @@ export interface JapanMicroVfxController {
     dayFactor: number,
     seasonValue: number,
     reducedMotion: boolean,
+    options?: JapanMicroVfxUpdateOptions,
   ): void;
   dispose(): void;
 }
@@ -102,6 +118,8 @@ const MOBILE_INCENSE_INARI = 10;
 const MOBILE_INCENSE_JIZO = 10;
 const MOBILE_RIPPLE_KOI = 12;
 const MOBILE_RIPPLE_ONSEN = 8;
+const INARI_BURST_FIREFLY_COUNT = 12;
+const INARI_BURST_DURATION_SEC = 3.8;
 
 const EXTRA_FIREFLY_BAMBOO = 16;
 const EXTRA_FIREFLY_KOI = 12;
@@ -122,9 +140,15 @@ const DESKTOP_RIPPLE_COUNT =
   MOBILE_RIPPLE_COUNT + EXTRA_RIPPLE_KOI + EXTRA_RIPPLE_ONSEN; // 40
 
 export const JAPAN_MICRO_VFX_MOBILE_COUNT =
-  MOBILE_FIREFLY_COUNT + MOBILE_INCENSE_COUNT + MOBILE_RIPPLE_COUNT; // 64
+  MOBILE_FIREFLY_COUNT +
+  MOBILE_INCENSE_COUNT +
+  MOBILE_RIPPLE_COUNT +
+  INARI_BURST_FIREFLY_COUNT; // 76
 export const JAPAN_MICRO_VFX_DESKTOP_COUNT =
-  DESKTOP_FIREFLY_COUNT + DESKTOP_INCENSE_COUNT + DESKTOP_RIPPLE_COUNT; // 128
+  DESKTOP_FIREFLY_COUNT +
+  DESKTOP_INCENSE_COUNT +
+  DESKTOP_RIPPLE_COUNT +
+  INARI_BURST_FIREFLY_COUNT; // 140
 
 export const JAPAN_MICRO_VFX_LAYER_COUNTS: Readonly<{
   readonly desktop: JapanMicroVfxLayerCounts;
@@ -134,12 +158,14 @@ export const JAPAN_MICRO_VFX_LAYER_COUNTS: Readonly<{
     fireflies: DESKTOP_FIREFLY_COUNT,
     incense: DESKTOP_INCENSE_COUNT,
     waterRipples: DESKTOP_RIPPLE_COUNT,
+    inariBurst: INARI_BURST_FIREFLY_COUNT,
     total: JAPAN_MICRO_VFX_DESKTOP_COUNT,
   },
   mobile: {
     fireflies: MOBILE_FIREFLY_COUNT,
     incense: MOBILE_INCENSE_COUNT,
     waterRipples: MOBILE_RIPPLE_COUNT,
+    inariBurst: INARI_BURST_FIREFLY_COUNT,
     total: JAPAN_MICRO_VFX_MOBILE_COUNT,
   },
 };
@@ -151,6 +177,9 @@ export const JAPAN_MICRO_VFX_LAYER_COUNTS: Readonly<{
 // Layer 1: Rising Incense Wisps
 const INARI_INCENSE_ORIGIN: readonly [number, number, number] = [12.2, 1.35, -12.0];
 const JIZO_INCENSE_ORIGIN: readonly [number, number, number] = [-11.8, 0.45, 10.6];
+
+// Layer 3: Inari Shrine Brass Suzu Bell 12-Firefly Golden Burst Origin
+const INARI_SUZU_BURST_ORIGIN: readonly [number, number, number] = [12.2, 2.02, -12.12];
 
 // Layer 2: Water-Ripple Sparkles hovering exactly 2cm above real water planes:
 // - Japan_Koi_Pond_Water sits at Y = -0.16m -> hover at Y = -0.14m
@@ -178,6 +207,12 @@ const ONSEN_POOL_RIPPLE_CENTER: readonly [number, number, number] = [
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 === edge0) return x < edge0 ? 0 : 1;
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3.0 - 2.0 * t);
 }
 
 function wrapSeason(seasonValue: number): number {
@@ -212,15 +247,19 @@ function createRng(seed: number): () => number {
 // ---------------------------------------------------------------------------
 
 const JAPAN_MICRO_VFX_VERTEX_SHADER = /* glsl */ `
-attribute float aKind;    // 0.0 = fireflies/motes, 1.0 = incense wisps, 2.0 = water-ripple sparkles
-attribute vec4 aMotion;   // kind0: [rx, ry, rz, speed], kind1: [lifeOff, riseSpeed, riseH, curlAmp], kind2: [angle, maxR, cycleSpeed, phase]
-attribute vec4 aStyle;    // kind0: [phase, pulseFreq, sizePx, warmth], kind1: [seed, curlFreq, sizePx, shrineId], kind2: [seed, shimmerFreq, sizePx, waterSite]
+attribute float aKind;    // 0.0 = fireflies/motes, 1.0 = incense wisps, 2.0 = water-ripple sparkles, 3.0 = Inari Suzu golden firefly burst
+attribute vec4 aMotion;   // kind0: [rx, ry, rz, speed], kind1: [lifeOff, riseSpeed, riseH, curlAmp], kind2: [angle, maxR, cycleSpeed, phase], kind3: [angle, maxR, riseH, swirlSpeed]
+attribute vec4 aStyle;    // kind0: [phase, pulseFreq, sizePx, warmth], kind1: [seed, curlFreq, sizePx, shrineId], kind2: [seed, shimmerFreq, sizePx, waterSite], kind3: [seed, pulseFreq, sizePx, warmth]
 
 uniform float uTime;
 uniform float uDayFactor;
 uniform float uFireflySeason;
+uniform float uFireflyEmergence;
 uniform float uIncenseSeason;
 uniform float uRippleSeason;
+uniform float uKoiRippleBoost;
+uniform float uInariBurstAge;
+uniform float uInariBurstSeed;
 uniform float uReducedMotion;
 uniform float uPixelRatio;
 uniform float uMobileSoften;
@@ -262,8 +301,8 @@ void main() {
     float breathB = 0.5 + 0.5 * cos(uTime * (aStyle.y * 0.47) - aStyle.x * 1.93);
     float pulse = mix((breathA * breathA) * (0.65 + 0.35 * breathB), 0.58, uReducedMotion * 0.82);
 
-    // Vivid at twilight/night, shifting into delicate sunlit forest motes in daylight
-    float nightPresence = mix(1.0, 0.22, uDayFactor);
+    // Vivid at twilight/midnight (uFireflyEmergence -> 1.0), shifting into delicate sunlit forest motes in daylight
+    float nightPresence = mix(0.20, 1.0, clamp(uFireflyEmergence, 0.0, 1.0));
     float vis = (0.14 + 0.86 * pulse) * nightPresence * uFireflySeason * uMobileSoften;
     vAlpha = vis;
     vLife = pulse;
@@ -293,15 +332,17 @@ void main() {
     float dayAdapt = mix(1.0, 0.78, uDayFactor);
     vAlpha = lifeEnv * breathe * dayAdapt * uIncenseSeason * uMobileSoften;
     pointSizePx = aStyle.z * (0.58 + 0.82 * pow(max(life, 0.0001), 0.65));
-  } else {
+  } else if (aKind < 2.5) {
     // -----------------------------------------------------------------------
     // Layer 2: Concentric Soft Water-Ripple Sparkles (Koi Pond & Onsen Spout)
     // -----------------------------------------------------------------------
-    float cycle = fract(uTime * aMotion.z + aMotion.w);
+    float isKoiSite = 1.0 - step(0.5, aStyle.w);
+    float koiBoost = mix(1.0, clamp(uKoiRippleBoost, 1.0, 2.2), isKoiSite);
+    float cycle = fract(uTime * aMotion.z * (1.0 + (koiBoost - 1.0) * 0.35) + aMotion.w);
     vLife = cycle;
 
     // Smooth concentric radial expansion + subtle capillary tangential shimmer
-    float ringR = (0.06 + pow(max(cycle, 0.0001), 0.78) * aMotion.y);
+    float ringR = (0.06 + pow(max(cycle, 0.0001), 0.78) * aMotion.y * (1.0 + (koiBoost - 1.0) * 0.22));
     float ang = aMotion.x + sin(uTime * 0.55 + aStyle.x * 6.2831853) * 0.14 * calm;
     float wobble = sin(uTime * 1.4 + aStyle.x * 9.0) * 0.025 * calm;
     float hoverBob = sin(cycle * 3.14159265) * 0.008;
@@ -318,8 +359,36 @@ void main() {
     twinkle = mix(twinkle, 0.75, uReducedMotion * 0.75);
     // Shimmers gracefully both day (sunlit caustics) & night (lantern/moon glints)
     float dayLevel = mix(0.92, 1.0, uDayFactor);
-    vAlpha = ringEnv * twinkle * dayLevel * uRippleSeason * uMobileSoften;
-    pointSizePx = aStyle.z * (0.68 + 0.62 * cycle);
+    vAlpha = ringEnv * twinkle * dayLevel * uRippleSeason * koiBoost * uMobileSoften;
+    pointSizePx = aStyle.z * (0.68 + 0.62 * cycle) * (1.0 + (koiBoost - 1.0) * 0.16);
+  } else {
+    // -----------------------------------------------------------------------
+    // Layer 3: 12-Firefly Golden Burst around Inari Shrine Brass Suzu Bell
+    // -----------------------------------------------------------------------
+    if (uInariBurstAge < 0.0 || uInariBurstAge >= 3.8) {
+      vAlpha = 0.0;
+    } else {
+      float u = clamp(uInariBurstAge / 3.8, 0.0, 1.0);
+      float easeOut = 1.0 - pow(max(1.0 - u, 0.0001), 2.6);
+      float burstCalm = mix(1.0, 0.35, uReducedMotion);
+      float angle = aMotion.x + uInariBurstSeed + u * aMotion.w * burstCalm;
+      float rad = 0.08 + easeOut * aMotion.y * burstCalm;
+      float lift = (0.06 + pow(max(u, 0.0001), 0.76) * aMotion.z) * (0.55 + 0.45 * burstCalm)
+                 + sin(u * 9.4247 + aStyle.x * 6.2831853) * 0.08 * burstCalm;
+
+      worldPos = vec3(
+        position.x + cos(angle) * rad,
+        max(0.85, position.y + lift),
+        position.z + sin(angle) * rad
+      );
+
+      float env = smoothstep(0.0, 0.08, u) * pow(max(1.0 - smoothstep(0.28, 1.0, u), 0.0001), 1.35);
+      float sparkle = 0.58 + 0.42 * sin(uInariBurstAge * aStyle.y + aStyle.x * 12.566);
+      float dayVis = mix(1.0, 0.64, uDayFactor);
+      vAlpha = env * sparkle * dayVis * uMobileSoften;
+      vLife = u;
+      pointSizePx = aStyle.z * (0.82 + 0.52 * (1.0 - u * 0.45) * sparkle);
+    }
   }
 
   if (vAlpha <= 0.003) {
@@ -332,7 +401,7 @@ void main() {
   float dist = max(1.4, -mvPos.z);
   float distScale = clamp(14.0 / dist, 0.34, 2.35);
 
-  float maxPx = aKind < 0.5 ? 22.0 : (aKind < 1.5 ? 36.0 : 28.0);
+  float maxPx = aKind < 0.5 ? 22.0 : (aKind < 1.5 ? 36.0 : (aKind < 2.5 ? 28.0 : 26.0));
   gl_PointSize = clamp(pointSizePx * distScale * uPixelRatio, 2.0, maxPx * uPixelRatio);
   gl_Position = projectionMatrix * mvPos;
 }
@@ -401,7 +470,7 @@ void main() {
 
     col = mix(smokeCol, emberGlow, emberBase * 0.55);
     alpha = clamp(shape * vAlpha * 0.44, 0.0, 0.46);
-  } else {
+  } else if (vKind < 2.5) {
     // -----------------------------------------------------------------------
     // Layer 2: Concentric Soft Water-Ripple Glint & Micro-Caustic Star
     // -----------------------------------------------------------------------
@@ -428,6 +497,19 @@ void main() {
     col = mix(col, vec3(0.92, 1.02, 1.15), uWinterWeight * 0.25);
 
     alpha = clamp(shape * vAlpha * 0.56, 0.0, 0.62);
+  } else {
+    // -----------------------------------------------------------------------
+    // Layer 3: Inari Shrine Suzu Bell 12-Firefly Sacred Golden Burst
+    // -----------------------------------------------------------------------
+    float core = exp(-r2 * 34.0);
+    float aura = exp(-r2 * 7.2) * 0.58;
+    float feather = 1.0 - smoothstep(0.03, 0.25, r2);
+    float shape = (core + aura) * feather;
+
+    vec3 sacredGold = vec3(1.62, 1.24, 0.44);
+    vec3 vermilionAmber = vec3(1.48, 0.86, 0.30);
+    col = mix(sacredGold, vermilionAmber, clamp(vTint, 0.0, 1.0));
+    alpha = clamp(shape * vAlpha * 0.94, 0.0, 0.95);
   }
 
   if (alpha <= 0.002) discard;
@@ -683,6 +765,40 @@ function populateWaterRippleBatch(
   }
 }
 
+function populateInariBurstBatch(
+  cursor: ParticleWriteCursor,
+  rng: () => number,
+  count: number,
+): void {
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.34;
+    const maxR = 1.05 + rng() * 1.15;
+    const riseH = 0.85 + rng() * 1.15;
+    const swirlSpeed = (i % 2 === 0 ? 1 : -1) * (1.8 + rng() * 1.6);
+
+    const seed = rng();
+    const pulseFreq = 5.2 + rng() * 4.4;
+    const sizePx = 11.5 + rng() * 5.8;
+    const warmth = rng() * 0.78;
+
+    pushParticle(
+      cursor,
+      INARI_SUZU_BURST_ORIGIN[0] + (rng() - 0.5) * 0.16,
+      INARI_SUZU_BURST_ORIGIN[1] + (rng() - 0.5) * 0.14,
+      INARI_SUZU_BURST_ORIGIN[2] + (rng() - 0.5) * 0.16,
+      3,
+      angle,
+      maxR,
+      riseH,
+      swirlSpeed,
+      seed,
+      pulseFreq,
+      sizePx,
+      warmth,
+    );
+  }
+}
+
 function buildJapanMicroVfxGeometry(initialMobile: boolean): THREE.BufferGeometry {
   const rng = createRng(913579);
   const total = JAPAN_MICRO_VFX_DESKTOP_COUNT;
@@ -704,6 +820,7 @@ function buildJapanMicroVfxGeometry(initialMobile: boolean): THREE.BufferGeometr
   populateFireflyBatch(cursor, rng, MOBILE_FIREFLY_BAMBOO, MOBILE_FIREFLY_KOI);
   populateIncenseBatch(cursor, rng, MOBILE_INCENSE_INARI, MOBILE_INCENSE_JIZO, 0.0);
   populateWaterRippleBatch(cursor, rng, MOBILE_RIPPLE_KOI, MOBILE_RIPPLE_ONSEN, 0.0);
+  populateInariBurstBatch(cursor, rng, INARI_BURST_FIREFLY_COUNT);
 
   // Pass 2: Desktop-only enrichment subset [JAPAN_MICRO_VFX_MOBILE_COUNT .. JAPAN_MICRO_VFX_DESKTOP_COUNT)
   populateFireflyBatch(cursor, rng, EXTRA_FIREFLY_BAMBOO, EXTRA_FIREFLY_KOI);
@@ -745,8 +862,12 @@ export function createJapanMicroVfx(
     uTime: { value: 0 },
     uDayFactor: { value: 0 },
     uFireflySeason: { value: 1 },
+    uFireflyEmergence: { value: 1 },
     uIncenseSeason: { value: 1 },
     uRippleSeason: { value: 1 },
+    uKoiRippleBoost: { value: 1 },
+    uInariBurstAge: { value: -1 },
+    uInariBurstSeed: { value: 0 },
     uAutumnWeight: { value: 0 },
     uWinterWeight: { value: 0 },
     uReducedMotion: { value: 0 },
@@ -782,6 +903,15 @@ export function createJapanMicroVfx(
   let lastRawTime = 0;
   let motionTime = 0;
   let lastDrawIsMobile = preferMobile;
+  let inariBurstAge = -1;
+  let inariBurstSeed = 0;
+
+  const triggerInariFireflyBurst = (): void => {
+    inariBurstAge = 0;
+    inariBurstSeed = (inariBurstSeed + 1.37) % (Math.PI * 2);
+    uniforms.uInariBurstAge.value = 0;
+    uniforms.uInariBurstSeed.value = inariBurstSeed;
+  };
 
   const syncAttachmentAndVisibility = (): void => {
     const allowOnCurrentTier = !currentMobile || mountOnMobile;
@@ -822,10 +952,12 @@ export function createJapanMicroVfx(
     dayFactor: number,
     seasonValue: number,
     reducedMotion: boolean,
+    options?: JapanMicroVfxUpdateOptions,
   ): void => {
     const safeTime = Number.isFinite(time) ? time : 0;
     const motionScale = reducedMotion ? 0.18 : 1.0;
 
+    let stepDt = 0;
     if (!initialized) {
       initialized = true;
       lastRawTime = safeTime;
@@ -834,10 +966,18 @@ export function createJapanMicroVfx(
       const rawDt = safeTime - lastRawTime;
       lastRawTime = safeTime;
       if (rawDt >= 0 && rawDt <= 1.0) {
-        motionTime += Math.min(rawDt, 0.1) * motionScale;
+        stepDt = Math.min(rawDt, 0.1);
+        motionTime += stepDt * motionScale;
       } else {
         // Non-monotonic or large scrub jump (e.g. deterministic snapshot)
         motionTime = safeTime * motionScale;
+      }
+    }
+
+    if (inariBurstAge >= 0) {
+      inariBurstAge += stepDt;
+      if (inariBurstAge >= INARI_BURST_DURATION_SEC) {
+        inariBurstAge = -1;
       }
     }
 
@@ -852,6 +992,14 @@ export function createJapanMicroVfx(
     const fireflySeason = clamp01(
       0.22 + 0.78 * Math.max(summerW, autumnW * 0.88) + springW * 0.26,
     );
+    const fireflyEmergence =
+      options?.fireflyIntensity !== undefined
+        ? clamp01(options.fireflyIntensity)
+        : 1.0 - smoothstep(0.08, 0.35, day);
+    const koiRippleBoost =
+      options?.koiRippleBoost !== undefined && Number.isFinite(options.koiRippleBoost)
+        ? Math.max(1.0, Math.min(2.2, options.koiRippleBoost))
+        : 1.0;
     // Incense wisps glow gently year-round (slightly crisper in cool Autumn/Winter air)
     const incenseSeason = 1.0 + 0.14 * winterW + 0.08 * autumnW;
     // Water ripples shimmer year-round (subtly calmer in deep Winter)
@@ -860,8 +1008,12 @@ export function createJapanMicroVfx(
     uniforms.uTime.value = motionTime;
     uniforms.uDayFactor.value = day;
     uniforms.uFireflySeason.value = fireflySeason;
+    uniforms.uFireflyEmergence.value = fireflyEmergence;
     uniforms.uIncenseSeason.value = incenseSeason;
     uniforms.uRippleSeason.value = rippleSeason;
+    uniforms.uKoiRippleBoost.value = koiRippleBoost;
+    uniforms.uInariBurstAge.value = inariBurstAge;
+    uniforms.uInariBurstSeed.value = inariBurstSeed;
     uniforms.uAutumnWeight.value = autumnW;
     uniforms.uWinterWeight.value = winterW;
     uniforms.uReducedMotion.value = reducedMotion ? 1.0 : 0.0;
@@ -890,6 +1042,7 @@ export function createJapanMicroVfx(
     layerCounts: JAPAN_MICRO_VFX_LAYER_COUNTS,
     attachTo,
     setMobileMode,
+    triggerInariFireflyBurst,
     update,
     dispose,
   };

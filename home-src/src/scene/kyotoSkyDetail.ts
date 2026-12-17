@@ -115,19 +115,27 @@ vec4 kyotoEvalCirrusVeil(
   vec3 dayUpperBody = mix(midCol * 0.88 + horizonCol * 0.20, horizonCol * 0.98, 0.58);
   vec3 cloudBody = mix(nightUpperBody, dayUpperBody, dayFactor);
 
-  // Warm peach-gold undersides scaled cleanly to the active season's twilight warmth
+  // Warm peach-gold undersides scaled cleanly to the active season & diurnal twilight/dawn/dusk warmth
   float sunWarmth = clamp((sunGlowCol.r - sunGlowCol.b) * 2.2, 0.0, 1.0);
+  float goldenWarmLift = smoothstep(0.95, 1.42, sunGlowStrength) * sunWarmth;
   vec3 nightPeachUnderside = mix(
     sunGlowCol * 0.94,
     sunGlowCol * vec3(1.16, 1.08, 0.86) + vec3(0.044, 0.022, 0.007),
     sunWarmth
   );
   float sunForward = safePow(sunCos, mix(3.2, 2.4, dayFactor));
-  vec3 daySunlitWisp = mix(
+  vec3 dayNeutralWisp = mix(
     vec3(0.78, 0.81, 0.85),
     sunGlowCol * 0.45 + vec3(0.47, 0.44, 0.39),
     0.36 + 0.48 * sunForward
   );
+  // Preserve rich Kyoto rose-apricot dawn (0.56) & molten persimmon dusk (0.84) cirrus underglow
+  vec3 dayGoldenWisp = mix(
+    sunGlowCol * 0.82 + vec3(0.14, 0.11, 0.12),
+    sunGlowCol * vec3(1.12, 0.98, 0.78) + vec3(0.05, 0.024, 0.008),
+    0.32 + 0.68 * sunForward
+  );
+  vec3 daySunlitWisp = mix(dayNeutralWisp, dayGoldenWisp, goldenWarmLift * 0.85);
   vec3 litUnderside = mix(nightPeachUnderside, daySunlitWisp, dayFactor);
 
   // Grazing twilight rays illuminate lower cirrus bellies and thin translucent edges
@@ -138,9 +146,9 @@ vec4 kyotoEvalCirrusVeil(
     0.88
   );
   float dayUnderlit = clamp(
-    (0.50 + 0.50 * sunForward) * (0.54 + 0.46 * edgeTrans) * (0.64 + 0.36 * sunGlowStrength),
+    (0.50 + 0.50 * sunForward) * (0.54 + 0.46 * edgeTrans) * (0.64 + 0.36 * min(sunGlowStrength, 1.45)),
     0.0,
-    0.92
+    0.94
   );
   vec3 cirrusCol = mix(cloudBody, litUnderside, mix(nightUnderlit, dayUnderlit, dayFactor));
 
@@ -151,7 +159,7 @@ vec4 kyotoEvalCirrusVeil(
 
   // Preserve crisp crescent moon silhouette where cirrus drifts across the lunar disc
   float moonClear = 1.0 - smoothstep(0.9980, 0.9997, moonCos) * 0.58 * min(moonVis, 1.0);
-  float alpha = outCirrusOcc * mix(0.42, 0.38, dayFactor) * moonClear;
+  float alpha = outCirrusOcc * mix(0.42, 0.38 + 0.06 * goldenWarmLift, dayFactor) * moonClear;
   return vec4(cirrusCol, alpha);
 }
 
@@ -244,6 +252,16 @@ vec3 kyotoEvalCelestialStars(
   if (elev > 0.14) {
     float highMask = smoothstep(0.14, 0.34, elev);
     stars += kyotoEvalStarLayer(skyDir, 232.0, 0.989, 0.05, 0.14, elev, time * 0.72, 19.3) * highMask;
+  }
+  // Whisper-soft Arashiyama Milky Way band emerging ONLY during deep starry midnight (uStarVisibility > 1.15)
+  float midnightDeep = smoothstep(1.15, 1.55, starVisibility) * nightVis;
+  if (midnightDeep > 0.005 && elev > 0.12) {
+    float galPlane = dot(skyDir, normalize(vec3(0.52, -0.34, 0.78)));
+    float galBand = exp(-galPlane * galPlane * 16.0) * smoothstep(0.12, 0.34, elev);
+    float galDust = skyNoise2D(skyDir.xz * 7.5 + vec2(skyDir.y * 5.2, 2.7));
+    float galRift = smoothstep(0.32, 0.78, galDust);
+    vec3 galCol = mix(vec3(0.06, 0.10, 0.19), vec3(0.13, 0.17, 0.28), galRift);
+    stars += galCol * galBand * (0.28 + 0.72 * galRift) * midnightDeep * 0.34;
   }
   return stars * starWeight;
 }

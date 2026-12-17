@@ -5,7 +5,26 @@ import {
   JAPAN_MICRO_DETAIL_FRAGMENT_SNIPPET,
   JAPAN_MICRO_DETAIL_GLSL_HELPERS,
 } from './japanMicroDetail';
-import { createJapanMicroVfx } from './japanMicroVfx';
+import {
+  createJapanMicroVfx,
+  type JapanMicroVfxUpdateOptions,
+} from './japanMicroVfx';
+import {
+  createVendingDisplayController,
+  type VendingDisplayController,
+} from './vendingCanvas';
+import {
+  getSanctuaryPoiByNodeName,
+  isSanctuaryPoiId,
+  SANCTUARY_POIS_BY_ID,
+  type SanctuaryPoiId,
+} from './japanContract';
+import {
+  CINEMA_CHAPTER_ORDER,
+  evaluateTimePhaseAtmosphere,
+  wrapTimePhase,
+  type CinemaChapterId,
+} from '../state/cabinStore';
 
 export type JapanPropName =
   | 'Prop_Torii_Gate'
@@ -17,11 +36,50 @@ export type JapanPropName =
   | 'Prop_Ema_Board'
   | 'Prop_Onsen_Pool';
 
+export interface JapanBlenderCameraAnchor {
+  readonly index: number;
+  readonly chapterId: CinemaChapterId;
+  readonly cameraNode: string;
+  readonly targetNode: string;
+  readonly pos: readonly [number, number, number];
+  readonly target: readonly [number, number, number];
+  readonly fov: number;
+  readonly userData: Readonly<Record<string, unknown>>;
+}
+
+export interface JapanBlenderPoiAnchor {
+  readonly poiId: SanctuaryPoiId;
+  readonly nodeName: string;
+  readonly chapterId: CinemaChapterId;
+  readonly center: readonly [number, number, number];
+  readonly position: readonly [number, number, number];
+  readonly halfExtents: readonly [number, number, number];
+  readonly fov: number;
+  readonly userData: Readonly<Record<string, unknown>>;
+}
+
+export interface JapanBlenderAnchorNode {
+  readonly name: string;
+  readonly position: readonly [number, number, number];
+  readonly userData: Readonly<Record<string, unknown>>;
+}
+
+export interface JapanBlenderAnchors {
+  readonly hydrated: boolean;
+  readonly groupName: 'Japan_Cameras_POIs';
+  readonly cameras: Readonly<Partial<Record<CinemaChapterId, JapanBlenderCameraAnchor>>>;
+  readonly cameraList: readonly JapanBlenderCameraAnchor[];
+  readonly pois: Readonly<Partial<Record<SanctuaryPoiId, JapanBlenderPoiAnchor>>>;
+  readonly poiList: readonly JapanBlenderPoiAnchor[];
+  readonly nodes: Readonly<Record<string, JapanBlenderAnchorNode>>;
+}
+
 export interface JapanWorldFrameParams {
   readonly time: number;
   readonly dt: number;
   readonly seasonValue: number;
   readonly dayFactor: number;
+  readonly timePhase?: number;
   readonly lanternsLit: boolean;
   readonly onsenSteaming: boolean;
   readonly matsuriFestival: boolean;
@@ -33,6 +91,9 @@ export interface JapanWorldFrameParams {
   readonly reducedMotion: boolean;
   readonly skyMistColor?: THREE.Color | null;
   readonly cameraPos?: readonly [number, number, number];
+  readonly activeDrinkIndex?: number;
+  readonly vendingDrinkIndex?: number;
+  readonly isIdle?: boolean;
 }
 
 export interface LoadedJapanWorld {
@@ -44,12 +105,22 @@ export interface LoadedJapanWorld {
   readonly floorColliderMeshes: readonly THREE.Mesh[];
   readonly blockerColliderMeshes: readonly THREE.Mesh[];
   readonly cranePositions: readonly [number, number, number][];
-  triggerSuzuBell(): void;
+  readonly blenderAnchors: JapanBlenderAnchors;
+  readonly hasFurinPivot: boolean;
+  readonly hasUkibunePivot: boolean;
+  readonly hasLiveVendingDisplay: boolean;
+  triggerToriiLanternWave(): void;
+  triggerFurinChime(): void;
   triggerShishiClack(): void;
+  triggerSuzuBell(): void;
+  triggerOnsenSurge(): void;
+  selectVendingDrink(index: number): void;
   triggerCraneBurst(index: number): void;
   update(params: JapanWorldFrameParams): void;
   dispose(): void;
 }
+
+export type JapanWorldController = LoadedJapanWorld;
 
 const JAPAN_PROP_NAMES: readonly JapanPropName[] = [
   'Prop_Torii_Gate',
@@ -85,6 +156,16 @@ const ONSEN_STEAM_MOBILE_COUNT = 28;
 
 const SHISHI_CYCLE_SECONDS = 9.0;
 const SHISHI_FILL_SECONDS = 7.45;
+const LANTERN_WAVE_STEP_SEC = 0.065; // Exact 65ms cascade per lantern across 15 glowing fixtures
+const LANTERN_WAVE_DURATION_SEC = LANTERN_WAVE_STEP_SEC * 15 + 1.65;
+const FURIN_RING_DURATION_SEC = 5.0;
+const FURIN_RING_AMP_RAD = 0.24;
+const CHOCHIN_PULSE_DURATION_SEC = 2.4;
+const KOI_SURGE_DURATION_SEC = 4.0;
+const ONSEN_SURGE_DURATION_SEC = 4.5;
+const ONSEN_TRAY_BOUNCE_AMP_M = 0.036;
+const VENDING_PULSE_DURATION_SEC = 0.85;
+const SHRINE_PULSE_DURATION_SEC = 2.2;
 const INDOOR_LOD_CULL_DIST_SQ = 14.0 * 14.0;
 const ONSEN_CULL_HIDE_DIST_SQ = 20.0 * 20.0;
 const ONSEN_CULL_SHOW_DIST_SQ = 19.0 * 19.0;
@@ -150,8 +231,8 @@ const JAPAN_LANTERN_GLOW_SPECS: readonly LanternGlowSpec[] = [
   { pos: [-14.6, 1.05, -9.8], groundY: 0.0, haloRadius: 0.84, poolRadius: 1.75, weight: 0.34, colorMix: 0.12, group: 0 },
   // Retro Jihanki Vending Machine showcase glow (24/7 cool-warm nocturnal beacon)
   { pos: [3.4, 1.15, 10.6], groundY: 0.0, haloRadius: 1.15, poolRadius: 2.15, weight: 0.27, colorMix: 0.85, group: 1 },
-  // Tea Pavilion Washi Chochin Paper Lantern
-  { pos: [13.4, 2.35, 5.2], groundY: 0.32, haloRadius: 1.08, poolRadius: 2.10, weight: 0.38, colorMix: 0.32, group: 0 },
+  // Tea Pavilion Washi Chochin Paper Lantern (enriched warm amber halo gradient)
+  { pos: [13.4, 2.35, 5.2], groundY: 0.32, haloRadius: 1.12, poolRadius: 2.15, weight: 0.41, colorMix: 0.36, group: 0 },
   // Inari Shrine Twin Lanterns
   { pos: [10.8, 2.10, -11.6], groundY: 0.60, haloRadius: 0.90, poolRadius: 1.85, weight: 0.36, colorMix: 0.25, group: 0 },
   { pos: [13.6, 2.10, -11.6], groundY: 0.60, haloRadius: 0.90, poolRadius: 1.85, weight: 0.36, colorMix: 0.25, group: 0 },
@@ -495,11 +576,15 @@ interface SharedJapanLookdevUniforms {
   readonly uMistColor: { value: THREE.Color };
   readonly uMistStrength: { value: number };
   readonly uReducedMotion: { value: number };
+  readonly uChochinPulse: { value: number };
 }
 
 // Calibrated linear colors matching master_lighting_bible_1796998853127.jpg
 // Night skylight bounce: deep velvety cobalt-blue twilight (linear vec3(0.28, 0.44, 0.78))
 const NIGHT_JP_SKY_BOUNCE = new THREE.Color().setRGB(0.28, 0.44, 0.78);
+const MIDNIGHT_JP_SKY_BOUNCE = new THREE.Color().setRGB(0.14, 0.25, 0.52);
+const DAWN_JP_SKY_BOUNCE = new THREE.Color().setRGB(0.88, 0.72, 0.76);
+const DUSK_JP_SKY_BOUNCE = new THREE.Color().setRGB(0.88, 0.52, 0.32);
 // Seasonal daylight crisp warm ivory-sky bounce (linear RGB)
 const DAY_JP_SKY_BOUNCE: readonly THREE.Color[] = [
   new THREE.Color().setRGB(0.90, 0.91, 0.88), // 0: Spring luminous ivory-sky
@@ -512,6 +597,9 @@ const NIGHT_JP_SKY_STRENGTH = 0.18;
 
 // Cool moonlit silver-blue grazing rim (linear vec3(0.55, 0.72, 1.0)) -> soft ivory daylight rim
 const NIGHT_JP_RIM_COLOR = new THREE.Color().setRGB(0.55, 0.72, 1.0);
+const MIDNIGHT_JP_RIM_COLOR = new THREE.Color().setRGB(0.46, 0.68, 1.0);
+const DAWN_JP_RIM_COLOR = new THREE.Color().setRGB(0.98, 0.80, 0.74);
+const DUSK_JP_RIM_COLOR = new THREE.Color().setRGB(1.0, 0.66, 0.42);
 const DAY_JP_RIM_COLOR = new THREE.Color().setRGB(0.92, 0.94, 0.98);
 
 // Fallback Kyoto valley mist color when scene.fog is not yet attached
@@ -521,9 +609,63 @@ const DAY_JP_MIST_FALLBACK = new THREE.Color('#9ab2c8');
 const SCRATCH_JP_SKY_A = new THREE.Color();
 const SCRATCH_JP_SKY_B = new THREE.Color();
 const SCRATCH_JP_MIST = new THREE.Color();
+const SCRATCH_CAM_POS = new THREE.Vector3();
+
+interface JapanMoodWeights {
+  blueHour: number;
+  midnight: number;
+  dawn: number;
+  noon: number;
+  dusk: number;
+}
+
+const SCRATCH_JP_MOOD: JapanMoodWeights = {
+  blueHour: 1,
+  midnight: 0,
+  dawn: 0,
+  noon: 0,
+  dusk: 0,
+};
+
+function computeJapanMoodWeightsInto(
+  phase: number,
+  target: JapanMoodWeights,
+): JapanMoodWeights {
+  const p = wrapTimePhase(phase);
+  target.blueHour = 0;
+  target.midnight = 0;
+  target.dawn = 0;
+  target.noon = 0;
+  target.dusk = 0;
+  if (p >= 0.06 && p < 0.28) {
+    const t = smoothstep(0.06, 0.28, p);
+    target.blueHour = 1 - t;
+    target.midnight = t;
+  } else if (p >= 0.28 && p < 0.56) {
+    const t = smoothstep(0.28, 0.56, p);
+    target.midnight = 1 - t;
+    target.dawn = t;
+  } else if (p >= 0.56 && p < 0.68) {
+    const t = smoothstep(0.56, 0.68, p);
+    target.dawn = 1 - t;
+    target.noon = t;
+  } else if (p >= 0.68 && p < 0.84) {
+    const t = smoothstep(0.68, 0.84, p);
+    target.noon = 1 - t;
+    target.dusk = t;
+  } else {
+    const dist = p >= 0.84 ? p - 0.84 : p + 0.16;
+    const t = smoothstep(0, 0.22, dist);
+    target.dusk = 1 - t;
+    target.blueHour = t;
+  }
+  return target;
+}
 
 // Per-material surface flag presets: vec4(dampSheen, windSway, useLightmap, rimWeight)
 const SURFACE_FLAGS_DETAIL_EMISSIVE = new THREE.Vector4(0.0, 0.0, 0.0, 0.0);
+// Negative rimWeight (-1.0) activates the Tea Pavilion Washi Chochin warm amber gradient inside the exact same shader program (+0 programs!)
+const SURFACE_FLAGS_CHOCHIN = new THREE.Vector4(0.0, 0.0, 0.0, -1.0);
 
 function injectSafe(source: string, anchor: string, replacement: string): string {
   if (!source.includes(anchor)) {
@@ -667,6 +809,7 @@ function patchJapanMasterLookdevMaterial(
     shader.uniforms.uMistColor = uniforms.uMistColor;
     shader.uniforms.uMistStrength = uniforms.uMistStrength;
     shader.uniforms.uReducedMotion = uniforms.uReducedMotion;
+    shader.uniforms.uChochinPulse = uniforms.uChochinPulse;
     shader.uniforms.uSurfaceFlags = surfaceFlagsUniform;
 
     // --- Vertex Shader ---
@@ -792,6 +935,7 @@ uniform vec3 uRimColor;
 uniform float uRimStrength;
 uniform vec3 uMistColor;
 uniform float uMistStrength;
+uniform float uChochinPulse;
 uniform vec4 uSurfaceFlags;
 
 varying vec3 vJpWorldPos;
@@ -932,6 +1076,24 @@ if ( uSurfaceFlags.w > 0.05 ) {
   reflectedLight.indirectSpecular += uRimColor * jpRimFactor * jpSnowRimLift;
 }
 ${JAPAN_MICRO_DETAIL_FRAGMENT_SNIPPET}
+`,
+    );
+
+    // Tea Pavilion Washi Chochin enriched warm amber vertical candle gradient (AgX highlight safe, +0 programs!)
+    shader.fragmentShader = injectSafe(
+      shader.fragmentShader,
+      '#include <emissivemap_fragment>',
+      /* glsl */ `
+#include <emissivemap_fragment>
+if ( uSurfaceFlags.w < -0.5 ) {
+  float jpChochinH = clamp( ( vJpWorldPos.y - 2.10 ) / 0.50, 0.0, 1.0 );
+  float jpCandleDelta = ( jpChochinH - 0.44 ) / 0.34;
+  float jpCandleCore = exp( -( jpCandleDelta * jpCandleDelta ) );
+  vec3 jpChochinGrad = mix( vec3( 0.96, 0.62, 0.32 ), vec3( 1.14, 0.84, 0.54 ), jpCandleCore );
+  float jpPulseLift = 1.0 + uChochinPulse * 0.24;
+  totalEmissiveRadiance *= jpChochinGrad * jpPulseLift;
+  totalEmissiveRadiance = min( totalEmissiveRadiance, vec3( 1.22, 0.88, 0.48 ) );
+}
 `,
     );
 
@@ -1147,6 +1309,7 @@ if ( uMistStrength > 0.001 ) {
 
 const JAPAN_HALO_VERTEX_SHADER = /* glsl */ `
 attribute vec4 aHaloMeta; // x = group (0 lantern, 1 vending, 2 onsen mist), y = radius, z = colorMix, w = modeWeight (>=0 air halo, <0 ground pool)
+attribute vec2 aWaveMeta; // x = cascade wave index (0..14, or -1 for onsen mist), y = specialTag (1=chochin, 2=vending, 3=inariShrine, 4=onsen)
 
 uniform float uTime;
 uniform float uLanternDrive;
@@ -1155,12 +1318,18 @@ uniform float uOnsenDrive;
 uniform float uMatsuriBoost;
 uniform float uHasLightmap;
 uniform float uReducedMotion;
+uniform float uWaveAge;
+uniform float uChochinPulse;
+uniform float uVendingPulse;
+uniform float uShrinePulse;
+uniform float uOnsenPulse;
 
 varying vec2 vUv;
 varying float vIntensity;
 varying float vColorMix;
 varying float vIsPool;
 varying float vGroupId;
+varying float vReactionGlow;
 
 void main() {
   vUv = uv;
@@ -1181,17 +1350,43 @@ void main() {
     ? (groupId > 1.5 ? (0.94 + 0.06 * sin(uTime * 1.2 + seed)) : 1.0)
     : 1.0 + (0.048 * sin(uTime * 2.7 + seed) + 0.030 * cos(uTime * 4.3 - seed * 1.3)) * calm;
 
+  // Tactile Sanctuary Reaction Boosts (15-lantern 65ms golden wave + Furin Chochin + Vending + Inari + Onsen)
+  float waveBoost = 0.0;
+  if (uWaveAge >= 0.0 && aWaveMeta.x >= 0.0) {
+    float localT = uWaveAge - aWaveMeta.x * 0.065;
+    if (localT > 0.0 && localT < 1.5) {
+      float rise = smoothstep(0.0, 0.14, localT);
+      float decay = exp(-max(localT - 0.14, 0.0) * 2.55);
+      waveBoost = rise * decay;
+    }
+  }
+  float specialTag = aWaveMeta.y;
+  float chochinBoost = (specialTag > 0.5 && specialTag < 1.5) ? uChochinPulse : 0.0;
+  float vendingBoost = (specialTag > 1.5 && specialTag < 2.5) ? uVendingPulse : 0.0;
+  float shrineBoost = (specialTag > 2.5 && specialTag < 3.5) ? uShrinePulse : 0.0;
+  float onsenBoost = specialTag > 3.5 ? uOnsenPulse : 0.0;
+  float reactionGlow = clamp(
+    max(waveBoost, max(chochinBoost * 0.90, max(vendingBoost * 0.85, max(shrineBoost * 0.85, onsenBoost * 0.80)))),
+    0.0,
+    1.2
+  );
+  vReactionGlow = reactionGlow;
+
   float festivalBoost = groupId > 0.5 ? 1.0 : (1.0 + uMatsuriBoost * 0.45);
+  // Ensure daytime tactile triggers remain clearly perceptible even when ambient lanternDrive is dimmed
+  float effectiveDrive = max(baseDrive, reactionGlow * 0.62) * (1.0 + reactionGlow * 0.85);
   // When true Cycles UV2 path-traced lightmap is active, keep ground pools whisper-subtle so real contact AO shines!
   float poolLightmapAtten = vIsPool > 0.5 ? mix(1.0, 0.30, uHasLightmap) : 1.0;
-  vIntensity = baseDrive * weight * flicker * festivalBoost * poolLightmapAtten;
+  vIntensity = effectiveDrive * weight * flicker * festivalBoost * poolLightmapAtten;
 
   if (vIntensity <= 0.002) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
 
-  float effRadius = radius * (0.92 + 0.14 * clamp(baseDrive * festivalBoost, 0.0, 1.6));
+  float effRadius = radius
+    * (0.92 + 0.14 * clamp(baseDrive * festivalBoost, 0.0, 1.6))
+    * (1.0 + reactionGlow * 0.28);
 
   if (vIsPool > 0.5) {
     // Horizontal ground-hugging light pool disc on stone/gravel
@@ -1225,6 +1420,7 @@ varying float vIntensity;
 varying float vColorMix;
 varying float vIsPool;
 varying float vGroupId;
+varying float vReactionGlow;
 
 void main() {
   if (vIntensity <= 0.002) discard;
@@ -1241,7 +1437,10 @@ void main() {
     ? exp(-r2 * 3.8) * outerFeather * 0.62
     : (vGroupId > 1.5 ? exp(-r2 * 3.4) * outerFeather * 0.78 : (airCore + airMist) * outerFeather);
 
-  float alpha = min(vIsPool > 0.5 ? 0.28 : 0.40, radial * vIntensity);
+  float maxAlpha = vIsPool > 0.5
+    ? mix(0.28, 0.35, clamp(vReactionGlow, 0.0, 1.0))
+    : mix(0.40, 0.46, clamp(vReactionGlow, 0.0, 1.0));
+  float alpha = min(maxAlpha, radial * vIntensity);
   if (alpha <= 0.001) discard;
 
   // Warm glowing honey core transitioning smoothly into misty twilight amber scatter toward outer rim
@@ -1249,6 +1448,8 @@ void main() {
   vec3 lanternCol = mix(baseWarm, uFestivalCoral, clamp(vColorMix * 0.48 + uMatsuriBoost * 0.38, 0.0, 1.0));
   vec3 col = mix(lanternCol, uVendingGlow, smoothstep(0.60, 0.95, vColorMix));
   col = mix(col, uOnsenMistGlow, step(1.5, vGroupId));
+  // Golden warm kiss during cascade wave / chime / dispense / bell reactions (AgX bloom-safe!)
+  col = mix(col, vec3(1.0, 0.80, 0.44), clamp(vReactionGlow * 0.32, 0.0, 0.36) * (1.0 - step(1.5, vGroupId) * 0.6));
 
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
@@ -1262,6 +1463,29 @@ function createJapanGlowHalos() {
   const metaArray = new Float32Array(maxInstances * 4);
   const metaAttr = new THREE.InstancedBufferAttribute(metaArray, 4);
   quadGeo.setAttribute('aHaloMeta', metaAttr);
+  const waveArray = new Float32Array(maxInstances * 2);
+  const waveAttr = new THREE.InstancedBufferAttribute(waveArray, 2);
+  quadGeo.setAttribute('aWaveMeta', waveAttr);
+
+  // Compute deterministic 15-lantern cascade order radiating outward from Torii Gate [-4.2, 12.2]
+  const lanternSpecIndices: number[] = [];
+  for (let i = 0; i < JAPAN_LANTERN_GLOW_SPECS.length; i++) {
+    if (JAPAN_LANTERN_GLOW_SPECS[i]!.group !== 2) {
+      lanternSpecIndices.push(i);
+    }
+  }
+  lanternSpecIndices.sort((a, b) => {
+    const sa = JAPAN_LANTERN_GLOW_SPECS[a]!;
+    const sb = JAPAN_LANTERN_GLOW_SPECS[b]!;
+    const da = Math.hypot(sa.pos[0] - -4.2, sa.pos[2] - 12.2);
+    const db = Math.hypot(sb.pos[0] - -4.2, sb.pos[2] - 12.2);
+    if (Math.abs(da - db) > 0.05) return da - db;
+    return sa.pos[0] - sb.pos[0];
+  });
+  const waveOrderBySpec = new Int32Array(JAPAN_LANTERN_GLOW_SPECS.length).fill(-1);
+  for (let order = 0; order < lanternSpecIndices.length; order++) {
+    waveOrderBySpec[lanternSpecIndices[order]!] = order;
+  }
 
   const uniforms = {
     uTime: { value: 0 },
@@ -1271,6 +1495,11 @@ function createJapanGlowHalos() {
     uMatsuriBoost: { value: 0 },
     uHasLightmap: { value: 0 },
     uReducedMotion: { value: 0 },
+    uWaveAge: { value: -1 },
+    uChochinPulse: { value: 0 },
+    uVendingPulse: { value: 0 },
+    uShrinePulse: { value: 0 },
+    uOnsenPulse: { value: 0 },
     uWarmLantern: { value: new THREE.Color('#ffcb7d') },
     uLanternAirTail: { value: new THREE.Color('#df7c34') },
     uFestivalCoral: { value: new THREE.Color('#ff7a3c') },
@@ -1303,6 +1532,10 @@ function createJapanGlowHalos() {
 
   for (let i = 0; i < JAPAN_LANTERN_GLOW_SPECS.length; i++) {
     const spec = JAPAN_LANTERN_GLOW_SPECS[i]!;
+    const waveOrder = waveOrderBySpec[i]!;
+    // Tag special landmarks: 1=Tea Pavilion Chochin (idx 11), 2=Vending (idx 10), 3=Inari Shrine (idx 12,13), 4=Onsen (idx 15)
+    const specialTag =
+      i === 11 ? 1 : i === 10 ? 2 : i === 12 || i === 13 ? 3 : spec.group === 2 ? 4 : 0;
 
     // 1. Camera-facing lantern / Onsen volumetric mist halo
     dummy.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
@@ -1314,6 +1547,8 @@ function createJapanGlowHalos() {
     metaArray[idx * 4 + 1] = spec.haloRadius;
     metaArray[idx * 4 + 2] = spec.colorMix;
     metaArray[idx * 4 + 3] = spec.weight;
+    waveArray[idx * 2] = waveOrder;
+    waveArray[idx * 2 + 1] = specialTag;
     idx += 1;
 
     // 2. Ground-hugging light pool directly beneath lantern (skipped when poolRadius <= 0)
@@ -1325,6 +1560,8 @@ function createJapanGlowHalos() {
       metaArray[idx * 4 + 1] = spec.poolRadius;
       metaArray[idx * 4 + 2] = spec.colorMix;
       metaArray[idx * 4 + 3] = -(spec.weight * 0.62);
+      waveArray[idx * 2] = waveOrder;
+      waveArray[idx * 2 + 1] = specialTag;
       idx += 1;
     }
   }
@@ -1332,6 +1569,7 @@ function createJapanGlowHalos() {
   mesh.count = idx;
   mesh.instanceMatrix.needsUpdate = true;
   metaAttr.needsUpdate = true;
+  waveAttr.needsUpdate = true;
 
   return {
     mesh,
@@ -1384,6 +1622,7 @@ function createKoiPondWaterMaterial(lookdevUniforms: SharedJapanLookdevUniforms)
     uWinterWeight: { value: 0 },
     uLanternDrive: { value: 1 },
     uMatsuriBoost: { value: 0 },
+    uKoiSurge: { value: 0 },
     uReducedMotion: { value: 0 },
     uMistColor: lookdevUniforms.uMistColor,
     uMistStrength: lookdevUniforms.uMistStrength,
@@ -1421,6 +1660,7 @@ function createKoiPondWaterMaterial(lookdevUniforms: SharedJapanLookdevUniforms)
       uniform float uWinterWeight;
       uniform float uLanternDrive;
       uniform float uMatsuriBoost;
+      uniform float uKoiSurge;
       uniform float uReducedMotion;
       uniform vec3 uMistColor;
       uniform float uMistStrength;
@@ -1460,8 +1700,9 @@ function createKoiPondWaterMaterial(lookdevUniforms: SharedJapanLookdevUniforms)
         float dA = length(rCenterA);
         float dB = length(rCenterB);
 
-        float ringA = sin(dA * 7.8 - t * 1.85) * exp(-dA * 0.34);
-        float ringB = sin(dB * 9.2 - t * 2.15 + 1.4) * exp(-dB * 0.38);
+        float surgeAmp = 1.0 + 0.55 * uKoiSurge;
+        float ringA = sin(dA * 7.8 - t * (1.85 + 0.55 * uKoiSurge)) * exp(-dA * 0.34) * surgeAmp;
+        float ringB = sin(dB * 9.2 - t * (2.15 + 0.65 * uKoiSurge) + 1.4) * exp(-dB * 0.38) * surgeAmp;
 
         vec2 dir1 = vec2(0.84, 0.54);
         vec2 dir2 = vec2(-0.58, 0.81);
@@ -1471,8 +1712,8 @@ function createKoiPondWaterMaterial(lookdevUniforms: SharedJapanLookdevUniforms)
         float w3 = dot(vWorldPos.xz, dir3) * 14.5 + t * 1.95;
 
         vec2 slope = (
-          (rCenterA / max(dA, 0.04)) * (cos(dA * 7.8 - t * 1.85) * exp(-dA * 0.34) * 0.044)
-          + (rCenterB / max(dB, 0.04)) * (cos(dB * 9.2 - t * 2.15 + 1.4) * exp(-dB * 0.38) * 0.038)
+          (rCenterA / max(dA, 0.04)) * (cos(dA * 7.8 - t * (1.85 + 0.55 * uKoiSurge)) * exp(-dA * 0.34) * 0.044 * surgeAmp)
+          + (rCenterB / max(dB, 0.04)) * (cos(dB * 9.2 - t * (2.15 + 0.65 * uKoiSurge) + 1.4) * exp(-dB * 0.38) * 0.038 * surgeAmp)
           + dir1 * (cos(w1) * 0.028)
           + dir2 * (cos(w2) * 0.024)
           + dir3 * (cos(w3) * 0.015)
@@ -1511,6 +1752,12 @@ function createKoiPondWaterMaterial(lookdevUniforms: SharedJapanLookdevUniforms)
         float bridgeReflMask = bridgeFootX * bridgeFootZ * (0.65 + 0.35 * sin(w2 * 1.3 + t * 0.8));
         vec3 bridgeRefl = vec3(0.24, 0.048, 0.024) * bridgeReflMask * mix(0.28, 0.46, uDayFactor);
 
+        // +0.08 warm golden bridge-under-arch Fresnel lift so swimming Koi pop jewel-like under Taiko-bashi!
+        float archUnderMask = (1.0 - smoothstep(0.65, 2.05, abs(vWorldPos.x - 10.6)))
+                            * (1.0 - smoothstep(0.55, 1.85, abs(vWorldPos.z - 4.85)));
+        float archFresnelLift = (0.35 + 0.65 * fresnel) * archUnderMask * (0.62 + 0.38 * uLanternDrive);
+        vec3 archGoldenLift = vec3(1.06, 0.68, 0.24) * (0.08 * archFresnelLift) * (1.0 + 0.45 * uKoiSurge);
+
         vec3 moonSunDir = normalize(mix(vec3(-0.35, 0.72, -0.58), vec3(0.45, 0.80, 0.35), uDayFactor));
         float skySpec = pow(max(dot(N, normalize(moonSunDir + V)), 0.0001), 84.0) * (0.20 + 0.34 * uDayFactor);
 
@@ -1518,14 +1765,17 @@ function createKoiPondWaterMaterial(lookdevUniforms: SharedJapanLookdevUniforms)
         float lanternStrength = uLanternDrive * (0.85 + 0.45 * uMatsuriBoost) * (1.0 - 0.55 * uDayFactor);
         vec3 lanternReflections = amberGlintCol
           * (streakChochin * 1.25 + streakPathN * 0.92 + streakPathS * 0.78)
-          * lanternStrength;
+          * (lanternStrength + 0.24 * uKoiSurge);
 
-        // Subtle animated caustic shimmer along ripple crests
+        // Subtle animated caustic shimmer along ripple crests + joyful golden ripple boost on Shishi clack
         float crest = pow(clamp(0.5 + 0.5 * (ringA + ringB) * 0.65, 0.0, 1.0), 3.0);
+        vec3 koiSurgeRipple = vec3(1.18, 0.78, 0.26) * crest * (0.14 * uKoiSurge);
         vec3 finalCol = mix(bodyCol, skyRefl, schlick * 0.44)
           + bridgeRefl
+          + archGoldenLift
           + skyRefl * (skySpec + crest * 0.04)
-          + lanternReflections;
+          + lanternReflections
+          + koiSurgeRipple;
         finalCol *= (1.0 - 0.28 * smoothstep(0.84, 1.06, edgeDist));
 
         // Synced Kyoto valley mist along distant water surfaces (pushed past 16m to avoid double-fog wash)
@@ -1798,10 +2048,10 @@ function createOnsenSteamPlume(initialMobile: boolean) {
         );
 
         vec4 mvPos = modelViewMatrix * vec4(position + offset, 1.0);
-        float coldGrow = mix(0.92, 1.24, clamp((uSteamBoost - 1.0) / 0.65, 0.0, 1.0));
+        float coldGrow = mix(0.92, 1.44, clamp((uSteamBoost - 1.0) / 1.45, 0.0, 1.0));
         float lifeGrow = 0.55 + 0.72 * pow(max(t, 0.0001), 0.65);
         float distScale = clamp(12.0 / max(1.8, -mvPos.z), 0.35, 2.2);
-        gl_PointSize = clamp(aSteam.z * lifeGrow * coldGrow * distScale * uPixelRatio * (0.65 + 0.35 * steamActive), 6.0, 118.0);
+        gl_PointSize = clamp(aSteam.z * lifeGrow * coldGrow * distScale * uPixelRatio * (0.65 + 0.35 * steamActive), 6.0, 134.0);
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -1830,7 +2080,8 @@ function createOnsenSteamPlume(initialMobile: boolean) {
         float vapor = jpFbm3(nUv);
         float wisp = smoothstep(0.26, 0.86, vapor * 0.75 + radial * 0.35);
 
-        float alpha = clamp(radial * lifeEnv * wisp * 0.25 * uSteamBoost * steamActive, 0.0, 0.44);
+        float maxSteamAlpha = mix(0.44, 0.58, smoothstep(1.5, 2.4, uSteamBoost));
+        float alpha = clamp(radial * lifeEnv * wisp * 0.25 * uSteamBoost * steamActive, 0.0, maxSteamAlpha);
         if (alpha <= 0.002) discard;
 
         vec3 warmGeothermal = vec3(0.92, 0.88, 0.82);
@@ -1998,6 +2249,208 @@ async function loadJapanGlbWithFallback(
   }
 }
 
+function isValidCinemaChapterId(value: unknown): value is CinemaChapterId {
+  return (
+    value === 'panorama' ||
+    value === 'torii_vending' ||
+    value === 'tea_zen' ||
+    value === 'inari_shrine' ||
+    value === 'onsen_bamboo' ||
+    value === 'nordic_cabin'
+  );
+}
+
+function readFiniteVec3(
+  value: unknown,
+  fallback: readonly [number, number, number],
+): readonly [number, number, number] {
+  if (
+    Array.isArray(value) &&
+    value.length >= 3 &&
+    Number.isFinite(Number(value[0])) &&
+    Number.isFinite(Number(value[1])) &&
+    Number.isFinite(Number(value[2]))
+  ) {
+    return [Number(value[0]), Number(value[1]), Number(value[2])];
+  }
+  return fallback;
+}
+
+/**
+ * Hydrates exported Blender `Japan_Cameras_POIs` Empty transforms & glTF `extras`
+ * (`Cam_Story_00..05`, `Cam_Target_00..05`, `POI_01_Torii..POI_06_Onsen`).
+ * Gracefully returns `{ hydrated: false, ... }` when an older GLB omits the anchor group.
+ */
+function extractJapanBlenderAnchors(root: THREE.Object3D): JapanBlenderAnchors {
+  const group = root.getObjectByName('Japan_Cameras_POIs');
+  if (!group) {
+    return {
+      hydrated: false,
+      groupName: 'Japan_Cameras_POIs',
+      cameras: {},
+      cameraList: [],
+      pois: {},
+      poiList: [],
+      nodes: {},
+    };
+  }
+
+  root.updateMatrixWorld(true);
+  const scratchPos = new THREE.Vector3();
+  const nodes: Record<string, JapanBlenderAnchorNode> = {};
+  const storyCamByIndex = new Map<
+    number,
+    {
+      readonly name: string;
+      readonly pos: readonly [number, number, number];
+      readonly userData: Record<string, unknown>;
+    }
+  >();
+  const storyTargetByIndex = new Map<
+    number,
+    {
+      readonly name: string;
+      readonly pos: readonly [number, number, number];
+      readonly userData: Record<string, unknown>;
+    }
+  >();
+  const storyTargetByChapter = new Map<
+    CinemaChapterId,
+    {
+      readonly name: string;
+      readonly pos: readonly [number, number, number];
+    }
+  >();
+
+  const pois: Partial<Record<SanctuaryPoiId, JapanBlenderPoiAnchor>> = {};
+  const poiList: JapanBlenderPoiAnchor[] = [];
+
+  for (let i = 0; i < group.children.length; i++) {
+    const child = group.children[i]!;
+    const nodeName = child.name || '';
+    if (!nodeName) continue;
+
+    child.getWorldPosition(scratchPos);
+    if (
+      !Number.isFinite(scratchPos.x) ||
+      !Number.isFinite(scratchPos.y) ||
+      !Number.isFinite(scratchPos.z)
+    ) {
+      continue;
+    }
+
+    const worldPos: readonly [number, number, number] = [
+      scratchPos.x,
+      scratchPos.y,
+      scratchPos.z,
+    ];
+    const extras: Record<string, unknown> =
+      child.userData && typeof child.userData === 'object'
+        ? { ...(child.userData as Record<string, unknown>) }
+        : {};
+    nodes[nodeName] = {
+      name: nodeName,
+      position: worldPos,
+      userData: extras,
+    };
+
+    const camMatch = /^Cam_Story_(\d+)$/.exec(nodeName);
+    if (camMatch) {
+      const idx = Number.parseInt(camMatch[1]!, 10);
+      storyCamByIndex.set(idx, { name: nodeName, pos: worldPos, userData: extras });
+      continue;
+    }
+
+    const tgtMatch = /^Cam_Target_(\d+)$/.exec(nodeName);
+    if (tgtMatch) {
+      const idx = Number.parseInt(tgtMatch[1]!, 10);
+      storyTargetByIndex.set(idx, { name: nodeName, pos: worldPos, userData: extras });
+      const chExtra = extras.chapterId;
+      if (isValidCinemaChapterId(chExtra)) {
+        storyTargetByChapter.set(chExtra, { name: nodeName, pos: worldPos });
+      }
+      continue;
+    }
+
+    if (nodeName.startsWith('POI_')) {
+      const rawPoiId = extras.poiId;
+      const contractFallback = getSanctuaryPoiByNodeName(nodeName);
+      const poiId: SanctuaryPoiId | null = isSanctuaryPoiId(rawPoiId)
+        ? rawPoiId
+        : contractFallback?.id ?? null;
+      if (!poiId) continue;
+
+      const spec = SANCTUARY_POIS_BY_ID[poiId];
+      const chapterId: CinemaChapterId = isValidCinemaChapterId(extras.chapterId)
+        ? extras.chapterId
+        : spec.chapterId;
+      const halfExtents = readFiniteVec3(extras.halfExtents, spec.halfExtents);
+      const rawFov = Number(extras.fov);
+      const fov = Number.isFinite(rawFov) && rawFov > 15 && rawFov < 90 ? rawFov : spec.focusFov;
+
+      const entry: JapanBlenderPoiAnchor = {
+        poiId,
+        nodeName,
+        chapterId,
+        center: worldPos,
+        position: worldPos,
+        halfExtents,
+        fov,
+        userData: extras,
+      };
+      pois[poiId] = entry;
+      poiList.push(entry);
+    }
+  }
+
+  const cameras: Partial<Record<CinemaChapterId, JapanBlenderCameraAnchor>> = {};
+  const cameraList: JapanBlenderCameraAnchor[] = [];
+  const sortedCamIndices = Array.from(storyCamByIndex.keys()).sort((a, b) => a - b);
+
+  for (let i = 0; i < sortedCamIndices.length; i++) {
+    const idx = sortedCamIndices[i]!;
+    const camEntry = storyCamByIndex.get(idx)!;
+    const rawChapter = camEntry.userData.chapterId;
+    const chapterId: CinemaChapterId | null = isValidCinemaChapterId(rawChapter)
+      ? rawChapter
+      : CINEMA_CHAPTER_ORDER[idx] ?? null;
+    if (!chapterId) continue;
+
+    const tgtEntry =
+      storyTargetByIndex.get(idx) ?? storyTargetByChapter.get(chapterId);
+    if (!tgtEntry) continue;
+
+    const rawFov = Number(camEntry.userData.fov);
+    const fov = Number.isFinite(rawFov) && rawFov > 15 && rawFov < 90 ? rawFov : 42.0;
+
+    const entry: JapanBlenderCameraAnchor = {
+      index: idx,
+      chapterId,
+      cameraNode: camEntry.name,
+      targetNode: tgtEntry.name,
+      pos: camEntry.pos,
+      target: tgtEntry.pos,
+      fov,
+      userData: camEntry.userData,
+    };
+    cameras[chapterId] = entry;
+    cameraList.push(entry);
+  }
+
+  // Hide empty anchor hierarchy after extracting world positions to skip per-frame traversal
+  group.visible = false;
+
+  return {
+    hydrated: cameraList.length > 0 || poiList.length > 0,
+    groupName: 'Japan_Cameras_POIs',
+    cameras,
+    cameraList,
+    pois,
+    poiList,
+    nodes,
+  };
+}
+
 export async function loadJapanSanctuary(
   baseUrl?: string,
   options?: { isMobile?: boolean; qualityMode?: 'eco' | 'ultra' },
@@ -2065,11 +2518,14 @@ export async function loadJapanSanctuary(
     uMistColor: { value: NIGHT_JP_MIST_FALLBACK.clone() },
     uMistStrength: { value: 0.18 },
     uReducedMotion: { value: 0 },
+    uChochinPulse: { value: 0 },
   };
 
   const root = gltf.scene;
   root.name = 'Japan_Sanctuary_Root';
   root.updateMatrixWorld(true);
+
+  const blenderAnchors = extractJapanBlenderAnchors(root);
 
   const props: Partial<Record<JapanPropName, THREE.Object3D>> = {};
   const propSet = new Set<THREE.Object3D>();
@@ -2239,11 +2695,12 @@ export async function loadJapanSanctuary(
           mat.emissiveIntensity > 0.25)
       ) {
         hasEmissive = true;
-        const key = `${bucket}::${mat.uuid}`;
+        const isChochinMesh = name.includes('Chochin') || parentName.includes('Chochin');
+        const key = isChochinMesh ? `chochin::${mat.uuid}` : `${bucket}::${mat.uuid}`;
         let isolated = isolatedEmissiveCache.get(key);
         if (!isolated) {
           isolated = mat.clone();
-          isolated.name = `${mat.name || 'Mat_JP_Emissive'}__${bucket}`;
+          isolated.name = `${mat.name || 'Mat_JP_Emissive'}__${isChochinMesh ? 'chochin' : bucket}`;
           delete isolated.userData.__japanLookdevPatched;
           isolated.onBeforeCompile = THREE.Material.prototype.onBeforeCompile;
           // Textured emissives (Vending display & Chochin) ALWAYS stay AgX tone-mapped AND share
@@ -2255,7 +2712,7 @@ export async function loadJapanSanctuary(
               isolated,
               activeLightmapTex,
               lookdevUniforms,
-              SURFACE_FLAGS_DETAIL_EMISSIVE,
+              isChochinMesh ? SURFACE_FLAGS_CHOCHIN : SURFACE_FLAGS_DETAIL_EMISSIVE,
               true,
             );
           }
@@ -2534,12 +2991,41 @@ export async function loadJapanSanctuary(
   const microVfx = createJapanMicroVfx(preferMobile, { mountOnMobile: false });
   microVfx.attachTo(root);
 
+  // Live 256x256 Retro Jihanki Display (`vendingCanvas.ts`) mounted on `Emissive_JP_Vending_Display`.
+  // Clones the already-patched `'japan-master-lookdev-v1'` material -> strictly +0 shader programs & +0 draw calls!
+  const vendingDisplayMesh = findNamedMesh(
+    japanEmissiveGroup ?? undefined,
+    root,
+    'Emissive_JP_Vending_Display',
+  );
+  const vendingDisplay: VendingDisplayController | null = vendingDisplayMesh
+    ? createVendingDisplayController(vendingDisplayMesh)
+    : null;
+
   // Optional tiny meshes hidden only in wide isometric diorama (100% visible when < 18m close)
   const vendingGlassMesh = findNamedMesh(props.Prop_Vending_Machine, root, 'Vending_Showcase_Glass');
   const onsenGlowMesh = findNamedMesh(japanEmissiveGroup ?? undefined, root, 'Emissive_JP_Onsen_Glow');
   const waterTricklesGlassMesh = findNamedMesh(japanWaterGroup ?? undefined, root, 'Japan_Water_Trickles_Glass');
   const shishiStandMesh = findNamedMesh(props.Prop_Shishi_Odoshi, root, 'Shishi_Odoshi_Stand');
   const jizoSculptMesh = findNamedMesh(props.Prop_Jizo_Shrine, root, 'Jizo_Shrine_Sculpt');
+
+  // Resolve live Blender detail pivots (`Furin_WindChime_Pivot` & `Ukibune_Sake_Tray_Pivot`) under `Japan_Dynamic`
+  const furinPivot = findExactPivotNode(
+    japanDynamicGroup ?? undefined,
+    root,
+    'Furin_WindChime_Pivot',
+  );
+  const furinBaseRotX = furinPivot ? furinPivot.rotation.x : 0;
+  const furinBaseRotZ = furinPivot ? furinPivot.rotation.z : 0;
+
+  const ukibunePivot = findExactPivotNode(
+    japanDynamicGroup ?? undefined,
+    root,
+    'Ukibune_Sake_Tray_Pivot',
+  );
+  const ukibuneBasePosY = ukibunePivot ? ukibunePivot.position.y : 0.22;
+  const ukibuneBaseRotX = ukibunePivot ? ukibunePivot.rotation.x : 0;
+  const ukibuneBaseRotZ = ukibunePivot ? ukibunePivot.rotation.z : 0;
 
   // Resolve 5 Swimming Koi (`Koi_Fish_0..4`)
   const koiConfigs: KoiOrbitConfig[] = [];
@@ -2637,14 +3123,25 @@ export async function loadJapanSanctuary(
     void DEFAULT_CRANE_POSITIONS;
   }
 
-  // Animation state (zero per-frame heap allocations)
+  // Animation & 6-Tactile-Reaction state (zero per-frame heap allocations)
   let initialized = false;
   let lastRawTime = 0;
   let motionTime = 0;
+  let koiSwimTime = 0;
   let steamMotionTime = 0;
   let shishiTimer = 0;
   let suzuSwingEnergy = 0;
   let suzuSwingPhase = 0;
+  let lanternWaveAge = -1;
+  let furinRingTau = -1;
+  let chochinPulseTimer = 0;
+  let koiSurgeTimer = 0;
+  let onsenSurgeTau = -1;
+  let vendingPulseTimer = 0;
+  let shrinePulseTimer = 0;
+  let inariBurstActiveTimer = 0;
+  let currentDrinkIndex = 0;
+  let lastSyncedDrinkIndex = 0;
   let effectiveLanternDrive = 1;
   let effectiveMatsuriBoost = 0;
   let effectiveOnsenSteam = 1;
@@ -2656,15 +3153,51 @@ export async function loadJapanSanctuary(
   let wasIndoorCulled = false;
   let onsenDistCulled = true;
   let wideMicroVfxDistCulled = true;
-
-  const triggerSuzuBell = (): void => {
-    suzuSwingEnergy = 1.0;
-    suzuSwingPhase = 0.04;
+  const microVfxOptsScratch: { fireflyIntensity: number; koiRippleBoost: number } = {
+    fireflyIntensity: 1,
+    koiRippleBoost: 1,
   };
 
+  // 1) Torii Gate: 15-lantern warm golden wave (65ms per lantern across Japan_Glow_Halos, +0 calls/programs)
+  const triggerToriiLanternWave = (): void => {
+    lanternWaveAge = 0;
+    glowHalos.uniforms.uWaveAge.value = 0;
+  };
+
+  // 2) Tea Pavilion: Brass Furin wind-chime ring burst + gentle warm Chochin glow pulse
+  const triggerFurinChime = (): void => {
+    furinRingTau = 0;
+    chochinPulseTimer = CHOCHIN_PULSE_DURATION_SEC;
+  };
+
+  // 3) Zen Garden: Shishi-odoshi bamboo clack + 4s joyful Koi Pond swim speed & golden ripple surge
   const triggerShishiClack = (): void => {
     // Jump directly to the tip-down strike phase inside the 9s cycle
     shishiTimer = SHISHI_FILL_SECONDS;
+    koiSurgeTimer = KOI_SURGE_DURATION_SEC;
+  };
+
+  // 4) Inari Shrine: Swing brass Suzu bell + 12-firefly golden burst in japanMicroVfx (+0 calls/programs)
+  const triggerSuzuBell = (): void => {
+    suzuSwingEnergy = 1.0;
+    suzuSwingPhase = 0.04;
+    shrinePulseTimer = SHRINE_PULSE_DURATION_SEC;
+    inariBurstActiveTimer = 3.85;
+    microVfx.triggerInariFireflyBurst();
+  };
+
+  // 5) Yuzu Onsen: 2.2x geothermal steam plume surge for 4.5s + bob floating Ukibune sake tray
+  const triggerOnsenSurge = (): void => {
+    onsenSurgeTau = 0;
+  };
+
+  // 6) Retro Jihanki: Immediate live 256x256 vendingCanvas redraw + warm dispense pulse
+  const selectVendingDrink = (index: number): void => {
+    if (!Number.isFinite(index)) return;
+    currentDrinkIndex = Math.trunc(index);
+    lastSyncedDrinkIndex = currentDrinkIndex;
+    vendingPulseTimer = VENDING_PULSE_DURATION_SEC;
+    vendingDisplay?.selectDrink(currentDrinkIndex);
   };
 
   const triggerCraneBurst = (_index: number): void => {
@@ -2677,6 +3210,7 @@ export async function loadJapanSanctuary(
       initialized = true;
       lastRawTime = params.time;
       motionTime = params.time;
+      koiSwimTime = params.time;
       steamMotionTime = params.time;
       effectiveLanternDrive = params.lanternsLit ? 1 : 0;
       effectiveMatsuriBoost = params.matsuriFestival ? 1 : 0;
@@ -2693,7 +3227,91 @@ export async function loadJapanSanctuary(
     const motionScale = params.reducedMotion ? 0.15 : 1.0;
     motionTime += stepDt * motionScale;
 
-    const dayFactor = clamp01(params.dayFactor);
+    // Advance 6 tactile sanctuary reaction timers (zero allocations)
+    if (lanternWaveAge >= 0) {
+      lanternWaveAge += stepDt;
+      if (lanternWaveAge >= LANTERN_WAVE_DURATION_SEC) {
+        lanternWaveAge = -1;
+      }
+    }
+    if (furinRingTau >= 0) {
+      furinRingTau += stepDt;
+      if (furinRingTau >= FURIN_RING_DURATION_SEC) {
+        furinRingTau = -1;
+      }
+    }
+    if (chochinPulseTimer > 0) {
+      chochinPulseTimer = Math.max(0, chochinPulseTimer - stepDt);
+    }
+    if (koiSurgeTimer > 0) {
+      koiSurgeTimer = Math.max(0, koiSurgeTimer - stepDt);
+    }
+    if (onsenSurgeTau >= 0) {
+      onsenSurgeTau += stepDt;
+      if (onsenSurgeTau >= ONSEN_SURGE_DURATION_SEC) {
+        onsenSurgeTau = -1;
+      }
+    }
+    if (vendingPulseTimer > 0) {
+      vendingPulseTimer = Math.max(0, vendingPulseTimer - stepDt);
+    }
+    if (shrinePulseTimer > 0) {
+      shrinePulseTimer = Math.max(0, shrinePulseTimer - stepDt);
+    }
+    if (inariBurstActiveTimer > 0) {
+      inariBurstActiveTimer = Math.max(0, inariBurstActiveTimer - stepDt);
+    }
+
+    // Smooth envelopes for each active tactile reaction
+    const chochinPulseEnv =
+      chochinPulseTimer > 0
+        ? Math.sin((chochinPulseTimer / CHOCHIN_PULSE_DURATION_SEC) * Math.PI)
+        : 0;
+    const koiSurgeEnv =
+      koiSurgeTimer > 0
+        ? smoothstep(0, 0.45, KOI_SURGE_DURATION_SEC - koiSurgeTimer) *
+          smoothstep(0, 1.15, koiSurgeTimer)
+        : 0;
+    const onsenSurgeEnv =
+      onsenSurgeTau >= 0
+        ? smoothstep(0, 0.35, onsenSurgeTau) *
+          (1.0 - smoothstep(ONSEN_SURGE_DURATION_SEC - 1.1, ONSEN_SURGE_DURATION_SEC, onsenSurgeTau))
+        : 0;
+    const vendingPulseEnv =
+      vendingPulseTimer > 0
+        ? Math.sin((vendingPulseTimer / VENDING_PULSE_DURATION_SEC) * Math.PI * 0.5)
+        : 0;
+    const shrinePulseEnv =
+      shrinePulseTimer > 0
+        ? Math.sin((shrinePulseTimer / SHRINE_PULSE_DURATION_SEC) * Math.PI)
+        : 0;
+    const lanternWaveGlobalEnv =
+      lanternWaveAge >= 0
+        ? smoothstep(0, 0.25, lanternWaveAge) *
+          (1.0 - smoothstep(LANTERN_WAVE_DURATION_SEC - 0.9, LANTERN_WAVE_DURATION_SEC, lanternWaveAge))
+        : 0;
+
+    koiSwimTime += stepDt * motionScale * (1.0 + 1.35 * koiSurgeEnv);
+
+    // Continuous diurnal `timePhase` evaluation (100% backward compatible when omitted!)
+    const hasTimePhase =
+      params.timePhase !== undefined && Number.isFinite(params.timePhase);
+    const atm = hasTimePhase
+      ? evaluateTimePhaseAtmosphere(params.timePhase!)
+      : null;
+    const isLegacyToggleRamp =
+      atm !== null &&
+      (Math.abs(atm.phase - 0.6) < 1e-4 || Math.abs(atm.phase - 0.06) < 1e-4) &&
+      Math.abs(clamp01(params.dayFactor) - atm.dayFactor) > 0.01;
+    const dayFactor =
+      atm !== null && !isLegacyToggleRamp
+        ? clamp01(atm.dayFactor)
+        : clamp01(params.dayFactor);
+    const mood =
+      atm !== null && !isLegacyToggleRamp
+        ? computeJapanMoodWeightsInto(atm.phase, SCRATCH_JP_MOOD)
+        : null;
+
     const seasonWrapped = wrapSeason(params.seasonValue);
     const winterWeight =
       seasonWrapped < 2.0
@@ -2706,7 +3324,9 @@ export async function loadJapanSanctuary(
         ? 1.0 - Math.min(1.0, Math.abs(seasonWrapped - 2.0))
         : 0.0;
 
-    // 1. Smart Indoor LOD Culling (strictly inside Nordic cabin) + Wide Isometric Tiny-Submesh LOD (-7 calls)
+    // 1. Smart Indoor LOD Culling (strictly inside Nordic cabin) + Wide Isometric Tiny-Submesh LOD
+    //    CRITICAL MOBILE DRAW-CALL GUARD: Furin hidden >= 18m wide overview (`hideTinyInWideDiorama`);
+    //    Ukibune hidden >= 18m Mobile Eco wide overview (`hideMobileWideExtras`; always visible on Desktop Ultra & < 18m!).
     const hideTinyInWideDiorama = params.viewMode === 'isometric';
     const hideMobileWideExtras = params.singlePass && hideTinyInWideDiorama;
     for (let i = 0; i < koiConfigs.length; i++) {
@@ -2720,6 +3340,9 @@ export async function loadJapanSanctuary(
     }
     if (shishiArmPivot && shishiArmPivot.visible === hideTinyInWideDiorama) {
       shishiArmPivot.visible = !hideTinyInWideDiorama;
+    }
+    if (furinPivot && furinPivot.visible === hideTinyInWideDiorama) {
+      furinPivot.visible = !hideTinyInWideDiorama;
     }
     if (vendingGlassMesh && vendingGlassMesh.visible === hideTinyInWideDiorama) {
       vendingGlassMesh.visible = !hideTinyInWideDiorama;
@@ -2735,6 +3358,9 @@ export async function loadJapanSanctuary(
     }
     if (jizoSculptMesh && jizoSculptMesh.visible === hideTinyInWideDiorama) {
       jizoSculptMesh.visible = !hideTinyInWideDiorama;
+    }
+    if (ukibunePivot && ukibunePivot.visible === hideMobileWideExtras) {
+      ukibunePivot.visible = !hideMobileWideExtras;
     }
     if (onsenWaterMesh && onsenWaterMesh.visible === hideMobileWideExtras) {
       onsenWaterMesh.visible = !hideMobileWideExtras;
@@ -2788,11 +3414,25 @@ export async function loadJapanSanctuary(
       effectiveOnsenSteam = targetSteam;
     }
 
-    // Brighter lantern halos & pools at night + during Matsuri Lantern Festival
-    const nightBoost = 1.0 - 0.72 * dayFactor;
-    const lanternDrive = effectiveLanternDrive * nightBoost;
-    const vendingDrive = 0.24 + 0.86 * (1.0 - dayFactor);
-    const onsenHaloDrive = effectiveOnsenSteam * (0.35 + 0.65 * (1.0 - dayFactor));
+    // Diurnal lantern & warm GI modulation (vivid at Blue Hour & Midnight, romantic at Dusk 0.84, auto-dimmed at Dawn/Noon)
+    const phaseLanternScale =
+      mood !== null && atm !== null
+        ? clamp01(
+            Math.max(
+              atm.lanternIntensity,
+              mood.blueHour * 1.0 +
+                mood.midnight * 1.0 +
+                mood.dusk * 0.68 +
+                mood.dawn * 0.24,
+            ),
+          )
+        : 1.0 - 0.72 * dayFactor;
+    const lanternDrive = effectiveLanternDrive * phaseLanternScale;
+    const vendingDrive = 0.24 + 0.86 * (1.0 - dayFactor * 0.85);
+    const onsenHaloDrive =
+      effectiveOnsenSteam *
+      (0.35 + 0.65 * Math.max(1.0 - dayFactor, mood ? mood.dusk * 0.6 : 0)) *
+      (1.0 + 0.45 * onsenSurgeEnv);
 
     glowHalos.uniforms.uTime.value = motionTime;
     glowHalos.uniforms.uLanternDrive.value = lanternDrive;
@@ -2800,8 +3440,22 @@ export async function loadJapanSanctuary(
     glowHalos.uniforms.uOnsenDrive.value = onsenHaloDrive;
     glowHalos.uniforms.uMatsuriBoost.value = effectiveMatsuriBoost;
     glowHalos.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
+    glowHalos.uniforms.uWaveAge.value = lanternWaveAge;
+    glowHalos.uniforms.uChochinPulse.value = chochinPulseEnv;
+    glowHalos.uniforms.uVendingPulse.value = vendingPulseEnv;
+    glowHalos.uniforms.uShrinePulse.value = shrinePulseEnv;
+    glowHalos.uniforms.uOnsenPulse.value = onsenSurgeEnv;
+    const hasHaloReaction =
+      lanternWaveAge >= 0 ||
+      chochinPulseEnv > 0.004 ||
+      vendingPulseEnv > 0.004 ||
+      shrinePulseEnv > 0.004 ||
+      onsenSurgeEnv > 0.004;
     glowHalos.mesh.visible =
-      lanternDrive > 0.004 || vendingDrive > 0.004 || onsenHaloDrive > 0.004;
+      hasHaloReaction ||
+      lanternDrive > 0.004 ||
+      vendingDrive > 0.004 ||
+      onsenHaloDrive > 0.004;
 
     // 2B. Sync Master Look-Dev Cycles UV2 RGB Lightmap, Moonlit Rim & Kyoto Valley Mist uniforms (0 allocations!)
     const seasonIdxA = Math.floor(seasonWrapped) % 4;
@@ -2815,22 +3469,61 @@ export async function loadJapanSanctuary(
       DAY_JP_SKY_STRENGTH[seasonIdxB]! * seasonFrac;
     const nightSkyStr = NIGHT_JP_SKY_STRENGTH + winterWeight * 0.10;
 
-    lookdevUniforms.uMotionTime.value = motionTime;
-    lookdevUniforms.uDayFactor.value = dayFactor;
-    lookdevUniforms.uWinterWeight.value = winterWeight;
-    lookdevUniforms.uLanternDrive.value = effectiveLanternDrive;
-    lookdevUniforms.uMatsuriBoost.value = effectiveMatsuriBoost;
-    lookdevUniforms.uLanternBounceStrength.value = params.singlePass ? 3.55 : 3.25;
+    let skyBounceStrength = nightSkyStr + (daySkyStr - nightSkyStr) * dayFactor;
+    let lanternBounceBase = params.singlePass ? 3.55 : 3.25;
+    let effectiveLookdevDay = dayFactor;
+
     lookdevUniforms.uSkyBounceColor.value
       .copy(NIGHT_JP_SKY_BOUNCE)
       .lerp(SCRATCH_JP_SKY_A, dayFactor);
-    lookdevUniforms.uSkyBounceStrength.value =
-      nightSkyStr + (daySkyStr - nightSkyStr) * dayFactor;
     lookdevUniforms.uRimColor.value
       .copy(NIGHT_JP_RIM_COLOR)
       .lerp(DAY_JP_RIM_COLOR, dayFactor);
+
+    if (mood && atm) {
+      if (mood.midnight > 0.001) {
+        lookdevUniforms.uSkyBounceColor.value.lerp(MIDNIGHT_JP_SKY_BOUNCE, mood.midnight * 0.78);
+        lookdevUniforms.uRimColor.value.lerp(MIDNIGHT_JP_RIM_COLOR, mood.midnight * 0.72);
+      }
+      if (mood.dawn > 0.001) {
+        lookdevUniforms.uSkyBounceColor.value.lerp(DAWN_JP_SKY_BOUNCE, mood.dawn * 0.58);
+        lookdevUniforms.uRimColor.value.lerp(DAWN_JP_RIM_COLOR, mood.dawn * 0.70);
+      }
+      if (mood.dusk > 0.001) {
+        lookdevUniforms.uSkyBounceColor.value.lerp(DUSK_JP_SKY_BOUNCE, mood.dusk * 0.72);
+        lookdevUniforms.uRimColor.value.lerp(DUSK_JP_RIM_COLOR, mood.dusk * 0.78);
+      }
+      const skyScale =
+        1.0 * mood.blueHour +
+        Math.max(0.55, atm.skyBounceWeight / 0.22) * mood.midnight +
+        0.94 * mood.dawn +
+        1.0 * mood.noon +
+        0.84 * mood.dusk;
+      skyBounceStrength *= skyScale;
+
+      const warmGiScale =
+        1.0 * mood.blueHour +
+        Math.min(1.16, atm.warmGiWeight * 0.98) * mood.midnight +
+        0.65 * mood.dawn +
+        0.55 * mood.noon +
+        (1.22 + 0.14 * atm.goldenFactor) * mood.dusk;
+      lanternBounceBase *= warmGiScale;
+      // Preserve rich golden dusk lantern bounce in `japan-master-lookdev-v1` (which uses `1 - 0.68*uDayFactor`)
+      effectiveLookdevDay = clamp01(dayFactor - mood.dusk * 0.34);
+    }
+
+    lookdevUniforms.uMotionTime.value = motionTime;
+    lookdevUniforms.uDayFactor.value = effectiveLookdevDay;
+    lookdevUniforms.uWinterWeight.value = winterWeight;
+    lookdevUniforms.uLanternDrive.value = effectiveLanternDrive;
+    lookdevUniforms.uMatsuriBoost.value = effectiveMatsuriBoost;
+    lookdevUniforms.uLanternBounceStrength.value =
+      lanternBounceBase + lanternWaveGlobalEnv * 0.62 + chochinPulseEnv * 0.22;
+    lookdevUniforms.uSkyBounceStrength.value = skyBounceStrength;
     lookdevUniforms.uRimStrength.value =
-      (0.15 + 0.06 * winterWeight) * (1.0 - 0.68 * dayFactor);
+      (0.15 + 0.06 * winterWeight) *
+      (1.0 - 0.68 * effectiveLookdevDay) *
+      (mood ? 1.0 + 0.16 * mood.midnight + 0.24 * mood.dusk : 1.0);
     if (params.skyMistColor) {
       lookdevUniforms.uMistColor.value.copy(params.skyMistColor);
     } else {
@@ -2838,13 +3531,16 @@ export async function loadJapanSanctuary(
       lookdevUniforms.uMistColor.value.copy(SCRATCH_JP_MIST);
     }
     lookdevUniforms.uMistStrength.value =
-      (0.18 + 0.04 * Math.max(autumnWeight, winterWeight)) * (1.0 - 0.72 * dayFactor);
+      (0.18 + 0.04 * Math.max(autumnWeight, winterWeight)) *
+      (1.0 - 0.72 * effectiveLookdevDay);
     lookdevUniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
+    lookdevUniforms.uChochinPulse.value = chochinPulseEnv;
 
-    // 3. Sync GLB emissive materials (with singlePass AgX toneMapped parity)
+    // 3. Sync GLB emissive materials (with singlePass AgX toneMapped parity & diurnal dimming)
     const singlePassChanged = lastSinglePass !== params.singlePass;
     lastSinglePass = params.singlePass;
     const hdrScale = params.singlePass ? 0.92 : 1.75;
+    const emissiveNightFactor = clamp01(phaseLanternScale);
 
     for (let i = 0; i < emissiveBindings.length; i++) {
       const b = emissiveBindings[i]!;
@@ -2855,12 +3551,16 @@ export async function loadJapanSanctuary(
         b.material.toneMapped = hasEmissiveMap ? true : params.singlePass;
       }
       if (hasEmissiveMap) {
-        const texturedNight = 0.65 + 0.55 * (1.0 - dayFactor);
+        const texturedNight = 0.65 + 0.55 * emissiveNightFactor;
         const texturedCap = params.singlePass ? 1.05 : 1.28;
         if (b.bucket === 'vending') {
           b.material.emissiveIntensity = Math.min(texturedCap, texturedNight * 1.12);
         } else {
-          const lanternBoost = effectiveLanternDrive * (1.0 + 0.22 * effectiveMatsuriBoost);
+          const isChochinMat = b.material.name.includes('__chochin');
+          const pulseBoost = isChochinMat
+            ? 1.0 + chochinPulseEnv * 0.14 + lanternWaveGlobalEnv * 0.12
+            : 1.0 + lanternWaveGlobalEnv * 0.16;
+          const lanternBoost = effectiveLanternDrive * (1.0 + 0.22 * effectiveMatsuriBoost) * pulseBoost;
           b.material.emissiveIntensity = Math.min(texturedCap, Math.max(0.28, lanternBoost * texturedNight * 1.15));
         }
         continue;
@@ -2868,16 +3568,16 @@ export async function loadJapanSanctuary(
       if (b.bucket === 'lantern') {
         const drive =
           effectiveLanternDrive *
-          (0.28 + 0.85 * (1.0 - dayFactor)) *
-          (1.0 + 0.35 * effectiveMatsuriBoost);
+          (0.24 + 0.88 * emissiveNightFactor) *
+          (1.0 + 0.35 * effectiveMatsuriBoost + 0.26 * lanternWaveGlobalEnv);
         b.material.emissiveIntensity = b.baseIntensity * drive * hdrScale;
       } else if (b.bucket === 'vending') {
-        const drive = 0.55 + 0.65 * (1.0 - dayFactor);
+        const drive = (0.55 + 0.65 * emissiveNightFactor) * (1.0 + 0.22 * vendingPulseEnv);
         b.material.emissiveIntensity = b.baseIntensity * drive * (params.singlePass ? 0.88 : 1.35);
       } else if (b.bucket === 'onsen') {
-        const pulse = 0.88 + 0.12 * Math.sin(motionTime * 1.4);
+        const pulse = (0.88 + 0.12 * Math.sin(motionTime * 1.4)) * (1.0 + 0.25 * onsenSurgeEnv);
         b.material.emissiveIntensity =
-          b.baseIntensity * effectiveOnsenSteam * pulse * (0.55 + 0.65 * (1.0 - dayFactor)) * hdrScale;
+          b.baseIntensity * effectiveOnsenSteam * pulse * (0.55 + 0.65 * emissiveNightFactor) * hdrScale;
       } else {
         // Golden collectible crane shimmer
         const shimmer = 0.82 + 0.18 * Math.sin(motionTime * 2.6);
@@ -2885,25 +3585,52 @@ export async function loadJapanSanctuary(
       }
     }
 
-    // 4. Water shaders (Koi Pond & Onsen)
+    // 4. Water shaders (Koi Pond + bridge Fresnel lift + Shishi Koi surge & Onsen)
     koiPondWater.uniforms.uTime.value = motionTime;
-    koiPondWater.uniforms.uDayFactor.value = dayFactor;
+    koiPondWater.uniforms.uDayFactor.value = effectiveLookdevDay;
     koiPondWater.uniforms.uWinterWeight.value = winterWeight;
-    koiPondWater.uniforms.uLanternDrive.value = effectiveLanternDrive * (0.4 + 0.75 * (1.0 - dayFactor));
+    koiPondWater.uniforms.uLanternDrive.value =
+      effectiveLanternDrive * (0.4 + 0.75 * emissiveNightFactor) * (1.0 + 0.22 * lanternWaveGlobalEnv);
     koiPondWater.uniforms.uMatsuriBoost.value = effectiveMatsuriBoost;
+    koiPondWater.uniforms.uKoiSurge.value = koiSurgeEnv;
     koiPondWater.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
 
     onsenWater.uniforms.uTime.value = motionTime;
-    onsenWater.uniforms.uDayFactor.value = dayFactor;
+    onsenWater.uniforms.uDayFactor.value = effectiveLookdevDay;
     onsenWater.uniforms.uWinterWeight.value = winterWeight;
-    onsenWater.uniforms.uOnsenSteaming.value = effectiveOnsenSteam;
-    onsenWater.uniforms.uLanternDrive.value = effectiveLanternDrive;
+    onsenWater.uniforms.uOnsenSteaming.value = Math.min(1.4, effectiveOnsenSteam * (1.0 + 0.38 * onsenSurgeEnv));
+    onsenWater.uniforms.uLanternDrive.value = effectiveLanternDrive * (0.35 + 0.75 * emissiveNightFactor);
     onsenWater.uniforms.uReducedMotion.value = params.reducedMotion ? 1.0 : 0.0;
 
-    // 5. Onsen GPU Steam Plume (28 mobile / 44 desktop; paused & hidden when > 20m from Onsen, indoors, or Mobile Eco wide view)
+    // 5. Camera position & Live 256x256 Retro Jihanki CanvasTexture update (+0 programs, +0 draw calls)
     const camX = params.cameraPos ? params.cameraPos[0] : liveCamX;
     const camY = params.cameraPos ? params.cameraPos[1] : liveCamY;
     const camZ = params.cameraPos ? params.cameraPos[2] : liveCamZ;
+    SCRATCH_CAM_POS.set(camX, camY, camZ);
+
+    const requestedDrink = params.activeDrinkIndex ?? params.vendingDrinkIndex;
+    if (requestedDrink !== undefined && Number.isFinite(requestedDrink)) {
+      const nextDrink = Math.trunc(requestedDrink);
+      if (nextDrink !== lastSyncedDrinkIndex) {
+        currentDrinkIndex = nextDrink;
+        lastSyncedDrinkIndex = nextDrink;
+        vendingPulseTimer = VENDING_PULSE_DURATION_SEC;
+      }
+    }
+    if (vendingDisplay) {
+      vendingDisplay.update(
+        stepDt,
+        params.time,
+        SCRATCH_CAM_POS,
+        currentDrinkIndex,
+        dayFactor,
+        params.isIdle === true,
+        params.reducedMotion,
+        false,
+      );
+    }
+
+    // 5A. Onsen GPU Steam Plume (28 mobile / 44 desktop; 2.2x surge for 4.5s on triggerOnsenSurge!)
     const onsenDx = camX - ONSEN_STEAM_ORIGIN[0];
     const onsenDy = camY - ONSEN_STEAM_ORIGIN[1];
     const onsenDz = camZ - ONSEN_STEAM_ORIGIN[2];
@@ -2914,10 +3641,11 @@ export async function loadJapanSanctuary(
       onsenDistCulled = false;
     }
 
+    const surgeOverridesCull = onsenSurgeEnv > 0.02 && onsenDistSq < 36.0 * 36.0;
     const pauseOnsenSteam =
       playerStrictlyInside ||
       hideMobileWideExtras ||
-      onsenDistCulled ||
+      (onsenDistCulled && !surgeOverridesCull) ||
       effectiveOnsenSteam <= 0.004;
 
     if (pauseOnsenSteam) {
@@ -2932,8 +3660,9 @@ export async function loadJapanSanctuary(
           params.isMobile ? ONSEN_STEAM_MOBILE_COUNT : ONSEN_STEAM_DESKTOP_COUNT,
         );
       }
-      steamMotionTime += stepDt * motionScale;
-      const steamBoost = 1.0 + 0.45 * winterWeight + 0.20 * autumnWeight;
+      steamMotionTime += stepDt * motionScale * (1.0 + 0.45 * onsenSurgeEnv);
+      const baseSteamBoost = 1.0 + 0.45 * winterWeight + 0.20 * autumnWeight;
+      const steamBoost = baseSteamBoost * (1.0 + 1.2 * onsenSurgeEnv); // Exact 2.2x geothermal surge peak!
       onsenSteam.uniforms.uMotionTime.value = steamMotionTime;
       onsenSteam.uniforms.uDayFactor.value = dayFactor;
       onsenSteam.uniforms.uWinterWeight.value = winterWeight;
@@ -2947,7 +3676,7 @@ export async function loadJapanSanctuary(
       }
     }
 
-    // 5B. Unified Organic Micro-Life VFX (paused & hidden on Mobile Eco or far aerial > 20.5m overview)
+    // 5B. Unified Organic Micro-Life VFX (paused & hidden on Mobile Eco; stays active on Desktop during Inari burst!)
     const camOriginDistSq = camX * camX + camY * camY + camZ * camZ;
     if (!wideMicroVfxDistCulled && camOriginDistSq > WIDE_MICRO_VFX_HIDE_DIST_SQ) {
       wideMicroVfxDistCulled = true;
@@ -2963,17 +3692,32 @@ export async function loadJapanSanctuary(
       lastMicroVfxWideCulled = hideTinyInWideDiorama;
       microVfx.setMobileMode(disableMicroVfx, hideTinyInWideDiorama);
     }
+    const keepForInariBurst = inariBurstActiveTimer > 0 && !disableMicroVfx;
     const pauseMicroVfx =
       disableMicroVfx ||
       playerStrictlyInside ||
-      (hideTinyInWideDiorama && (params.isMobile || (onsenDistCulled && wideMicroVfxDistCulled)));
+      (!keepForInariBurst &&
+        hideTinyInWideDiorama &&
+        (params.isMobile || (onsenDistCulled && wideMicroVfxDistCulled)));
     if (microVfx.points.parent !== null) {
       const wantMicroVisible = !pauseMicroVfx;
       if (microVfx.points.visible !== wantMicroVisible) {
         microVfx.points.visible = wantMicroVisible;
       }
       if (wantMicroVisible) {
-        microVfx.update(params.time, dayFactor, seasonWrapped, params.reducedMotion);
+        const fireflyEmergence =
+          mood !== null && atm !== null
+            ? clamp01(Math.max(atm.fireflyIntensity, mood.dusk * 0.48))
+            : 1.0 - smoothstep(0.08, 0.35, dayFactor);
+        microVfxOptsScratch.fireflyIntensity = fireflyEmergence;
+        microVfxOptsScratch.koiRippleBoost = 1.0 + 0.85 * koiSurgeEnv;
+        microVfx.update(
+          params.time,
+          dayFactor,
+          seasonWrapped,
+          params.reducedMotion,
+          microVfxOptsScratch as JapanMicroVfxUpdateOptions,
+        );
       }
     }
 
@@ -3078,13 +3822,53 @@ export async function loadJapanSanctuary(
       }
     }
 
+    // 8B. Tea Pavilion Brass Furin Wind Chime continuous dual-harmonic breeze + damped ring burst
+    if (furinPivot && furinPivot.visible && !playerStrictlyInside) {
+      const breezeScale = params.reducedMotion ? 0.22 : 1.0;
+      let ringZ = 0;
+      let ringX = 0;
+      if (furinRingTau >= 0) {
+        const ringScale = params.reducedMotion ? 0.45 : 1.0;
+        const amp = FURIN_RING_AMP_RAD * ringScale;
+        ringZ = amp * Math.exp(-2.4 * furinRingTau) * Math.sin(11.5 * furinRingTau);
+        ringX = 0.6 * amp * Math.exp(-2.6 * furinRingTau) * Math.cos(9.8 * furinRingTau);
+      }
+      const rz =
+        (0.055 * Math.sin(1.7 * motionTime + 0.6) + 0.025 * Math.sin(3.9 * motionTime)) *
+          breezeScale +
+        ringZ;
+      const rx = 0.032 * Math.cos(1.3 * motionTime) * breezeScale + ringX;
+      furinPivot.rotation.z = furinBaseRotZ + rz;
+      furinPivot.rotation.x = furinBaseRotX + rx;
+    }
+
+    // 8C. Floating Ukibune Lacquered Sake Tray continuous buoyancy + ripple bounce on Onsen surge
+    if (ukibunePivot && ukibunePivot.visible && !playerStrictlyInside) {
+      const floatScale = params.reducedMotion ? 0.22 : 1.0;
+      let bounceY = 0;
+      let bounceRoll = 0;
+      if (onsenSurgeTau >= 0) {
+        const bounceScale = params.reducedMotion ? 0.45 : 1.0;
+        const env = Math.exp(-1.8 * onsenSurgeTau) * bounceScale;
+        bounceY = ONSEN_TRAY_BOUNCE_AMP_M * env * Math.sin(7.2 * onsenSurgeTau);
+        bounceRoll = 0.088 * env * Math.cos(6.4 * onsenSurgeTau);
+      }
+      const dy = 0.012 * Math.sin(1.9 * motionTime) * floatScale + bounceY;
+      const rollX = 0.026 * Math.sin(1.45 * motionTime + 0.8) * floatScale + bounceRoll;
+      const rollZ = 0.022 * Math.cos(1.18 * motionTime + 0.3) * floatScale + bounceRoll * 0.72;
+      ukibunePivot.position.y = ukibuneBasePosY + dy;
+      ukibunePivot.rotation.x = ukibuneBaseRotX + rollX;
+      ukibunePivot.rotation.z = ukibuneBaseRotZ + rollZ;
+    }
+
     // 9. Pause Koi swimming & skip matrix recomposition when hidden in wide diorama or strictly inside cabin
     if (!playerStrictlyInside && !hideTinyInWideDiorama && koiConfigs.length > 0) {
-      // 10. 5 Swimming Koi on smooth figure-8 / elliptical paths (zero heap allocations)
+      // 10. 5 Swimming Koi on smooth figure-8 / elliptical paths (boosted joyfully during Shishi clack!)
+      const wiggleAmp = 0.14 + 0.08 * koiSurgeEnv;
       for (let i = 0; i < koiConfigs.length; i++) {
         const k = koiConfigs[i]!;
         if (!k.node.visible) continue;
-        const theta = motionTime * k.speed + k.phaseOffset;
+        const theta = koiSwimTime * k.speed + k.phaseOffset;
         const rx = KOI_POND_RX * k.rxScale;
         const rz = KOI_POND_RZ * k.rzScale;
         const mix8 = k.figureEightMix;
@@ -3096,13 +3880,13 @@ export async function loadJapanSanctuary(
 
         const wx = KOI_POND_CENTER_X + rx * sinT;
         const wz = KOI_POND_CENTER_Z + rz * ((1.0 - mix8) * cosT + mix8 * sin2T);
-        const wy = k.baseY + Math.sin(motionTime * 1.4 + k.phaseOffset) * 0.012;
+        const wy = k.baseY + Math.sin(koiSwimTime * 1.4 + k.phaseOffset) * 0.012;
 
         // Analytic tangent velocity for smooth heading
         const vx = rx * cosT;
         const vz = rz * (-(1.0 - mix8) * sinT + mix8 * 2.0 * cos2T);
         const yaw = Math.atan2(vx, vz);
-        const swimWiggle = Math.sin(motionTime * k.swimWiggleFreq + k.phaseOffset) * 0.14;
+        const swimWiggle = Math.sin(koiSwimTime * k.swimWiggleFreq + k.phaseOffset) * wiggleAmp;
 
         if (k.parentInv) {
           SCRATCH_KOI_WORLD.set(wx, wy, wz).applyMatrix4(k.parentInv);
@@ -3132,6 +3916,8 @@ export async function loadJapanSanctuary(
     root.remove(glowHalos.mesh);
     root.remove(onsenSteam.points);
 
+    // Restore original material/geometry on vendingDisplayMesh before root.traverse disposal
+    vendingDisplay?.dispose();
     microVfx.dispose();
     glowHalos.dispose();
     koiPondWater.material.dispose();
@@ -3169,8 +3955,16 @@ export async function loadJapanSanctuary(
     floorColliderMeshes,
     blockerColliderMeshes,
     cranePositions: resolvedCranePositions,
-    triggerSuzuBell,
+    blenderAnchors,
+    hasFurinPivot: furinPivot !== null,
+    hasUkibunePivot: ukibunePivot !== null,
+    hasLiveVendingDisplay: vendingDisplay !== null,
+    triggerToriiLanternWave,
+    triggerFurinChime,
     triggerShishiClack,
+    triggerSuzuBell,
+    triggerOnsenSurge,
+    selectVendingDrink,
     triggerCraneBurst,
     update,
     dispose,

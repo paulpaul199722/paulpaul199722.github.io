@@ -3,6 +3,10 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { CABIN_ARCHITECTURE } from './cabinContract.ts';
 import type { EmissiveCategory, LoadedCabin } from './cabinLoader.ts';
 import { enhanceKyotoSkyFragmentShader } from './kyotoSkyDetail.ts';
+import {
+  evaluateTimePhaseAtmosphere,
+  wrapTimePhase,
+} from '../state/cabinStore.ts';
 
 export type LightingPerfTier = 'high' | 'balanced' | 'low';
 
@@ -16,6 +20,7 @@ export interface LightingFrameParams {
   readonly time: number;
   readonly seasonValue: number;
   readonly dayFactor: number;
+  readonly timePhase?: number;
   readonly fireplaceOn: boolean;
   readonly hearthIntensity: number;
   readonly mainLightDimmer: number;
@@ -24,6 +29,7 @@ export interface LightingFrameParams {
   readonly gardenLightsOn: boolean;
   readonly blindsOpen: number;
   readonly cutawayFactor: number;
+  readonly roofCutaway?: boolean;
   readonly isMobile: boolean;
   readonly qualityMode?: 'eco' | 'ultra';
   readonly singlePass?: boolean;
@@ -70,6 +76,14 @@ interface SeasonWeights {
   summer: number;
   autumn: number;
   winter: number;
+}
+
+interface TimePhaseMoodWeights {
+  blueHour: number;
+  midnight: number;
+  dawn: number;
+  noon: number;
+  dusk: number;
 }
 
 interface SkyDomePalette {
@@ -359,6 +373,47 @@ function clamp01(v: number): number {
 function smoothstep01(t: number): number {
   const c = clamp01(t);
   return c * c * (3 - 2 * c);
+}
+
+/**
+ * Evaluates C1-smooth cyclic Kyoto diurnal mood weights across `[0, 1)` anchored to
+ * the 4 canonical stops (`0.06` 宵 Blue Hour, `0.28` 夜 Starry Midnight, `0.56` 曉 Dawn,
+ * `0.84` 夕 Golden Dusk) plus clear Kyoto Noon (`0.68`), with zero allocations.
+ */
+function computeTimePhaseMoodWeightsInto(
+  phase: number,
+  target: TimePhaseMoodWeights,
+): TimePhaseMoodWeights {
+  const p = wrapTimePhase(phase);
+  target.blueHour = 0;
+  target.midnight = 0;
+  target.dawn = 0;
+  target.noon = 0;
+  target.dusk = 0;
+
+  if (p >= 0.06 && p < 0.28) {
+    const t = smoothstep01((p - 0.06) / 0.22);
+    target.blueHour = 1 - t;
+    target.midnight = t;
+  } else if (p >= 0.28 && p < 0.56) {
+    const t = smoothstep01((p - 0.28) / 0.28);
+    target.midnight = 1 - t;
+    target.dawn = t;
+  } else if (p >= 0.56 && p < 0.68) {
+    const t = smoothstep01((p - 0.56) / 0.12);
+    target.dawn = 1 - t;
+    target.noon = t;
+  } else if (p >= 0.68 && p < 0.84) {
+    const t = smoothstep01((p - 0.68) / 0.16);
+    target.noon = 1 - t;
+    target.dusk = t;
+  } else {
+    const dist = p >= 0.84 ? p - 0.84 : p + 0.16;
+    const t = smoothstep01(dist / 0.22);
+    target.dusk = 1 - t;
+    target.blueHour = t;
+  }
+  return target;
 }
 
 function computeSeasonWeightsInto(
@@ -1368,12 +1423,32 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
     ctx.textAlign = 'center';
     ctx.fillText(seasonInfo.label, 393, 20);
 
-    // Day/Dusk badge
+    // Day/Dusk/Dawn/Night badge
+    const phaseStopKey =
+      params.timePhase !== undefined
+        ? evaluateTimePhaseAtmosphere(params.timePhase).stopKey
+        : day > 0.5
+          ? 'dawn'
+          : 'blue_hour';
+    const badgeLabel =
+      params.timePhase !== undefined
+        ? phaseStopKey === 'midnight'
+          ? 'NIGHT'
+          : phaseStopKey === 'dawn'
+            ? day > 0.92 && Math.abs(wrapTimePhase(params.timePhase) - 0.68) < 0.07
+              ? 'DAY'
+              : 'DAWN'
+            : phaseStopKey === 'dusk'
+              ? 'SUNSET'
+              : 'DUSK'
+        : day > 0.5
+          ? 'DAY'
+          : 'DUSK';
     drawRoundedRectPath(ctx, 438, 7, 58, 20, 6);
     ctx.fillStyle = day > 0.5 ? 'rgba(56, 217, 217, 0.15)' : 'rgba(255, 174, 82, 0.14)';
     ctx.fill();
     ctx.fillStyle = day > 0.5 ? '#5ce1e6' : '#ffbe73';
-    ctx.fillText(day > 0.5 ? 'DAY' : 'DUSK', 467, 20);
+    ctx.fillText(badgeLabel, 467, 20);
     ctx.textAlign = 'left';
 
     // Left panel: Live Radial Weather / Atmosphere Radar
@@ -1849,6 +1924,11 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
     const brewBit = params.espressoBrewing ? 1 : 0;
     const cupBit = params.espressoCupReady ? 1 : 0;
     const pillBit = params.pillTakenToday ? 1 : 0;
+    let phaseBits = 0;
+    if (params.timePhase !== undefined && Number.isFinite(params.timePhase)) {
+      const k = evaluateTimePhaseAtmosphere(params.timePhase).stopKey;
+      phaseBits = k === 'midnight' ? 1 : k === 'dawn' ? 2 : k === 'dusk' ? 3 : 0;
+    }
     return (
       seasonIdx |
       (dayBit << 2) |
@@ -1864,7 +1944,8 @@ function createStudyPcDashboards(loadedCabin: LoadedCabin): StudyPcDashboards {
       (vinylBit << 13) |
       (brewBit << 14) |
       (cupBit << 15) |
-      (pillBit << 16)
+      (pillBit << 16) |
+      (phaseBits << 17)
     );
   };
 
@@ -2129,7 +2210,15 @@ export function createLightingRig(
   // --- 2. True 3D World-Space Kyoto Twilight Sky Dome (`SphereGeometry(185, 24, 14), THREE.BackSide`) ---
   const skySunDirNight = new THREE.Vector3(-0.74, 0.068, -0.669).normalize();
   const skySunDirDay = new THREE.Vector3(-0.66, 0.24, -0.712).normalize();
+  const skySunDirMidnight = new THREE.Vector3(0.0, -0.34, -0.94).normalize();
+  const skySunDirDawn = new THREE.Vector3(0.76, 0.14, -0.635).normalize();
+  const skySunDirNoon = new THREE.Vector3(-0.28, 0.44, -0.852).normalize();
+  const skySunDirDusk = new THREE.Vector3(-0.78, 0.105, -0.616).normalize();
+
   const skyMoonDir = new THREE.Vector3(0.46, 0.27, -0.846).normalize();
+  const skyMoonDirMidnight = new THREE.Vector3(0.14, 0.42, -0.896).normalize();
+  const skyMoonDirDawn = new THREE.Vector3(-0.62, 0.18, -0.765).normalize();
+  const skyMoonDirDusk = new THREE.Vector3(0.66, 0.14, -0.738).normalize();
 
   const backdropUniforms = {
     uZenithColor: { value: new THREE.Color('#0d172c') },
@@ -2422,6 +2511,64 @@ export function createLightingRig(
     },
   };
 
+  // Distinct Kyoto Diurnal Mood Palettes (`0.28` 夜 Midnight, `0.56` 曉 Dawn, `0.84` 夕 Golden Dusk)
+  // (`0.06` 宵 Blue Hour & `0.68` Noon inherit the 4-season palettes above directly!)
+  const midnightSkyPalette: SkyDomePalette = {
+    zenith: new THREE.Color('#040814'),
+    midSky: new THREE.Color('#0b1428'),
+    horizon: new THREE.Color('#142138'),
+    sunGlow: new THREE.Color('#1c2b48'),
+    mountainNear: new THREE.Color('#060c16'),
+    mountainMid: new THREE.Color('#0d1828'),
+    mountainFar: new THREE.Color('#16253b'),
+    nadir: new THREE.Color('#03060d'),
+    moonTint: new THREE.Color('#dcebff'),
+  };
+
+  const dawnSkyPalette: SkyDomePalette = {
+    zenith: new THREE.Color('#20569e'),
+    midSky: new THREE.Color('#7d8eb8'),
+    horizon: new THREE.Color('#e8baa8'),
+    sunGlow: new THREE.Color('#ffb98a'),
+    mountainNear: new THREE.Color('#2f3f4e'),
+    mountainMid: new THREE.Color('#5b6d88'),
+    mountainFar: new THREE.Color('#999db6'),
+    nadir: new THREE.Color('#4a5a6e'),
+    moonTint: new THREE.Color('#fff2e8'),
+  };
+
+  const duskSkyPalette: SkyDomePalette = {
+    zenith: new THREE.Color('#182b59'),
+    midSky: new THREE.Color('#5a4366'),
+    horizon: new THREE.Color('#d97d4a'),
+    sunGlow: new THREE.Color('#ff963c'),
+    mountainNear: new THREE.Color('#1a1826'),
+    mountainMid: new THREE.Color('#372b40'),
+    mountainFar: new THREE.Color('#6d4b57'),
+    nadir: new THREE.Color('#191421'),
+    moonTint: new THREE.Color('#f5dcc4'),
+  };
+
+  // Directional key light colors: Silvery cool-blue moonlight vs Kyoto dawn/day/sunset sun
+  const keyColorMidnight = new THREE.Color('#8cb6f5');
+  const keyColorDawn = new THREE.Color('#ffd2b0');
+  const keyColorDusk = new THREE.Color('#ffaa5c');
+
+  const keyPosMidnight = new THREE.Vector3(9.5, 19.5, 12.5);
+  const keyPosDawn = new THREE.Vector3(16.5, 10.8, 11.2);
+  const keyPosDusk = new THREE.Vector3(-18.2, 9.6, 10.4);
+
+  const rimColorMidnight = new THREE.Color('#8db8f2');
+  const rimColorDawn = new THREE.Color('#e8c4c0');
+  const rimColorDusk = new THREE.Color('#e09674');
+
+  const hemiSkyMidnight = new THREE.Color('#122244');
+  const hemiSkyDawn = new THREE.Color('#d9c4d0');
+  const hemiSkyDusk = new THREE.Color('#9a6868');
+  const hemiGroundMidnight = new THREE.Color('#070d0c');
+  const hemiGroundDawn = new THREE.Color('#36383a');
+  const hemiGroundDusk = new THREE.Color('#261d1c');
+
   // Directional key light colors: Silvery cool-blue moonlight vs Kyoto golden/crisp morning sun
   const keyNightSpring = new THREE.Color('#9eb7eb');
   const keyNightSummer = new THREE.Color('#8cb4ed');
@@ -2483,11 +2630,19 @@ export function createLightingRig(
   const tmpColorC = new THREE.Color();
   const tmpColorD = new THREE.Color();
   const tmpVecA = new THREE.Vector3();
+  const tmpVecB = new THREE.Vector3();
   const seasonWeightsScratch: SeasonWeights = {
     spring: 0,
     summer: 0,
     autumn: 1,
     winter: 0,
+  };
+  const moodWeightsScratch: TimePhaseMoodWeights = {
+    blueHour: 1,
+    midnight: 0,
+    dawn: 0,
+    noon: 0,
+    dusk: 0,
   };
 
   // Quality, render mode, perf tier & smart on-demand shadow update tracking state
@@ -2515,6 +2670,7 @@ export function createLightingRig(
   const lastShadowKeyPos = new THREE.Vector3(NaN, NaN, NaN);
   let lastShadowSeason = NaN;
   let lastShadowDay = NaN;
+  let lastShadowQuantizedPhase = -1;
   let lastShadowCutaway = NaN;
   let lastShadowBlinds = NaN;
   let lastFrontDoorOpen: boolean | undefined = undefined;
@@ -2525,6 +2681,26 @@ export function createLightingRig(
   const frontDoorNode = loadedCabin.props.Prop_Front_Door ?? null;
   const patioDoorNode = loadedCabin.props.Prop_Patio_Door ?? null;
   const roofDetachableGroup = loadedCabin.groups.Roof_Detachable ?? null;
+  const roofBasePosY = roofDetachableGroup ? roofDetachableGroup.position.y : 0;
+  let smoothedCutaway = 0;
+  const detachedSoffitMeshes: THREE.Mesh[] = [];
+  if (roofDetachableGroup) {
+    for (let i = 0; i < loadedCabin.emissives.soffit.length; i += 1) {
+      const mesh = loadedCabin.emissives.soffit[i]!;
+      let cur: THREE.Object3D | null = mesh;
+      let insideRoof = false;
+      while (cur) {
+        if (cur === roofDetachableGroup) {
+          insideRoof = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (!insideRoof) {
+        detachedSoffitMeshes.push(mesh);
+      }
+    }
+  }
   const firstBlindSlat = loadedCabin.propAnimNodes.blindSlats[0] ?? null;
   let lastFrontDoorRotY = frontDoorNode ? frontDoorNode.rotation.y : 0;
   let lastPatioDoorPosX = patioDoorNode ? patioDoorNode.position.x : 0;
@@ -2680,11 +2856,22 @@ export function createLightingRig(
   };
 
   const update = (params: LightingFrameParams): void => {
-    const day = clamp01(params.dayFactor);
+    const hasTimePhase =
+      params.timePhase !== undefined && Number.isFinite(params.timePhase);
+    const atm = hasTimePhase
+      ? evaluateTimePhaseAtmosphere(params.timePhase!)
+      : null;
+    const isLegacyToggleRamp =
+      atm !== null &&
+      (Math.abs(atm.phase - 0.6) < 1e-4 || Math.abs(atm.phase - 0.06) < 1e-4) &&
+      Math.abs(clamp01(params.dayFactor) - atm.dayFactor) > 0.01;
+    const day =
+      atm !== null && !isLegacyToggleRamp
+        ? clamp01(atm.dayFactor)
+        : clamp01(params.dayFactor);
     const dimmer = clamp01(params.mainLightDimmer);
     const hearth = clamp01(params.hearthIntensity);
     const blinds = clamp01(params.blindsOpen);
-    const cutaway = clamp01(params.cutawayFactor);
     const t = params.time;
     const reducedMotion = params.reducedMotion ?? systemReducedMotion;
 
@@ -2713,6 +2900,13 @@ export function createLightingRig(
       stringLightsFactor = stringOn ? 1 : 0;
       wellnessHaloFactor = targetMirrorOn;
       wellnessHaloCoolMix = targetMirrorCool;
+      smoothedCutaway = clamp01(
+        params.cutawayFactor > 0.0001
+          ? params.cutawayFactor
+          : params.roofCutaway
+            ? 1
+            : 0,
+      );
       lastTime = t;
       initialized = true;
     } else {
@@ -2744,9 +2938,89 @@ export function createLightingRig(
       stringLightsFactor += ((stringOn ? 1 : 0) - stringLightsFactor) * alpha;
       wellnessHaloFactor += (targetMirrorOn - wellnessHaloFactor) * alpha;
       wellnessHaloCoolMix += (targetMirrorCool - wellnessHaloCoolMix) * alpha;
+
+      if (params.cutawayFactor > 0.0001) {
+        smoothedCutaway = clamp01(params.cutawayFactor);
+      } else if (params.roofCutaway !== undefined) {
+        const targetCut = params.roofCutaway ? 1 : 0;
+        const cutAlpha = 1 - Math.exp(-(reducedMotion ? 36 : 5.5) * dt);
+        smoothedCutaway += (targetCut - smoothedCutaway) * cutAlpha;
+        if (Math.abs(targetCut - smoothedCutaway) < 1e-4) {
+          smoothedCutaway = targetCut;
+        }
+      } else {
+        smoothedCutaway = 0;
+      }
+    }
+
+    const cutaway = clamp01(
+      params.cutawayFactor > 0.0001 ? params.cutawayFactor : smoothedCutaway,
+    );
+
+    // Smooth Roof_Detachable cutaway animation (no-op at rest when cutaway === 0)
+    if (roofDetachableGroup) {
+      const cutEase = smoothstep01(cutaway);
+      const nextRoofY = roofBasePosY + cutEase * 2.85;
+      if (Math.abs(roofDetachableGroup.position.y - nextRoofY) > 1e-5) {
+        roofDetachableGroup.position.y = nextRoofY;
+      }
+      const wantRoofVisible = cutaway < 0.92;
+      if (roofDetachableGroup.visible !== wantRoofVisible) {
+        roofDetachableGroup.visible = wantRoofVisible;
+      }
+      if (detachedSoffitMeshes.length > 0) {
+        const wantDetachedSoffit = cutaway < 0.9;
+        for (let i = 0; i < detachedSoffitMeshes.length; i += 1) {
+          const m = detachedSoffitMeshes[i]!;
+          if (m.visible !== wantDetachedSoffit) {
+            m.visible = wantDetachedSoffit;
+          }
+        }
+      }
     }
 
     const w = computeSeasonWeightsInto(params.seasonValue, seasonWeightsScratch);
+    const useMoodBlend = atm !== null && !isLegacyToggleRamp;
+    const mood = useMoodBlend
+      ? computeTimePhaseMoodWeightsInto(atm.phase, moodWeightsScratch)
+      : null;
+
+    // Effective nocturnal warmth / lantern drive combining evaluateTimePhaseAtmosphere with Golden Dusk glow
+    const lanternMoodDrive =
+      mood !== null && atm !== null
+        ? clamp01(
+            Math.max(
+              atm.lanternIntensity,
+              mood.blueHour * 1.0 +
+                mood.midnight * 1.0 +
+                mood.dusk * 0.68 +
+                mood.dawn * 0.24,
+            ),
+          )
+        : 1.0 - day;
+    // Equivalent diurnal attenuation in [0=full night/lanterns, 1=bright noon] for lamps & halos
+    const fixtureDayAtten =
+      mood !== null ? clamp01(1.0 - lanternMoodDrive) : day;
+
+    const applyMoodTint = (
+      target: THREE.Color,
+      midnightCol: THREE.Color,
+      dawnCol: THREE.Color,
+      duskCol: THREE.Color,
+      seasonKeepRatio = 0.22,
+    ): void => {
+      if (!mood) return;
+      const keep = 1.0 - seasonKeepRatio;
+      if (mood.midnight > 0.001) {
+        target.lerp(midnightCol, mood.midnight * keep);
+      }
+      if (mood.dawn > 0.001) {
+        target.lerp(dawnCol, mood.dawn * keep);
+      }
+      if (mood.dusk > 0.001) {
+        target.lerp(duskCol, mood.dusk * keep);
+      }
+    };
 
     // --- A. 3D World-Space Kyoto Sky Dome Uniforms & Color-Synced Scene Fog (zero allocations) ---
     blendFourColors(
@@ -2766,6 +3040,13 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uZenithColor.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uZenithColor.value,
+      midnightSkyPalette.zenith,
+      dawnSkyPalette.zenith,
+      duskSkyPalette.zenith,
+      0.16,
+    );
 
     blendFourColors(
       tmpColorA,
@@ -2784,6 +3065,13 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uMidColor.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uMidColor.value,
+      midnightSkyPalette.midSky,
+      dawnSkyPalette.midSky,
+      duskSkyPalette.midSky,
+      0.16,
+    );
 
     blendFourColors(
       tmpColorA,
@@ -2802,6 +3090,13 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uHorizonColor.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uHorizonColor.value,
+      midnightSkyPalette.horizon,
+      dawnSkyPalette.horizon,
+      duskSkyPalette.horizon,
+      0.14,
+    );
 
     blendFourColors(
       tmpColorA,
@@ -2820,6 +3115,13 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uSunGlowColor.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uSunGlowColor.value,
+      midnightSkyPalette.sunGlow,
+      dawnSkyPalette.sunGlow,
+      duskSkyPalette.sunGlow,
+      0.12,
+    );
 
     blendFourColors(
       tmpColorA,
@@ -2838,6 +3140,13 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uMountainNear.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uMountainNear.value,
+      midnightSkyPalette.mountainNear,
+      dawnSkyPalette.mountainNear,
+      duskSkyPalette.mountainNear,
+      0.18,
+    );
 
     blendFourColors(
       tmpColorA,
@@ -2856,6 +3165,13 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uMountainMid.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uMountainMid.value,
+      midnightSkyPalette.mountainMid,
+      dawnSkyPalette.mountainMid,
+      duskSkyPalette.mountainMid,
+      0.18,
+    );
 
     blendFourColors(
       tmpColorA,
@@ -2874,6 +3190,13 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uMountainFar.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uMountainFar.value,
+      midnightSkyPalette.mountainFar,
+      dawnSkyPalette.mountainFar,
+      duskSkyPalette.mountainFar,
+      0.18,
+    );
 
     blendFourColors(
       tmpColorA,
@@ -2892,6 +3215,13 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uNadirColor.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uNadirColor.value,
+      midnightSkyPalette.nadir,
+      dawnSkyPalette.nadir,
+      duskSkyPalette.nadir,
+      0.18,
+    );
 
     blendFourColors(
       tmpColorA,
@@ -2910,38 +3240,120 @@ export function createLightingRig(
       w,
     );
     backdropUniforms.uMoonTint.value.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      backdropUniforms.uMoonTint.value,
+      midnightSkyPalette.moonTint,
+      dawnSkyPalette.moonTint,
+      duskSkyPalette.moonTint,
+      0.20,
+    );
 
-    backdropUniforms.uSunDir.value
-      .copy(skySunDirNight)
-      .lerp(skySunDirDay, day)
-      .normalize();
-    backdropUniforms.uDayFactor.value = day;
+    if (mood && atm) {
+      backdropUniforms.uSunDir.value
+        .set(
+          skySunDirNight.x * mood.blueHour +
+            skySunDirMidnight.x * mood.midnight +
+            skySunDirDawn.x * mood.dawn +
+            skySunDirNoon.x * mood.noon +
+            skySunDirDusk.x * mood.dusk,
+          skySunDirNight.y * mood.blueHour +
+            skySunDirMidnight.y * mood.midnight +
+            skySunDirDawn.y * mood.dawn +
+            skySunDirNoon.y * mood.noon +
+            skySunDirDusk.y * mood.dusk,
+          skySunDirNight.z * mood.blueHour +
+            skySunDirMidnight.z * mood.midnight +
+            skySunDirDawn.z * mood.dawn +
+            skySunDirNoon.z * mood.noon +
+            skySunDirDusk.z * mood.dusk,
+        )
+        .normalize();
+
+      backdropUniforms.uMoonDir.value
+        .set(
+          skyMoonDir.x * (mood.blueHour + mood.noon) +
+            skyMoonDirMidnight.x * mood.midnight +
+            skyMoonDirDawn.x * mood.dawn +
+            skyMoonDirDusk.x * mood.dusk,
+          skyMoonDir.y * (mood.blueHour + mood.noon) +
+            skyMoonDirMidnight.y * mood.midnight +
+            skyMoonDirDawn.y * mood.dawn +
+            skyMoonDirDusk.y * mood.dusk,
+          skyMoonDir.z * (mood.blueHour + mood.noon) +
+            skyMoonDirMidnight.z * mood.midnight +
+            skyMoonDirDawn.z * mood.dawn +
+            skyMoonDirDusk.z * mood.dusk,
+        )
+        .normalize();
+    } else {
+      backdropUniforms.uSunDir.value
+        .copy(skySunDirNight)
+        .lerp(skySunDirDay, day)
+        .normalize();
+      backdropUniforms.uMoonDir.value.copy(skyMoonDir);
+    }
+
+    // Smoothly lower effective sky uDayFactor during Golden Dusk (0.84) so twilight cirrus & moon edge emerge gracefully
+    const skyDayFactor = mood ? clamp01(day - mood.dusk * 0.24) : day;
+    backdropUniforms.uDayFactor.value = skyDayFactor;
     backdropUniforms.uTime.value = reducedMotion ? 0 : t;
 
     const nightSunGlow = blendFourNumbers(0.86, 0.48, 1.0, 0.62, w);
     const daySunGlow = blendFourNumbers(0.82, 0.78, 0.92, 0.74, w);
-    backdropUniforms.uSunGlowStrength.value = THREE.MathUtils.lerp(
-      nightSunGlow,
-      daySunGlow,
-      day,
-    );
-    backdropUniforms.uMoonStrength.value = blendFourNumbers(0.82, 0.78, 0.88, 1.38, w);
-    backdropUniforms.uStarVisibility.value = blendFourNumbers(0.72, 1.05, 0.78, 0.92, w);
+    let sunGlowStrength = THREE.MathUtils.lerp(nightSunGlow, daySunGlow, day);
+    let moonStrength = blendFourNumbers(0.82, 0.78, 0.88, 1.38, w);
+    let starVisibility = blendFourNumbers(0.72, 1.05, 0.78, 0.92, w);
+
+    if (mood && atm) {
+      sunGlowStrength =
+        sunGlowStrength * (mood.blueHour + mood.noon) +
+        0.08 * mood.midnight +
+        1.24 * mood.dawn +
+        (1.42 + 0.14 * atm.goldenFactor) * mood.dusk;
+      moonStrength =
+        moonStrength * mood.blueHour +
+        Math.min(1.65, moonStrength * 1.48) * mood.midnight +
+        0.18 * mood.dawn +
+        0.0 * mood.noon +
+        0.48 * mood.dusk;
+      starVisibility =
+        starVisibility * mood.blueHour +
+        Math.min(1.75, starVisibility * 1.65) * mood.midnight +
+        0.0 * (mood.dawn + mood.noon) +
+        0.26 * mood.dusk;
+    }
+
+    backdropUniforms.uSunGlowStrength.value = sunGlowStrength;
+    backdropUniforms.uMoonStrength.value = moonStrength;
+    backdropUniforms.uStarVisibility.value = starVisibility;
 
     // Sync scene.fog directly to the sky dome's live Kyoto valley mist color (zero allocations)
     sceneFog.color
       .copy(backdropUniforms.uHorizonColor.value)
-      .lerp(backdropUniforms.uMountainNear.value, THREE.MathUtils.lerp(0.42, 0.22, day));
+      .lerp(backdropUniforms.uMountainNear.value, THREE.MathUtils.lerp(0.42, 0.22, skyDayFactor));
     const nightFogDensity = blendFourNumbers(0.0052, 0.0048, 0.0050, 0.0056, w);
     const dayFogDensity = blendFourNumbers(0.0036, 0.0034, 0.0036, 0.0042, w);
-    sceneFog.density = THREE.MathUtils.lerp(nightFogDensity, dayFogDensity, day);
+    let fogDensity = THREE.MathUtils.lerp(nightFogDensity, dayFogDensity, day);
+    if (mood) {
+      fogDensity +=
+        0.0006 * mood.midnight +
+        0.0005 * mood.dawn +
+        0.0008 * mood.dusk;
+    }
+    sceneFog.density = fogDensity;
 
     // --- B. PMREM Environment Intensity (velvety blue-hour specular without lifting dark blacks) ---
     const nightEnvIntensity = blendFourNumbers(0.16, 0.15, 0.16, 0.20, w);
     const dayEnvIntensity = blendFourNumbers(0.30, 0.31, 0.29, 0.32, w);
-    scene.environmentIntensity =
-      THREE.MathUtils.lerp(nightEnvIntensity, dayEnvIntensity, day) +
-      cutaway * 0.02;
+    let envIntensity = THREE.MathUtils.lerp(nightEnvIntensity, dayEnvIntensity, day);
+    if (mood) {
+      envIntensity =
+        envIntensity * (mood.blueHour + mood.noon) +
+        Math.max(0.12, nightEnvIntensity * 0.80) * mood.midnight +
+        0.27 * mood.dawn +
+        0.23 * mood.dusk;
+    }
+    scene.environmentIntensity = envIntensity + cutaway * 0.02;
 
     // --- C. Key Directional Light (Silvery Cool-Blue Moonlight -> Golden Kyoto Sun, Sole Shadow Caster) ---
     blendFourColors(
@@ -2961,6 +3373,13 @@ export function createLightingRig(
       w,
     );
     keyLight.color.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      keyLight.color,
+      keyColorMidnight,
+      keyColorDawn,
+      keyColorDusk,
+      0.16,
+    );
 
     blendFourVec3(
       tmpVecA,
@@ -2970,22 +3389,52 @@ export function createLightingRig(
       keyPosDayWinter,
       w,
     );
-    keyLight.position.copy(keyPosNight).lerp(tmpVecA, day);
+    if (mood) {
+      tmpVecB.set(
+        keyPosNight.x * mood.blueHour +
+          keyPosMidnight.x * mood.midnight +
+          keyPosDawn.x * mood.dawn +
+          tmpVecA.x * mood.noon +
+          keyPosDusk.x * mood.dusk,
+        keyPosNight.y * mood.blueHour +
+          keyPosMidnight.y * mood.midnight +
+          keyPosDawn.y * mood.dawn +
+          tmpVecA.y * mood.noon +
+          keyPosDusk.y * mood.dusk,
+        keyPosNight.z * mood.blueHour +
+          keyPosMidnight.z * mood.midnight +
+          keyPosDawn.z * mood.dawn +
+          tmpVecA.z * mood.noon +
+          keyPosDusk.z * mood.dusk,
+      );
+      keyLight.position.copy(tmpVecB);
+    } else {
+      keyLight.position.copy(keyPosNight).lerp(tmpVecA, day);
+    }
 
     const nightKeyIntensity = blendFourNumbers(0.56, 0.52, 0.58, 0.78, w);
     const dayKeyIntensity = blendFourNumbers(2.75, 2.85, 2.95, 2.65, w);
-    keyLight.intensity = THREE.MathUtils.lerp(
+    let keyIntensity = THREE.MathUtils.lerp(
       nightKeyIntensity,
       dayKeyIntensity,
       day,
     );
+    if (mood) {
+      keyIntensity =
+        nightKeyIntensity * mood.blueHour +
+        (nightKeyIntensity * 0.86) * mood.midnight +
+        2.25 * mood.dawn +
+        dayKeyIntensity * mood.noon +
+        2.15 * mood.dusk;
+    }
+    keyLight.intensity = keyIntensity;
 
     // --- C2. Smart On-Demand Shadow Map Scheduler (Zero Periodic Steady-State Redraw Spikes!) ---
     // Keeps renderer.shadowMap.autoUpdate = false so directional shadows render ONLY when sun/moon
     // direction or architectural shadow casters actually change: boot first frame, canvas resize,
-    // quality/tier switch, requestShadowUpdate() (e.g. async Japan Sanctuary mount), dayFactor delta
-    // > 0.008, seasonValue delta > 0.008, or cutaway/door/roof/blinds motion. Eliminates periodic
-    // +60-70 shadow-pass draw-call spikes across Eco, Mobile, Balanced & Desktop Ultra steady flight.
+    // quality/tier switch, requestShadowUpdate() (e.g. async Japan Sanctuary mount), quantized
+    // timePhase step (1/96 cycle), dayFactor delta > 0.008, seasonValue delta > 0.008, or
+    // cutaway/door/roof/blinds motion.
     const curCanvasW = renderer.domElement.width;
     const curCanvasH = renderer.domElement.height;
     if (curCanvasW !== lastCanvasWidth || curCanvasH !== lastCanvasHeight) {
@@ -3019,6 +3468,13 @@ export function createLightingRig(
         seasonDelta = modSeasonDiff > 2 ? 4 - modSeasonDiff : modSeasonDiff;
       }
 
+      const quantizedShadowPhase =
+        atm !== null ? Math.round(atm.phase * 96) % 96 : -1;
+      const phaseShadowDirty =
+        quantizedShadowPhase !== -1 &&
+        lastShadowQuantizedPhase !== -1 &&
+        quantizedShadowPhase !== lastShadowQuantizedPhase;
+
       const shadowStateChanged =
         shadowBootFramesRemaining > 0 ||
         shadowReEnabled ||
@@ -3026,6 +3482,7 @@ export function createLightingRig(
         Number.isNaN(lastShadowKeyPos.x) ||
         Number.isNaN(lastShadowSeason) ||
         Number.isNaN(lastShadowDay) ||
+        phaseShadowDirty ||
         seasonDelta > 0.008 ||
         Math.abs(day - lastShadowDay) > 0.008 ||
         Math.abs(cutaway - lastShadowCutaway) > 0.008 ||
@@ -3046,6 +3503,7 @@ export function createLightingRig(
         lastShadowKeyPos.copy(keyLight.position);
         lastShadowSeason = params.seasonValue;
         lastShadowDay = day;
+        lastShadowQuantizedPhase = quantizedShadowPhase;
         lastShadowCutaway = cutaway;
         lastShadowBlinds = blinds;
         if (params.frontDoorOpen !== undefined) {
@@ -3059,6 +3517,8 @@ export function createLightingRig(
         lastRoofPosY = roofPosY;
         lastRoofVisible = roofVisible;
         lastBlindSlatRotX = blindSlatRotX;
+      } else if (lastShadowQuantizedPhase === -1 && quantizedShadowPhase !== -1) {
+        lastShadowQuantizedPhase = quantizedShadowPhase;
       }
     }
 
@@ -3080,8 +3540,24 @@ export function createLightingRig(
       w,
     );
     rimLight.color.copy(tmpColorA).lerp(tmpColorC, day);
+    applyMoodTint(
+      rimLight.color,
+      rimColorMidnight,
+      rimColorDawn,
+      rimColorDusk,
+      0.18,
+    );
     const nightRimIntensity = blendFourNumbers(0.54, 0.50, 0.58, 0.72, w);
-    rimLight.intensity = THREE.MathUtils.lerp(nightRimIntensity, 0.78, day);
+    let rimIntensity = THREE.MathUtils.lerp(nightRimIntensity, 0.78, day);
+    if (mood) {
+      rimIntensity =
+        nightRimIntensity * mood.blueHour +
+        (nightRimIntensity * 1.08) * mood.midnight +
+        0.72 * mood.dawn +
+        0.78 * mood.noon +
+        0.74 * mood.dusk;
+    }
+    rimLight.intensity = rimIntensity;
 
     blendFourColors(
       tmpColorA,
@@ -3100,19 +3576,42 @@ export function createLightingRig(
       w,
     );
     hemiLight.color.copy(tmpColorA).lerp(tmpColorD, day);
+    applyMoodTint(
+      hemiLight.color,
+      hemiSkyMidnight,
+      hemiSkyDawn,
+      hemiSkyDusk,
+      0.18,
+    );
     tmpColorA.copy(hemiGroundNightForest).lerp(hemiGroundNightWinter, w.winter);
     tmpColorB.copy(hemiGroundDayForest).lerp(hemiGroundDayWinter, w.winter);
     hemiLight.groundColor.copy(tmpColorA).lerp(tmpColorB, day);
+    applyMoodTint(
+      hemiLight.groundColor,
+      hemiGroundMidnight,
+      hemiGroundDawn,
+      hemiGroundDusk,
+      0.20,
+    );
     const nightHemiIntensity = blendFourNumbers(0.15, 0.14, 0.16, 0.22, w);
     const dayHemiIntensity = blendFourNumbers(0.44, 0.46, 0.42, 0.48, w);
-    hemiLight.intensity = THREE.MathUtils.lerp(
+    let hemiIntensity = THREE.MathUtils.lerp(
       nightHemiIntensity,
       dayHemiIntensity,
       day,
     );
+    if (mood) {
+      hemiIntensity =
+        nightHemiIntensity * mood.blueHour +
+        (nightHemiIntensity * 0.80) * mood.midnight +
+        0.40 * mood.dawn +
+        dayHemiIntensity * mood.noon +
+        0.30 * mood.dusk;
+    }
+    hemiLight.intensity = hemiIntensity;
 
     // --- E. Interior & Deck Non-Shadow PointLights (ZERO Shadow-Casting PointLights!) ---
-    const nightBoost = 1.0 - 0.58 * day;
+    const nightBoost = 1.0 - 0.58 * fixtureDayAtten;
     // 3-stage hearth curve: stage 0 = off, stage 1 (~0.46) = warm embers + gentle low flame, stage 2 (1.0) = roaring
     const hearthEmberCurve = hearth > 0.005 ? Math.pow(hearth, 0.78) : 0;
     const hearthFlameCurve = hearth > 0.01 ? Math.pow(hearth, 1.55) : 0;
@@ -3184,7 +3683,7 @@ export function createLightingRig(
     }
 
     // --- F. Garden Bollard Additive Ground Pools (1 InstancedMesh) & Plinth Contact Shadow ---
-    const bollardNightScale = 1.0 - 0.82 * day;
+    const bollardNightScale = 1.0 - 0.82 * fixtureDayAtten;
     const poolOpacity = bollardFactor * 0.58 * bollardNightScale;
     bollardPoolMat.opacity = poolOpacity;
     bollardPoolsMesh.visible = poolOpacity > 0.008 && bollardSpecs.length > 0;
@@ -3211,11 +3710,12 @@ export function createLightingRig(
     contactShadowMat.opacity = THREE.MathUtils.lerp(0.68, 0.84, day);
 
     // --- G. Selective HDR Emissive Modulation (bloom cores > 1.05, PC monitors < 1.05) ---
-    // Day tempering preserves subtle glowing fixtures without neon daytime blowout.
-    const archDayAtten = THREE.MathUtils.lerp(1.0, 0.36, day);
-    const lampDayAtten = THREE.MathUtils.lerp(1.0, 0.42, day);
-    const fireDayAtten = THREE.MathUtils.lerp(1.0, 0.62, day);
-    const indicatorDayAtten = THREE.MathUtils.lerp(1.0, 0.58, day);
+    // Diurnal tempering preserves subtle glowing fixtures without daytime blowout while letting
+    // Golden Dusk (0.84) lanterns wake up warmly and Midnight (0.28) lanterns gleam at peak richness.
+    const archDayAtten = THREE.MathUtils.lerp(1.0, 0.36, fixtureDayAtten);
+    const lampDayAtten = THREE.MathUtils.lerp(1.0, 0.42, fixtureDayAtten);
+    const fireDayAtten = THREE.MathUtils.lerp(1.0, 0.62, fixtureDayAtten);
+    const indicatorDayAtten = THREE.MathUtils.lerp(1.0, 0.58, fixtureDayAtten);
 
     const emberPulse =
       1.0 + 0.13 * Math.sin(t * 3.1) + 0.07 * Math.sin(t * 7.4 + 0.6);
@@ -3350,7 +3850,7 @@ export function createLightingRig(
     );
 
     // 5. Edison ST58 Deck String Bulbs: 14 warm 2200K bulbs (3.0 night / 1.15 day, 0.02 when off)
-    const stringTargetOn = THREE.MathUtils.lerp(3.0, 1.15, day);
+    const stringTargetOn = THREE.MathUtils.lerp(3.0, 1.15, fixtureDayAtten);
     setCategoryIntensity(
       emissiveMaterials.stringBulbs,
       calibrateEmissive(THREE.MathUtils.lerp(0.02, stringTargetOn, stringLightsFactor)),
@@ -3364,14 +3864,14 @@ export function createLightingRig(
       0.09 * Math.sin(t * 11.7 + 2.1);
     setCategoryIntensity(
       emissiveMaterials.mantelCandles,
-      calibrateEmissive(mantelFlicker * THREE.MathUtils.lerp(1.0, 0.52, day)),
+      calibrateEmissive(mantelFlicker * THREE.MathUtils.lerp(1.0, 0.52, fixtureDayAtten)),
       1.0,
     );
 
     // 7. Architectural Up/Down Wall Sconces: 2.4 night / 0.5 day when gardenLightsOn
     setCategoryIntensity(
       emissiveMaterials.sconces,
-      calibrateEmissive(THREE.MathUtils.lerp(2.4, 0.5, day) * bollardFactor),
+      calibrateEmissive(THREE.MathUtils.lerp(2.4, 0.5, fixtureDayAtten) * bollardFactor),
       bollardFactor,
     );
 
@@ -3403,7 +3903,7 @@ export function createLightingRig(
     );
 
     // --- H. Whisper-Soft Volumetric Soffit & Wall Sconce Mist Cones (1 InstancedMesh, alpha <= 0.06) ---
-    const coneNightCutaway = (1.0 - day) * (1.0 - cutaway);
+    const coneNightCutaway = (1.0 - fixtureDayAtten) * (1.0 - cutaway);
     const dimmerConeCurve = (0.25 + 0.75 * dimmer) * clamp01(dimmer / 0.05);
     const soffitConeAlpha = Math.min(0.050, 0.044 * coneNightCutaway * dimmerConeCurve);
     const sconceConeAlpha = Math.min(
@@ -3417,13 +3917,13 @@ export function createLightingRig(
 
     // --- I. Single-Pass Radial Additive Glow Halos (1 draw call, visible ONLY when singlePass === true) ---
     if (currentSinglePass) {
-      const haloNight = 1.0 - 0.76 * day;
-      const hFire = hearthFlameCurve * flamePulse * (1.0 - 0.56 * day);
+      const haloNight = 1.0 - 0.76 * fixtureDayAtten;
+      const hFire = hearthFlameCurve * flamePulse * (1.0 - 0.56 * fixtureDayAtten);
       const hBollard = bollardFactor * haloNight;
       const hString = stringLightsFactor * haloNight;
       const hSconce = bollardFactor * haloNight * (0.35 + 0.65 * dimmer);
       const hPendant =
-        atriumPendantFactor * (0.45 + 0.55 * dimmer) * (1.0 - 0.62 * day);
+        atriumPendantFactor * (0.45 + 0.55 * dimmer) * (1.0 - 0.62 * fixtureDayAtten);
       const hLantern = lanternDrive * candlePulse * haloNight;
 
       glowHalos.uniforms.uGroupDriveA.value.set(hFire, hBollard, hString, hSconce);

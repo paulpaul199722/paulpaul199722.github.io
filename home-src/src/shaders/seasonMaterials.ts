@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { CABIN_ARCHITECTURE } from '../scene/cabinContract';
+import {
+  evaluateTimePhaseAtmosphere,
+  wrapTimePhase,
+} from '../state/cabinStore';
 
 /**
  * Runtime frame parameters driving the 4-season Oklab botanical foliage palette,
@@ -12,6 +16,7 @@ export interface SeasonShaderParams {
   time: number;
   seasonValue: number;
   dayFactor: number;
+  timePhase?: number;
   interiorWarmth: number;
   fireplaceGlow: number;
   gardenGlow: number;
@@ -19,6 +24,7 @@ export interface SeasonShaderParams {
   windStrength?: number;
   rainIntensity?: number;
   cutawayFactor?: number;
+  roofCutaway?: boolean;
   stringLightsGlow?: number;
   isMobile?: boolean;
   perfTier?: SeasonPerfTier;
@@ -89,6 +95,9 @@ const SKIP_GROUP_NAMES = new Set(['Lights_Emissive', 'Col_Walkable']);
 
 // Seasonal sky bounce linear colors & strengths (Night twilight -> Seasonal Day)
 const NIGHT_SKY_BOUNCE = new THREE.Color('#4f76b8');
+const MIDNIGHT_SKY_BOUNCE = new THREE.Color('#223966');
+const DAWN_SKY_BOUNCE = new THREE.Color('#d2b2be');
+const DUSK_SKY_BOUNCE = new THREE.Color('#d68b58');
 const SEASON_DAY_SKY_BOUNCE: readonly THREE.Color[] = [
   new THREE.Color('#9cc4f0'), // 0: Spring crisp Nordic sky
   new THREE.Color('#86bcf4'), // 1: Summer clear azure sky
@@ -99,11 +108,29 @@ const SEASON_DAY_SKY_STRENGTH: readonly number[] = [0.85, 0.92, 0.78, 0.90];
 const NIGHT_SKY_STRENGTH = 0.24;
 
 const WARM_SPILL_COLOR = new THREE.Color(1.0, 0.56, 0.22); // 2450K molten amber-gold
+const DUSK_WARM_SPILL_COLOR = new THREE.Color(1.0, 0.50, 0.17); // Rich sunset lantern spill
 const HEARTH_SPILL_COLOR = new THREE.Color(1.0, 0.36, 0.09); // 1950K rich fireplace hearth glow
 
 const SCRATCH_COLOR_A = new THREE.Color();
 const SCRATCH_COLOR_B = new THREE.Color();
+const SCRATCH_BOX = new THREE.Box3();
 const SCRATCH_VEC3 = new THREE.Vector3();
+
+interface SeasonMoodWeights {
+  blueHour: number;
+  midnight: number;
+  dawn: number;
+  noon: number;
+  dusk: number;
+}
+
+const SCRATCH_MOOD: SeasonMoodWeights = {
+  blueHour: 1,
+  midnight: 0,
+  dawn: 0,
+  noon: 0,
+  dusk: 0,
+};
 const SCRATCH_TRI_V0 = new THREE.Vector3();
 const SCRATCH_TRI_V1 = new THREE.Vector3();
 const SCRATCH_TRI_V2 = new THREE.Vector3();
@@ -123,6 +150,41 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 function wrapSeason(seasonValue: number): number {
   return ((seasonValue % 4) + 4) % 4;
+}
+
+function computeSeasonMoodWeightsInto(
+  phase: number,
+  target: SeasonMoodWeights,
+): SeasonMoodWeights {
+  const p = wrapTimePhase(phase);
+  target.blueHour = 0;
+  target.midnight = 0;
+  target.dawn = 0;
+  target.noon = 0;
+  target.dusk = 0;
+  if (p >= 0.06 && p < 0.28) {
+    const t = smoothstep(0.06, 0.28, p);
+    target.blueHour = 1 - t;
+    target.midnight = t;
+  } else if (p >= 0.28 && p < 0.56) {
+    const t = smoothstep(0.28, 0.56, p);
+    target.midnight = 1 - t;
+    target.dawn = t;
+  } else if (p >= 0.56 && p < 0.68) {
+    const t = smoothstep(0.56, 0.68, p);
+    target.dawn = 1 - t;
+    target.noon = t;
+  } else if (p >= 0.68 && p < 0.84) {
+    const t = smoothstep(0.68, 0.84, p);
+    target.noon = 1 - t;
+    target.dusk = t;
+  } else {
+    const dist = p >= 0.84 ? p - 0.84 : p + 0.16;
+    const t = smoothstep(0, 0.22, dist);
+    target.dusk = 1 - t;
+    target.blueHour = t;
+  }
+  return target;
 }
 
 /**
@@ -2664,6 +2726,7 @@ export function applySeasonMaterials(
   const foliageMaterials = new Set<THREE.MeshStandardMaterial>();
   const snowOverlayMaterials = new Set<THREE.MeshStandardMaterial>();
   const snowOverlayMeshes: THREE.Mesh[] = [];
+  const roofSnowMeshSet = new Set<THREE.Mesh>();
   const mirrorMeshes: THREE.Mesh[] = [];
   let snowOverlayGroup: THREE.Object3D | null = null;
 
@@ -2830,6 +2893,13 @@ export function applySeasonMaterials(
       obj.receiveShadow = true;
       obj.visible = false;
       snowOverlayMeshes.push(obj);
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      if (geometry.boundingBox && !geometry.boundingBox.isEmpty()) {
+        SCRATCH_BOX.copy(geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+        if (SCRATCH_BOX.min.y > 3.1 || obj.name.toLowerCase().includes('roof')) {
+          roofSnowMeshSet.add(obj);
+        }
+      }
       if (patchedAny) patchedSnow++;
       return;
     }
@@ -2863,6 +2933,7 @@ export function applySeasonMaterials(
 
   let disposed = false;
   let lastSnowVisible: boolean | null = null;
+  let lastRoofSnowHidden: boolean | null = null;
   let lastSnowOpacity = -1;
   let lastGlassDayFactor = -1;
   let lastMirrorDayFactor = -1;
@@ -2916,14 +2987,47 @@ export function applySeasonMaterials(
     }
 
     const seasonWrapped = wrapSeason(params.seasonValue);
-    const dayFactor = clamp01(params.dayFactor);
+    const hasTimePhase =
+      params.timePhase !== undefined && Number.isFinite(params.timePhase);
+    const atm = hasTimePhase
+      ? evaluateTimePhaseAtmosphere(params.timePhase!)
+      : null;
+    const isLegacyToggleRamp =
+      atm !== null &&
+      (Math.abs(atm.phase - 0.6) < 1e-4 || Math.abs(atm.phase - 0.06) < 1e-4) &&
+      Math.abs(clamp01(params.dayFactor) - atm.dayFactor) > 0.01;
+    const dayFactor =
+      atm !== null && !isLegacyToggleRamp
+        ? clamp01(atm.dayFactor)
+        : clamp01(params.dayFactor);
+    const mood =
+      atm !== null && !isLegacyToggleRamp
+        ? computeSeasonMoodWeightsInto(atm.phase, SCRATCH_MOOD)
+        : null;
+
     const springWeight = computeSpringWeight(seasonWrapped);
     const winterWeight = computeWinterWeight(seasonWrapped);
     const deciduousShrink = computeDeciduousShrink(seasonWrapped);
     const windStrength = params.windStrength ?? 1.0;
     const rainIntensity = clamp01(params.rainIntensity ?? 0.0);
-    const cutawayFactor = clamp01(params.cutawayFactor ?? 0.0);
+    const cutawayFactor = clamp01(
+      params.cutawayFactor !== undefined && params.cutawayFactor > 0.0001
+        ? params.cutawayFactor
+        : params.roofCutaway
+          ? 1.0
+          : params.cutawayFactor ?? 0.0,
+    );
     const stringLightsGlow = clamp01(params.stringLightsGlow ?? 1.0);
+
+    // Modulate Cycles UV2 Channel B warm GI weight smoothly across 宵/夜/曉/夕 (+0 shader programs!)
+    const warmGiMult =
+      mood !== null && atm !== null
+        ? 1.0 * mood.blueHour +
+          Math.min(1.18, atm.warmGiWeight * 0.98) * mood.midnight +
+          0.74 * mood.dawn +
+          0.95 * mood.noon +
+          (1.24 + 0.16 * atm.goldenFactor) * mood.dusk
+        : 1.0;
 
     sharedUniforms.uTime.value = params.time;
     sharedUniforms.uSeason.value = seasonWrapped;
@@ -2935,11 +3039,11 @@ export function applySeasonMaterials(
     sharedUniforms.uWindStrength.value = Math.max(0, windStrength);
     sharedUniforms.uRainIntensity.value = rainIntensity;
     sharedUniforms.uCutawayFactor.value = cutawayFactor;
-    sharedUniforms.uStringLightsGlow.value = stringLightsGlow;
+    sharedUniforms.uStringLightsGlow.value = stringLightsGlow * warmGiMult;
 
-    sharedUniforms.uInteriorWarmth.value = Math.max(0, params.interiorWarmth);
+    sharedUniforms.uInteriorWarmth.value = Math.max(0, params.interiorWarmth) * warmGiMult;
     sharedUniforms.uFireplaceGlow.value = Math.max(0, params.fireplaceGlow);
-    sharedUniforms.uGardenGlow.value = Math.max(0, params.gardenGlow);
+    sharedUniforms.uGardenGlow.value = Math.max(0, params.gardenGlow) * warmGiMult;
     sharedUniforms.uBlindsOpen.value = clamp01(params.blindsOpen);
     sharedUniforms.uSingleLightBoost.value =
       params.singleLightBoost !== undefined
@@ -2948,7 +3052,7 @@ export function applySeasonMaterials(
           ? 0.24
           : 0.0;
 
-    // Cyclic seasonal daylight sky bounce color & strength blended with cool night twilight
+    // Cyclic seasonal daylight sky bounce color & strength blended with cool night twilight + timePhase moods
     const idxA = Math.floor(seasonWrapped) % 4;
     const idxB = (idxA + 1) % 4;
     const frac = seasonWrapped - Math.floor(seasonWrapped);
@@ -2964,19 +3068,43 @@ export function applySeasonMaterials(
     sharedUniforms.uSkyBounceColor.value
       .copy(NIGHT_SKY_BOUNCE)
       .lerp(SCRATCH_COLOR_A, dayFactor);
-    sharedUniforms.uSkyBounceStrength.value =
+    let skyBounceStrength =
       NIGHT_SKY_STRENGTH + (daySkyStrength - NIGHT_SKY_STRENGTH) * dayFactor;
+
+    sharedUniforms.uWarmSpillColor.value.copy(WARM_SPILL_COLOR);
+    if (mood && atm) {
+      if (mood.midnight > 0.001) {
+        sharedUniforms.uSkyBounceColor.value.lerp(MIDNIGHT_SKY_BOUNCE, mood.midnight * 0.78);
+      }
+      if (mood.dawn > 0.001) {
+        sharedUniforms.uSkyBounceColor.value.lerp(DAWN_SKY_BOUNCE, mood.dawn * 0.62);
+      }
+      if (mood.dusk > 0.001) {
+        sharedUniforms.uSkyBounceColor.value.lerp(DUSK_SKY_BOUNCE, mood.dusk * 0.72);
+        sharedUniforms.uWarmSpillColor.value.lerp(DUSK_WARM_SPILL_COLOR, mood.dusk * 0.65);
+      }
+      const atmSkyScale =
+        1.0 * mood.blueHour +
+        Math.max(0.55, atm.skyBounceWeight / 0.22) * mood.midnight +
+        0.92 * mood.dawn +
+        1.0 * mood.noon +
+        0.82 * mood.dusk;
+      skyBounceStrength *= atmSkyScale;
+    }
+    sharedUniforms.uSkyBounceStrength.value = skyBounceStrength;
 
     // Snow_Overlay visibility, smooth opacity fade & depthWrite transition (dirty-checked)
     const snowVisible = winterWeight > 0.015;
+    const hideRoofSnow = cutawayFactor > 0.12;
     const snowOpacity = snowVisible ? smoothstep(0.015, 0.38, winterWeight) : 0.0;
-    if (snowVisible !== lastSnowVisible) {
+    if (snowVisible !== lastSnowVisible || hideRoofSnow !== lastRoofSnowHidden) {
       lastSnowVisible = snowVisible;
+      lastRoofSnowHidden = hideRoofSnow;
       if (snowOverlayGroup) {
         snowOverlayGroup.visible = snowVisible;
       }
       for (const mesh of snowOverlayMeshes) {
-        mesh.visible = snowVisible;
+        mesh.visible = snowVisible && !(hideRoofSnow && roofSnowMeshSet.has(mesh));
       }
     }
     if (Math.abs(snowOpacity - lastSnowOpacity) > 1e-4) {
@@ -3070,6 +3198,7 @@ export function applySeasonMaterials(
     neutralRoughnessTex.dispose();
     snowOverlayMaterials.clear();
     snowOverlayMeshes.length = 0;
+    roofSnowMeshSet.clear();
     mirrorMeshes.length = 0;
     snowOverlayGroup = null;
   };
