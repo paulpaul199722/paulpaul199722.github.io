@@ -227,6 +227,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   // Lazy-loaded Kyoto Web Audio soundscape (strictly 0 B cold boot until first user unmute)
   let soundscape: KyotoSoundscapeController | null = null;
   let soundscapeLoadPromise: Promise<KyotoSoundscapeController | null> | null = null;
+  let preUnlockedAudioCtx: AudioContext | null = null;
   let soundscapeLoaded = false;
   let lastSoundscapePaused: boolean | null = null;
   let lastSoundscapeMuted: boolean | null = null;
@@ -251,14 +252,52 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
   let applyQualityMode = (_mode: QualityMode): void => {};
 
+  const closePreUnlockedAudioCtx = (): void => {
+    const ctx = preUnlockedAudioCtx;
+    preUnlockedAudioCtx = null;
+    if (ctx && ctx.state !== 'closed') {
+      try {
+        void ctx.close().catch(() => {});
+      } catch {
+        // Ignore AudioContext close errors during cleanup or abort.
+      }
+    }
+  };
+
   const loadSoundscape = (): Promise<KyotoSoundscapeController | null> => {
-    if (disposed) return Promise.resolve(null);
-    if (soundscape) return Promise.resolve(soundscape);
+    if (disposed) {
+      closePreUnlockedAudioCtx();
+      return Promise.resolve(null);
+    }
+    if (soundscape) {
+      closePreUnlockedAudioCtx();
+      return Promise.resolve(soundscape);
+    }
     if (!soundscapeLoadPromise) {
       soundscapeLoadPromise = import('./audio/kyotoSoundscape')
         .then((mod) => {
-          if (disposed) return null;
-          const ctrl = mod.createKyotoSoundscape();
+          if (disposed) {
+            closePreUnlockedAudioCtx();
+            return null;
+          }
+          const handoffCtx = preUnlockedAudioCtx;
+          preUnlockedAudioCtx = null;
+          const createWithOptionalCtx = mod.createKyotoSoundscape as (
+            preUnlockedCtx?: AudioContext | null,
+          ) => KyotoSoundscapeController;
+          let ctrl: KyotoSoundscapeController;
+          try {
+            ctrl = createWithOptionalCtx(handoffCtx);
+          } catch (err) {
+            if (handoffCtx && handoffCtx.state !== 'closed') {
+              try {
+                void handoffCtx.close().catch(() => {});
+              } catch {
+                // Ignore AudioContext close errors after factory failure.
+              }
+            }
+            throw err;
+          }
           soundscape = ctrl;
           soundscapeLoaded = true;
           const docHidden = typeof document !== 'undefined' && document.hidden;
@@ -269,6 +308,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
           return ctrl;
         })
         .catch(() => {
+          closePreUnlockedAudioCtx();
           soundscapeLoadPromise = null;
           return null;
         });
@@ -282,11 +322,14 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
       if (soundscape && lastSoundscapeMuted !== true) {
         lastSoundscapeMuted = true;
         void soundscape.setMuted(true);
+      } else if (!soundscape && !soundscapeLoadPromise) {
+        closePreUnlockedAudioCtx();
       }
       return;
     }
 
     if (soundscape) {
+      closePreUnlockedAudioCtx();
       const st = store.getState();
       const docHidden = typeof document !== 'undefined' && document.hidden;
       if (lastSoundscapePaused !== docHidden) {
@@ -330,10 +373,33 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
   const handleToggleAudio = (forceMuted?: boolean): void => {
     lifecycleRef?.notifyActivity();
+    const prevMuted = store.getState().audioMuted;
     const nextMuted =
-      forceMuted !== undefined ? Boolean(forceMuted) : !store.getState().audioMuted;
-    store.setAudioMuted(nextMuted);
-    syncSoundscapeMuteState(nextMuted);
+      forceMuted !== undefined ? Boolean(forceMuted) : !prevMuted;
+
+    // Synchronously construct & resume Web Audio inside the user gesture BEFORE lazy chunk import
+    // so iOS Safari / WebKit first-tap audio unlock never expires across dynamic `import()` (0 B cold boot).
+    if (!nextMuted && !soundscape && !preUnlockedAudioCtx && typeof window !== 'undefined') {
+      const Ctor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (typeof Ctor === 'function') {
+        try {
+          preUnlockedAudioCtx = new Ctor();
+          void preUnlockedAudioCtx.resume().catch(() => {});
+        } catch {
+          preUnlockedAudioCtx = null;
+        }
+      }
+    }
+
+    if (nextMuted !== prevMuted) {
+      // Store subscriber invokes `syncSoundscapeMuteState(nextMuted)` exactly once.
+      store.setAudioMuted(nextMuted);
+    } else {
+      syncSoundscapeMuteState(nextMuted);
+    }
   };
 
   const handleSetTimePhase = (phase: number): void => {
@@ -592,6 +658,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   } catch {
     disposed = true;
     unsubscribeFusionStore();
+    closePreUnlockedAudioCtx();
     disposeUnmountedJapan();
     stopWeatherSync();
     lifecycle.dispose();
@@ -796,6 +863,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
   } catch {
     disposed = true;
     unsubscribeFusionStore();
+    closePreUnlockedAudioCtx();
     disposeUnmountedJapan();
     stopWeatherSync();
     dioramaInspect?.dispose();
@@ -1244,6 +1312,7 @@ export async function initCabinEntry(): Promise<CabinAppHandle | null> {
 
     document.body?.classList.remove('is-dragging');
     unsubscribeFusionStore();
+    closePreUnlockedAudioCtx();
     if (soundscape) {
       soundscape.dispose();
       soundscape = null;
