@@ -439,9 +439,10 @@ function buildLivePythonSnippet(opts, defaults) {
   }
 
   return [
-    'import json, sys',
+    'import importlib, json, sys',
     `if ${blenderDirLiteral} not in sys.path: sys.path.insert(0, ${blenderDirLiteral})`,
     'import mcp_live_sync',
+    'mcp_live_sync = importlib.reload(mcp_live_sync)',
     'res = {}',
     ...calls,
     `print("\\n" + ${JSON.stringify(JSON_MARKER)} + json.dumps(res, ensure_ascii=False) + ${JSON.stringify(JSON_END_MARKER)}, flush=True)`,

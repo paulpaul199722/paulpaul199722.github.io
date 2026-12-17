@@ -535,108 +535,136 @@ def _repair_single_mesh(
     actions: list[str] = []
     mesh = obj.data
 
-    # 1. Bake residual scale/rotation first so bmesh weld/normals operate in true meter space
-    if apply_transforms:
-        _loc, rot_quat, scale = obj.matrix_local.decompose()
-        has_scale = any(abs(s - 1.0) > 1e-4 for s in scale)
-        has_rot = any(abs(a) > 1e-3 for a in rot_quat.to_euler())
-        if has_scale or has_rot:
-            rot_mat = rot_quat.to_matrix().to_4x4()
-            scale_mat = Matrix.Diagonal((scale.x, scale.y, scale.z, 1.0))
-            rs_mat = rot_mat @ scale_mat
-            mesh.transform(rs_mat)
-            mesh.update()
-            for child in obj.children:
-                child.matrix_basis = rs_mat @ child.matrix_basis
-            obj.scale = (1.0, 1.0, 1.0)
-            if obj.rotation_mode == "QUATERNION":
-                obj.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
-            elif obj.rotation_mode == "AXIS_ANGLE":
-                obj.rotation_axis_angle = (0.0, 0.0, 1.0, 0.0)
-            else:
-                obj.rotation_euler = (0.0, 0.0, 0.0)
-            actions.append("applied_rotation_scale_transforms")
+    view_layer = bpy.context.view_layer
+    prev_active = view_layer.objects.active
+    prev_mode = prev_active.mode if prev_active is not None else "OBJECT"
+    prev_selected = [o for o in view_layer.objects if o.select_get()]
 
-    # 2. bmesh cleanup: weld doubles, drop loose/zero-area geometry, recalc outward normals
-    bm = bmesh.new()
     try:
-        bm.from_mesh(mesh)
-        bm.verts.ensure_lookup_table()
-        bm.edges.ensure_lookup_table()
-        bm.faces.ensure_lookup_table()
+        if prev_active is not None and prev_mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
 
-        prev_verts = len(bm.verts)
-        if prev_verts > 0:
-            bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=weld_distance)
-            welded = prev_verts - len(bm.verts)
-            if welded > 0:
-                actions.append(f"weld_doubles:{welded}")
+        # 1. Bake residual scale/rotation first so bmesh weld/normals operate in true meter space
+        if apply_transforms:
+            _loc, rot_quat, scale = obj.matrix_local.decompose()
+            has_scale = any(abs(s - 1.0) > 1e-4 for s in scale)
+            has_rot = any(abs(a) > 1e-3 for a in rot_quat.to_euler())
+            if has_scale or has_rot:
+                rot_mat = rot_quat.to_matrix().to_4x4()
+                scale_mat = Matrix.Diagonal((scale.x, scale.y, scale.z, 1.0))
+                rs_mat = rot_mat @ scale_mat
+                mesh.transform(rs_mat)
+                mesh.update()
+                for child in obj.children:
+                    child.matrix_basis = rs_mat @ child.matrix_basis
+                obj.scale = (1.0, 1.0, 1.0)
+                if obj.rotation_mode == "QUATERNION":
+                    obj.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+                elif obj.rotation_mode == "AXIS_ANGLE":
+                    obj.rotation_axis_angle = (0.0, 0.0, 1.0, 0.0)
+                else:
+                    obj.rotation_euler = (0.0, 0.0, 0.0)
+                actions.append("applied_rotation_scale_transforms")
 
-        loose = [v for v in bm.verts if not v.link_faces]
-        if loose:
-            for v in loose:
-                bm.verts.remove(v)
-            actions.append(f"removed_loose_verts:{len(loose)}")
+        # 2. bmesh cleanup: weld doubles, drop loose/zero-area geometry, recalc outward normals
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            bm.verts.ensure_lookup_table()
+            bm.edges.ensure_lookup_table()
+            bm.faces.ensure_lookup_table()
 
-        degen = [f for f in bm.faces if f.calc_area() <= 1e-10]
-        if degen:
-            for f in degen:
-                bm.faces.remove(f)
-            actions.append(f"removed_zero_area_faces:{len(degen)}")
+            prev_verts = len(bm.verts)
+            if prev_verts > 0:
+                bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=weld_distance)
+                welded = prev_verts - len(bm.verts)
+                if welded > 0:
+                    actions.append(f"weld_doubles:{welded}")
 
-        if fill_holes:
-            open_edges = [e for e in bm.edges if len(e.link_faces) == 1]
-            if open_edges:
-                bmesh.ops.holes_fill(bm, edges=open_edges, sides=0)
-                actions.append(f"filled_boundary_edges:{len(open_edges)}")
+            loose = [v for v in bm.verts if not v.link_faces]
+            if loose:
+                for v in loose:
+                    bm.verts.remove(v)
+                actions.append(f"removed_loose_verts:{len(loose)}")
 
-        if len(bm.faces) > 0:
-            bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-            actions.append("recalc_outward_normals")
+            degen = [f for f in bm.faces if f.calc_area() <= 1e-10]
+            if degen:
+                for f in degen:
+                    bm.faces.remove(f)
+                actions.append(f"removed_zero_area_faces:{len(degen)}")
 
-        if ensure_uv0 and len(bm.loops.layers.uv) == 0:
-            _create_triplanar_uv_layer(bm, UV_PRIMARY_NAME, pack_unit_box=True)
-            actions.append(f"created_uv0:{UV_PRIMARY_NAME}")
+            if fill_holes:
+                open_edges = [e for e in bm.edges if len(e.link_faces) == 1]
+                if open_edges:
+                    bmesh.ops.holes_fill(bm, edges=open_edges, sides=0)
+                    actions.append(f"filled_boundary_edges:{len(open_edges)}")
 
-        if ensure_uv2 and UV_LIGHTMAP_NAME not in bm.loops.layers.uv and len(bm.loops.layers.uv) < 2:
-            _create_triplanar_uv_layer(bm, UV_LIGHTMAP_NAME, pack_unit_box=True)
-            actions.append(f"created_uv2:{UV_LIGHTMAP_NAME}")
+            if len(bm.faces) > 0:
+                bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+                actions.append("recalc_outward_normals")
 
-        bm.to_mesh(mesh)
+            if ensure_uv0 and len(bm.loops.layers.uv) == 0:
+                _create_triplanar_uv_layer(bm, UV_PRIMARY_NAME, pack_unit_box=True)
+                actions.append(f"created_uv0:{UV_PRIMARY_NAME}")
+
+            if ensure_uv2 and UV_LIGHTMAP_NAME not in bm.loops.layers.uv and len(bm.loops.layers.uv) < 2:
+                _create_triplanar_uv_layer(bm, UV_LIGHTMAP_NAME, pack_unit_box=True)
+                actions.append(f"created_uv2:{UV_LIGHTMAP_NAME}")
+
+            bm.to_mesh(mesh)
+        finally:
+            bm.free()
+
+        mesh.update()
+
+        # Optional Smart UV Project polish for non-overlapping UV0 / UV2 islands
+        smart_targets: list[str] = []
+        if ensure_uv0:
+            smart_targets.append(mesh.uv_layers[0].name)
+        if ensure_uv2:
+            uv2_name = UV_LIGHTMAP_NAME if UV_LIGHTMAP_NAME in mesh.uv_layers else mesh.uv_layers[1].name
+            smart_targets.append(uv2_name)
+        if smart_targets:
+            _smart_project_uv_layers(bpy, obj, smart_targets, actions)
+
+        # 3. Bottom-center pivot alignment (preserves exact world vertex & child coordinates)
+        if align_pivot and len(mesh.vertices) > 0:
+            xs = [v.co.x for v in mesh.vertices]
+            ys = [v.co.y for v in mesh.vertices]
+            zs = [v.co.z for v in mesh.vertices]
+            delta_local = Vector((0.5 * (min(xs) + max(xs)), 0.5 * (min(ys) + max(ys)), min(zs)))
+            if delta_local.length > 1e-5:
+                inv_trans = Matrix.Translation(-delta_local)
+                mesh.transform(inv_trans)
+                mesh.update()
+                for child in obj.children:
+                    child.matrix_basis = inv_trans @ child.matrix_basis
+                parent_delta = obj.matrix_basis.to_3x3() @ delta_local
+                obj.location = obj.location + parent_delta
+                actions.append(
+                    f"bottom_center_origin:shifted_({delta_local.x:.4f},{delta_local.y:.4f},{delta_local.z:.4f})"
+                )
+
+        view_layer.update()
     finally:
-        bm.free()
-
-    mesh.update()
-
-    # Optional Smart UV Project polish for non-overlapping UV0 / UV2 islands
-    smart_targets: list[str] = []
-    if ensure_uv0:
-        smart_targets.append(mesh.uv_layers[0].name)
-    if ensure_uv2:
-        uv2_name = UV_LIGHTMAP_NAME if UV_LIGHTMAP_NAME in mesh.uv_layers else mesh.uv_layers[1].name
-        smart_targets.append(uv2_name)
-    if smart_targets:
-        _smart_project_uv_layers(bpy, obj, smart_targets, actions)
-
-    # 3. Bottom-center pivot alignment (preserves exact world vertex & child coordinates)
-    if align_pivot and len(mesh.vertices) > 0:
-        xs = [v.co.x for v in mesh.vertices]
-        ys = [v.co.y for v in mesh.vertices]
-        zs = [v.co.z for v in mesh.vertices]
-        delta_local = Vector((0.5 * (min(xs) + max(xs)), 0.5 * (min(ys) + max(ys)), min(zs)))
-        if delta_local.length > 1e-5:
-            inv_trans = Matrix.Translation(-delta_local)
-            mesh.transform(inv_trans)
-            mesh.update()
-            for child in obj.children:
-                child.matrix_basis = inv_trans @ child.matrix_basis
-            parent_delta = obj.matrix_basis.to_3x3() @ delta_local
-            obj.location = obj.location + parent_delta
-            actions.append(
-                f"bottom_center_origin:shifted_({delta_local.x:.4f},{delta_local.y:.4f},{delta_local.z:.4f})"
-            )
-
-    bpy.context.view_layer.update()
+        for o in view_layer.objects:
+            try:
+                if o.select_get():
+                    o.select_set(False)
+            except Exception:
+                pass
+        for o in prev_selected:
+            try:
+                o.select_set(True)
+            except Exception:
+                pass
+        if prev_active is not None:
+            try:
+                view_layer.objects.active = prev_active
+                if prev_mode != "OBJECT":
+                    bpy.ops.object.mode_set(mode=prev_mode)
+            except Exception:
+                pass
     return actions
 
 
@@ -646,19 +674,32 @@ def _smart_project_uv_layers(
     layer_names: list[str],
     actions: list[str],
 ) -> None:
-    """Run Smart UV Project per layer with safe mode/selection restoration; keeps triplanar fallback on failure."""
+    """Run Smart UV Project per layer on `obj` alone, preserving Multi-Object Edit selection & UVs."""
     mesh = obj.data
     if not mesh.polygons:
         return
     view_layer = bpy.context.view_layer
     prev_active = view_layer.objects.active
     prev_mode = prev_active.mode if prev_active is not None else "OBJECT"
+    prev_selected = [o for o in view_layer.objects if o.select_get()]
     prev_uv_idx = mesh.uv_layers.active_index
-    was_hidden = obj.hide_viewport
+    was_hidden = bool(obj.hide_viewport)
+    try:
+        was_hide_set = bool(obj.hide_get())
+    except Exception:
+        was_hide_set = False
+
     try:
         obj.hide_viewport = False
+        try:
+            obj.hide_set(False)
+        except Exception:
+            pass
         if prev_active is not None and prev_mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
+        for o in view_layer.objects:
+            if o.select_get():
+                o.select_set(False)
         view_layer.objects.active = obj
         obj.select_set(True)
         bpy.ops.object.mode_set(mode="EDIT")
@@ -674,15 +715,42 @@ def _smart_project_uv_layers(
     except Exception:
         # Fallback triplanar UV layer already generated in bmesh above.
         try:
-            if obj.mode != "OBJECT":
+            cur_active = view_layer.objects.active
+            if cur_active is not None and cur_active.mode != "OBJECT":
                 bpy.ops.object.mode_set(mode="OBJECT")
         except Exception:
             pass
     finally:
+        try:
+            cur_active = view_layer.objects.active
+            if cur_active is not None and cur_active.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception:
+            pass
         mesh.uv_layers.active_index = prev_uv_idx if 0 <= prev_uv_idx < len(mesh.uv_layers) else 0
         obj.hide_viewport = was_hidden
+        try:
+            obj.hide_set(was_hide_set)
+        except Exception:
+            pass
+        for o in view_layer.objects:
+            try:
+                if o.select_get():
+                    o.select_set(False)
+            except Exception:
+                pass
+        for o in prev_selected:
+            try:
+                o.select_set(True)
+            except Exception:
+                pass
         if prev_active is not None:
-            view_layer.objects.active = prev_active
+            try:
+                view_layer.objects.active = prev_active
+                if prev_mode != "OBJECT":
+                    bpy.ops.object.mode_set(mode=prev_mode)
+            except Exception:
+                pass
 
 
 def audit_ai_mesh_hygiene(
@@ -896,6 +964,7 @@ def _collect_scene_anchors(bpy: Any) -> tuple[list[dict[str, Any]], list[dict[st
             if raw_extents is not None and hasattr(raw_extents, "__iter__")
             else None
         )
+        raw_fov = poi_obj.get("fov")
         poi_entries.append(
             {
                 "index": idx,
@@ -905,6 +974,7 @@ def _collect_scene_anchors(bpy: Any) -> tuple[list[dict[str, Any]], list[dict[st
                 "position": poi_three,
                 "blenderPosition": list(poi_bl),
                 "halfExtents": half_extents,
+                "fov": round(float(raw_fov), 2) if raw_fov is not None else None,
             }
         )
 
@@ -936,6 +1006,8 @@ def _update_poi_record_inplace(existing: dict[str, Any], live: dict[str, Any]) -
     existing["blenderPosition"] = live["blenderPosition"]
     if live.get("halfExtents") is not None:
         existing["halfExtents"] = live["halfExtents"]
+    if live.get("fov") is not None:
+        existing["fov"] = live["fov"]
     if live.get("chapterId") and "chapterId" in existing:
         existing["chapterId"] = live["chapterId"]
 
@@ -1064,6 +1136,7 @@ def _extract_chapters_and_pois_from_manifest(
 
 def _get_or_create_anchor_empty(
     bpy: Any,
+    Matrix: Any,
     name: str,
     location_bl: tuple[float, float, float],
     parent: Any,
@@ -1075,11 +1148,12 @@ def _get_or_create_anchor_empty(
         obj.empty_display_size = 0.45
         bpy.context.scene.collection.objects.link(obj)
     obj.parent = parent
+    obj.matrix_parent_inverse = Matrix.Identity(4)
     obj.location = location_bl
     return obj
 
 
-def _push_manifest_to_scene(bpy: Any, manifest: dict[str, Any]) -> dict[str, Any]:
+def _push_manifest_to_scene(bpy: Any, Matrix: Any, manifest: dict[str, Any]) -> dict[str, Any]:
     chapters, pois = _extract_chapters_and_pois_from_manifest(manifest)
     anchor_group = bpy.data.objects.get(ANCHOR_GROUP_NAME)
     if anchor_group is None:
@@ -1097,14 +1171,16 @@ def _push_manifest_to_scene(bpy: Any, manifest: dict[str, Any]) -> dict[str, Any
         pos_three = ch.get("pos") or ch.get("cameraPos")
         tgt_three = ch.get("target") or ch.get("cameraTarget")
         if pos_three is not None:
-            cam_obj = _get_or_create_anchor_empty(bpy, cam_name, three_to_blender(pos_three), anchor_group)
+            cam_obj = _get_or_create_anchor_empty(
+                bpy, Matrix, cam_name, three_to_blender(pos_three), anchor_group
+            )
             if ch.get("chapterId") or ch.get("id"):
                 cam_obj["chapterId"] = str(ch.get("chapterId") or ch.get("id"))
             if ch.get("fov") is not None:
                 cam_obj["fov"] = float(ch["fov"])
             updated_cams += 1
         if tgt_three is not None:
-            _get_or_create_anchor_empty(bpy, tgt_name, three_to_blender(tgt_three), anchor_group)
+            _get_or_create_anchor_empty(bpy, Matrix, tgt_name, three_to_blender(tgt_three), anchor_group)
 
     updated_pois = 0
     for p in pois:
@@ -1112,13 +1188,17 @@ def _push_manifest_to_scene(bpy: Any, manifest: dict[str, Any]) -> dict[str, Any
         pos_three = p.get("position") or p.get("center")
         if not node_name or pos_three is None:
             continue
-        poi_obj = _get_or_create_anchor_empty(bpy, str(node_name), three_to_blender(pos_three), anchor_group)
+        poi_obj = _get_or_create_anchor_empty(
+            bpy, Matrix, str(node_name), three_to_blender(pos_three), anchor_group
+        )
         if p.get("poiId") or p.get("id"):
             poi_obj["poiId"] = str(p.get("poiId") or p.get("id"))
         if p.get("chapterId"):
             poi_obj["chapterId"] = str(p["chapterId"])
         if isinstance(p.get("halfExtents"), (list, tuple)):
             poi_obj["halfExtents"] = [float(v) for v in p["halfExtents"]]
+        if p.get("fov") is not None:
+            poi_obj["fov"] = float(p["fov"])
         updated_pois += 1
 
     bpy.context.view_layer.update()
@@ -1136,14 +1216,14 @@ def sync_cameras_and_pois_from_scene(
     direction: str = "scene_to_manifest",
 ) -> dict[str, Any]:
     """Synchronize `Cam_Story_*`, `Cam_Target_*`, and `POI_*` Empties <-> manifest JSON."""
-    bpy, _bmesh, _mv = _require_bpy()
+    bpy, _bmesh, (Matrix, _Vector) = _require_bpy()
     target_path = Path(manifest_path).resolve() if manifest_path is not None else DEFAULT_MANIFEST_PATH
     existing = _load_json_if_exists(target_path)
 
     if direction == "manifest_to_scene":
         if existing is None:
             raise FileNotFoundError(f"Cannot push manifest to scene; file not found: {target_path}")
-        res = _push_manifest_to_scene(bpy, existing)
+        res = _push_manifest_to_scene(bpy, Matrix, existing)
         res["manifestPath"] = str(target_path)
         print(
             f"[mcp_live_sync] sync_cameras_and_pois(manifest_to_scene) -> "
