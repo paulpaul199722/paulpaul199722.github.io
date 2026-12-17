@@ -33,7 +33,19 @@ const EXPECTED_SHARED_LINK_COUNT = 18;
 const MIN_HOTEL_PHOTOS = 10;
 const MAX_HOTEL_PHOTOS = 15;
 const MIN_HOTEL_PHOTO_BYTES = 12288;
-const VALID_LIVE_HOTEL_AVAILABILITIES = new Set(['available', 'official_only']);
+const VALID_LIVE_HOTEL_AVAILABILITIES = new Set(['available']);
+const ALLOWED_HK_OTA_URL_PATTERNS = [
+  /^https:\/\/hk\.trip\.com\/hotels\/detail\/\?/,
+  /^https:\/\/www\.booking\.com\/hotel\/jp\/.+\.zh-tw\.html\?/,
+  /^https:\/\/www\.agoda\.com\/zh-hk\/.+\/hotel\/(?:yamagata|sendai)-jp\.html\?/,
+  /^https:\/\/www\.expedia\.com\.hk\//,
+  /^https:\/\/(?:zh|hk)\.hotels\.com\//,
+  /^https:\/\/www\.klook\.com\/zh-HK\/hotels\/detail\//,
+  /^https:\/\/www\.kkday\.com\/zh-hk\/hotel\//,
+  /^https:\/\/travel\.rakuten\.com\/hkg\/zh-hk\/hotel_info_item\//,
+];
+const FORBIDDEN_OFFICIAL_OR_JP_OTA_RE =
+  /(?:官網|直訂|official_only|489pro\.com|489ban\.net|jhpds\.net|tripla\.ai|reservation\.kkr\.or\.jp|booking-owlnest\.com|jalan\.net|travel\.rakuten\.co\.jp|metropolitan\.jp|dormy-hotels\.com|daiwaroynet\.jp|grandbach\.co\.jp|richmondhotel\.jp|sailer-hutte\.com|oohira\.co\.jp|oomiyaryokan\.jp|zao-rurikura\.com|hotel-largent-zao\.jp|zaoastraea\.com|zao\.kkr\.or\.jp|hk\.trip\.com\/hotels\/list\?)/i;
 const EXPECTED_HOTEL_ORDER = [
   'sendai-metropolitan-east',
   'sendai-onyado-nono',
@@ -43,17 +55,13 @@ const EXPECTED_HOTEL_ORDER = [
   'sendai-richmond-premier',
   'sendai-dormy-inn-annex',
   'zao-rurikura',
-  'zao-zenshichi',
   'zao-waldberg',
-  'zao-astoria',
-  'zao-largent',
-  'zao-hakuginso',
   'zao-oomiya',
+  'zao-largent',
   'zao-ringoya',
   'zao-christmas-rose',
   'zao-sailer',
   'zao-shibamama',
-  'zao-base',
   'zao-gsquare',
   'zao-wonderful-ski-base',
 ];
@@ -412,24 +420,24 @@ function validateHotelPickerData(errors) {
       }
     }
 
-    // Trip.com & official URL check
-    if (typeof item.tripComUrl !== 'string' || !item.tripComUrl.startsWith('https://hk.trip.com/')) {
-      errors.push(`Invalid tripComUrl on hotel ${id}: "${item.tripComUrl}"`);
-    } else {
-      try {
-        const parsed = new URL(item.tripComUrl);
-        const params = parsed.searchParams;
-        const urlCheckIn = params.get('checkIn') ?? params.get('checkin')?.replaceAll('/', '-');
-        const urlCheckOut = params.get('checkOut') ?? params.get('checkout')?.replaceAll('/', '-');
-        if (urlCheckIn !== item.checkIn || urlCheckOut !== item.checkOut) {
-          errors.push(`Hotel ${id} tripComUrl dates mismatch (${urlCheckIn}..${urlCheckOut})`);
-        }
-        if (params.get('adult') !== '2' || params.get('curr') !== 'HKD') {
-          errors.push(`Hotel ${id} tripComUrl missing adult=2 or curr=HKD`);
-        }
-        if (item.tripComHotelId !== undefined) {
-          if (!/^\d+$/.test(item.tripComHotelId)) {
-            errors.push(`Hotel ${id} tripComHotelId must be verified numeric string, got "${item.tripComHotelId}"`);
+    // Optional Trip.com detail URL check (only when listed on Trip.com)
+    if (item.tripComUrl !== undefined) {
+      if (typeof item.tripComUrl !== 'string' || !item.tripComUrl.startsWith('https://hk.trip.com/hotels/detail/?')) {
+        errors.push(`Invalid tripComUrl on hotel ${id}: "${item.tripComUrl}"`);
+      } else {
+        try {
+          const parsed = new URL(item.tripComUrl);
+          const params = parsed.searchParams;
+          const urlCheckIn = params.get('checkIn') ?? params.get('checkin')?.replaceAll('/', '-');
+          const urlCheckOut = params.get('checkOut') ?? params.get('checkout')?.replaceAll('/', '-');
+          if (urlCheckIn !== item.checkIn || urlCheckOut !== item.checkOut) {
+            errors.push(`Hotel ${id} tripComUrl dates mismatch (${urlCheckIn}..${urlCheckOut})`);
+          }
+          if (params.get('adult') !== '2' || params.get('curr') !== 'HKD') {
+            errors.push(`Hotel ${id} tripComUrl missing adult=2 or curr=HKD`);
+          }
+          if (!item.tripComHotelId || !/^\d+$/.test(item.tripComHotelId)) {
+            errors.push(`Hotel ${id} tripComUrl requires numeric tripComHotelId`);
           } else {
             if (seenTripIds.has(item.tripComHotelId)) {
               errors.push(`Duplicate tripComHotelId across HOTEL_PICKER_ITEMS: ${item.tripComHotelId}`);
@@ -439,36 +447,38 @@ function validateHotelPickerData(errors) {
               errors.push(`Hotel ${id} tripComUrl hotelId does not match tripComHotelId`);
             }
           }
-        } else if (!parsed.pathname.startsWith('/hotels/list') || !params.get('keyword')) {
-          errors.push(
-            `Hotel ${id} omitting tripComHotelId must use verified hk.trip.com/hotels/list?...&keyword=... URL`,
-          );
+        } catch (err) {
+          errors.push(`Malformed tripComUrl on hotel ${id}: ${err.message}`);
         }
-      } catch (err) {
-        errors.push(`Malformed tripComUrl on hotel ${id}: ${err.message}`);
       }
     }
 
-    if (typeof item.officialUrl !== 'string' || !item.officialUrl.startsWith('https://')) {
-      errors.push(`Invalid officialUrl on hotel ${id}: "${item.officialUrl}"`);
-    }
-
-    // Verified live booking CTA channels (bookableOn + primaryBooking + secondaryBooking)
+    // Strict 100% Hong Kong OTA-only booking CTA channels (ZERO hotel official sites / ZERO Japanese-only .co.jp)
     if (typeof item.bookableOn !== 'string' || !item.bookableOn.trim()) {
       errors.push(`Missing bookableOn on hotel ${id}`);
+    } else if (FORBIDDEN_OFFICIAL_OR_JP_OTA_RE.test(item.bookableOn)) {
+      errors.push(`Forbidden official/JP-only platform in bookableOn on hotel ${id}: "${item.bookableOn}"`);
     }
-    for (const [slotName, slot] of [
-      ['primaryBooking', item.primaryBooking],
-      ['secondaryBooking', item.secondaryBooking],
-    ]) {
+
+    if (FORBIDDEN_OFFICIAL_OR_JP_OTA_RE.test(serialized)) {
+      errors.push(`Forbidden official website or non-HK OTA found in HOTEL_PICKER_ITEMS[${id}]`);
+    }
+
+    const bookingSlots = [['primaryBooking', item.primaryBooking, true]];
+    if (item.secondaryBooking !== undefined) {
+      bookingSlots.push(['secondaryBooking', item.secondaryBooking, false]);
+    }
+    for (const [slotName, slot] of bookingSlots) {
       if (!slot || typeof slot !== 'object') {
         errors.push(`Missing ${slotName} on hotel ${id}`);
       } else {
         if (typeof slot.label !== 'string' || !slot.label.trim()) {
           errors.push(`Missing ${slotName}.label on hotel ${id}`);
+        } else if (FORBIDDEN_OFFICIAL_OR_JP_OTA_RE.test(slot.label)) {
+          errors.push(`Forbidden official label in ${slotName}.label on hotel ${id}: "${slot.label}"`);
         }
-        if (typeof slot.url !== 'string' || !slot.url.startsWith('https://')) {
-          errors.push(`Invalid ${slotName}.url on hotel ${id}: "${slot.url}"`);
+        if (typeof slot.url !== 'string' || !ALLOWED_HK_OTA_URL_PATTERNS.some((re) => re.test(slot.url))) {
+          errors.push(`Non-HK-OTA ${slotName}.url on hotel ${id}: "${slot.url}"`);
         } else {
           try {
             new URL(slot.url);

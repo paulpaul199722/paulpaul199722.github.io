@@ -379,19 +379,21 @@ function ComparePhotoSheet({
             <span>{hotel.primaryBooking.label}</span>
             <span aria-hidden="true">↗</span>
           </a>
-          <a
-            href={hotel.secondaryBooking.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-sheet-secondary-link={hotel.id}
-            aria-label={`於 ${hotel.secondaryBooking.label} 查看 ${hotel.nameZh}`}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-4 text-[13px] font-medium whitespace-nowrap text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
-          >
-            <span>{hotel.secondaryBooking.label}</span>
-            <span aria-hidden="true" style={{ color: 'var(--w-accent)' }}>
-              ↗
-            </span>
-          </a>
+          {hotel.secondaryBooking && (
+            <a
+              href={hotel.secondaryBooking.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-sheet-secondary-link={hotel.id}
+              aria-label={`於 ${hotel.secondaryBooking.label} 查看 ${hotel.nameZh}`}
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-4 text-[13px] font-medium whitespace-nowrap text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
+            >
+              <span>{hotel.secondaryBooking.label}</span>
+              <span aria-hidden="true" style={{ color: 'var(--w-accent)' }}>
+                ↗
+              </span>
+            </a>
+          )}
         </div>
       </motion.div>
     </motion.div>
@@ -836,16 +838,18 @@ export function HotelCompareTable({
                         {formatCompareBookingLabel(hotel.primaryBooking.label)} ↗
                       </a>
 
-                      <a
-                        href={hotel.secondaryBooking.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-compare-secondary-link={hotel.id}
-                        aria-label={`於 ${hotel.secondaryBooking.label} 查看 ${hotel.nameZh}`}
-                        className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--w-line)] px-2.5 text-xs whitespace-nowrap text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
-                      >
-                        {formatCompareBookingLabel(hotel.secondaryBooking.label)} ↗
-                      </a>
+                      {hotel.secondaryBooking && (
+                        <a
+                          href={hotel.secondaryBooking.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-compare-secondary-link={hotel.id}
+                          aria-label={`於 ${hotel.secondaryBooking.label} 查看 ${hotel.nameZh}`}
+                          className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--w-line)] px-2.5 text-xs whitespace-nowrap text-[var(--w-sub)] no-underline transition-colors duration-150 hover:text-[var(--w-ink)]"
+                        >
+                          {formatCompareBookingLabel(hotel.secondaryBooking.label)} ↗
+                        </a>
+                      )}
                     </div>
                   </td>
                 </tr>

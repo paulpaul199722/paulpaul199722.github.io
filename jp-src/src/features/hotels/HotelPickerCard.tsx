@@ -244,20 +244,21 @@ export function HotelPickerCard({
           <span aria-hidden="true">↗</span>
         </a>
 
-        <a
-          href={item.secondaryBooking.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-hotel-official-link={item.id}
-          data-hotel-secondary-link={item.id}
-          aria-label={`於 ${item.secondaryBooking.label} 查看 ${primary}`}
-          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-paper)] px-4 text-[13px] font-medium whitespace-nowrap text-[var(--w-sub)] no-underline touch-manipulation select-none transition-[transform,color,border-color] duration-150 hover:border-[var(--w-sub)] hover:text-[var(--w-ink)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
-        >
-          <span>{item.secondaryBooking.label}</span>
-          <span aria-hidden="true" style={{ color: 'var(--w-accent)' }}>
-            ↗
-          </span>
-        </a>
+        {item.secondaryBooking && (
+          <a
+            href={item.secondaryBooking.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-hotel-secondary-link={item.id}
+            aria-label={`於 ${item.secondaryBooking.label} 查看 ${primary}`}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--w-line)] bg-[var(--w-paper)] px-4 text-[13px] font-medium whitespace-nowrap text-[var(--w-sub)] no-underline touch-manipulation select-none transition-[transform,color,border-color] duration-150 hover:border-[var(--w-sub)] hover:text-[var(--w-ink)] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+          >
+            <span>{item.secondaryBooking.label}</span>
+            <span aria-hidden="true" style={{ color: 'var(--w-accent)' }}>
+              ↗
+            </span>
+          </a>
+        )}
       </div>
     </div>
   );

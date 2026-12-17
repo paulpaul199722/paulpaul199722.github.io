@@ -31,7 +31,19 @@ const HOTELS_PUBLIC_DIR = path.join(JP_SRC_PUBLIC_DIR, 'images', 'hotels');
 const HOTELS_FEATURE_DIR = path.join(JP_SRC_ROOT, 'src', 'features', 'hotels');
 const HOTEL_PICKER_DATA_FILE = path.join(JP_SRC_ROOT, 'src', 'data', 'hotelPickerData.ts');
 
-const VALID_LIVE_HOTEL_AVAILABILITIES = new Set(['available', 'official_only']);
+const VALID_LIVE_HOTEL_AVAILABILITIES = new Set(['available']);
+const ALLOWED_HK_OTA_URL_PATTERNS: ReadonlyArray<RegExp> = [
+  /^https:\/\/hk\.trip\.com\/hotels\/detail\/\?/,
+  /^https:\/\/www\.booking\.com\/hotel\/jp\/.+\.zh-tw\.html\?/,
+  /^https:\/\/www\.agoda\.com\/zh-hk\/.+\/hotel\/(?:yamagata|sendai)-jp\.html\?/,
+  /^https:\/\/www\.expedia\.com\.hk\//,
+  /^https:\/\/(?:zh|hk)\.hotels\.com\//,
+  /^https:\/\/www\.klook\.com\/zh-HK\/hotels\/detail\//,
+  /^https:\/\/www\.kkday\.com\/zh-hk\/hotel\//,
+  /^https:\/\/travel\.rakuten\.com\/hkg\/zh-hk\/hotel_info_item\//,
+];
+const FORBIDDEN_OFFICIAL_OR_JP_OTA_RE =
+  /(?:官網|直訂|official_only|489pro\.com|489ban\.net|jhpds\.net|tripla\.ai|reservation\.kkr\.or\.jp|booking-owlnest\.com|jalan\.net|travel\.rakuten\.co\.jp|metropolitan\.jp|dormy-hotels\.com|daiwaroynet\.jp|grandbach\.co\.jp|richmondhotel\.jp|sailer-hutte\.com|oohira\.co\.jp|oomiyaryokan\.jp|zao-rurikura\.com|hotel-largent-zao\.jp|zaoastraea\.com|zao\.kkr\.or\.jp|hk\.trip\.com\/hotels\/list\?)/i;
 const EXPECTED_HOTEL_PICKER_ORDER = [
   'sendai-metropolitan-east',
   'sendai-onyado-nono',
@@ -41,17 +53,13 @@ const EXPECTED_HOTEL_PICKER_ORDER = [
   'sendai-richmond-premier',
   'sendai-dormy-inn-annex',
   'zao-rurikura',
-  'zao-zenshichi',
   'zao-waldberg',
-  'zao-astoria',
-  'zao-largent',
-  'zao-hakuginso',
   'zao-oomiya',
+  'zao-largent',
   'zao-ringoya',
   'zao-christmas-rose',
   'zao-sailer',
   'zao-shibamama',
-  'zao-base',
   'zao-gsquare',
   'zao-wonderful-ski-base',
 ];
@@ -305,7 +313,7 @@ describe('data integrity & editorial anti-clutter invariants', () => {
     }
   });
 
-  it('validates HOTEL_PICKER_ITEMS V4: live-available hotels only (7 Sendai + 14 Yamagata Zao), 100% HKD (0 JPY/comma/couple/sold-out), exact math, Trip.com links, and >= 10 local JPEGs each', () => {
+  it('validates HOTEL_PICKER_ITEMS V5: 100% Hong Kong OTA live-available hotels only (7 Sendai + 10 Yamagata Zao), 0 official websites, 100% HKD, exact math, and >= 10 local JPEGs each', () => {
     expect(HOTEL_PICKER_ITEMS).toHaveLength(EXPECTED_HOTEL_PICKER_ORDER.length);
     expect(HOTEL_PICKER_ITEMS.map((item) => item.id)).toEqual(EXPECTED_HOTEL_PICKER_ORDER);
 
@@ -317,9 +325,9 @@ describe('data integrity & editorial anti-clutter invariants', () => {
     const sendaiHotels = HOTEL_PICKER_ITEMS.filter((item) => item.region === 'sendai');
     const zaoHotels = HOTEL_PICKER_ITEMS.filter((item) => item.region === 'zao');
     expect(sendaiHotels).toHaveLength(7);
-    expect(zaoHotels).toHaveLength(14);
+    expect(zaoHotels).toHaveLength(10);
     expect(zaoHotels.map((item) => item.rank)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
     ]);
 
     // Scan hotelPickerData.ts and src/features/hotels/*.tsx (incl. HotelCompareTable.tsx)
@@ -396,33 +404,34 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       expect(item.perPersonPerNightHkdMin).toBe(Math.round(item.totalHkdMin / 2 / item.nights));
       expect(item.perPersonPerNightHkdMax).toBe(Math.round(item.totalHkdMax / 2 / item.nights));
 
-      // Valid Trip.com & official URLs
-      expect(item.tripComUrl.startsWith('https://hk.trip.com/')).toBe(true);
-      const parsedTripUrl = new URL(item.tripComUrl);
-      expect(parsedTripUrl.searchParams.get('checkIn')).toBe(item.checkIn);
-      expect(parsedTripUrl.searchParams.get('checkOut')).toBe(item.checkOut);
-      expect(parsedTripUrl.searchParams.get('adult')).toBe('2');
-      expect(parsedTripUrl.searchParams.get('curr')).toBe('HKD');
-      expect(parsedTripUrl.searchParams.get('locale')).toBe('zh-HK');
-      if (item.tripComHotelId !== undefined) {
+      // Optional Trip.com detail URL (only when listed on Trip.com)
+      if (item.tripComUrl !== undefined) {
+        expect(item.tripComUrl.startsWith('https://hk.trip.com/hotels/detail/?')).toBe(true);
+        const parsedTripUrl = new URL(item.tripComUrl);
+        expect(parsedTripUrl.searchParams.get('checkIn')).toBe(item.checkIn);
+        expect(parsedTripUrl.searchParams.get('checkOut')).toBe(item.checkOut);
+        expect(parsedTripUrl.searchParams.get('adult')).toBe('2');
+        expect(parsedTripUrl.searchParams.get('curr')).toBe('HKD');
+        expect(parsedTripUrl.searchParams.get('locale')).toBe('zh-HK');
         expect(item.tripComHotelId).toMatch(/^\d+$/);
-        expect(seenTripIds.has(item.tripComHotelId)).toBe(false);
-        seenTripIds.add(item.tripComHotelId);
+        expect(seenTripIds.has(item.tripComHotelId!)).toBe(false);
+        seenTripIds.add(item.tripComHotelId!);
         expect(parsedTripUrl.searchParams.get('hotelId')).toBe(item.tripComHotelId);
-      } else {
-        expect(parsedTripUrl.pathname.startsWith('/hotels/list')).toBe(true);
-        expect(parsedTripUrl.searchParams.get('keyword')?.trim().length).toBeGreaterThan(0);
       }
-      expect(item.officialUrl.startsWith('https://')).toBe(true);
 
-      // Verified live booking CTA channels
+      // Strict 100% Hong Kong OTA booking CTA channels (0 official websites, 0 Japanese-only .co.jp)
       expect(item.bookableOn.trim().length).toBeGreaterThan(0);
-      for (const [slotName, slot] of [
-        ['primaryBooking', item.primaryBooking],
-        ['secondaryBooking', item.secondaryBooking],
-      ] as const) {
+      expect(FORBIDDEN_OFFICIAL_OR_JP_OTA_RE.test(serialized), `${item.id} leaked official or non-HK OTA URL/label`).toBe(false);
+      const slots: Array<[string, { label: string; url: string }]> = [['primaryBooking', item.primaryBooking]];
+      if (item.secondaryBooking) {
+        slots.push(['secondaryBooking', item.secondaryBooking]);
+      }
+      for (const [slotName, slot] of slots) {
         expect(slot.label.trim().length, `${item.id} ${slotName}.label`).toBeGreaterThan(0);
-        expect(slot.url.startsWith('https://'), `${item.id} ${slotName}.url`).toBe(true);
+        expect(
+          ALLOWED_HK_OTA_URL_PATTERNS.some((re) => re.test(slot.url)),
+          `${item.id} ${slotName}.url not in HK OTA whitelist: ${slot.url}`,
+        ).toBe(true);
         expect(() => new URL(slot.url)).not.toThrow();
       }
 
@@ -464,7 +473,7 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       .map((entry) => entry.name)
       .sort();
     expect(diskDirs).toEqual([...EXPECTED_HOTEL_PICKER_ORDER].sort());
-    expect(totalLocalPhotos).toBe(272);
+    expect(totalLocalPhotos).toBe(218);
   });
 
   it('enforces 100% Hong Kong Traditional Chinese visible copy with zero Hiragana/Katakana across all datasets & UI TSX files', () => {
@@ -522,7 +531,9 @@ describe('data integrity & editorial anti-clutter invariants', () => {
       expect(VISIBLE_JP_KANA_RE.test(item.privateOnsenLabel), `picker ${item.id} privateOnsenLabel`).toBe(false);
       expect(VISIBLE_JP_KANA_RE.test(item.bookableOn), `picker ${item.id} bookableOn`).toBe(false);
       expect(VISIBLE_JP_KANA_RE.test(item.primaryBooking.label), `picker ${item.id} primaryBooking.label`).toBe(false);
-      expect(VISIBLE_JP_KANA_RE.test(item.secondaryBooking.label), `picker ${item.id} secondaryBooking.label`).toBe(false);
+      if (item.secondaryBooking) {
+        expect(VISIBLE_JP_KANA_RE.test(item.secondaryBooking.label), `picker ${item.id} secondaryBooking.label`).toBe(false);
+      }
       for (const h of item.highlights) {
         expect(VISIBLE_JP_KANA_RE.test(h), `picker ${item.id} highlight: ${h}`).toBe(false);
       }

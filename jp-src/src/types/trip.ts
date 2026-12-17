@@ -158,28 +158,28 @@ export interface TripUserState {
 }
 
 export type HotelAvailability =
-  | 'available'      // 即時實查有房（Trip.com / 官網）
-  | 'official_only'  // 官網可查／Trip.com 暫無房
-  | 'sold_out_watch' // 1/30 週六暫滿（附參考價，建議刷退房）
-  | 'check_live';    // 動態浮動（附旺季參考價，按 Trip.com 睇實價）
+  | 'available'      // 即時實查香港常用訂房平台有房（Trip.com / Booking / Agoda / 樂天香港）
+  | 'official_only'  // 保留舊型別相容
+  | 'sold_out_watch' // 保留舊型別相容
+  | 'check_live';    // 保留舊型別相容
 
 export interface HotelPhoto {
-  src: string;       // relative URL under /jp/, e.g. "/jp/images/hotels/zao-wakamatsuya/01.jpg"
-  caption: string;   // 2-6 concise chars, e.g. "雪見露天風呂", "和室客室", "旅館外觀"
+  src: string;       // relative URL under /jp/, e.g. "/jp/images/hotels/zao-rurikura/01.jpg"
+  caption: string;   // 2-6 concise chars, e.g. "雪見露天", "和室客室", "旅館外觀"
 }
 
 export interface HotelBookingLink {
-  label: string;     // 純香港繁體中文或英文平台名（0 日文假名），如 'Trip.com' | 'Booking' | '官網直訂' | '樂天' | 'Agoda' | '官網'
+  label: string;     // 純香港常用平台名（0 日文假名、0 官網），如 'Trip.com' | 'Booking' | 'Agoda' | '樂天香港' | 'Klook' | 'Hotels.com' | 'Expedia'
   url: string;
 }
 
 export interface HotelPickerItem {
-  id: string;                      // slug, e.g. "zao-wakamatsuya"
+  id: string;                      // slug, e.g. "zao-rurikura"
   region: 'sendai' | 'zao';
-  rank?: number;                   // 1..14 for Zao hotels
-  badge?: string;                  // e.g. "已初選" | "首選推薦" | "最靠近纜車" | "免費私湯" | "巴士站直結"
-  nameZh: string;                  // e.g. "和歌之宿 若松屋"
-  nameJp: string;                  // e.g. "和歌の宿 わかまつや"
+  rank?: number;                   // 1..10 for live HK-OTA Zao hotels
+  badge?: string;                  // e.g. "已初選" | "纜車最近" | "有私湯"
+  nameZh: string;                  // e.g. "藏王溫泉 琉璃度假酒店"
+  nameJp: string;                  // e.g. "たかみや瑠璃倶楽リゾート"
   checkIn: string;                 // "2027-01-27" or "2027-01-30"
   checkOut: string;                // "2027-01-30" or "2027-02-01"
   nights: number;                  // 3 for Sendai, 2 for Zao
@@ -192,17 +192,16 @@ export interface HotelPickerItem {
   perPersonPerNightHkdMin: number; // Math.round(totalHkdMin / 2 / nights)
   perPersonPerNightHkdMax: number; // Math.round(totalHkdMax / 2 / nights)
   priceNote: string;               // concise HKD-only note
-  ropewayDistance: string;         // e.g. "纜車 1 分" | "免費接駁" | "仙台站東口直結"
+  ropewayDistance: string;         // e.g. "纜車 1 分" | "仙台站東口直結"
   ropewayMinutes: number;          // numeric minutes for sorting (Sendai = 0)
   hasPrivateOnsen: boolean;        // true if dedicated private onsen available
-  privateOnsenLabel: string;       // e.g. "免費私湯" | "有私湯" | "無私湯"
+  privateOnsenLabel: string;       // e.g. "有私湯" | "無私湯"
   highlights: string[];            // 0-1 ultra-concise bullet phrase (<= 14 chars, 0 emojis)
   addressJp: string;               // VERIFIED Yamagata Zao / Sendai address (NEVER Miyagi Zao / 遠刈田!)
-  bookableOn: string;              // concise live bookable platform label, e.g. "官網直訂" | "Booking · Agoda" | "Trip.com · Booking"
-  primaryBooking: HotelBookingLink;   // primary CTA button pointing to verified live-available booking platform
-  secondaryBooking: HotelBookingLink; // secondary CTA button pointing to backup live-available platform or official site
-  tripComUrl: string;              // EXACT Trip.com link with checkIn/checkOut/adult=2/curr=HKD/locale=zh-HK
-  tripComHotelId?: string;         // verified numeric Trip.com hotelId if found
-  officialUrl: string;             // verified official site URL
+  bookableOn: string;              // concise live HK OTA label, e.g. "Booking · Agoda" | "Trip.com · Booking"
+  primaryBooking: HotelBookingLink;    // primary CTA button pointing to verified live-available HK OTA
+  secondaryBooking?: HotelBookingLink; // optional secondary CTA button pointing to 2nd verified live-available HK OTA
+  tripComUrl?: string;             // optional verified Trip.com detail URL (only when listed on Trip.com)
+  tripComHotelId?: string;         // verified numeric Trip.com hotelId if listed
   photos: HotelPhoto[];            // 12-14 verified local photos in jp-src/public/images/hotels/<id>/01..14.jpg
 }

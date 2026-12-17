@@ -98,6 +98,7 @@ function buildShortlistText(items: HotelPickerItem[]): string {
     lines.push(`   每人每晚：${pppn}｜${hotel.nights} 晚總價：${total}`);
     lines.push(`   ${hotel.primaryBooking.label}：${hotel.primaryBooking.url}`);
     if (
+      hotel.secondaryBooking &&
       hotel.secondaryBooking.url &&
       hotel.secondaryBooking.url !== hotel.primaryBooking.url
     ) {
