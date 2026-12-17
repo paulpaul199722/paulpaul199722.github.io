@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "2.0.0",
   "name": "Kyoto Arashiyama Sanctuary Art Enrichment Pipeline",
   "pipeline": {
     "conceptsDir": "blender/concepts",
@@ -11,6 +11,37 @@
     "blenderScript": "blender/export_japan_world.py",
     "rawGlbPath": "blender/japan_sanctuary_raw.glb",
     "optimizeScript": "scripts/optimize-japan-glb.mjs"
+  },
+  "mcpBridge": {
+    "serverCommand": "uvx",
+    "serverArgs": ["mcp-for-blender"],
+    "host": "127.0.0.1",
+    "port": 9876,
+    "headlessBlenderFallback": "/opt/homebrew/bin/blender",
+    "blendFile": "blender/japan_sanctuary.blend",
+    "liveSyncScript": "blender/mcp_live_sync.py",
+    "bridgeCli": "scripts/blender-mcp-bridge.mjs",
+    "camerasPoisManifest": "blender/cameras_pois_manifest.json",
+    "fastDevGlbPath": "blender/renders_tmp/japan_sanctuary_dev.glb",
+    "aiMeshHygiene": {
+      "maxTrisDefault": 12000,
+      "weldDistanceMeters": 0.0001,
+      "pivotRule": "bottom-center",
+      "pivotToleranceMeters": 0.02,
+      "requireUv0": true,
+      "requireUv2": true,
+      "uv2LayerName": "UVMap_Light",
+      "applyTransforms": true,
+      "recalcOutwardNormals": true
+    },
+    "coordinateSync": {
+      "blenderToThree": "[xb, zb, -yb]",
+      "threeToBlender": "[xt, -zt, yt]",
+      "anchorGroup": "Japan_Cameras_POIs",
+      "cameraPrefix": "Cam_Story_",
+      "targetPrefix": "Cam_Target_",
+      "poiPrefix": "POI_"
+    }
   },
   "concepts": {
     "master_lighting_bible.png": {
