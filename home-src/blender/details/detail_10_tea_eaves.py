@@ -14,8 +14,9 @@ Detail Agent 10 (`d30-tea-roof-eaves`) for `/home/`:
        radiating cedar eave rafters (`taruki`), and 4 corner knee bracket assemblies (`hijiki`)
        tucked cleanly under the curved Kawara eaves (`Mat_JP_Cedar_Dark_Tex`, `Mat_JP_Cedar_Timber`).
     4. `Detail_10_Tea_Furin`: Delicate brass `fūrin` wind chime with inner clapper and
-       wind-curved red `tanzaku` paper strip suspended from the front Engawa eave corner
-       (`Mat_JP_Gold_Brass`, `Mat_JP_Vermilion_Lacquer`).
+       wind-curved red `tanzaku` paper strip suspended from an Empty pivot
+       `Furin_WindChime_Pivot` placed at its exact front Engawa eave hook point
+       under `groups["Japan_Dynamic"]` (`Mat_JP_Gold_Brass`, `Mat_JP_Vermilion_Lacquer`).
 
 Public contract:
     build_detail(layout: dict, groups: dict, mats: dict | None = None) -> list[bpy.types.Object]
@@ -486,6 +487,7 @@ def _finalize_detail_mesh(
     if obj.name not in scene.collection.objects:
         scene.collection.objects.link(obj)
     obj.parent = parent
+    obj.matrix_parent_inverse = Matrix.Identity(4)
     return obj
 
 
@@ -829,23 +831,38 @@ def _build_eave_rafters_and_brackets(
 
 def _build_tea_furin(
     tea_pivot_bl: Vector,
-    parent: bpy.types.Object,
+    dynamic_parent: bpy.types.Object,
     m: dict[str, bpy.types.Material],
 ) -> bpy.types.Object:
-    """Sculpt a delicate brass fūrin wind chime with red tanzaku strip at front Engawa eave."""
+    """Sculpt a delicate brass fūrin wind chime parented to `Furin_WindChime_Pivot` at the eave hook."""
     bm = bmesh.new()
     mats = [m["gold_brass"], m["vermilion"]]  # 0 = Gold Brass, 1 = Vermilion Lacquer
 
     # Positioned cleanly beneath the front-south-west Engawa eave soffit (z_bot ~ 2.616m),
     # clearly separated from both the SW rain chain (-2.56, -2.76) and corner strut!
+    # The Empty pivot `Furin_WindChime_Pivot` sits at the exact eave suspension hook point,
+    # and all local mesh vertices hang downward from (0, 0, 0) so Three.js rotation swings it naturally.
     fx, fy = -1.94, -2.48
     z_hook = 2.625
+    hook_bl = tea_pivot_bl + Vector((fx, fy, z_hook))
 
-    # 4a. Brass soffit eyelet ring & suspension cord
+    furin_pivot = bpy.data.objects.new("Furin_WindChime_Pivot", None)
+    furin_pivot.location = Vector(hook_bl)
+    furin_pivot.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+    furin_pivot.scale = Vector((1.0, 1.0, 1.0))
+    furin_pivot.empty_display_type = "PLAIN_AXES"
+    furin_pivot.empty_display_size = 0.18
+    scene = bpy.context.scene
+    if furin_pivot.name not in scene.collection.objects:
+        scene.collection.objects.link(furin_pivot)
+    furin_pivot.parent = dynamic_parent
+    furin_pivot.matrix_parent_inverse = Matrix.Identity(4)
+
+    # 4a. Brass soffit eyelet ring & suspension cord (local Z relative to hook at 0.000)
     _add_prism_along_points(
         bm,
-        (fx, fy, z_hook + 0.015),
-        (fx, fy, 2.470),
+        (0.0, 0.0, 0.015),
+        (0.0, 0.0, 2.470 - z_hook),
         half_w=0.004,
         half_h=0.004,
         mat_idx=0,
@@ -856,13 +873,13 @@ def _build_tea_furin(
     _add_lathe(
         bm,
         [
-            (0.012, 2.448),
-            (0.062, 2.362),
-            (0.052, 2.442),
-            (0.012, 2.478),
+            (0.012, 2.448 - z_hook),
+            (0.062, 2.362 - z_hook),
+            (0.052, 2.442 - z_hook),
+            (0.012, 2.478 - z_hook),
         ],
         segments=5,
-        center=(fx, fy, 0.0),
+        center=(0.0, 0.0, 0.0),
         mat_idx=0,
         cap_bottom=True,
         cap_top=True,
@@ -872,13 +889,13 @@ def _build_tea_furin(
     _add_tetra_gem(
         bm,
         0.018,
-        center=(fx, fy, 2.382),
+        center=(0.0, 0.0, 2.382 - z_hook),
         mat_idx=0,
     )
     _add_prism_along_points(
         bm,
-        (fx, fy, 2.365),
-        (fx - 0.014, fy - 0.010, 2.255),
+        (0.0, 0.0, 2.365 - z_hook),
+        (-0.014, -0.010, 2.255 - z_hook),
         half_w=0.003,
         half_h=0.003,
         mat_idx=0,
@@ -887,8 +904,8 @@ def _build_tea_furin(
 
     # 4d. Gently breeze-fluttered curved red `tanzaku` paper strip (watertight curved ribbon slab)
     ribbon_pts = (
-        (fx - 0.014, fy - 0.010, 2.255),
-        (fx - 0.036, fy - 0.028, 2.020),
+        (-0.014, -0.010, 2.255 - z_hook),
+        (-0.036, -0.028, 2.020 - z_hook),
     )
     dir_tan = Vector((0.72, -0.69, 0.0)).normalized()
     thick_n = Vector((-0.69, -0.72, 0.0)).normalized() * 0.0025
@@ -914,11 +931,11 @@ def _build_tea_furin(
     _add_tetra_gem(
         bm,
         0.012,
-        center=(fx - 0.036, fy - 0.028, 2.008),
+        center=(-0.036, -0.028, 2.008 - z_hook),
         mat_idx=0,
     )
 
-    return _finalize_detail_mesh(bm, "Detail_10_Tea_Furin", mats, parent, tea_pivot_bl)
+    return _finalize_detail_mesh(bm, "Detail_10_Tea_Furin", mats, furin_pivot, Vector((0.0, 0.0, 0.0)))
 
 
 # ---------------------------------------------------------------------------
@@ -937,7 +954,7 @@ def build_detail(
     groups: dict,
     mats: dict | None = None,
 ) -> list[bpy.types.Object]:
-    """Build all Tea Pavilion roof, eave, rain-chain & fūrin detail meshes under `Japan_Static`."""
+    """Build Tea Pavilion roof/eave/rain-chain meshes under `Japan_Static` & `Furin_WindChime_Pivot` under `Japan_Dynamic`."""
     parent = None
     if isinstance(groups, dict):
         parent = groups.get("Japan_Static")
@@ -946,6 +963,19 @@ def build_detail(
     if parent is None:
         parent = bpy.data.objects.new("Japan_Static", None)
         bpy.context.scene.collection.objects.link(parent)
+        if isinstance(groups, dict):
+            groups["Japan_Static"] = parent
+
+    dynamic_parent = None
+    if isinstance(groups, dict):
+        dynamic_parent = groups.get("Japan_Dynamic")
+    if dynamic_parent is None:
+        dynamic_parent = bpy.data.objects.get("Japan_Dynamic")
+    if dynamic_parent is None:
+        dynamic_parent = bpy.data.objects.new("Japan_Dynamic", None)
+        bpy.context.scene.collection.objects.link(dynamic_parent)
+        if isinstance(groups, dict):
+            groups["Japan_Dynamic"] = dynamic_parent
 
     tea_pivot_bl = _three_to_blender(_resolve_tea_pivot(layout))
     resolved_mats = _resolve_materials(mats)
@@ -954,7 +984,7 @@ def build_detail(
         _build_onigawara_and_crest(tea_pivot_bl, parent, resolved_mats),
         _build_rain_chains_and_basins(tea_pivot_bl, parent, resolved_mats),
         _build_eave_rafters_and_brackets(tea_pivot_bl, parent, resolved_mats),
-        _build_tea_furin(tea_pivot_bl, parent, resolved_mats),
+        _build_tea_furin(tea_pivot_bl, dynamic_parent, resolved_mats),
     ]
     return created
 
@@ -976,9 +1006,27 @@ if __name__ == "__main__":
 
     grp_static = bpy.data.objects.new("Japan_Static", None)
     bpy.context.scene.collection.objects.link(grp_static)
+    grp_dynamic = bpy.data.objects.new("Japan_Dynamic", None)
+    bpy.context.scene.collection.objects.link(grp_dynamic)
 
-    objs = build_detail(layout_data, {"Japan_Static": grp_static}, None)
+    objs = build_detail(layout_data, {"Japan_Static": grp_static, "Japan_Dynamic": grp_dynamic}, None)
     bpy.context.view_layer.update()
+
+    furin_obj = bpy.data.objects.get("Detail_10_Tea_Furin")
+    furin_pivot = bpy.data.objects.get("Furin_WindChime_Pivot")
+    assert furin_pivot is not None and furin_pivot.type == "EMPTY", "Missing Furin_WindChime_Pivot!"
+    assert furin_pivot.parent == grp_dynamic, "Furin_WindChime_Pivot must be parented under Japan_Dynamic!"
+    assert furin_obj is not None and furin_obj.parent == furin_pivot, "Detail_10_Tea_Furin must be parented under Furin_WindChime_Pivot!"
+    assert furin_obj.location.length < 1e-6, f"Detail_10_Tea_Furin local location not zero: {furin_obj.location}"
+    furin_local_zs = [v.co.z for v in furin_obj.data.vertices]
+    assert min(furin_local_zs) < -0.55 and max(furin_local_zs) <= 0.03, (
+        f"Detail_10_Tea_Furin must hang downward from hook (0,0,0), got local Z [{min(furin_local_zs):.3f}..{max(furin_local_zs):.3f}]"
+    )
+    print(
+        f"  [Pivot OK] Furin_WindChime_Pivot world_bl={tuple(round(v, 4) for v in furin_pivot.matrix_world.translation)} "
+        f"world_three={tuple(round(v, 4) for v in _blender_to_three(furin_pivot.matrix_world.translation))} "
+        f"local_z=[{min(furin_local_zs):.3f}..{max(furin_local_zs):.3f}]"
+    )
 
     total_tris = 0
     world_pts: list[Vector] = []

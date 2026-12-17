@@ -22,9 +22,10 @@ Yuzu fruits, Yukimi lanterns, `Enrich_Onsen_Noren`, or neighboring detail packs:
      flat South-SW volcanic rim boulder (`local (-0.48, -1.74)`, `Z = 0.38–0.41m`)
      topped with a neatly staggered 3-tier stack of plump folded cream linen
      `tenugui` bath towels (`Mat_JP_Granite_Dark`, `Mat_JP_Cream_Plaster`).
-3. `Detail_17_Floating_Sake_Tray`
+3. `Detail_17_Floating_Sake_Tray` (parented to `Ukibune_Sake_Tray_Pivot` under `groups["Japan_Dynamic"]`)
    - Buoyant boat-shaped dark-cedar & vermilion-lacquer floating sake tray
-     (`ukibune`) partially immersed across `Z = 0.220m` Onsen water at open
+     (`ukibune`) centered at `(0, 0, 0)` under Empty pivot `Ukibune_Sake_Tray_Pivot`
+     placed at exact waterline `Z = 0.220m` (Three.js `Y = 0.220m`) in open
      pool center (`local (+0.10, -0.08)`, >= 0.50m clear of all 6 Yuzu fruits)
      carrying an hourglass ceramic `tokkuri` sake flask with vermilion shoulder
      band & 2 hollowed `ochoko` cups (`Mat_JP_Cedar_Dark_Tex`,
@@ -659,10 +660,10 @@ def _build_towel_ledge_stack(
 
 def _build_floating_sake_tray(
     pivot_bl: Vector,
-    parent: bpy.types.Object,
+    dynamic_parent: bpy.types.Object,
     m: dict[str, bpy.types.Material],
 ) -> bpy.types.Object:
-    """Build buoyant lacquered wooden sake tray on Onsen water Y=0.22m w/ tokkuri & 2 ochoko."""
+    """Build buoyant lacquered wooden sake tray parented to `Ukibune_Sake_Tray_Pivot` at waterline Y=0.22m."""
     bm = bmesh.new()
     mat_list = [
         m["Mat_JP_Cedar_Dark_Tex"],    # 0: outer dark-cedar buoyant boat hull
@@ -671,8 +672,22 @@ def _build_floating_sake_tray(
     ]
 
     # Open hero water center (`local (+0.10, -0.08)` -> >= 0.50m clear of all 6 Yuzu & streams!)
+    # Empty pivot `Ukibune_Sake_Tray_Pivot` sits at exact waterline Z = 0.220m (Three.js Y = 0.220m)
+    # under `Japan_Dynamic`; local tray mesh vertices are centered at (0, 0, 0) for physical bobbing/rocking!
     tray_origin_bl = pivot_bl + Vector((0.10, -0.08, ONSEN_WATER_Z))
     tray_yaw = math.radians(26.0)
+
+    tray_pivot = bpy.data.objects.new("Ukibune_Sake_Tray_Pivot", None)
+    tray_pivot.location = Vector(tray_origin_bl)
+    tray_pivot.rotation_euler = Euler((0.0, 0.0, tray_yaw), "XYZ")
+    tray_pivot.scale = Vector((1.0, 1.0, 1.0))
+    tray_pivot.empty_display_type = "PLAIN_AXES"
+    tray_pivot.empty_display_size = 0.22
+    scene = bpy.context.scene
+    if tray_pivot.name not in scene.collection.objects:
+        scene.collection.objects.link(tray_pivot)
+    tray_pivot.parent = dynamic_parent
+    tray_pivot.matrix_parent_inverse = Matrix.Identity(4)
 
     # 1. Buoyant Ukibune Boat-Shaped Lacquered Tray (0.44m L x 0.27m W)
     # Local z=0.000 is exact Onsen water plane (0.220m); keel floats submerged at -0.012m,
@@ -775,9 +790,9 @@ def _build_floating_sake_tray(
         bm,
         "Detail_17_Floating_Sake_Tray",
         mat_list,
-        parent,
-        location=tray_origin_bl,
-        rotation=(0.0, 0.0, tray_yaw),
+        tray_pivot,
+        location=(0.0, 0.0, 0.0),
+        rotation=(0.0, 0.0, 0.0),
     )
 
 
@@ -1003,11 +1018,11 @@ def build_detail(
     groups: dict[str, bpy.types.Object],
     mats: dict[str, bpy.types.Material] | None = None,
 ) -> list[bpy.types.Object]:
-    """Build all 4 Onsen Bathhouse micro-detail clusters under `groups["Japan_Static"]`.
+    """Build Onsen Bathhouse micro-detail clusters (`Japan_Static`) & `Ukibune_Sake_Tray_Pivot` (`Japan_Dynamic`).
 
     Args:
         layout: Optional parsed `japan_layout.json` dict (or None for canonical Onsen pivot).
-        groups: Canonical Empty parent groups dict (`groups["Japan_Static"]` required).
+        groups: Canonical Empty parent groups dict (`Japan_Static` and `Japan_Dynamic`).
         mats: Optional pre-built materials dict; falls back to `bpy.data.materials.get(name)`
             then lean Principled BSDF (`Coat=0, Sheen=0, Specular IOR=0.5`).
 
@@ -1023,6 +1038,15 @@ def build_detail(
         if isinstance(groups, dict):
             groups["Japan_Static"] = parent
 
+    dynamic_parent = groups.get("Japan_Dynamic") if isinstance(groups, dict) else None
+    if dynamic_parent is None:
+        dynamic_parent = bpy.data.objects.get("Japan_Dynamic")
+        if dynamic_parent is None:
+            dynamic_parent = bpy.data.objects.new("Japan_Dynamic", None)
+            bpy.context.scene.collection.objects.link(dynamic_parent)
+        if isinstance(groups, dict):
+            groups["Japan_Dynamic"] = dynamic_parent
+
     pivot_three = _resolve_onsen_pivot(layout)
     pivot_bl = _three_to_blender(pivot_three)
     mat_map = _resolve_materials(mats)
@@ -1030,7 +1054,7 @@ def build_detail(
     created = [
         _build_deck_oke_and_stools(pivot_bl, parent, mat_map),
         _build_towel_ledge_stack(pivot_bl, parent, mat_map),
-        _build_floating_sake_tray(pivot_bl, parent, mat_map),
+        _build_floating_sake_tray(pivot_bl, dynamic_parent, mat_map),
         _build_yuguchi_water_spout(pivot_bl, parent, mat_map),
     ]
     return created
@@ -1064,7 +1088,19 @@ def _validate_detail_objects(objs: Sequence[bpy.types.Object]) -> None:
     total_tris = 0
     for obj in objs:
         assert obj.name.startswith("Detail_17_"), f"Bad object name: {obj.name}"
-        assert obj.parent is not None and obj.parent.name == "Japan_Static", f"Bad parent: {obj.name}"
+        if obj.name == "Detail_17_Floating_Sake_Tray":
+            assert obj.parent is not None and obj.parent.name == "Ukibune_Sake_Tray_Pivot", (
+                f"Floating sake tray must be parented under Ukibune_Sake_Tray_Pivot, got {obj.parent}"
+            )
+            assert obj.parent.parent is not None and obj.parent.parent.name == "Japan_Dynamic", (
+                f"Ukibune_Sake_Tray_Pivot must be parented under Japan_Dynamic, got {obj.parent.parent}"
+            )
+            assert obj.location.length < 1e-6, f"Detail_17_Floating_Sake_Tray local location not zero: {obj.location}"
+            assert abs(obj.parent.matrix_world.translation.z - ONSEN_WATER_Z) < 1e-5, (
+                f"Ukibune_Sake_Tray_Pivot Z={obj.parent.matrix_world.translation.z} != {ONSEN_WATER_Z}"
+            )
+        else:
+            assert obj.parent is not None and obj.parent.name == "Japan_Static", f"Bad parent: {obj.name}"
         mesh = obj.data
         assert mesh is not None and len(mesh.polygons) > 0, f"Empty mesh: {obj.name}"
         assert mesh.uv_layers.get("UVMap") is not None, f"Missing UVMap: {obj.name}"
@@ -1144,6 +1180,8 @@ if __name__ == "__main__":
     bpy.ops.wm.read_factory_settings(use_empty=True)
     root_static = bpy.data.objects.new("Japan_Static", None)
     bpy.context.scene.collection.objects.link(root_static)
-    objs = build_detail(None, {"Japan_Static": root_static})
+    root_dynamic = bpy.data.objects.new("Japan_Dynamic", None)
+    bpy.context.scene.collection.objects.link(root_dynamic)
+    objs = build_detail(None, {"Japan_Static": root_static, "Japan_Dynamic": root_dynamic})
     bpy.context.view_layer.update()
     _validate_detail_objects(objs)

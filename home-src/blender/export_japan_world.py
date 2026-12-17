@@ -53,11 +53,14 @@ if str(SCRIPT_DIR) not in sys.path:
 
 HOME_SRC_DIR = SCRIPT_DIR.parent
 DEFAULT_LAYOUT_PATH = SCRIPT_DIR / "japan_layout.json"
+DEFAULT_CAMERAS_POIS_PATH = SCRIPT_DIR / "cameras_pois_manifest.json"
 DEFAULT_BLEND_PATH = SCRIPT_DIR / "japan_sanctuary.blend"
 DEFAULT_GLB_PATH = SCRIPT_DIR / "japan_sanctuary_raw.glb"
 DEFAULT_RENDERS_DIR = SCRIPT_DIR / "renders_tmp"
 DEFAULT_LIGHTMAP_WEBP = HOME_SRC_DIR / "public" / "textures" / "japan_lightmap.webp"
 DEFAULT_LIGHTMAP_MOBILE_WEBP = HOME_SRC_DIR / "public" / "textures" / "japan_lightmap_mobile.webp"
+
+CAMERAS_POIS_GROUP_NAME = "Japan_Cameras_POIs"
 
 REQUIRED_SEAMLESS_PBR_MATERIALS: tuple[str, ...] = (
     "Mat_JP_Moss_Ground",
@@ -103,9 +106,19 @@ EXPECTED_JAPAN_PROP_PIVOTS: dict[str, tuple[float, float, float]] = {
     "Prop_Onsen_Pool": (-12.6, 0.0, -10.8),
 }
 
-REQUIRED_ANIMATED_PIVOTS: tuple[str, ...] = (
+REQUIRED_LANDMARK_ANIMATED_PIVOTS: tuple[str, ...] = (
     "Shishi_Arm_Pivot",
     "Shrine_Suzu_Pivot",
+)
+
+DETAIL_LIVE_PIVOT_BINDINGS: tuple[tuple[str, str], ...] = (
+    ("Furin_WindChime_Pivot", "Detail_10_Tea_Furin"),
+    ("Ukibune_Sake_Tray_Pivot", "Detail_17_Floating_Sake_Tray"),
+)
+
+REQUIRED_ANIMATED_PIVOTS: tuple[str, ...] = (
+    *REQUIRED_LANDMARK_ANIMATED_PIVOTS,
+    *(pivot for pivot, _mesh in DETAIL_LIVE_PIVOT_BINDINGS),
 )
 
 REQUIRED_KOI_NAMES: tuple[str, ...] = tuple(f"Koi_Fish_{i}" for i in range(5))
@@ -231,6 +244,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=DEFAULT_LAYOUT_PATH,
         help="Path to japan_layout.json (default: home-src/blender/japan_layout.json).",
+    )
+    parser.add_argument(
+        "--cameras-pois",
+        type=Path,
+        default=DEFAULT_CAMERAS_POIS_PATH,
+        help="Path to cameras_pois_manifest.json (default: home-src/blender/cameras_pois_manifest.json).",
     )
     parser.add_argument(
         "--blend-out",
@@ -397,6 +416,310 @@ def create_canonical_groups(scene: Any) -> dict[str, Any]:
         scene.collection.objects.link(empty)
         groups[name] = empty
     return groups
+
+
+def load_cameras_pois_manifest(manifest_path: Path) -> dict[str, Any]:
+    """Load canonical 6 story chapters + 6 Japanese sanctuary POIs from `cameras_pois_manifest.json`."""
+    if not manifest_path.is_file():
+        raise FileNotFoundError(
+            f"Required cameras/POIs manifest not found: {manifest_path}"
+        )
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    chapters = data.get("chapters")
+    pois = data.get("pois")
+    if not isinstance(chapters, list) or len(chapters) != 6:
+        raise RuntimeError(
+            f"Manifest {manifest_path} must define exactly 6 story chapters (got {len(chapters) if isinstance(chapters, list) else type(chapters).__name__})."
+        )
+    if not isinstance(pois, list) or len(pois) != 6:
+        raise RuntimeError(
+            f"Manifest {manifest_path} must define exactly 6 sanctuary POIs (got {len(pois) if isinstance(pois, list) else type(pois).__name__})."
+        )
+    return data
+
+
+def build_cameras_and_pois_anchors(scene: Any, manifest: dict[str, Any]) -> dict[str, Any]:
+    """Create root Empty `Japan_Cameras_POIs` and spawn 18 Empty anchor children with glTF `extras`.
+
+    Spawns:
+      - 6 `Cam_Story_00..05` Empties (`chapterId`, `fov`, `targetNode`, `splineAnchorIndex`, ...)
+      - 6 `Cam_Target_00..05` Empties (`chapterId`, `cameraNode`, ...)
+      - 6 `POI_01_Torii..POI_06_Onsen` Empties (`poiId`, `chapterId`, `halfExtents`, `fov`, `propNodeName`)
+    """
+    import bpy
+    from mathutils import Matrix
+
+    root_name = str(manifest.get("rootGroupName") or CAMERAS_POIS_GROUP_NAME)
+    root = bpy.data.objects.new(root_name, None)
+    root.location = (0.0, 0.0, 0.0)
+    root.rotation_euler = (0.0, 0.0, 0.0)
+    root.scale = (1.0, 1.0, 1.0)
+    root.empty_display_type = "PLAIN_AXES"
+    root.empty_display_size = 0.45
+    scene.collection.objects.link(root)
+
+    spawned_cameras: list[str] = []
+    spawned_targets: list[str] = []
+    spawned_pois: list[str] = []
+
+    def _spawn_empty(
+        name: str,
+        pos_three: Iterable[float],
+        display_type: str,
+        display_size: float,
+    ) -> Any:
+        obj = bpy.data.objects.new(name, None)
+        obj.location = three_to_blender(pos_three)
+        obj.rotation_euler = (0.0, 0.0, 0.0)
+        obj.scale = (1.0, 1.0, 1.0)
+        obj.empty_display_type = display_type
+        obj.empty_display_size = display_size
+        scene.collection.objects.link(obj)
+        obj.parent = root
+        obj.matrix_parent_inverse = Matrix.Identity(4)
+        return obj
+
+    for ch in manifest["chapters"]:
+        chapter_id = str(ch["chapterId"])
+        cam_name = str(ch["cameraNode"])
+        tgt_name = str(ch["targetNode"])
+        fov = float(ch["fov"])
+
+        cam_obj = _spawn_empty(cam_name, ch["pos"], "SINGLE_ARROW", 0.55)
+        cam_obj["chapterId"] = chapter_id
+        cam_obj["fov"] = fov
+        spawned_cameras.append(cam_name)
+
+        tgt_obj = _spawn_empty(tgt_name, ch["target"], "SPHERE", 0.25)
+        tgt_obj["chapterId"] = chapter_id
+        spawned_targets.append(tgt_name)
+
+    for poi in manifest["pois"]:
+        poi_name = str(poi["nodeName"])
+        poi_obj = _spawn_empty(poi_name, poi["position"], "CUBE", 0.40)
+        poi_obj["poiId"] = str(poi["poiId"])
+        poi_obj["chapterId"] = str(poi["chapterId"])
+        poi_obj["halfExtents"] = [float(v) for v in poi["halfExtents"]]
+        poi_obj["fov"] = float(poi["fov"])
+        spawned_pois.append(poi_name)
+
+    total_children = len(spawned_cameras) + len(spawned_targets) + len(spawned_pois)
+
+    print(
+        f"\n[Anchors] Spawned `{root_name}` with {total_children} Empty children "
+        f"({len(spawned_cameras)} Cam_Story + {len(spawned_targets)} Cam_Target + {len(spawned_pois)} POI)."
+    )
+    return {
+        "root": root,
+        "root_name": root_name,
+        "cameras": spawned_cameras,
+        "targets": spawned_targets,
+        "pois": spawned_pois,
+        "count": total_children,
+    }
+
+
+def extract_cached_uv2_from_blend(blend_path: Path) -> dict[str, tuple[int, int, int, Any]]:
+    """Snapshot baked `UVMap_Light` float32 arrays from an existing `.blend` before `--skip-bake` rebuild.
+
+    Blender 5.3's `bpy.ops.uv.pack_islands(..., shape_method='CONCAVE')` is multithreaded and
+    can permute island positions across runs. Preserving the exact baked `UVMap_Light` on
+    `--skip-bake` runs keeps every mesh 100% pixel-aligned with the existing Cycles lightmap WebP
+    whenever mesh topology is unchanged.
+    """
+    import bpy
+    import numpy as np
+
+    if not blend_path.is_file():
+        return {}
+    cached: dict[str, tuple[int, int, int, Any]] = {}
+    try:
+        bpy.ops.wm.open_mainfile(filepath=str(blend_path))
+        for obj in bpy.data.objects:
+            if obj.type != "MESH" or obj.data is None:
+                continue
+            uv2 = obj.data.uv_layers.get("UVMap_Light")
+            if uv2 is None or len(uv2.data) == 0:
+                continue
+            arr = np.empty(len(uv2.data) * 2, dtype=np.float32)
+            uv2.data.foreach_get("uv", arr)
+            cached[obj.name] = (
+                len(obj.data.vertices),
+                len(obj.data.polygons),
+                len(obj.data.loops),
+                arr,
+            )
+    except Exception as exc:
+        print(f"[UV2-Preserve] Could not read existing `{blend_path}` ({exc}); will use fresh pack.")
+        return {}
+    return cached
+
+
+def restore_cached_uv2_into_scene(cached_uv2: dict[str, tuple[int, int, int, Any]]) -> dict[str, int]:
+    """Restore cached `UVMap_Light` arrays if 100% of baked UV2 meshes match topology cleanly."""
+    import bpy
+
+    if not cached_uv2:
+        return {"restored": 0, "total": 0}
+
+    live_uv2_objs = [
+        o
+        for o in bpy.data.objects
+        if o.type == "MESH" and o.data is not None and o.data.uv_layers.get("UVMap_Light") is not None
+    ]
+    if len(live_uv2_objs) != len(cached_uv2):
+        print(
+            f"[UV2-Preserve] Mesh count changed ({len(cached_uv2)} -> {len(live_uv2_objs)}); keeping fresh UV2 pack."
+        )
+        return {"restored": 0, "total": len(live_uv2_objs)}
+
+    for obj in live_uv2_objs:
+        entry = cached_uv2.get(obj.name)
+        if entry is None:
+            print(f"[UV2-Preserve] Mesh `{obj.name}` not in cached blend; keeping fresh UV2 pack.")
+            return {"restored": 0, "total": len(live_uv2_objs)}
+        nv, npoly, nloop, _arr = entry
+        if (len(obj.data.vertices), len(obj.data.polygons), len(obj.data.loops)) != (nv, npoly, nloop):
+            print(
+                f"[UV2-Preserve] Topology changed on `{obj.name}`; keeping fresh UV2 pack."
+            )
+            return {"restored": 0, "total": len(live_uv2_objs)}
+
+    restored = 0
+    for obj in live_uv2_objs:
+        _nv, _npoly, _nloop, arr = cached_uv2[obj.name]
+        uvs = obj.data.uv_layers
+        uv2 = uvs["UVMap_Light"]
+        uv2.data.foreach_set("uv", arr)
+        uvs.active = uvs[0]
+        uvs[0].active_render = True
+        obj.data.update()
+        restored += 1
+
+    print(
+        f"[UV2-Preserve] Restored exact baked `UVMap_Light` across {restored}/{len(live_uv2_objs)} meshes "
+        f"(100% pixel-aligned with existing Cycles lightmap WebPs)."
+    )
+    return {"restored": restored, "total": len(live_uv2_objs)}
+
+
+def reattach_live_detail_pivots(groups: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Re-parent live animated detail meshes under their `Japan_Dynamic` Empty pivots after UV2 packing.
+
+    `details/__init__.py` reparents detail meshes to `Japan_Static` during detail QA so Cycles
+    `bake_japan_lightmap` packs 100% pixel-identical `UVMap_Light` (`TEXCOORD_1`) matching the
+    existing lightmap WebPs. Immediately after UV2 packing/baking, this step cleanly restores:
+      - `Japan_Dynamic -> Furin_WindChime_Pivot -> Detail_10_Tea_Furin` (local `(0,0,0)`)
+      - `Japan_Dynamic -> Ukibune_Sake_Tray_Pivot -> Detail_17_Floating_Sake_Tray` (local `(0,0,0)`)
+    while asserting zero world-transform drift and exact local pivot centering.
+    """
+    import bpy
+    from mathutils import Euler, Matrix, Vector
+
+    bpy.context.view_layer.update()
+    dynamic_grp = groups.get("Japan_Dynamic") or bpy.data.objects.get("Japan_Dynamic")
+    if dynamic_grp is None:
+        raise RuntimeError("Cannot reattach live detail pivots: missing `Japan_Dynamic` group!")
+
+    summary: dict[str, dict[str, Any]] = {}
+    print("\n[LivePivots] Re-attaching live animated hero pivots under `Japan_Dynamic`:")
+
+    for pivot_name, mesh_name in DETAIL_LIVE_PIVOT_BINDINGS:
+        pivot_obj = bpy.data.objects.get(pivot_name)
+        mesh_obj = bpy.data.objects.get(mesh_name)
+        if pivot_obj is None or pivot_obj.type != "EMPTY":
+            raise RuntimeError(f"Missing live Empty pivot `{pivot_name}`!")
+        if mesh_obj is None or mesh_obj.type != "MESH" or mesh_obj.data is None:
+            raise RuntimeError(f"Missing live hero mesh `{mesh_name}` for pivot `{pivot_name}`!")
+
+        prev_world = mesh_obj.matrix_world.copy()
+
+        # Ensure pivot sits cleanly under Japan_Dynamic with identity parent inverse.
+        pivot_world = pivot_obj.matrix_world.copy()
+        pivot_obj.parent = dynamic_grp
+        pivot_obj.matrix_parent_inverse = Matrix.Identity(4)
+        pivot_obj.matrix_world = pivot_world
+        bpy.context.view_layer.update()
+
+        # Re-parent mesh directly to its Empty pivot at exact local (0, 0, 0) / identity rot & scale.
+        mesh_obj.parent = pivot_obj
+        mesh_obj.matrix_parent_inverse = Matrix.Identity(4)
+        mesh_obj.location = Vector((0.0, 0.0, 0.0))
+        mesh_obj.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+        mesh_obj.scale = Vector((1.0, 1.0, 1.0))
+        bpy.context.view_layer.update()
+
+        new_world = mesh_obj.matrix_world.copy()
+        trans_drift = (new_world.translation - prev_world.translation).length
+        rot_drift = max(
+            abs(new_world[r][c] - prev_world[r][c]) for r in range(3) for c in range(3)
+        )
+        if trans_drift > 1e-4 or rot_drift > 1e-4:
+            raise RuntimeError(
+                f"Live pivot re-attach drifted `{mesh_name}` under `{pivot_name}`: "
+                f"trans_drift={trans_drift:.6f}m, rot_drift={rot_drift:.6f}"
+            )
+
+        pivot_bl = tuple(float(v) for v in pivot_obj.matrix_world.translation)
+        pivot_three = blender_to_three(pivot_bl)
+        if Vector(pivot_bl).length < 0.5:
+            raise RuntimeError(
+                f"Live pivot `{pivot_name}` has near-zero world position: {pivot_bl}"
+            )
+
+        verts_local = [v.co for v in mesh_obj.data.vertices]
+        local_min = (
+            min(v.x for v in verts_local),
+            min(v.y for v in verts_local),
+            min(v.z for v in verts_local),
+        )
+        local_max = (
+            max(v.x for v in verts_local),
+            max(v.y for v in verts_local),
+            max(v.z for v in verts_local),
+        )
+        local_ctr = tuple(0.5 * (mn + mx) for mn, mx in zip(local_min, local_max))
+
+        if pivot_name == "Furin_WindChime_Pivot":
+            # Must hang downward from eave suspension hook (0, 0, 0) in Blender local Z (= Three local Y)
+            if not (local_min[2] < -0.55 and local_max[2] <= 0.03 and abs(local_ctr[0]) < 0.08 and abs(local_ctr[1]) < 0.08):
+                raise RuntimeError(
+                    f"`{mesh_name}` local bounds not hanging cleanly from hook (0,0,0): "
+                    f"min={local_min}, max={local_max}"
+                )
+        elif pivot_name == "Ukibune_Sake_Tray_Pivot":
+            # Must sit centered at waterline Three Y = 0.220m with hull straddling local Z = 0
+            if abs(pivot_three[1] - 0.220) > 1e-4:
+                raise RuntimeError(
+                    f"`{pivot_name}` Three.js Y={pivot_three[1]:.5f} != 0.220m waterline!"
+                )
+            if not (local_min[2] < 0.0 < local_max[2] and abs(local_ctr[0]) < 0.05 and abs(local_ctr[1]) < 0.05):
+                raise RuntimeError(
+                    f"`{mesh_name}` local bounds not centered around waterline (0,0,0): "
+                    f"min={local_min}, max={local_max}"
+                )
+
+        tris = sum(max(0, len(p.vertices) - 2) for p in mesh_obj.data.polygons)
+        uv_names = [uv.name for uv in mesh_obj.data.uv_layers]
+        summary[pivot_name] = {
+            "mesh": mesh_name,
+            "parent": pivot_obj.parent.name if pivot_obj.parent else None,
+            "world_blender": [round(v, 4) for v in pivot_bl],
+            "world_three": [round(v, 4) for v in pivot_three],
+            "rotation_z_deg": round(math.degrees(pivot_obj.rotation_euler.z), 2),
+            "local_min_bl": [round(v, 4) for v in local_min],
+            "local_max_bl": [round(v, 4) for v in local_max],
+            "tris": tris,
+            "uv_layers": uv_names,
+            "world_drift_m": round(trans_drift, 6),
+        }
+        print(
+            f"  - {pivot_name:24s} -> {mesh_name:28s} | "
+            f"three=({pivot_three[0]:+.3f}, {pivot_three[1]:+.3f}, {pivot_three[2]:+.3f}) | "
+            f"local_z=[{local_min[2]:+.3f}..{local_max[2]:+.3f}] | tris={tris} | uvs={uv_names} | drift={trans_drift:.6f}m"
+        )
+
+    return summary
 
 
 def iter_descendants(root_obj: Any) -> list[Any]:
@@ -570,8 +893,15 @@ def is_water_object(obj: Any) -> bool:
 
 
 def ensure_all_groups_export_visible(groups: dict[str, Any]) -> None:
-    """Ensure all 7 canonical groups and descendants are viewport-visible for GLB export."""
-    for grp in groups.values():
+    """Ensure all 7 canonical groups, `Japan_Cameras_POIs`, and descendants are viewport-visible for GLB export."""
+    import bpy
+
+    roots = list(groups.values())
+    anchors_root = bpy.data.objects.get(CAMERAS_POIS_GROUP_NAME)
+    if anchors_root is not None and anchors_root not in roots:
+        roots.append(anchors_root)
+
+    for grp in roots:
         grp.hide_viewport = False
         try:
             grp.hide_set(False)
@@ -612,8 +942,14 @@ def _resolve_expected_props(layout: dict[str, Any]) -> dict[str, tuple[float, fl
     return props
 
 
-def validate_japan_scene_contract(layout: dict[str, Any], groups: dict[str, Any]) -> dict[str, Any]:
-    """Verify all 7 groups, 8 Prop_* pivots, animated pivots, Koi, Cranes, Water & Colliders."""
+def validate_japan_scene_contract(
+    layout: dict[str, Any],
+    groups: dict[str, Any],
+    *,
+    cameras_pois_manifest: dict[str, Any] | None = None,
+    include_detail_pivots: bool = True,
+) -> dict[str, Any]:
+    """Verify all 7 groups, 8 Prop_* pivots, animated pivots, Koi, Cranes, Water, Colliders & Cameras/POIs."""
     import bpy
 
     bpy.context.view_layer.update()
@@ -663,25 +999,70 @@ def validate_japan_scene_contract(layout: dict[str, Any], groups: dict[str, Any]
             f"drift={drift:.4f}m"
         )
 
-    for req_name in (*REQUIRED_ANIMATED_PIVOTS, *REQUIRED_KOI_NAMES, *REQUIRED_WATER_NAMES):
+    expected_pivots = REQUIRED_ANIMATED_PIVOTS if include_detail_pivots else REQUIRED_LANDMARK_ANIMATED_PIVOTS
+    for req_name in (*expected_pivots, *REQUIRED_KOI_NAMES, *REQUIRED_WATER_NAMES):
         obj = bpy.data.objects.get(req_name)
         if obj is None:
             missing_nodes.append(req_name)
             print(f"  - MISSING: {req_name}")
+
+    anchor_count = 0
+    if cameras_pois_manifest is not None:
+        root_name = str(cameras_pois_manifest.get("rootGroupName") or CAMERAS_POIS_GROUP_NAME)
+        anchors_root = bpy.data.objects.get(root_name)
+        if anchors_root is None or anchors_root.type != "EMPTY":
+            missing_nodes.append(root_name)
+        else:
+            anchor_children = list(anchors_root.children)
+            anchor_count = len(anchor_children)
+            if anchor_count != 18:
+                raise RuntimeError(
+                    f"`{root_name}` must have exactly 18 Empty children (got {anchor_count})."
+                )
+            for child in anchor_children:
+                if child.type != "EMPTY":
+                    raise RuntimeError(f"`{root_name}` child `{child.name}` is not an EMPTY ({child.type})!")
+            for ch in cameras_pois_manifest["chapters"]:
+                for node_key, pos_key in (("cameraNode", "pos"), ("targetNode", "target")):
+                    aname = str(ch[node_key])
+                    aobj = bpy.data.objects.get(aname)
+                    if aobj is None or aobj.parent != anchors_root:
+                        missing_nodes.append(aname)
+                        continue
+                    wt = blender_to_three(aobj.matrix_world.translation)
+                    exp = tuple(float(v) for v in ch[pos_key])
+                    if math.dist(wt, exp) > 1e-4:
+                        pivot_errors.append(f"{aname} anchor drift {math.dist(wt, exp):.5f}m")
+            for poi in cameras_pois_manifest["pois"]:
+                pname = str(poi["nodeName"])
+                pobj = bpy.data.objects.get(pname)
+                if pobj is None or pobj.parent != anchors_root:
+                    missing_nodes.append(pname)
+                    continue
+                wt = blender_to_three(pobj.matrix_world.translation)
+                exp = tuple(float(v) for v in poi["position"])
+                if math.dist(wt, exp) > 1e-4:
+                    pivot_errors.append(f"{pname} anchor drift {math.dist(wt, exp):.5f}m")
 
     present_cranes = [n for n in OPTIONAL_CRANE_NAMES if bpy.data.objects.get(n) is not None]
 
     if missing_nodes:
         raise RuntimeError(f"Japanese scene contract missing required nodes: {missing_nodes}")
     if pivot_errors:
-        raise RuntimeError(f"Japanese Prop_* pivot validation failed: {'; '.join(pivot_errors)}")
+        raise RuntimeError(f"Japanese Prop_* / Anchor pivot validation failed: {'; '.join(pivot_errors)}")
 
     total_tris = sum(v["tris"] for v in group_stats.values())
     print(
         f"  - Verified 7/7 groups, {len(expected_props)}/{len(expected_props)} Prop_* nodes, "
-        f"2 animated pivots, 5 Koi, {len(present_cranes)} optional Cranes, 2 water meshes (~{total_tris:,} total tris)."
+        f"{len(expected_pivots)} animated pivots, 5 Koi, {len(present_cranes)} optional Cranes, "
+        f"2 water meshes, {anchor_count} Cameras/POIs Empties (~{total_tris:,} total tris)."
     )
-    return {"groups": group_stats, "total_tris": total_tris, "optional_cranes": len(present_cranes)}
+    return {
+        "groups": group_stats,
+        "total_tris": total_tris,
+        "optional_cranes": len(present_cranes),
+        "anchors": anchor_count,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -798,6 +1179,7 @@ def apply_vertex_color_grounding(groups: dict[str, Any]) -> dict[str, int]:
         "Japan_Emissive",
         "Japan_Dynamic",
         *REQUIRED_ANIMATED_PIVOTS,
+        *(mesh_name for _pivot, mesh_name in DETAIL_LIVE_PIVOT_BINDINGS),
     }
 
     tinted_meshes = 0
@@ -925,8 +1307,14 @@ def _ensure_modifier_single_users(groups: dict[str, Any]) -> int:
     return copied
 
 
-def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[str, Any]:
-    """Read raw GLB JSON chunk and validate groups, Prop_* nodes, Koi, Cranes & Water."""
+def inspect_exported_japan_glb(
+    glb_path: Path,
+    layout: dict[str, Any],
+    *,
+    cameras_pois_manifest: dict[str, Any] | None = None,
+    include_detail_pivots: bool = True,
+) -> dict[str, Any]:
+    """Read raw GLB JSON chunk and validate groups, Prop_* nodes, pivots, Cameras/POIs, Koi & Water."""
     data = glb_path.read_bytes()
     if len(data) < 20:
         raise RuntimeError(f"Exported GLB is truncated: {glb_path}")
@@ -938,12 +1326,17 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         raise RuntimeError(f"First GLB chunk is not JSON in {glb_path}")
     gltf = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
 
-    node_names = {n.get("name", "") for n in gltf.get("nodes", [])}
+    nodes = gltf.get("nodes", [])
+    nodes_by_name: dict[str, dict[str, Any]] = {
+        str(n.get("name", "")): n for n in nodes if n.get("name")
+    }
+    node_names = set(nodes_by_name.keys())
     expected_props = _resolve_expected_props(layout)
+    expected_pivots = REQUIRED_ANIMATED_PIVOTS if include_detail_pivots else REQUIRED_LANDMARK_ANIMATED_PIVOTS
     required_nodes = (
         *CANONICAL_JAPAN_GROUPS,
         *expected_props.keys(),
-        *REQUIRED_ANIMATED_PIVOTS,
+        *expected_pivots,
         *REQUIRED_KOI_NAMES,
         *REQUIRED_WATER_NAMES,
     )
@@ -955,6 +1348,96 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
     leaked_tmp_nodes = sorted(n for n in node_names if n.startswith("_Tmp_JP_") or n.startswith("Debug_Cabin_"))
     if leaked_tmp_nodes:
         raise RuntimeError(f"Exported raw GLB leaked temporary proxy/light nodes: {leaked_tmp_nodes}")
+
+    # Validate `Japan_Cameras_POIs` 18 Empty children, coordinates, and glTF `extras`.
+    anchors_verified = 0
+    if cameras_pois_manifest is not None:
+        root_name = str(cameras_pois_manifest.get("rootGroupName") or CAMERAS_POIS_GROUP_NAME)
+        anchor_root_node = nodes_by_name.get(root_name)
+        if anchor_root_node is None:
+            raise RuntimeError(f"Exported raw GLB missing `{root_name}` root Empty node!")
+        if "mesh" in anchor_root_node:
+            raise RuntimeError(f"`{root_name}` must be an Empty node (0 meshes)!")
+        child_indices = anchor_root_node.get("children", [])
+        if len(child_indices) != 18:
+            raise RuntimeError(
+                f"Exported raw GLB `{root_name}` expected 18 Empty children, got {len(child_indices)}!"
+            )
+        child_map: dict[str, dict[str, Any]] = {}
+        for ci in child_indices:
+            cnode = nodes[ci]
+            if "mesh" in cnode:
+                raise RuntimeError(f"`{root_name}` child `{cnode.get('name')}` must not contain mesh geometry!")
+            child_map[str(cnode.get("name", ""))] = cnode
+
+        for ch in cameras_pois_manifest["chapters"]:
+            cam_name = str(ch["cameraNode"])
+            tgt_name = str(ch["targetNode"])
+            cam_node = child_map.get(cam_name)
+            tgt_node = child_map.get(tgt_name)
+            if cam_node is None or tgt_node is None:
+                raise RuntimeError(f"Exported raw GLB missing chapter anchor `{cam_name}` or `{tgt_name}` under `{root_name}`!")
+            cam_t = tuple(float(v) for v in cam_node.get("translation", [0.0, 0.0, 0.0]))
+            tgt_t = tuple(float(v) for v in tgt_node.get("translation", [0.0, 0.0, 0.0]))
+            if math.dist(cam_t, tuple(float(v) for v in ch["pos"])) > 1e-3:
+                raise RuntimeError(f"Exported `{cam_name}` translation {cam_t} != expected {ch['pos']}!")
+            if math.dist(tgt_t, tuple(float(v) for v in ch["target"])) > 1e-3:
+                raise RuntimeError(f"Exported `{tgt_name}` translation {tgt_t} != expected {ch['target']}!")
+            cam_extras = cam_node.get("extras") or {}
+            if cam_extras.get("chapterId") != ch["chapterId"] or abs(float(cam_extras.get("fov", -1)) - float(ch["fov"])) > 1e-4:
+                raise RuntimeError(f"Exported `{cam_name}` extras mismatch: {cam_extras}")
+            tgt_extras = tgt_node.get("extras") or {}
+            if tgt_extras.get("chapterId") != ch["chapterId"]:
+                raise RuntimeError(f"Exported `{tgt_name}` extras mismatch: {tgt_extras}")
+            anchors_verified += 2
+
+        for poi in cameras_pois_manifest["pois"]:
+            pname = str(poi["nodeName"])
+            pnode = child_map.get(pname)
+            if pnode is None:
+                raise RuntimeError(f"Exported raw GLB missing POI anchor `{pname}` under `{root_name}`!")
+            pt = tuple(float(v) for v in pnode.get("translation", [0.0, 0.0, 0.0]))
+            if math.dist(pt, tuple(float(v) for v in poi["position"])) > 1e-3:
+                raise RuntimeError(f"Exported `{pname}` translation {pt} != expected {poi['position']}!")
+            pextras = pnode.get("extras") or {}
+            he = pextras.get("halfExtents")
+            if (
+                pextras.get("poiId") != poi["poiId"]
+                or pextras.get("chapterId") != poi["chapterId"]
+                or not isinstance(he, list)
+                or len(he) != 3
+                or abs(float(pextras.get("fov", -1)) - float(poi["fov"])) > 1e-4
+            ):
+                raise RuntimeError(f"Exported `{pname}` extras mismatch: {pextras}")
+            anchors_verified += 1
+
+    # Validate live animated detail pivots (`Furin_WindChime_Pivot`, `Ukibune_Sake_Tray_Pivot`) under `Japan_Dynamic`.
+    live_pivots_verified: dict[str, dict[str, Any]] = {}
+    if include_detail_pivots:
+        dyn_node = nodes_by_name.get("Japan_Dynamic")
+        dyn_child_names = {str(nodes[ci].get("name", "")) for ci in (dyn_node or {}).get("children", [])}
+        for pivot_name, mesh_name in DETAIL_LIVE_PIVOT_BINDINGS:
+            if pivot_name not in dyn_child_names:
+                raise RuntimeError(
+                    f"Exported raw GLB pivot `{pivot_name}` is not a direct child of `Japan_Dynamic`! (found={sorted(dyn_child_names)})"
+                )
+            pnode = nodes_by_name[pivot_name]
+            pt = tuple(float(v) for v in pnode.get("translation", [0.0, 0.0, 0.0]))
+            if math.hypot(pt[0], pt[1], pt[2]) < 0.5:
+                raise RuntimeError(f"Exported `{pivot_name}` has near-zero translation: {pt}")
+            p_children = [nodes[ci] for ci in pnode.get("children", [])]
+            mnode = next((c for c in p_children if c.get("name") == mesh_name), None)
+            if mnode is None or "mesh" not in mnode:
+                raise RuntimeError(
+                    f"Exported `{pivot_name}` missing child mesh `{mesh_name}`! (children={[c.get('name') for c in p_children]})"
+                )
+            mt = tuple(float(v) for v in mnode.get("translation", [0.0, 0.0, 0.0]))
+            if math.hypot(mt[0], mt[1], mt[2]) > 1e-4:
+                raise RuntimeError(f"Exported `{mesh_name}` under `{pivot_name}` has non-zero local translation: {mt}")
+            live_pivots_verified[pivot_name] = {
+                "child": mesh_name,
+                "translation": [round(v, 4) for v in pt],
+            }
 
     meshes = gltf.get("meshes", [])
     mats = gltf.get("materials", [])
@@ -1042,7 +1525,7 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
     info = {
         "bytes": len(data),
         "version": version,
-        "nodes": len(gltf.get("nodes", [])),
+        "nodes": len(nodes),
         "meshes": len(meshes),
         "materials": len(mats),
         "textures": len(gltf.get("textures", [])),
@@ -1052,12 +1535,15 @@ def inspect_exported_japan_glb(glb_path: Path, layout: dict[str, Any]) -> dict[s
         "seamless_pbr_primitives": seamless_pbr_prim_count,
         "uv2_primitives": uv2_prim_count,
         "non_glass_pbr_exts": non_glass_exts,
+        "anchors_verified": anchors_verified,
+        "live_pivots_verified": live_pivots_verified,
     }
     print(
         f"  - Raw GLB check: {info['bytes'] / 1024:.1f} KB, {info['nodes']} nodes, "
         f"{info['meshes']} meshes, {info['materials']} materials, {info['textures']} textures, "
         f"pbr_prims={seamless_pbr_prim_count}, atlas_prims={atlas_prim_count}, "
-        f"uv2_prims={uv2_prim_count} (0 COLOR_0 leaks)"
+        f"uv2_prims={uv2_prim_count}, anchors={anchors_verified}/18, "
+        f"live_pivots={len(live_pivots_verified)} (0 COLOR_0 leaks, {len(non_glass_exts)} PhysExt)"
     )
     if non_glass_exts:
         print(f"  - [warn] Non-glass materials still carry physical extensions: {non_glass_exts}")
@@ -1109,6 +1595,9 @@ def save_blend_and_export_glb(
     glb_out: Path,
     groups: dict[str, Any],
     layout: dict[str, Any],
+    *,
+    cameras_pois_manifest: dict[str, Any] | None = None,
+    include_detail_pivots: bool = True,
 ) -> dict[str, Any]:
     """Pack external textures, save clean editable `.blend`, and export `japan_sanctuary_raw.glb`."""
     import bpy
@@ -1132,12 +1621,18 @@ def save_blend_and_export_glb(
         export_normals=True,
         export_texcoords=True,
         export_attributes=True,
+        export_extras=True,
         export_vertex_color="ACTIVE",
         export_materials="EXPORT",
         export_lights=False,
         export_cameras=False,
     )
-    return inspect_exported_japan_glb(glb_out, layout)
+    return inspect_exported_japan_glb(
+        glb_out,
+        layout,
+        cameras_pois_manifest=cameras_pois_manifest,
+        include_detail_pivots=include_detail_pivots,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1586,6 +2081,12 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         layout = {}
         print(f"[Layout] Note: {args.layout} not found; passing empty layout {{}} to builders.")
 
+    cameras_pois_manifest = load_cameras_pois_manifest(args.cameras_pois)
+    print(
+        f"[Anchors] Loaded {args.cameras_pois} "
+        f"({len(cameras_pois_manifest['chapters'])} chapters, {len(cameras_pois_manifest['pois'])} POIs)"
+    )
+
     # Lazy-import modular builders so standalone syntax/CLI checks work without Blender/siblings.
     from bake_japan_lightmap import bake_japan_lightmap
     from build_japan_enrichment import build_japan_enrichment
@@ -1593,6 +2094,9 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     from build_japan_terrain import build_japan_terrain
     from details import build_all_details
     from details_wave2 import build_all_wave2_details
+
+    # Snapshot existing baked UVMap_Light when `--skip-bake` is set so existing lightmap WebPs stay 100% aligned.
+    cached_uv2 = extract_cached_uv2_from_blend(args.blend_out) if (args.skip_bake and not args.skip_details) else {}
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -1620,7 +2124,14 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         print("[Build] Running details_wave2.build_all_wave2_details...")
         wave2_res = build_all_wave2_details(layout, groups, {m.name: m for m in bpy.data.materials})
 
-    contract_res = validate_japan_scene_contract(layout, groups)
+    anchors_res = build_cameras_and_pois_anchors(scene, cameras_pois_manifest)
+
+    contract_res = validate_japan_scene_contract(
+        layout,
+        groups,
+        cameras_pois_manifest=cameras_pois_manifest,
+        include_detail_pivots=not args.skip_details,
+    )
     mat_res = sanitize_japan_materials()
 
     grounding_res: dict[str, int] = {"tinted_meshes": 0, "preserved_existing": 0}
@@ -1638,11 +2149,20 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         skip_bake=args.skip_bake,
     )
 
+    if args.skip_bake and cached_uv2:
+        restore_cached_uv2_into_scene(cached_uv2)
+
+    live_pivots_res: dict[str, dict[str, Any]] = {}
+    if not args.skip_details:
+        live_pivots_res = reattach_live_detail_pivots(groups)
+
     glb_res = save_blend_and_export_glb(
         blend_out=args.blend_out,
         glb_out=args.glb_out,
         groups=groups,
         layout=layout,
+        cameras_pois_manifest=cameras_pois_manifest,
+        include_detail_pivots=not args.skip_details,
     )
 
     rendered_files: list[Path] = []
@@ -1670,6 +2190,9 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         "terrain": terrain_res,
         "enrichment": enrichment_res,
         "details": details_res,
+        "wave2_details": wave2_res,
+        "anchors": {k: v for k, v in anchors_res.items() if k != "root"},
+        "live_pivots": live_pivots_res,
         "contract": contract_res,
         "materials": mat_res,
         "grounding": grounding_res,
