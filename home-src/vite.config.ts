@@ -15,23 +15,23 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
-              name: 'vendor-postprocessing',
-              test: /node_modules[\\/](postprocessing|n8ao)/,
-              priority: 30,
+              name: 'vendor-three-core',
+              test: /node_modules[\\/]three[\\/]build[\\/]three\.core\.js/,
+              priority: 35,
             },
             {
               name: 'vendor-three-addons',
               test: /node_modules[\\/]three[\\/](examples|addons)/,
-              priority: 25,
-            },
-            {
-              name: 'vendor-three-core',
-              test: /node_modules[\\/]three[\\/]build[\\/]three\.(module|core)/,
-              priority: 20,
+              priority: 30,
             },
             {
               name: 'vendor-three',
               test: /node_modules[\\/](three|meshoptimizer)/,
+              priority: 25,
+            },
+            {
+              name: 'vendor-postprocessing',
+              test: /node_modules[\\/](postprocessing|n8ao)/,
               priority: 15,
             },
           ],
