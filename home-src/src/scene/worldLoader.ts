@@ -7,15 +7,29 @@ import type {
   WorldContract,
 } from '../types/world';
 
+export interface LoadedWorld extends LoadedIslandWorld {
+  namedNodes: Map<string, THREE.Object3D>;
+}
+
 export interface LoadIslandWorldResult {
-  world: LoadedIslandWorld;
+  world: LoadedWorld;
   lightmapTex: THREE.Texture;
   waterNormalTex: THREE.Texture;
 }
 
-const NON_LIGHTMAPPED_METALS = new Set<string>([
+const NON_LIGHTMAPPED_MATERIALS = new Set<string>([
   'Mat_Metal_Silver',
   'Mat_Brass_Warm',
+  'Mat_Miniature_Enamel',
+]);
+
+const NAMED_INTERACTIVE_NODES = new Set<string>([
+  'Screen_HQ_Left',
+  'Screen_HQ_Right',
+  'Prop_JP_OmikujiBox',
+  'Prop_HQ_EspressoCarafe',
+  'Prop_Pills_Sundial',
+  'Emissive_1TP_Signal',
 ]);
 
 function isPivotSubtree(
@@ -95,6 +109,7 @@ function createWorldDisposer(
   lightmapTex: THREE.Texture,
   waterNormalTex: THREE.Texture,
   pivots: Map<string, THREE.Object3D>,
+  namedNodes: Map<string, THREE.Object3D>,
   emissiveMaterials: Map<string, THREE.MeshStandardMaterial>,
   foliageMeshes: THREE.Mesh[],
   lightmappedMaterials: THREE.MeshStandardMaterial[],
@@ -130,6 +145,7 @@ function createWorldDisposer(
 
     root.removeFromParent();
     pivots.clear();
+    namedNodes.clear();
     emissiveMaterials.clear();
     foliageMeshes.length = 0;
     lightmappedMaterials.length = 0;
@@ -208,8 +224,30 @@ export async function loadIslandWorld(
   for (const ambient of contract.ambientPivots) {
     contractPivotNames.add(ambient.name);
   }
+  if (contract.cutawayRoofs) {
+    for (const roof of contract.cutawayRoofs) {
+      contractPivotNames.add(roof.name);
+    }
+  }
+
+  const namedNodeNames = new Set<string>(NAMED_INTERACTIVE_NODES);
+  for (const pivotName of contractPivotNames) {
+    namedNodeNames.add(pivotName);
+  }
+  if (contract.codexProps) {
+    for (const prop of contract.codexProps) {
+      if (prop.nodeName) namedNodeNames.add(prop.nodeName);
+    }
+  }
+
+  const contractMaterials = (
+    contract as {
+      materials?: Record<string, { lightmapped?: boolean; vertexColors?: boolean }>;
+    }
+  ).materials;
 
   const pivots = new Map<string, THREE.Object3D>();
+  const namedNodes = new Map<string, THREE.Object3D>();
   const emissiveMaterials = new Map<string, THREE.MeshStandardMaterial>();
   const foliageMeshes: THREE.Mesh[] = [];
   const lightmappedSet = new Set<THREE.MeshStandardMaterial>();
@@ -218,10 +256,16 @@ export async function loadIslandWorld(
   root.traverse((obj) => {
     if (contractPivotNames.has(obj.name)) {
       pivots.set(obj.name, obj);
+      namedNodes.set(obj.name, obj);
+    } else if (namedNodeNames.has(obj.name)) {
+      namedNodes.set(obj.name, obj);
+    } else if (obj.name.startsWith('Pivot_') && !(obj instanceof THREE.Mesh)) {
+      pivots.set(obj.name, obj);
+      namedNodes.set(obj.name, obj);
     }
 
     const inPivot = isPivotSubtree(obj, root, contractPivotNames);
-    if (obj !== root && !inPivot) {
+    if (obj !== root && !inPivot && !namedNodeNames.has(obj.name)) {
       obj.updateMatrix();
       obj.matrixAutoUpdate = false;
     }
@@ -229,9 +273,15 @@ export async function loadIslandWorld(
     if (!(obj instanceof THREE.Mesh)) return;
     const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
     const hasUv1 = Boolean(obj.geometry?.getAttribute('uv1'));
+    const hasVertexColor = Boolean(obj.geometry?.attributes?.color);
 
     for (const rawMat of matList) {
       if (!(rawMat instanceof THREE.MeshStandardMaterial)) continue;
+
+      if (hasVertexColor && !rawMat.vertexColors) {
+        rawMat.vertexColors = true;
+        rawMat.needsUpdate = true;
+      }
 
       if (isEmissiveMaterial(rawMat)) {
         if (rawMat.name) emissiveMaterials.set(rawMat.name, rawMat);
@@ -254,10 +304,25 @@ export async function loadIslandWorld(
         foliageMeshes.push(obj);
         obj.castShadow = !obj.name.includes('Reeds');
         obj.receiveShadow = true;
+      } else if (rawMat.name === 'Mat_Miniature_Enamel') {
+        rawMat.lightMap = null;
+        rawMat.aoMap = null;
+        if (hasVertexColor) {
+          rawMat.vertexColors = true;
+        }
+        rawMat.needsUpdate = true;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
       } else {
         obj.castShadow = true;
         obj.receiveShadow = true;
-        if (hasUv1 && !NON_LIGHTMAPPED_METALS.has(rawMat.name)) {
+        const isNonLightmapped =
+          NON_LIGHTMAPPED_MATERIALS.has(rawMat.name) ||
+          contractMaterials?.[rawMat.name]?.lightmapped === false;
+        if (isNonLightmapped) {
+          rawMat.lightMap = null;
+          rawMat.aoMap = null;
+        } else if (hasUv1) {
           rawMat.aoMap = null;
           lightmappedSet.add(rawMat);
         }
@@ -268,9 +333,10 @@ export async function loadIslandWorld(
   const lightmappedMaterials = Array.from(lightmappedSet);
   const glassMaterials = Array.from(glassSet);
 
-  const world: LoadedIslandWorld = {
+  const world: LoadedWorld = {
     root,
     pivots,
+    namedNodes,
     emissiveMaterials,
     foliageMeshes,
     lightmappedMaterials,
@@ -281,6 +347,7 @@ export async function loadIslandWorld(
       lightmapTex,
       waterNormalTex,
       pivots,
+      namedNodes,
       emissiveMaterials,
       foliageMeshes,
       lightmappedMaterials,
