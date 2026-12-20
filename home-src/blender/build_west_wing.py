@@ -88,6 +88,7 @@ def _add_quad_sheet(
 
 def _attach_to_pivot(obj: bpy.types.Object, pivot: bpy.types.Object) -> bpy.types.Object:
     obj.parent = pivot
+    obj.matrix_parent_inverse = Matrix.Identity(4)
     obj.location = Vector((0.0, 0.0, 0.0))
     obj.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
     obj.scale = Vector((1.0, 1.0, 1.0))
@@ -260,33 +261,50 @@ def _build_landmark_1tp(contract: dict) -> list[bpy.types.Object]:
     objs.append(piv_car)
 
     # Local car coordinates: deck is at z = -0.06m; car faces +X
-    bm_car_body = bmesh.new()
-    # Sculpted tapered lower chassis
-    ck.add_box(bm_car_body, (1.16, 0.50, 0.15), (0.0, 0.0, 0.095))
-    # Sleek hood + trunk deck bevel volumes
-    ck.add_box(bm_car_body, (0.42, 0.46, 0.06), (0.34, 0.0, 0.185), (0.0, math.radians(7.0), 0.0))
-    ck.add_box(bm_car_body, (0.30, 0.46, 0.06), (-0.40, 0.0, 0.19), (0.0, math.radians(-5.0), 0.0))
-    # Roof cap
-    ck.add_box(bm_car_body, (0.46, 0.40, 0.036), (-0.04, 0.0, 0.315))
-    car_body = ck.bmesh_to_object(bm_car_body, "Pivot_1TP_Car_Body", "Mat_Metal_Silver", col_pivots, bevel_width=0.014, bevel_segments=1)
-    objs.append(_attach_to_pivot(car_body, piv_car))
+    # Merged from 5 -> 2 child meshes: 1 vertex-colored Mat_Miniature_Enamel body + 1 Mat_Emissive_Warm lights
+    bm_car = bmesh.new()
+    v_silver: list[bmesh.types.BMVert] = []
+    # Sculpted tapered lower chassis, sleek hood, trunk deck & roof cap
+    v_silver.extend(ck.add_box(bm_car, (1.16, 0.50, 0.15), (0.0, 0.0, 0.095)))
+    v_silver.extend(ck.add_box(bm_car, (0.42, 0.46, 0.06), (0.34, 0.0, 0.185), (0.0, math.radians(7.0), 0.0)))
+    v_silver.extend(ck.add_box(bm_car, (0.30, 0.46, 0.06), (-0.40, 0.0, 0.19), (0.0, math.radians(-5.0), 0.0)))
+    v_silver.extend(ck.add_box(bm_car, (0.46, 0.40, 0.036), (-0.04, 0.0, 0.315)))
+    silver_edges = list({e for v in v_silver for e in v.link_edges})
+    bev_s = bmesh.ops.bevel(bm_car, geom=silver_edges, offset=0.012, segments=1, profile=0.5, affect="EDGES", clamp_overlap=True)
+    ck.paint_verts_color(bm_car, [v for v in (set(v_silver) | set(bev_s["verts"])) if v.is_valid], "#C8CFD8")
 
-    # Coupe dark glass cabin
-    bm_car_glass = bmesh.new()
-    ck.add_box(bm_car_glass, (0.56, 0.42, 0.135), (-0.03, 0.0, 0.242))
-    car_glass = ck.bmesh_to_object(bm_car_glass, "Glass_1TP_CarCabin", "Mat_Glass_LowIron", col_glass, bevel_width=0.010, bevel_segments=1)
-    objs.append(_attach_to_pivot(car_glass, piv_car))
+    # Tinted dark architectural coupe cabin glazing
+    v_cabin = ck.add_box(bm_car, (0.56, 0.42, 0.135), (-0.03, 0.0, 0.242))
+    cab_edges = list({e for v in v_cabin for e in v.link_edges})
+    bev_c = bmesh.ops.bevel(bm_car, geom=cab_edges, offset=0.008, segments=1, profile=0.5, affect="EDGES", clamp_overlap=True)
+    ck.paint_verts_color(bm_car, [v for v in (set(v_cabin) | set(bev_c["verts"])) if v.is_valid], "#2C3A42")
 
-    # 4 Basalt wheels seated cleanly at local z = -0.06m (radius 0.095 -> center z = +0.035)
-    bm_wheels = bmesh.new()
+    # 4 Basalt tires seated cleanly at local z = -0.06m (radius 0.095 -> center z = +0.035) + silver hubcaps
+    v_tires: list[bmesh.types.BMVert] = []
+    v_hubs: list[bmesh.types.BMVert] = []
     for wx in (-0.34, 0.36):
         for wy in (-0.23, 0.23):
-            ck.add_cylinder(
-                bm_wheels, 0.095, 0.095, 0.065, segments=16,
+            v_tires.extend(ck.add_cylinder(
+                bm_car, 0.095, 0.095, 0.065, segments=16,
                 center=(wx, wy, 0.035), rot_euler=(math.radians(90.0), 0.0, 0.0),
-            )
-    car_wheels = ck.bmesh_to_object(bm_wheels, "Pivot_1TP_Car_Wheels", "Mat_Basalt_Plinth", col_pivots)
-    objs.append(_attach_to_pivot(car_wheels, piv_car))
+            ))
+            v_hubs.extend(ck.add_cylinder(
+                bm_car, 0.048, 0.048, 0.070, segments=12,
+                center=(wx, wy, 0.035), rot_euler=(math.radians(90.0), 0.0, 0.0),
+            ))
+    ck.paint_verts_color(bm_car, v_tires, "#1E2228")
+    ck.paint_verts_color(bm_car, v_hubs, "#C8CFD8")
+
+    # Ruby terracotta taillight housings
+    v_tail: list[bmesh.types.BMVert] = []
+    for hy in (-0.15, 0.15):
+        v_tail.extend(ck.add_box(bm_car, (0.022, 0.10, 0.042), (-0.588, hy, 0.132)))
+    ck.paint_verts_color(bm_car, v_tail, "#B83227")
+
+    car_body = ck.bmesh_to_object(bm_car, "Pivot_1TP_Car_Body", "Mat_Miniature_Enamel", col_pivots, bevel_width=0.0)
+    if car_body.data.color_attributes and "Color" in car_body.data.color_attributes:
+        car_body.data.color_attributes.active_color = car_body.data.color_attributes["Color"]
+    objs.append(_attach_to_pivot(car_body, piv_car))
 
     # Warm 2700K Headlights (`Col_Emissive`)
     bm_head = bmesh.new()
@@ -294,13 +312,6 @@ def _build_landmark_1tp(contract: dict) -> list[bpy.types.Object]:
         ck.add_box(bm_head, (0.025, 0.09, 0.045), (0.588, hy, 0.125))
     car_head = ck.bmesh_to_object(bm_head, "Emissive_1TP_CarHeadlights", "Mat_Emissive_Warm", col_emissive)
     objs.append(_attach_to_pivot(car_head, piv_car))
-
-    # Terracotta Ruby Taillights
-    bm_tail = bmesh.new()
-    for hy in (-0.15, 0.15):
-        ck.add_box(bm_tail, (0.022, 0.10, 0.042), (-0.588, hy, 0.132))
-    car_tail = ck.bmesh_to_object(bm_tail, "Pivot_1TP_Car_Taillights", "Mat_Terracotta_Accent", col_pivots)
-    objs.append(_attach_to_pivot(car_tail, piv_car))
 
     # 9. PIVOT 2: `Pivot_1TP_SignalGantry` at [8.6, 1.65, 4.25] + `Emissive_1TP_Signal`
     p_sig_spec = pmap["Pivot_1TP_SignalGantry"]
@@ -390,7 +401,17 @@ def _build_landmark_workout(contract: dict) -> list[bpy.types.Object]:
     ck.add_box(bm_oak, (4.80, 3.70, 0.10), (cx, cy - 0.02, deck_top_z - 0.05))
     objs.append(ck.bmesh_to_object(bm_oak, "Landmark_Workout_OakDeck", "Mat_Oak_Deck", col_main, bevel_width=0.008, bevel_segments=1))
 
-    # 3. Honed Travertine Rear Spine Wall, Flank Shear Piers & 3-Bay Sawtooth Roof Shells
+    # 3. Honed Travertine Rear Spine Wall, Flank Shear Piers + Detached Sawtooth Roof Slabs (`Pivot_Roof_Workout_Cutaway`)
+    roof_spec = next(
+        (r for r in contract.get("cutawayRoofs", []) if r["name"] == "Pivot_Roof_Workout_Cutaway"),
+        {"name": "Pivot_Roof_Workout_Cutaway", "blenderPos": [6.8, -4.3, 3.3], "threePos": [6.8, 3.3, 4.3]},
+    )
+    roof_origin = Vector(tuple(float(v) for v in roof_spec["blenderPos"]))
+    piv_roof_wo = ck.create_pivot(
+        roof_spec["name"], roof_spec["blenderPos"], col_pivots, roof_spec.get("threePos")
+    )
+    objs.append(piv_roof_wo)
+
     bm_trav = bmesh.new()
     # Rear (north) monolithic spine wall
     north_y = cy + 1.36
@@ -398,21 +419,23 @@ def _build_landmark_workout(contract: dict) -> list[bpy.types.Object]:
     # Twin chamfered flank shear piers (west & east rear corners)
     for sx in (-2.16, 2.16):
         ck.add_box(bm_trav, (0.24, 1.02, 2.52), (cx + sx, cy + 0.96, deck_top_z + 1.26))
+    # Exterior travertine chronometer dial backing disc on south facade (y = -5.69, facing -Y)
+    ck.add_cylinder(
+        bm_trav, 0.40, 0.40, 0.045, segments=24,
+        center=(cx, -5.695, 2.55), rot_euler=(math.radians(90.0), 0.0, 0.0),
+    )
+    objs.append(ck.bmesh_to_object(bm_trav, "Landmark_Workout_Travertine", "Mat_Travertine_Wall", col_main, bevel_width=0.010, bevel_segments=1))
 
-    # Asymmetric 3-bay sawtooth north-light roof (peaks z <= 4.38m, slopes toward south)
-    # Bays spaced along Y? No — 3 bays along X OR sawtooth steps facing north (+Y) so Pivot_Workout_Skylight
-    # at [6.8, -4.05, 3.65] tilts around X cleanly! Let's orient sawtooth ridges along X (north-facing clerestory)!
-    # South roof slope (y: -5.65 -> -4.05), middle clerestory opening at y = -4.05 (z = 3.40 -> 4.18),
-    # North roof slope (y: -4.05 -> -2.92), plus 3 sculptural sawtooth fins along X!
+    # Detached asymmetric sawtooth north-light roof slabs under Pivot_Roof_Workout_Cutaway
+    bm_roof_trav = bmesh.new()
     bay_w = 4.62
-    # Main south sloped roof slab (low at south y=-5.65 z=3.26, rising to y=-4.12 z=4.12)
     south_slope_pts = [
         (cy - 1.32, 3.24),
         (cy + 0.26, 4.14),
         (cy + 0.26, 4.26),
         (cy - 1.32, 3.36),
     ]
-    # Extrude along X from cx - bay_w/2 to cx + bay_w/2
+
     def _extrude_yz_along_x(bm_target: bmesh.types.BMesh, pts_yz: Sequence[tuple[float, float]], x0: float, x1: float) -> None:
         n = len(pts_yz)
         left = [bm_target.verts.new((x0, py, pz)) for py, pz in pts_yz]
@@ -423,44 +446,50 @@ def _build_landmark_workout(contract: dict) -> list[bpy.types.Object]:
             nxt = (idx + 1) % n
             bm_target.faces.new((left[idx], left[nxt], right[nxt], right[idx]))
 
-    _extrude_yz_along_x(bm_trav, south_slope_pts, cx - bay_w * 0.5, cx + bay_w * 0.5)
-
-    # Rear (north) sawtooth slope (y: -3.96 z=3.42 rising to y=-2.84 z=4.22)
+    _extrude_yz_along_x(bm_roof_trav, south_slope_pts, cx - bay_w * 0.5, cx + bay_w * 0.5)
     north_slope_pts = [
         (cy + 0.44, 3.44),
         (cy + 1.56, 4.24),
         (cy + 1.56, 4.36),
         (cy + 0.44, 3.56),
     ]
-    _extrude_yz_along_x(bm_trav, north_slope_pts, cx - bay_w * 0.5, cx + bay_w * 0.5)
+    _extrude_yz_along_x(bm_roof_trav, north_slope_pts, cx - bay_w * 0.5, cx + bay_w * 0.5)
+    bmesh.ops.translate(bm_roof_trav, verts=bm_roof_trav.verts, vec=-roof_origin)
+    objs.append(_attach_to_pivot(
+        ck.bmesh_to_object(bm_roof_trav, "Workout_Roof_SawtoothTravertine", "Mat_Travertine_Wall", col_main, bevel_width=0.010, bevel_segments=1),
+        piv_roof_wo,
+    ))
 
-    # Exterior travertine chronometer dial backing disc on south facade (y = -5.69, facing -Y)
-    ck.add_cylinder(
-        bm_trav, 0.40, 0.40, 0.045, segments=24,
-        center=(cx, -5.695, 2.55), rot_euler=(math.radians(90.0), 0.0, 0.0),
-    )
-    objs.append(ck.bmesh_to_object(bm_trav, "Landmark_Workout_Travertine", "Mat_Travertine_Wall", col_main, bevel_width=0.010, bevel_segments=1))
-
-    # 4. Warm Cedar Acoustic Soffit Slats under Roof Overhangs
+    # 4. Detached Warm Cedar Acoustic Soffit Slats under Roof Overhangs
     bm_cedar = bmesh.new()
     for i in range(9):
         sx = cx - 1.92 + i * 0.48
         ck.add_box(bm_cedar, (0.14, 1.38, 0.03), (sx, cy - 0.54, 3.63), (math.radians(29.0), 0.0, 0.0))
-    objs.append(ck.bmesh_to_object(bm_cedar, "Landmark_Workout_CedarSoffit", "Mat_Cedar_Slat", col_main, bevel_width=0.0))
+    bmesh.ops.translate(bm_cedar, verts=bm_cedar.verts, vec=-roof_origin)
+    objs.append(_attach_to_pivot(
+        ck.bmesh_to_object(bm_cedar, "Landmark_Workout_CedarSoffit", "Mat_Cedar_Slat", col_main, bevel_width=0.0),
+        piv_roof_wo,
+    ))
 
-    # 5. Exposed Blackened-Bronze Sawtooth Trusses, Wraparound Mullions, Squat Rack & Dial Bezel
+    # 5. Static Blackened-Bronze Columns/Mullions/Squat Rack/Bezel + Detached Sawtooth Roof Trusses
     bm_bronze = bmesh.new()
+    bm_roof_truss = bmesh.new()
     south_y = cy - 1.24  # -5.64
-    # 4 structural bronze portal frames (3-bay rhythm along X)
+    # 4 structural bronze portal frames (static columns end cleanly at roof split z=3.30; roof trusses lift with lid)
     for px in (-2.12, -0.72, 0.72, 2.12):
-        # Front south columns
+        # Front south columns (z = 0.96..3.30)
         ck.add_box(bm_bronze, (0.08, 0.08, 2.34), (cx + px, south_y, deck_top_z + 1.17))
-        # Mid columns supporting sawtooth valley
-        ck.add_box(bm_bronze, (0.07, 0.07, 2.48), (cx + px, cy + 0.42, deck_top_z + 1.24))
-        # Exposed roof truss tie beams
-        ck.add_box(bm_bronze, (0.06, 2.72, 0.08), (cx + px, cy + 0.06, 3.24))
+        # Mid columns supporting sawtooth valley (z = 0.96..3.30, cleanly clear of lifting tie beams)
+        ck.add_box(bm_bronze, (0.07, 0.07, 2.34), (cx + px, cy + 0.42, deck_top_z + 1.17))
+        # Exposed roof truss tie beams (raised to z=3.34 -> z in [3.30, 3.38], lifts cleanly above transoms)
+        ck.add_box(bm_roof_truss, (0.06, 2.72, 0.08), (cx + px, cy + 0.06, 3.34))
         # Diagonal truss web strut
-        ck.add_box(bm_bronze, (0.045, 0.96, 0.045), (cx + px, cy - 0.30, 3.54), (math.radians(32.0), 0.0, 0.0))
+        ck.add_box(bm_roof_truss, (0.045, 0.96, 0.045), (cx + px, cy - 0.30, 3.54), (math.radians(32.0), 0.0, 0.0))
+    bmesh.ops.translate(bm_roof_truss, verts=bm_roof_truss.verts, vec=-roof_origin)
+    objs.append(_attach_to_pivot(
+        ck.bmesh_to_object(bm_roof_truss, "Workout_Roof_BronzeTrusses", "Mat_Bronze_Frame", col_main, bevel_width=0.0),
+        piv_roof_wo,
+    ))
 
     # Perimeter window transoms & bottom tracks (south, east, west)
     ck.add_box(bm_bronze, (4.34, 0.08, 0.07), (cx, south_y, deck_top_z + 0.035))
@@ -526,22 +555,32 @@ def _build_landmark_workout(contract: dict) -> list[bpy.types.Object]:
     _add_quad_sheet(bm_glass, (cx + 2.12, south_y + 0.03, z0), (cx + 2.12, cy + 0.44, z0), (cx + 2.12, cy + 0.44, z1), (cx + 2.12, south_y + 0.03, z1))
     objs.append(ck.bmesh_to_object(bm_glass, "Glass_Workout_Walls", "Mat_Glass_LowIron", col_glass))
 
-    # 9. Warm Linear Studio Ceiling Coves & Perimeter Deck Uplights (`Col_Emissive`)
-    bm_em = bmesh.new()
-    # 2 interior linear ceiling light coves
-    ck.add_box(bm_em, (3.60, 0.09, 0.035), (cx, cy - 0.35, 3.19))
-    ck.add_box(bm_em, (3.60, 0.09, 0.035), (cx, cy + 0.72, 3.19))
+    # 9. Detached Studio Ceiling Coves + Static Perimeter Deck Uplights (`Col_Emissive`)
+    bm_em_roof = bmesh.new()
+    # 2 interior linear ceiling light coves (lift with Pivot_Roof_Workout_Cutaway)
+    ck.add_box(bm_em_roof, (3.60, 0.09, 0.035), (cx, cy - 0.35, 3.19))
+    ck.add_box(bm_em_roof, (3.60, 0.09, 0.035), (cx, cy + 0.72, 3.19))
+    bmesh.ops.translate(bm_em_roof, verts=bm_em_roof.verts, vec=-roof_origin)
+    objs.append(_attach_to_pivot(
+        ck.bmesh_to_object(bm_em_roof, "Emissive_Workout_RoofCoves", "Mat_Emissive_Warm", col_emissive),
+        piv_roof_wo,
+    ))
+
+    bm_em_deck = bmesh.new()
     # 6 perimeter waterfront deck uplights (offset +5mm proud of oak deck)
     for i in range(6):
         ux = cx - 2.05 + i * 0.82
-        ck.add_cylinder(bm_em, 0.055, 0.055, 0.016, segments=12, center=(ux, cy - 1.72, deck_top_z + 0.008))
-    objs.append(ck.bmesh_to_object(bm_em, "Emissive_Workout_Studio", "Mat_Emissive_Warm", col_emissive))
+        ck.add_cylinder(bm_em_deck, 0.055, 0.055, 0.016, segments=12, center=(ux, cy - 1.72, deck_top_z + 0.008))
+    objs.append(ck.bmesh_to_object(bm_em_deck, "Emissive_Workout_DeckUplights", "Mat_Emissive_Warm", col_emissive))
 
-    # 10. PIVOT 3: `Pivot_Workout_Skylight` at [6.8, -4.05, 3.65]
+    # 10. PIVOT 3: `Pivot_Workout_Skylight` at world [6.8, -4.05, 3.65], nested under `Pivot_Roof_Workout_Cutaway`
     # Hinged bronze-framed sawtooth skylight clerestory louver bank around local (0,0,0)
     pmap = _pivot_map(lm)
     p_sky_spec = pmap["Pivot_Workout_Skylight"]
     piv_sky = ck.create_pivot("Pivot_Workout_Skylight", p_sky_spec["blenderPos"], col_pivots, p_sky_spec["threePos"])
+    piv_sky.parent = piv_roof_wo
+    piv_sky.matrix_parent_inverse = Matrix.Identity(4)
+    piv_sky.location = Vector(tuple(float(v) for v in p_sky_spec["blenderPos"])) - roof_origin
     objs.append(piv_sky)
 
     bm_sky_fr = bmesh.new()
@@ -857,10 +896,12 @@ def _standalone_verify(objs: list[bpy.types.Object], contract: dict) -> None:
         if deg > 0:
             degenerate_issues.append((obj.name, deg))
 
-    # Verify all 6 required pivots + Emissive_1TP_Signal
+    # Verify all 6 required landmark pivots + Pivot_Roof_Workout_Cutaway + Emissive_1TP_Signal
+    bpy.context.view_layer.update()
     expected_pivots = []
     for idx in (3, 4, 5):
         expected_pivots.extend(contract["landmarks"][idx]["pivots"])
+    expected_pivots.extend(r for r in contract.get("cutawayRoofs", []) if r["landmarkId"] == "workout")
 
     pivot_errors: list[str] = []
     for pspec in expected_pivots:
@@ -869,11 +910,16 @@ def _standalone_verify(objs: list[bpy.types.Object], contract: dict) -> None:
             pivot_errors.append(f"Missing pivot: {pspec['name']}")
             continue
         want = Vector(pspec["blenderPos"])
-        drift = (pobj.location - want).length
+        drift = (pobj.matrix_world.translation - want).length
         if drift > 1e-5:
             pivot_errors.append(f"Pivot {pspec['name']} drift={drift:.6f}m")
         if len(pobj.children) == 0:
             pivot_errors.append(f"Pivot {pspec['name']} has 0 children")
+
+    car_piv = bpy.data.objects.get("Pivot_1TP_Car")
+    car_mesh_kids = [c for c in car_piv.children if c.type == "MESH"] if car_piv else []
+    if len(car_mesh_kids) > 2:
+        pivot_errors.append(f"Pivot_1TP_Car has {len(car_mesh_kids)} child meshes (expected <= 2)")
 
     sig_mesh = bpy.data.objects.get("Emissive_1TP_Signal")
     if sig_mesh is None or not sig_mesh.data.materials or sig_mesh.data.materials[0].name != "Mat_Emissive_Signal":

@@ -57,23 +57,27 @@ def _add_irimoya_roof_shell(
     z_hip_top: float,
     z_peak: float,
     thick: float = 0.11,
+    half_d_north: float | None = None,
 ) -> None:
     """Closed manifold Japanese irimoya (hip-and-gable) sweeping roof slab."""
     # Lower hip skirt from eave to mid-gable collar, then upper gable ridge along X
+    hd_s = half_d
+    hd_n = half_d if half_d_north is None else half_d_north
     collar_w = half_w * 0.62
-    collar_d = half_d * 0.48
+    collar_d_s = hd_s * 0.48
+    collar_d_n = hd_n * 0.48
     bot_eave = [
-        bm.verts.new((cx - half_w, cy - half_d, z_eave)),
-        bm.verts.new((cx + half_w, cy - half_d, z_eave)),
-        bm.verts.new((cx + half_w, cy + half_d, z_eave)),
-        bm.verts.new((cx - half_w, cy + half_d, z_eave)),
+        bm.verts.new((cx - half_w, cy - hd_s, z_eave)),
+        bm.verts.new((cx + half_w, cy - hd_s, z_eave)),
+        bm.verts.new((cx + half_w, cy + hd_n, z_eave)),
+        bm.verts.new((cx - half_w, cy + hd_n, z_eave)),
     ]
     top_eave = [bm.verts.new((v.co.x, v.co.y, z_eave + thick)) for v in bot_eave]
     bot_col = [
-        bm.verts.new((cx - collar_w, cy - collar_d, z_hip_top)),
-        bm.verts.new((cx + collar_w, cy - collar_d, z_hip_top)),
-        bm.verts.new((cx + collar_w, cy + collar_d, z_hip_top)),
-        bm.verts.new((cx - collar_w, cy + collar_d, z_hip_top)),
+        bm.verts.new((cx - collar_w, cy - collar_d_s, z_hip_top)),
+        bm.verts.new((cx + collar_w, cy - collar_d_s, z_hip_top)),
+        bm.verts.new((cx + collar_w, cy + collar_d_n, z_hip_top)),
+        bm.verts.new((cx - collar_w, cy + collar_d_n, z_hip_top)),
     ]
     top_col = [bm.verts.new((v.co.x, v.co.y, z_hip_top + thick)) for v in bot_col]
     bot_ridge_l = bm.verts.new((cx - collar_w * 0.94, cy, z_peak - thick))
@@ -102,8 +106,37 @@ def _add_irimoya_roof_shell(
     bm.faces.new((bot_col[2], bot_col[1], bot_ridge_r))
 
 
+def _add_hollow_slab(
+    bm: bmesh.types.BMesh,
+    x0: float,
+    x1: float,
+    y0: float,
+    y1: float,
+    hx0: float,
+    hx1: float,
+    hy0: float,
+    hy1: float,
+    z0: float,
+    z1: float,
+) -> None:
+    """Create a watertight genus-1 rectangular slab with a strictly interior rectangular cutout."""
+    outer = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    inner = [(hx0, hy0), (hx1, hy0), (hx1, hy1), (hx0, hy1)]
+    ob = [bm.verts.new((x, y, z0)) for x, y in outer]
+    ot = [bm.verts.new((x, y, z1)) for x, y in outer]
+    hb = [bm.verts.new((x, y, z0)) for x, y in inner]
+    ht = [bm.verts.new((x, y, z1)) for x, y in inner]
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((ob[i], ob[j], ot[j], ot[i]))  # outer wall
+        bm.faces.new((hb[j], hb[i], ht[i], ht[j]))  # inner cutout wall
+        bm.faces.new((ot[i], ot[j], ht[j], ht[i]))  # top ring
+        bm.faces.new((ob[j], ob[i], hb[i], hb[j]))  # bottom ring
+
+
 def _parent_to_pivot(obj: bpy.types.Object, pivot: bpy.types.Object) -> bpy.types.Object:
     obj.parent = pivot
+    obj.matrix_parent_inverse = Matrix.Identity(4)
     obj.location = Vector((0.0, 0.0, 0.0))
     obj.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
     obj.scale = Vector((1.0, 1.0, 1.0))
@@ -111,6 +144,7 @@ def _parent_to_pivot(obj: bpy.types.Object, pivot: bpy.types.Object) -> bpy.type
 
 
 def _build_onsen_pavilion(
+    contract: dict,
     lm_spec: dict,
     col_jp: bpy.types.Collection,
     col_glass: bpy.types.Collection,
@@ -176,68 +210,97 @@ def _build_onsen_pavilion(
         bm_oak, "JP_Oak_Engawa", "Mat_Oak_Deck", col_jp, bevel_width=0.006, bevel_segments=1,
     ))
 
-    # 4. Sweeping Cedar Irimoya Roof, Posts, Eave Rafters & Shoji Muntin Lattice
-    bm_cedar = bmesh.new()
+    # 4. Static Cedar Posts, Tie-Beams & Shoji Muntin Lattice + Detachable Cutaway Irimoya Roof
+    roof_spec = next(
+        (r for r in contract.get("cutawayRoofs", []) if r["name"] == "Pivot_Roof_JP_Cutaway"),
+        {"name": "Pivot_Roof_JP_Cutaway", "blenderPos": [-7.22, 2.5, 4.03], "threePos": [-7.22, 4.03, -2.5]},
+    )
+    roof_origin = Vector(tuple(float(v) for v in roof_spec["blenderPos"]))
+    piv_roof_jp = kit.create_pivot(
+        roof_spec["name"], roof_spec["blenderPos"], col_pivots, roof_spec.get("threePos")
+    )
+    created.append(piv_roof_jp)
+
+    bm_cedar_static = bmesh.new()
     # 6 structural cedar posts supporting the overhanging eaves
     for px in (pav_cx - 1.38, pav_cx - 0.04, pav_cx + 1.30):
         for py in (pav_cy - 1.06, pav_cy + 1.02):
-            kit.add_box(bm_cedar, (0.11, 0.11, 1.96), (px, py, bz + 1.38))
-    # Main perimeter roof tie-beams
-    kit.add_box(bm_cedar, (3.04, 0.12, 0.14), (pav_cx - 0.04, pav_cy - 1.06, bz + 2.30))
-    kit.add_box(bm_cedar, (3.04, 0.12, 0.14), (pav_cx - 0.04, pav_cy + 1.02, bz + 2.30))
-    # Sweeping irimoya hip-and-gable roof (peak z = 5.13 <= 5.5m, within [-10.30, -4.90])
-    _add_irimoya_roof_shell(
-        bm_cedar, pav_cx - 0.04, pav_cy, half_w=2.14, half_d=1.74,
-        z_eave=bz + 2.38, z_hip_top=bz + 2.96, z_peak=bz + 3.48, thick=0.11,
-    )
-    # Exposed cedar eave rafters along south & north overhangs
-    for i in range(9):
-        rx = (pav_cx - 1.80) + i * 0.44
-        kit.add_box(bm_cedar, (0.045, 0.58, 0.055), (rx, pav_cy - 1.38, bz + 2.33), (-0.24, 0.0, 0.0))
-        kit.add_box(bm_cedar, (0.045, 0.58, 0.055), (rx, pav_cy + 1.38, bz + 2.33), (0.24, 0.0, 0.0))
+            kit.add_box(bm_cedar_static, (0.11, 0.11, 1.96), (px, py, bz + 1.38))
+    # Main perimeter roof tie-beams (top z = 4.02 <= roof split z = 4.03)
+    kit.add_box(bm_cedar_static, (3.04, 0.12, 0.14), (pav_cx - 0.04, pav_cy - 1.06, bz + 2.30))
+    kit.add_box(bm_cedar_static, (3.04, 0.12, 0.14), (pav_cx - 0.04, pav_cy + 1.02, bz + 2.30))
     # Crisp shoji cedar muntin lattice (offset >= 10mm in front of backlit emissive shoji screen)
     shoji_y = pav_cy - 0.94
     for sx_mid in (pav_cx - 0.72, pav_cx + 0.62):
-        kit.add_box(bm_cedar, (1.12, 0.032, 0.16), (sx_mid, shoji_y - 0.024, bz + 0.50))  # kickplate
+        kit.add_box(bm_cedar_static, (1.12, 0.032, 0.16), (sx_mid, shoji_y - 0.024, bz + 0.50))  # kickplate
         for v_idx in range(5):
             vx = sx_mid - 0.50 + v_idx * 0.25
-            kit.add_box(bm_cedar, (0.022, 0.026, 1.48), (vx, shoji_y - 0.018, bz + 1.33))
+            kit.add_box(bm_cedar_static, (0.022, 0.026, 1.48), (vx, shoji_y - 0.018, bz + 1.33))
         for h_idx in range(6):
             hz = bz + 0.62 + h_idx * 0.27
-            kit.add_box(bm_cedar, (1.06, 0.020, 0.020), (sx_mid, shoji_y - 0.010, hz))
+            kit.add_box(bm_cedar_static, (1.06, 0.020, 0.020), (sx_mid, shoji_y - 0.010, hz))
     created.append(kit.bmesh_to_object(
-        bm_cedar, "JP_Cedar_Roof_And_Shoji", "Mat_Cedar_Slat", col_jp, bevel_width=0.004, bevel_segments=1,
+        bm_cedar_static, "JP_Cedar_Posts_And_Shoji", "Mat_Cedar_Slat", col_jp, bevel_width=0.004, bevel_segments=1,
     ))
 
-    # 5. Blackened-Bronze Ridge Cap, Finials, Shishi-Odoshi Forks & Twin Ropeway Pylons
-    bm_bronze = bmesh.new()
-    kit.add_box(bm_bronze, (2.60, 0.18, 0.12), (pav_cx - 0.04, pav_cy, bz + 3.53))
+    # Detached sweeping cedar irimoya roof & eave rafters (north overhang trimmed to 1.48m -> by_north=3.98)
+    bm_cedar_roof = bmesh.new()
+    _add_irimoya_roof_shell(
+        bm_cedar_roof, pav_cx - 0.04, pav_cy, half_w=2.14, half_d=1.74,
+        z_eave=bz + 2.38, z_hip_top=bz + 2.96, z_peak=bz + 3.48, thick=0.11,
+        half_d_north=1.48,
+    )
+    # Exposed cedar eave rafters along south & trimmed north overhangs (north rafters stay <= 3.96m)
+    for i in range(9):
+        rx = (pav_cx - 1.80) + i * 0.44
+        kit.add_box(bm_cedar_roof, (0.045, 0.58, 0.055), (rx, pav_cy - 1.38, bz + 2.33), (-0.24, 0.0, 0.0))
+        kit.add_box(bm_cedar_roof, (0.045, 0.42, 0.055), (rx, pav_cy + 1.24, bz + 2.34), (0.24, 0.0, 0.0))
+    bmesh.ops.translate(bm_cedar_roof, verts=bm_cedar_roof.verts, vec=-roof_origin)
+    created.append(_parent_to_pivot(
+        kit.bmesh_to_object(
+            bm_cedar_roof, "JP_Roof_CedarIrimoya", "Mat_Cedar_Slat", col_jp, bevel_width=0.004, bevel_segments=1,
+        ),
+        piv_roof_jp,
+    ))
+
+    # 5. Detached Blackened-Bronze Ridge Cap & Finials + Static Shishi-Odoshi Forks & Twin-Cable Pylons
+    bm_ridge = bmesh.new()
+    kit.add_box(bm_ridge, (2.60, 0.18, 0.12), (pav_cx - 0.04, pav_cy, bz + 3.53))
     for end_x in (pav_cx - 1.38, pav_cx + 1.30):
-        kit.add_box(bm_bronze, (0.14, 0.22, 0.20), (end_x, pav_cy, bz + 3.58))
+        kit.add_box(bm_ridge, (0.14, 0.22, 0.20), (end_x, pav_cy, bz + 3.58))
+    bmesh.ops.translate(bm_ridge, verts=bm_ridge.verts, vec=-roof_origin)
+    created.append(_parent_to_pivot(
+        kit.bmesh_to_object(
+            bm_ridge, "JP_Roof_BronzeRidge", "Mat_Bronze_Frame", col_jp, bevel_width=0.004, bevel_segments=1,
+        ),
+        piv_roof_jp,
+    ))
+
+    bm_bronze = bmesh.new()
     # Shishi-odoshi bronze twin pivot forks around [-9.1, 0.75, 2.25] + water spout pipe
     for fy_off in (-0.095, 0.095):
         kit.add_cylinder(bm_bronze, 0.018, 0.014, 0.56, 10, (-9.10, 0.75 + fy_off, bz + 0.365))
     kit.add_cylinder(bm_bronze, 0.018, 0.018, 0.26, 10, (-9.34, 0.75, bz + 0.78), (0.0, 1.25, 0.0))
     kit.add_cylinder(bm_bronze, 0.022, 0.022, 0.52, 10, (-9.46, 0.75, bz + 0.545))
-    # Two slender Zao ropeway bronze lattice pylons at y = 3.55, embedded 20mm into stone footings
+    # Two slender Zao ropeway bronze pylons with widened north cross-arms (by in [3.38, 4.22]) supporting Cables A & B
     for px in (bx - 1.95, bx + 1.95):
         kit.add_box(bm_bronze, (0.14, 0.14, 3.18), (px, 3.55, bz + 1.79))
-        kit.add_box(bm_bronze, (0.34, 0.10, 0.08), (px, 3.55, 4.955))
-        kit.add_cylinder(bm_bronze, 0.065, 0.065, 0.05, 12, (px, 3.55, 4.95), (math.pi * 0.5, 0.0, 0.0))
+        kit.add_box(bm_bronze, (0.16, 0.84, 0.08), (px, 3.80, 4.955))
+        kit.add_box(bm_bronze, (0.07, 0.44, 0.07), (px, 3.79, 4.74), (math.radians(40.0), 0.0, 0.0))
+        for cy_cable in (3.55, 4.05):
+            kit.add_cylinder(bm_bronze, 0.065, 0.065, 0.05, 12, (px, cy_cable, 4.95), (math.pi * 0.5, 0.0, 0.0))
     created.append(kit.bmesh_to_object(
-        bm_bronze, "JP_Bronze_Trim_And_Pylons", "Mat_Bronze_Frame", col_jp, bevel_width=0.004, bevel_segments=1,
+        bm_bronze, "JP_Bronze_Pylons_And_Forks", "Mat_Bronze_Frame", col_jp, bevel_width=0.004, bevel_segments=1,
     ))
 
-    # 6. Warm Brass Ropeway Cable along North Ridge (y = +3.55, z = 4.95)
+    # 6. Parallel Warm Brass Ropeway Cables A (by=3.55) & B (by=4.05, Three tz=-4.05) at z = 4.95
     bm_cable = bmesh.new()
     kit.add_cylinder(bm_cable, 0.014, 0.014, 4.02, 10, (bx, 3.55, 4.95), (0.0, math.pi * 0.5, 0.0))
+    kit.add_cylinder(bm_cable, 0.014, 0.014, 4.02, 10, (bx, 4.05, 4.95), (0.0, math.pi * 0.5, 0.0))
     created.append(kit.bmesh_to_object(bm_cable, "JP_Ropeway_Cable", "Mat_Brass_Warm", col_jp))
 
-    # 7. Kiln-Terracotta Noren Entrance Curtain & Miniature Vermilion Torii Gate
+    # 7. Miniature Vermilion Torii Gate (static noren removed; v2_jp_interior.py provides animated Pivot_JP_Noren)
     bm_terra = bmesh.new()
-    # 3-panel split noren hanging under front eave beam (>= 18mm clear of tie-beam face)
-    for ni in (-1, 0, 1):
-        kit.add_box(bm_terra, (0.28, 0.022, 0.52), (pav_cx - 0.04 + ni * 0.31, pav_cy - 1.00, bz + 1.92))
     # Miniature vermilion torii gate framing SE entry step (columns embedded cleanly into step stone, >=20mm above skirt cap)
     tx, ty = bx + 1.38, by - 1.62
     for side in (-0.44, 0.44):
@@ -246,7 +309,7 @@ def _build_onsen_pavilion(
     kit.add_box(bm_terra, (1.12, 0.075, 0.062), (tx, ty, bz + 1.24))  # nuki tie beam
     kit.add_box(bm_terra, (0.07, 0.065, 0.16), (tx, ty, bz + 1.36))   # gakuzuka center strut
     created.append(kit.bmesh_to_object(
-        bm_terra, "JP_Terracotta_Noren_Torii", "Mat_Terracotta_Accent", col_jp, bevel_width=0.004, bevel_segments=1,
+        bm_terra, "JP_Terracotta_Torii", "Mat_Terracotta_Accent", col_jp, bevel_width=0.004, bevel_segments=1,
     ))
 
     # 8. Backlit Shoji Screens + Underwater Rotenburo Glow (`Col_Emissive`)
@@ -281,31 +344,33 @@ def _build_onsen_pavilion(
     piv_car = kit.create_pivot("Pivot_JP_RopewayCar", p_car["blenderPos"], col_pivots, p_car["threePos"])
     created.append(piv_car)
     # Cable sits at z=4.95 while pivot is at z=4.85 -> local z=+0.10m is cable clamp!
-    bm_hanger = bmesh.new()
-    kit.add_box(bm_hanger, (0.22, 0.055, 0.048), (0.0, 0.0, 0.10))  # carriage clamp around cable
-    kit.add_box(bm_hanger, (0.035, 0.035, 0.25), (0.0, 0.0, -0.045))  # vertical hanger arm
-    kit.add_box(bm_hanger, (0.44, 0.30, 0.035), (0.0, 0.0, -0.185))   # cabin roof cap
-    created.append(_parent_to_pivot(
-        kit.bmesh_to_object(bm_hanger, "JP_Ropeway_Hanger", "Mat_Brass_Warm", col_jp, bevel_width=0.003, bevel_segments=1),
-        piv_car,
-    ))
-    bm_cab_body = bmesh.new()
-    kit.add_box(bm_cab_body, (0.46, 0.32, 0.16), (0.0, 0.0, -0.435))  # lower cabin hull
+    # Merged into 2 child meshes (1 vertex-colored Mat_Miniature_Enamel cabin + 1 Mat_Emissive_Warm cabin glow)
+    bm_cab = bmesh.new()
+    v_brass = []
+    v_brass.extend(kit.add_box(bm_cab, (0.22, 0.055, 0.048), (0.0, 0.0, 0.10)))    # carriage clamp around cable
+    v_brass.extend(kit.add_box(bm_cab, (0.035, 0.035, 0.25), (0.0, 0.0, -0.045)))  # vertical hanger arm
+    v_brass.extend(kit.add_box(bm_cab, (0.44, 0.30, 0.035), (0.0, 0.0, -0.185)))   # cabin roof cap
+    kit.paint_verts_color(bm_cab, v_brass, "#C9A45C")
+
+    v_hull = kit.add_box(bm_cab, (0.46, 0.32, 0.16), (0.0, 0.0, -0.435))           # lower terracotta cabin hull
+    hull_edges = list({e for v in v_hull for e in v.link_edges})
+    bev = bmesh.ops.bevel(bm_cab, geom=hull_edges, offset=0.004, segments=1, profile=0.5, affect="EDGES", clamp_overlap=True)
+    v_terra = [v for v in (set(v_hull) | set(bev["verts"])) if v.is_valid]
     for cx_post in (-0.20, 0.20):
         for cy_post in (-0.13, 0.13):
-            kit.add_box(bm_cab_body, (0.03, 0.03, 0.17), (cx_post, cy_post, -0.275))
-    created.append(_parent_to_pivot(
-        kit.bmesh_to_object(bm_cab_body, "JP_Ropeway_Body", "Mat_Terracotta_Accent", col_jp, bevel_width=0.004, bevel_segments=1),
-        piv_car,
-    ))
-    bm_cab_glass = bmesh.new()
-    kit.add_box(bm_cab_glass, (0.38, 0.26, 0.15), (0.0, 0.0, -0.27))
-    created.append(_parent_to_pivot(
-        kit.bmesh_to_object(bm_cab_glass, "JP_Ropeway_Windows", "Mat_Glass_LowIron", col_glass),
-        piv_car,
-    ))
+            v_terra.extend(kit.add_box(bm_cab, (0.032, 0.032, 0.162), (cx_post, cy_post, -0.278)))
+    kit.paint_verts_color(bm_cab, v_terra, "#B85136")
+
+    v_trim = kit.add_box(bm_cab, (0.468, 0.328, 0.024), (0.0, 0.0, -0.368))        # ivory livery waist band
+    kit.paint_verts_color(bm_cab, v_trim, "#F2EAD8")
+
+    cab_obj = kit.bmesh_to_object(bm_cab, "JP_Ropeway_Cabin", "Mat_Miniature_Enamel", col_jp, bevel_width=0.0)
+    if cab_obj.data.color_attributes and "Color" in cab_obj.data.color_attributes:
+        cab_obj.data.color_attributes.active_color = cab_obj.data.color_attributes["Color"]
+    created.append(_parent_to_pivot(cab_obj, piv_car))
+
     bm_cab_glow = bmesh.new()
-    kit.add_box(bm_cab_glow, (0.22, 0.14, 0.08), (0.0, 0.0, -0.28))
+    kit.add_box(bm_cab_glow, (0.36, 0.24, 0.145), (0.0, 0.0, -0.276))
     created.append(_parent_to_pivot(
         kit.bmesh_to_object(bm_cab_glow, "Emissive_JP_Ropeway_Interior", "Mat_Emissive_Warm", col_emissive),
         piv_car,
@@ -380,35 +445,38 @@ def _build_library_tower(
         kit.add_box(bm_trav, (0.24, 0.32, 1.16), (bx + side, by + 1.30, bz + 0.93))
         kit.add_box(bm_trav, (0.32, 0.24, 1.16), (bx - 1.30, by + side, bz + 0.93))
         kit.add_box(bm_trav, (0.32, 0.24, 1.16), (bx + 1.30, by + side, bz + 0.93))
-    # Horizontal travertine spandrel & shadow-reveal bands (non-coplanar offsets vs corner piers)
+    # Horizontal travertine spandrel perimeter rings (watertight genus-1 hollow interior X[-5.05,-2.55], Y[5.15,7.65])
     for hz, h_thick in ((bz + 1.58, 0.22), (bz + 2.75, 0.14), (bz + 3.92, 0.14), (bz + 4.78, 0.22)):
-        kit.add_box(bm_trav, (2.98, 2.98, h_thick), (bx, by, hz))
-    # Cantilevered upper cornice terrace & parapet coping (z = 7.98 -> 8.26)
-    kit.add_box(bm_trav, (3.36, 3.36, 0.18), (bx, by, bz + 4.97))
+        _add_hollow_slab(
+            bm_trav,
+            bx - 1.49, bx + 1.49, by - 1.49, by + 1.49,
+            bx - 1.25, bx + 1.25, by - 1.25, by + 1.25,
+            hz - 0.5 * h_thick, hz + 0.5 * h_thick,
+        )
+    # Cantilevered upper cornice (z = 7.98..8.16 leaves NW stairwell void X[-4.85,-3.58], Y[5.76,7.45] open up to z=8.17)
+    # plus solid rooftop terrace parapet cap (z = 8.17..8.30)
+    _add_hollow_slab(
+        bm_trav,
+        bx - 1.68, bx + 1.68, by - 1.68, by + 1.68,
+        -4.85, -3.58, 5.76, 7.45,
+        bz + 4.88, bz + 5.06,
+    )
     kit.add_box(bm_trav, (2.84, 2.84, 0.13), (bx, by, bz + 5.135))
     created.append(kit.bmesh_to_object(
         bm_trav, "IELTS_Travertine_Campanile", "Mat_Travertine_Wall", col_ielts, bevel_width=0.008, bevel_segments=1,
     ))
 
-    # 3. Interior Stacked Warm Oak Bookshelves & Study Floors (visible through tall glazing)
+    # 3. Interior Study Floor Slabs with Open NW Quadrant Stairwell Void X[-4.85,-3.58], Y[5.76,7.45]
     bm_oak = bmesh.new()
-    for lvl_z in (bz + 0.36, bz + 1.72, bz + 2.90, bz + 4.06):
-        kit.add_box(bm_oak, (2.10, 2.10, 0.08), (bx, by, lvl_z))
-    # 3 levels of sculpted oak bookcases + stepped archival book clusters inside tower core
-    for shelf_z in (bz + 2.18, bz + 3.36):
-        kit.add_box(bm_oak, (1.68, 0.26, 0.84), (bx, by + 0.42, shelf_z))
-        for side_x in (-0.72, 0.72):
-            kit.add_box(bm_oak, (0.24, 1.24, 0.84), (bx + side_x, by - 0.10, shelf_z))
+    # Ground floor solid slab (z = 3.42..3.50)
+    kit.add_box(bm_oak, (2.10, 2.10, 0.08), (bx, by, bz + 0.36))
+    # Upper Levels 1-3 L-shaped mezzanines (z_top = 4.86, 6.04, 7.20) leaving spiral stairwell open
+    for lvl_z in (bz + 1.72, bz + 2.90, bz + 4.06):
+        kit.add_box(bm_oak, (0.83, 2.10, 0.08), (bx + 0.635, by, lvl_z))         # East wing X[-3.58,-2.75], Y[5.35,7.45]
+        kit.add_box(bm_oak, (1.25, 0.41, 0.08), (bx - 0.425, by - 0.845, lvl_z)) # SW wing X[-4.85,-3.60], Y[5.35,5.76]
     created.append(kit.bmesh_to_object(
         bm_oak, "IELTS_Oak_Bookstacks", "Mat_Oak_Deck", col_ielts, bevel_width=0.004, bevel_segments=1,
     ))
-    # Archival terracotta-bound folio clusters on reading shelves (subtle warm interior silhouette detail)
-    bm_folios = bmesh.new()
-    for shelf_z in (bz + 2.66, bz + 3.84):
-        for bi, bx_off in enumerate((-0.52, -0.16, 0.22, 0.54)):
-            bh = 0.22 + (bi % 2) * 0.05
-            kit.add_box(bm_folios, (0.20, 0.18, bh), (bx + bx_off, by + 0.42, shelf_z + bh * 0.5))
-    created.append(kit.bmesh_to_object(bm_folios, "IELTS_Terracotta_Folios", "Mat_Terracotta_Accent", col_ielts))
 
     # 4. Flanking Static Vertical Cedar Brise-Soleil Fins (East, West & North bays, rotated around Z!)
     bm_cedar = bmesh.new()
@@ -463,10 +531,11 @@ def _build_library_tower(
     kit.add_box(bm_glass, (0.020, 1.76, 3.06), (bx + 1.36, by, bz + 3.20))
     created.append(kit.bmesh_to_object(bm_glass, "IELTS_Reading_Windows", "Mat_Glass_LowIron", col_glass))
 
-    # 8. Warm Interior Study Coves & Loggia Lantern (`Col_Emissive`)
+    # 8. Warm Interior Study Coves & Loggia Lantern (trimmed cleanly around NW stairwell void)
     bm_em = bmesh.new()
     for cz in (bz + 1.38, bz + 2.58, bz + 3.76, bz + 4.58):
-        kit.add_box(bm_em, (1.56, 1.56, 0.05), (bx, by, cz))
+        kit.add_box(bm_em, (0.58, 1.72, 0.05), (bx + 0.55, by, cz))
+        kit.add_box(bm_em, (0.90, 0.28, 0.05), (bx - 0.35, by - 0.84, cz))
     created.append(kit.bmesh_to_object(bm_em, "Emissive_IELTS_Study_Levels", "Mat_Emissive_Warm", col_emissive))
 
     # 9. Animated Pivots: Louvers L/R & Rooftop Armillary Sphere
@@ -525,7 +594,7 @@ def build(contract: dict) -> list[bpy.types.Object]:
 
     landmarks = {lm["id"]: lm for lm in contract["landmarks"]}
     objs: list[bpy.types.Object] = []
-    objs.extend(_build_onsen_pavilion(landmarks["jp"], col_jp, col_glass, col_emissive, col_pivots))
+    objs.extend(_build_onsen_pavilion(contract, landmarks["jp"], col_jp, col_glass, col_emissive, col_pivots))
     objs.extend(_build_library_tower(landmarks["ielts8"], col_ielts, col_glass, col_emissive, col_pivots))
     kit.apply_all_transforms(objs)
     return objs
@@ -555,15 +624,19 @@ if __name__ == "__main__":
             bm_chk.free()
 
     print(f"[build_east_wing] objects={len(built)} tris={total_tris} non_manifold={non_manifold_edges} degen={degen_faces}")
-    for lm_id in ("jp", "ielts8"):
-        lm = next(x for x in contract_data["landmarks"] if x["id"] == lm_id)
-        for p in lm["pivots"]:
-            pobj = bpy.data.objects.get(p["name"])
-            assert pobj is not None, f"Missing pivot {p['name']}"
-            drift = (pobj.matrix_world.translation - Vector(p["blenderPos"])).length
-            children = [c for c in built if c.parent == pobj]
-            print(f"  pivot {p['name']}: pos={tuple(round(v, 4) for v in pobj.matrix_world.translation)} drift={drift:.6f} children={len(children)}")
-            assert drift <= 1e-4, f"Pivot drift on {p['name']}: {drift}"
-            assert len(children) >= 1, f"No children on {p['name']}"
+    check_pivots = [
+        p for lm_id in ("jp", "ielts8")
+        for p in next(x for x in contract_data["landmarks"] if x["id"] == lm_id)["pivots"]
+    ] + [r for r in contract_data.get("cutawayRoofs", []) if r["landmarkId"] == "jp"]
+    for p in check_pivots:
+        pobj = bpy.data.objects.get(p["name"])
+        assert pobj is not None, f"Missing pivot {p['name']}"
+        drift = (pobj.matrix_world.translation - Vector(p["blenderPos"])).length
+        children = [c for c in built if c.parent == pobj and c.type == "MESH"]
+        print(f"  pivot {p['name']}: pos={tuple(round(v, 4) for v in pobj.matrix_world.translation)} drift={drift:.6f} children={len(children)}")
+        assert drift <= 1e-4, f"Pivot drift on {p['name']}: {drift}"
+        assert len(children) >= 1, f"No children on {p['name']}"
+    ropeway_kids = [c for c in built if c.parent and c.parent.name == "Pivot_JP_RopewayCar" and c.type == "MESH"]
+    assert len(ropeway_kids) <= 2, f"Pivot_JP_RopewayCar must have <= 2 child meshes, got {len(ropeway_kids)}"
     assert non_manifold_edges == 0, f"Found {non_manifold_edges} non-manifold edges"
     assert total_tris <= 16000, f"Exceeded 16,000 tri budget: {total_tris}"

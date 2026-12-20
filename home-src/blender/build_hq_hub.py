@@ -25,7 +25,7 @@ import common_kit as kit  # noqa: E402
 
 def _clear_previous_hq() -> None:
     """Remove any prior HQ objects so standalone/repeated runs stay idempotent."""
-    prefixes = ("HQ_", "Pivot_HQ_", "Emissive_HQ_", "Glass_HQ_")
+    prefixes = ("HQ_", "Pivot_HQ_", "Pivot_Roof_HQ_", "Emissive_HQ_", "Glass_HQ_")
     for obj in list(bpy.data.objects):
         if obj.name.startswith(prefixes):
             bpy.data.objects.remove(obj, do_unlink=True)
@@ -249,27 +249,48 @@ def _build_travertine_walls_and_chimney(
     return objs
 
 
+def _parent_local_to_pivot(obj: bpy.types.Object, pivot: bpy.types.Object) -> bpy.types.Object:
+    obj.parent = pivot
+    obj.matrix_parent_inverse = Matrix.Identity(4)
+    obj.location = Vector((0.0, 0.0, 0.0))
+    obj.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+    obj.scale = Vector((1.0, 1.0, 1.0))
+    return obj
+
+
 def _build_cantilevered_roof(
+    contract: dict,
     col_hq: bpy.types.Collection,
     col_glass: bpy.types.Collection,
     col_emissive: bpy.types.Collection,
-) -> list[bpy.types.Object]:
-    """Build cantilevered cedar-slatted roof canopy with skylight lightwell & bronze coping."""
+    col_pivots: bpy.types.Collection,
+) -> tuple[bpy.types.Object, list[bpy.types.Object]]:
+    """Build detachable cantilevered cedar-slatted roof canopy under Pivot_Roof_HQ_Cutaway."""
     objs: list[bpy.types.Object] = []
+
+    roof_spec = next(
+        (r for r in contract.get("cutawayRoofs", []) if r["name"] == "Pivot_Roof_HQ_Cutaway"),
+        {"name": "Pivot_Roof_HQ_Cutaway", "blenderPos": [0.4, -0.12, 5.12], "threePos": [0.4, 5.12, 0.12]},
+    )
+    roof_origin = Vector(tuple(float(v) for v in roof_spec["blenderPos"]))
+    pivot_roof = kit.create_pivot(
+        roof_spec["name"], roof_spec["blenderPos"], col_pivots, roof_spec.get("threePos")
+    )
+    objs.append(pivot_roof)
 
     # Roof footprint: X in [-2.92, 3.72] (6.64m), Y in [-2.54, 2.30] (4.84m), Z in [5.12, 5.42]
     # Framed around skylight aperture X in [0.10, 1.70], Y in [-0.85, 0.45]
-    # and chimney aperture X in [-2.46, -1.60], Y in [-0.82, 0.12]
+    # and widened chimney collar X in [-2.52, -1.54], Y in [-0.89, 0.45] (>=30mm clear of rain hood X[-2.49,-1.57], Y[-0.86,0.16])
     bm_bronze = bmesh.new()
     # Structural roof slab quadrants around skylight & chimney (no overlapping coplanar faces)
-    # South roof deck band (y = -2.54..-0.85)
-    kit.add_box(bm_bronze, (6.64, 1.69, 0.18), (0.40, -1.695, 5.29))
+    # South roof deck band (y = -2.54..-0.89 -> 30mm south clearance to chimney rain cap y = -0.86)
+    kit.add_box(bm_bronze, (6.64, 1.65, 0.18), (0.40, -1.715, 5.29))
     # North roof deck band (y = 0.45..2.30)
     kit.add_box(bm_bronze, (6.64, 1.85, 0.18), (0.40, 1.375, 5.29))
-    # Middle band segments (y = -0.85..0.45): West tip, Mid bridge, East cantilever
-    kit.add_box(bm_bronze, (0.44, 1.28, 0.18), (-2.70, -0.20, 5.29))   # West of chimney
-    kit.add_box(bm_bronze, (1.66, 1.28, 0.18), (-0.75, -0.20, 5.29))   # Between chimney & skylight
-    kit.add_box(bm_bronze, (2.00, 1.28, 0.18), (2.72, -0.20, 5.29))    # East of skylight
+    # Middle band segments (y = -0.88..0.44): West tip, Mid bridge, East cantilever
+    kit.add_box(bm_bronze, (0.40, 1.32, 0.18), (-2.72, -0.22, 5.29))   # West of chimney (x <= -2.52)
+    kit.add_box(bm_bronze, (1.62, 1.32, 0.18), (-0.73, -0.22, 5.29))   # Between chimney & skylight (x >= -1.54)
+    kit.add_box(bm_bronze, (2.00, 1.32, 0.18), (2.72, -0.22, 5.29))    # East of skylight
 
     # Crisp perimeter blackened-bronze fascia coping overhang (z = 5.10..5.45)
     kit.add_box(bm_bronze, (6.72, 0.048, 0.34), (0.40, -2.566, 5.27))  # South fascia
@@ -289,14 +310,18 @@ def _build_cantilevered_roof(
     kit.add_box(bm_bronze, (0.34, 0.34, 0.06), (2.20, 0.80, 5.418))
     kit.add_cylinder(bm_bronze, 0.095, 0.068, 0.19, 14, (2.20, 0.80, 5.545))
 
+    bmesh.ops.translate(bm_bronze, verts=bm_bronze.verts, vec=-roof_origin)
     objs.append(
-        kit.bmesh_to_object(
-            bm_bronze,
-            "HQ_Roof_BronzeCanopy",
-            "Mat_Bronze_Frame",
-            col_hq,
-            bevel_width=0.005,
-            bevel_segments=1,
+        _parent_local_to_pivot(
+            kit.bmesh_to_object(
+                bm_bronze,
+                "HQ_Roof_BronzeCanopy",
+                "Mat_Bronze_Frame",
+                col_hq,
+                bevel_width=0.005,
+                bevel_segments=1,
+            ),
+            pivot_roof,
         )
     )
 
@@ -305,7 +330,7 @@ def _build_cantilevered_roof(
     n_slats = 20
     for i in range(n_slats):
         sx = -2.81 + i * (6.42 / (n_slats - 1))
-        in_chimney = -2.50 <= sx <= -1.56
+        in_chimney = -2.595 <= sx <= -1.465
         in_skylight = 0.06 <= sx <= 1.74
         if in_chimney:
             kit.add_box(bm_cedar, (0.15, 1.58, 0.044), (sx, -1.68, 5.091))
@@ -315,31 +340,48 @@ def _build_cantilevered_roof(
             kit.add_box(bm_cedar, (0.15, 1.74, 0.044), (sx, 1.36, 5.091))
         else:
             kit.add_box(bm_cedar, (0.15, 4.70, 0.044), (sx, -0.12, 5.091))
-    # Interior warm timber ceiling rafters spanning E-W beneath cedar slats (clear of shear walls)
-    for ry in (-1.45, -0.55, 0.35, 1.25):
+    # Interior warm timber ceiling rafters spanning E-W beneath cedar slats (ry=-0.55 trimmed to x >= -1.54 to clear chimney)
+    for ry in (-1.45, 0.35, 1.25):
         kit.add_box(bm_cedar, (4.42, 0.085, 0.10), (0.00, ry, 5.010))
+    kit.add_box(bm_cedar, (3.75, 0.085, 0.10), (0.335, -0.55, 5.010))
+    bmesh.ops.translate(bm_cedar, verts=bm_cedar.verts, vec=-roof_origin)
     objs.append(
-        kit.bmesh_to_object(
-            bm_cedar,
-            "HQ_Roof_CedarSoffit",
-            "Mat_Cedar_Slat",
-            col_hq,
-            uv_scale=0.60,
+        _parent_local_to_pivot(
+            kit.bmesh_to_object(
+                bm_cedar,
+                "HQ_Roof_CedarSoffit",
+                "Mat_Cedar_Slat",
+                col_hq,
+                uv_scale=0.60,
+            ),
+            pivot_roof,
         )
     )
 
     # Skylight low-iron glass pane (z = 5.445, cleanly suspended inside bronze curb)
     bm_sky_glass = bmesh.new()
     kit.add_box(bm_sky_glass, (1.58, 1.24, 0.016), (0.90, -0.20, 5.445))
-    objs.append(kit.bmesh_to_object(bm_sky_glass, "Glass_HQ_Skylight", "Mat_Glass_LowIron", col_glass))
+    bmesh.ops.translate(bm_sky_glass, verts=bm_sky_glass.verts, vec=-roof_origin)
+    objs.append(
+        _parent_local_to_pivot(
+            kit.bmesh_to_object(bm_sky_glass, "Glass_HQ_Skylight", "Mat_Glass_LowIron", col_glass),
+            pivot_roof,
+        )
+    )
 
     # Recessed warm architectural soffit wash ribbons along South & East eaves
     bm_soffit_led = bmesh.new()
     kit.add_box(bm_soffit_led, (5.40, 0.032, 0.018), (0.45, -2.32, 5.052))
     kit.add_box(bm_soffit_led, (0.032, 3.80, 0.018), (3.42, -0.15, 5.052))
-    objs.append(kit.bmesh_to_object(bm_soffit_led, "Emissive_HQ_SoffitWash", "Mat_Emissive_Warm", col_emissive))
+    bmesh.ops.translate(bm_soffit_led, verts=bm_soffit_led.verts, vec=-roof_origin)
+    objs.append(
+        _parent_local_to_pivot(
+            kit.bmesh_to_object(bm_soffit_led, "Emissive_HQ_SoffitWash", "Mat_Emissive_Warm", col_emissive),
+            pivot_roof,
+        )
+    )
 
-    return objs
+    return pivot_roof, objs
 
 
 def _build_atrium_and_interior(
@@ -525,6 +567,7 @@ def _build_atrium_and_interior(
 
 def _build_pivots(
     hq_spec: dict,
+    pivot_roof: bpy.types.Object,
     col_hq: bpy.types.Collection,
     col_glass: bpy.types.Collection,
     col_emissive: bpy.types.Collection,
@@ -577,11 +620,14 @@ def _build_pivots(
     door_glass_obj.location = Vector((0.0, 0.0, 0.0))
     objs.append(door_glass_obj)
 
-    # 2. Pivot_HQ_Beacon at [2.2, 0.8, 5.65] (spins 360 deg around vertical axis; peak z <= 6.20)
+    # 2. Pivot_HQ_Beacon at world [2.2, 0.8, 5.65], nested under Pivot_Roof_HQ_Cutaway (lifts with roof)
     p_beacon = pivots_by_name["Pivot_HQ_Beacon"]
     pivot_beacon = kit.create_pivot(
         p_beacon["name"], p_beacon["blenderPos"], col_pivots, p_beacon["threePos"]
     )
+    pivot_beacon.parent = pivot_roof
+    pivot_beacon.matrix_parent_inverse = Matrix.Identity(4)
+    pivot_beacon.location = Vector(tuple(float(v) for v in p_beacon["blenderPos"])) - pivot_roof.location
     objs.append(pivot_beacon)
 
     # Sculptural blackened-bronze harbor radar bar, central mast & directional weathervane fin
@@ -665,9 +711,10 @@ def build(contract: dict) -> list[bpy.types.Object]:
     created: list[bpy.types.Object] = []
     created.extend(_build_foundation_and_deck(col_hq, col_emissive))
     created.extend(_build_travertine_walls_and_chimney(col_hq, col_emissive))
-    created.extend(_build_cantilevered_roof(col_hq, col_glass, col_emissive))
+    pivot_roof, roof_objs = _build_cantilevered_roof(contract, col_hq, col_glass, col_emissive, col_pivots)
+    created.extend(roof_objs)
     created.extend(_build_atrium_and_interior(col_hq, col_glass, col_emissive))
-    created.extend(_build_pivots(hq_spec, col_hq, col_glass, col_emissive, col_pivots))
+    created.extend(_build_pivots(hq_spec, pivot_roof, col_hq, col_glass, col_emissive, col_pivots))
 
     kit.apply_all_transforms(created)
     return created
@@ -729,7 +776,10 @@ def _verify_standalone(contract: dict, created: Sequence[bpy.types.Object]) -> N
     assert degenerate_faces == 0, f"Found {degenerate_faces} degenerate faces"
     assert total_tris <= 12000, f"Triangle count {total_tris} > 12000 budget"
 
-    for p in hq_spec["pivots"]:
+    expected_pivots = list(hq_spec["pivots"]) + [
+        r for r in contract.get("cutawayRoofs", []) if r["landmarkId"] == "hq"
+    ]
+    for p in expected_pivots:
         p_obj = bpy.data.objects.get(p["name"])
         assert p_obj is not None, f"Missing pivot {p['name']}"
         drift = (p_obj.matrix_world.translation - Vector(p["blenderPos"])).length
@@ -741,7 +791,7 @@ def _verify_standalone(contract: dict, created: Sequence[bpy.types.Object]) -> N
     print(
         f"[build_hq_hub] PASS: {len(created)} objects | {total_tris} tris (<=12000) | "
         f"footprint={span_x:.2f}x{span_y:.2f}m | z=[{min_v.z:.3f}, {max_v.z:.3f}]m | "
-        f"non_manifold=0 | degenerate=0 | pivots={[p['name'] for p in hq_spec['pivots']]}"
+        f"non_manifold=0 | degenerate=0 | pivots={[p['name'] for p in expected_pivots]}"
     )
 
 
