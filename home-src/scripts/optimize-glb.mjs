@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Dual-Tier GLB Optimizer, Zero-Bleed WebP Lightmap Encoder & Gate A5/A6/A7 Validator
+ * Dual-Tier GLB Optimizer, Zero-Bleed WebP Lightmap Encoder & V2 Gate A5/A6/A7 Validator
  *
- * Produces:
- *  - home-src/public/textures/island_lightmap.webp        (2048x2048 VP8L nearLossless, <= 950 KB)
- *  - home-src/public/textures/island_lightmap_mobile.webp (1024x1024 VP8L nearLossless, <= 350 KB)
+ * Produces (budgets read directly from home-src/world_contract.json):
+ *  - home-src/public/textures/island_lightmap.webp        (2048x2048 VP8L nearLossless)
+ *  - home-src/public/textures/island_lightmap_mobile.webp (1024x1024 VP8L nearLossless)
  *  - home-src/public/textures/water_normal.webp           (256x256 VP8L nearLossless)
- *  - home-src/public/models/island_world.glb              (Desktop Ultra, <= 4.5 MB)
- *  - home-src/public/models/island_world_mobile.glb       (Mobile Eco, <= 2.2 MB)
+ *  - home-src/public/models/island_world.glb              (Desktop Ultra)
+ *  - home-src/public/models/island_world_mobile.glb       (Mobile Eco)
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -47,16 +47,10 @@ const DESKTOP_LM_OUT = path.join(PUBLIC_TEXTURES, 'island_lightmap.webp');
 const MOBILE_LM_OUT = path.join(PUBLIC_TEXTURES, 'island_lightmap_mobile.webp');
 const WATER_NORMAL_OUT = path.join(PUBLIC_TEXTURES, 'water_normal.webp');
 
-// Strict 950 KB / 350 KB redlines (also within world_contract.json byte caps)
-const DESKTOP_LM_BUDGET = 950 * 1024;
-const MOBILE_LM_BUDGET = 350 * 1024;
-const DESKTOP_GLB_BUDGET = 4.5 * 1024 * 1024;
-const MOBILE_GLB_BUDGET = 2.2 * 1024 * 1024;
-
 const PHYSICAL_EXT_NAMES = [
-  'KHR_materials_specular',
   'KHR_materials_clearcoat',
   'KHR_materials_sheen',
+  'KHR_materials_specular',
   'KHR_materials_ior',
   'KHR_materials_transmission',
   'KHR_materials_volume',
@@ -65,9 +59,45 @@ const PHYSICAL_EXT_NAMES = [
   'KHR_materials_dispersion',
 ];
 
-const PROTECTED_NODE_RE = /^(Pivot_|Anim_|Landmark_|Emissive_|Glass_|Water_|Foliage_|Col_Foliage)/i;
+const PROTECTED_NODE_RE =
+  /^(Pivot_|Screen_HQ_|Prop_JP_OmikujiBox|Prop_Pills_Sundial|Prop_HQ_EspressoCarafe|Emissive_1TP_Signal|Landmark_1TP_Signal)/;
 const ORGANIC_SIMPLIFY_RE = /^(Boulder|Cliff|Rock|Trunk|Bark|Tree_.*Trunk|Branch|Strata|Crag)/i;
-const PLANAR_SKIP_RE = /^(Pivot_|Landmark_|Arch_|Plinth_|Terrain_Plaza|Terrain_Plinth|Bridge_|Stair_|Wall_|Deck_|Paver_|Pad_|Emissive_|Glass_|Water_|Foliage_)/i;
+const PLANAR_SKIP_RE =
+  /^(Pivot_|Screen_HQ_|Prop_|Props_|Int_|HQ_Int_|JP_Int_|IELTS_Int_|Landmark_|Arch_|Plinth_|Terrain_Plaza|Terrain_Plinth|Bridge_|Stair_|Wall_|Deck_|Paver_|Pad_|Emissive_|Glass_|Water_|Foliage_)/i;
+
+function readContractBudgets(contract) {
+  const b = contract?.budgets;
+  const requiredKeys = [
+    'desktopGlbMaxBytes',
+    'mobileGlbMaxBytes',
+    'desktopLightmapMaxBytes',
+    'mobileLightmapMaxBytes',
+  ];
+  for (const key of requiredKeys) {
+    if (!b || !Number.isFinite(b[key]) || b[key] <= 0) {
+      throw new Error(`[optimize-glb] world_contract.json missing valid positive budgets.${key}`);
+    }
+  }
+  return {
+    desktopGlbMaxBytes: b.desktopGlbMaxBytes,
+    mobileGlbMaxBytes: b.mobileGlbMaxBytes,
+    desktopLightmapMaxBytes: b.desktopLightmapMaxBytes,
+    mobileLightmapMaxBytes: b.mobileLightmapMaxBytes,
+    desktopMaxDrawCalls: Number.isFinite(b.desktopMaxDrawCalls) ? b.desktopMaxDrawCalls : 150,
+    mobileMaxDrawCalls: Number.isFinite(b.mobileMaxDrawCalls) ? b.mobileMaxDrawCalls : 120,
+  };
+}
+
+function getProtectedNodeNames(contract) {
+  const names = new Set();
+  for (const lm of contract.landmarks || []) {
+    for (const p of lm.pivots || []) names.add(p.name);
+  }
+  for (const p of contract.ambientPivots || []) names.add(p.name);
+  for (const r of contract.cutawayRoofs || []) names.add(r.name);
+  for (const c of contract.codexProps || []) names.add(c.nodeName);
+  return names;
+}
 
 function isIdentityMatrix(m) {
   const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -91,6 +121,23 @@ function isUnderPivotNode(node) {
     const name = cur.getName() || '';
     const extras = cur.getExtras() || {};
     if (name.startsWith('Pivot_') || extras.cp_pivot === true) return true;
+    cur = cur.getParentNode();
+  }
+  return false;
+}
+
+function isProtectedNodeOrDescendant(node, protectedNames) {
+  let cur = node;
+  while (cur) {
+    const name = cur.getName() || '';
+    const extras = cur.getExtras() || {};
+    if (
+      PROTECTED_NODE_RE.test(name) ||
+      extras.cp_pivot === true ||
+      (protectedNames && protectedNames.has(name))
+    ) {
+      return true;
+    }
     cur = cur.getParentNode();
   }
   return false;
@@ -130,13 +177,22 @@ async function encodeNearLosslessWebP(inputPath, outPath, size, initialQuality, 
   return { bytes: buf.byteLength, quality: initialQuality, step: chosenStep };
 }
 
-async function processTextures(contract) {
+async function processTextures(budgets) {
   await fs.mkdir(PUBLIC_TEXTURES, { recursive: true });
-  const deskLimit = Math.min(DESKTOP_LM_BUDGET, contract.budgets.desktopLightmapMaxBytes);
-  const mobLimit = Math.min(MOBILE_LM_BUDGET, contract.budgets.mobileLightmapMaxBytes);
-
-  const deskLm = await encodeNearLosslessWebP(RAW_LM_PATH, DESKTOP_LM_OUT, 2048, 72, deskLimit);
-  const mobLm = await encodeNearLosslessWebP(RAW_LM_PATH, MOBILE_LM_OUT, 1024, 68, mobLimit);
+  const deskLm = await encodeNearLosslessWebP(
+    RAW_LM_PATH,
+    DESKTOP_LM_OUT,
+    2048,
+    72,
+    budgets.desktopLightmapMaxBytes,
+  );
+  const mobLm = await encodeNearLosslessWebP(
+    RAW_LM_PATH,
+    MOBILE_LM_OUT,
+    1024,
+    68,
+    budgets.mobileLightmapMaxBytes,
+  );
   const waterN = await encodeNearLosslessWebP(RAW_WATER_N_PATH, WATER_NORMAL_OUT, 256, 80);
 
   return { deskLm, mobLm, waterN };
@@ -157,8 +213,11 @@ function stripOpaquePhysicalExtensions(doc, contract) {
       mat.setDoubleSided(true);
     }
 
-    const isGlass = spec.family === 'glass' || /glass|water/i.test(name) || mat.getAlphaMode() === 'BLEND';
-    if (!isGlass) {
+    const alphaMode = mat.getAlphaMode();
+    const isGlass =
+      alphaMode !== 'OPAQUE' &&
+      (spec.family === 'glass' || /glass|water/i.test(name) || alphaMode === 'BLEND');
+    if (alphaMode === 'OPAQUE' || !isGlass) {
       for (const extName of PHYSICAL_EXT_NAMES) {
         const extProp = mat.getExtension(extName);
         if (extProp) {
@@ -180,17 +239,23 @@ function stripOpaquePhysicalExtensions(doc, contract) {
   return stripped;
 }
 
-function runOrganicSimplify(doc) {
+function runOrganicSimplify(doc, protectedNames) {
   let simplifiedCount = 0;
   for (const node of doc.getRoot().listNodes()) {
     const name = node.getName() || '';
-    if (!name || isUnderPivotNode(node)) continue;
+    if (!name || isProtectedNodeOrDescendant(node, protectedNames)) continue;
     if (PLANAR_SKIP_RE.test(name) || !ORGANIC_SIMPLIFY_RE.test(name)) continue;
     const mesh = node.getMesh();
     if (!mesh) continue;
     for (const prim of mesh.listPrimitives()) {
       const matName = prim.getMaterial()?.getName() || '';
-      if (matName === 'Mat_Foliage_Atlas' || /glass|water|emissive/i.test(matName)) continue;
+      if (
+        matName === 'Mat_Foliage_Atlas' ||
+        matName === 'Mat_Miniature_Enamel' ||
+        /glass|water|emissive/i.test(matName)
+      ) {
+        continue;
+      }
       const idx = prim.getIndices();
       const triCount = idx ? idx.getCount() / 3 : (prim.getAttribute('POSITION')?.getCount() || 0) / 3;
       if (triCount < 24) continue;
@@ -206,15 +271,16 @@ function runOrganicSimplify(doc) {
   return simplifiedCount;
 }
 
-function safeStaticSiblingMerge(doc, contract) {
+function safeStaticSiblingMerge(doc, contract, protectedNames) {
   let mergedNodes = 0;
+  let emissiveWarmReclaimed = 0;
+  const batchNameCounts = new Map();
+
   const mergeChildrenOf = (parentObj, childrenList, attachChild, detachChild) => {
     const buckets = new Map();
     for (const node of childrenList) {
       const name = node.getName() || '';
-      const extras = node.getExtras() || {};
-      if (extras.cp_pivot === true || isUnderPivotNode(node)) continue;
-      if (PROTECTED_NODE_RE.test(name)) continue;
+      if (isProtectedNodeOrDescendant(node, protectedNames)) continue;
       if (node.listChildren().length > 0) continue;
       if (node.getSkin() || node.getCamera()) continue;
 
@@ -226,12 +292,17 @@ function safeStaticSiblingMerge(doc, contract) {
       const mat = prim.getMaterial();
       const matName = mat?.getName() || '__unassigned';
       const spec = contract.materials[matName] || {};
+      const isEmissive = spec.family === 'emissive' || /emissive/i.test(matName);
+
+      // Never merge foliage, glass/water, or Mat_Emissive_Signal (dynamic green/amber/red).
+      // Static non-protected Mat_Emissive_Warm meshes ARE safely merged per collection/root.
       if (
         matName === 'Mat_Foliage_Atlas' ||
+        matName === 'Mat_Emissive_Signal' ||
         spec.family === 'foliage' ||
-        spec.family === 'emissive' ||
         spec.family === 'glass' ||
-        /foliage|emissive|glass|water/i.test(matName)
+        /foliage|glass|water/i.test(matName) ||
+        (isEmissive && matName !== 'Mat_Emissive_Warm')
       ) {
         continue;
       }
@@ -240,13 +311,19 @@ function safeStaticSiblingMerge(doc, contract) {
       if (mat3DeterminantFromMat4(localMat) <= 1e-6) continue;
 
       const isOrganic = ORGANIC_SIMPLIFY_RE.test(name) ? 'org' : 'arch';
+      const indexedTag = prim.getIndices() ? 'idx' : 'raw';
+      // Exact attribute signature (including COLOR_0 presence, VEC3/VEC4 type, componentType & normalized)
+      // guarantees COLOR_0 meshes only ever merge with matching COLOR_0 meshes and never drop COLOR_0.
       const semSig = prim
         .listSemantics()
         .slice()
         .sort()
-        .map((s) => `${s}:${prim.getAttribute(s)?.getComponentType()}`)
+        .map((s) => {
+          const attr = prim.getAttribute(s);
+          return `${s}:${attr?.getType()}:${attr?.getComponentType()}:${attr?.getNormalized() ? 1 : 0}`;
+        })
         .join('|');
-      const key = `${matName}__${isOrganic}__${prim.getMode()}__${semSig}`;
+      const key = `${matName}__${isOrganic}__${prim.getMode()}__${indexedTag}__${semSig}`;
       if (!buckets.has(key)) buckets.set(key, []);
       buckets.get(key).push(node);
     }
@@ -265,15 +342,26 @@ function safeStaticSiblingMerge(doc, contract) {
         tempPrims.push(cloned);
       }
 
+      const expectColor0 = tempPrims.every((tp) => Boolean(tp.getAttribute('COLOR_0')));
       const joined = joinPrimitives(tempPrims);
       for (const tp of tempPrims) tp.dispose();
+      if (expectColor0 && !joined.getAttribute('COLOR_0')) {
+        throw new Error(`[safeStaticSiblingMerge] joinPrimitives unexpectedly dropped COLOR_0 for ${key}`);
+      }
 
       const matTag = key.split('__')[0];
-      const batchMesh = doc.createMesh(`BatchMesh_${matTag}`);
+      const nextIdx = (batchNameCounts.get(matTag) || 0) + 1;
+      batchNameCounts.set(matTag, nextIdx);
+      const batchSuffix = nextIdx === 1 ? matTag : `${matTag}_${nextIdx}`;
+      const batchMesh = doc.createMesh(`BatchMesh_${batchSuffix}`);
       batchMesh.addPrimitive(joined);
-      const batchNode = doc.createNode(`Batch_${matTag}`);
+      const batchNode = doc.createNode(`Batch_${batchSuffix}`);
       batchNode.setMesh(batchMesh);
       attachChild(batchNode);
+
+      if (matTag === 'Mat_Emissive_Warm') {
+        emissiveWarmReclaimed += nodes.length - 1;
+      }
 
       for (const n of nodes) {
         const oldMesh = n.getMesh();
@@ -297,8 +385,7 @@ function safeStaticSiblingMerge(doc, contract) {
   }
   for (const parentNode of doc.getRoot().listNodes()) {
     if (parentNode.isDisposed()) continue;
-    const pname = parentNode.getName() || '';
-    if (pname.startsWith('Pivot_') || (parentNode.getExtras() || {}).cp_pivot) continue;
+    if (isProtectedNodeOrDescendant(parentNode, protectedNames)) continue;
     if (parentNode.listChildren().length >= 2) {
       mergeChildrenOf(
         parentNode,
@@ -308,7 +395,7 @@ function safeStaticSiblingMerge(doc, contract) {
       );
     }
   }
-  return mergedNodes;
+  return { mergedNodes, emissiveWarmReclaimed };
 }
 
 
@@ -320,15 +407,34 @@ async function createIO() {
   });
 }
 
-async function buildOptimizedTier(io, contract, outPath, tier) {
+function countEnamelPrimitives(doc, contract) {
+  let total = 0;
+  let withColor0 = 0;
+  for (const node of doc.getRoot().listNodes()) {
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    for (const prim of mesh.listPrimitives()) {
+      const matName = prim.getMaterial()?.getName() || '';
+      const spec = contract.materials[matName] || {};
+      if (matName === 'Mat_Miniature_Enamel' || spec.vertexColors === true) {
+        total++;
+        if (prim.getAttribute('COLOR_0')) withColor0++;
+      }
+    }
+  }
+  return { total, withColor0 };
+}
+
+async function buildOptimizedTier(io, contract, protectedNames, outPath, tier) {
   const isMobile = tier === 'mobile';
   const doc = await io.read(RAW_GLB_PATH);
 
   const strippedExts = stripOpaquePhysicalExtensions(doc, contract);
   await doc.transform(dedup(), weld());
 
-  const simplifiedPrims = isMobile ? runOrganicSimplify(doc) : 0;
-  const mergedNodes = safeStaticSiblingMerge(doc, contract);
+  const simplifiedPrims = isMobile ? runOrganicSimplify(doc, protectedNames) : 0;
+  const { mergedNodes, emissiveWarmReclaimed } = safeStaticSiblingMerge(doc, contract, protectedNames);
+  const enamelBefore = countEnamelPrimitives(doc, contract);
 
   // Mandatory safe prune: preserve TEXCOORD_1, COLOR_0, empty Pivot_* leaves, and extras
   await doc.transform(
@@ -399,13 +505,23 @@ async function buildOptimizedTier(io, contract, outPath, tier) {
       quantizePosition: isMobile ? 13 : 14,
       quantizeNormal: isMobile ? 8 : 10,
       quantizeTexcoord: isMobile ? 12 : 14,
+      quantizeColor: 8,
     }),
   );
+
+  const enamelAfter = countEnamelPrimitives(doc, contract);
+  const missingBefore = enamelBefore.total - enamelBefore.withColor0;
+  const missingAfter = enamelAfter.total - enamelAfter.withColor0;
+  if (enamelBefore.withColor0 > 0 && missingAfter > missingBefore) {
+    throw new Error(
+      `[buildOptimizedTier:${tier}] prune/meshopt stripped COLOR_0 on Mat_Miniature_Enamel (${enamelAfter.withColor0}/${enamelAfter.total})`,
+    );
+  }
 
   await fs.mkdir(path.dirname(outPath), { recursive: true });
   await io.write(outPath, doc);
   const stat = await fs.stat(outPath);
-  return { bytes: stat.size, strippedExts, simplifiedPrims, mergedNodes };
+  return { bytes: stat.size, strippedExts, simplifiedPrims, mergedNodes, emissiveWarmReclaimed };
 }
 
 async function inspectLightmapWebP(webpPath, expectedSize, maxBytes) {
@@ -427,6 +543,18 @@ async function inspectLightmapWebP(webpPath, expectedSize, maxBytes) {
     const mean = sums[c] / pixels;
     return Math.sqrt(Math.max(0, sumsSq[c] / pixels - mean * mean));
   });
+  const reasons = [];
+  if (stat.size > maxBytes) {
+    reasons.push(
+      `byte size ${stat.size.toLocaleString()} B (${fmtKB(stat.size)}) exceeds contract budget ${maxBytes.toLocaleString()} B (${fmtKB(maxBytes)})`,
+    );
+  }
+  if (info.width !== expectedSize || info.height !== expectedSize) {
+    reasons.push(`dimensions ${info.width}x${info.height} != ${expectedSize}x${expectedSize}`);
+  }
+  if (stds[0] <= 1e-4 || stds[1] <= 1e-4 || stds[2] <= 1e-4) {
+    reasons.push(`flat RGB channel variance [${stds.map((s) => s.toFixed(5)).join(', ')}]`);
+  }
   return {
     bytes: stat.size,
     maxBytes,
@@ -434,20 +562,14 @@ async function inspectLightmapWebP(webpPath, expectedSize, maxBytes) {
     height: info.height,
     expectedSize,
     stds,
-    ok:
-      stat.size <= maxBytes &&
-      info.width === expectedSize &&
-      info.height === expectedSize &&
-      stds[0] > 1e-4 &&
-      stds[1] > 1e-4 &&
-      stds[2] > 1e-4,
+    reasons,
+    ok: reasons.length === 0,
   };
 }
 
-
-function countSubtreeVertices(pivotNode) {
+function countSubtreeVertices(rootNode, includeSelf = false) {
   let verts = 0;
-  const stack = [...pivotNode.listChildren()];
+  const stack = includeSelf ? [rootNode] : [...rootNode.listChildren()];
   while (stack.length > 0) {
     const cur = stack.pop();
     stack.push(...cur.listChildren());
@@ -461,16 +583,18 @@ function countSubtreeVertices(pivotNode) {
   return verts;
 }
 
-async function validateGlbTier(io, contract, glbPath, tier, maxBytes) {
+async function validateGlbTier(io, contract, glbPath, tier, maxBytes, smokeTest = false) {
   const stat = await fs.stat(glbPath);
   const doc = await io.read(glbPath);
   const root = doc.getRoot();
   const errors = [];
 
   const requiredPivots = [
-    ...contract.landmarks.flatMap((lm) => lm.pivots),
+    ...(contract.landmarks || []).flatMap((lm) => lm.pivots || []),
     ...(contract.ambientPivots || []),
+    ...(contract.cutawayRoofs || []),
   ];
+  const requiredCodexProps = contract.codexProps || [];
   const nodeByName = new Map(root.listNodes().map((n) => [n.getName(), n]));
 
   let pivotsOk = 0;
@@ -489,7 +613,7 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes) {
     const drift = Math.hypot(dx, dy, dz);
     maxPivotDrift = Math.max(maxPivotDrift, drift);
     const scaleErr = Math.max(Math.abs(ws[0] - 1), Math.abs(ws[1] - 1), Math.abs(ws[2] - 1));
-    const childVerts = countSubtreeVertices(node);
+    const childVerts = countSubtreeVertices(node, false);
 
     if (drift > 0.001) {
       errors.push(`[${tier}] Pivot ${p.name} drift ${drift.toFixed(5)}m > 0.001m`);
@@ -502,14 +626,34 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes) {
     }
   }
 
+  let codexOk = 0;
+  for (const prop of requiredCodexProps) {
+    const node = nodeByName.get(prop.nodeName);
+    if (!node) {
+      errors.push(`[${tier}] Missing codexProp node: ${prop.nodeName} (id=${prop.id})`);
+      continue;
+    }
+    const verts = countSubtreeVertices(node, true);
+    if (verts === 0) {
+      errors.push(`[${tier}] CodexProp node ${prop.nodeName} (id=${prop.id}) has zero vertices`);
+      continue;
+    }
+    codexOk++;
+  }
+
   let totalPrims = 0;
   let totalTris = 0;
   let lightmappedPrims = 0;
   let uv2ValidPrims = 0;
+  let enamelPrims = 0;
+  let enamelColor0Prims = 0;
+  let emissiveWarmPrims = 0;
+  let emissiveSignalPrims = 0;
 
   for (const node of root.listNodes()) {
     const mesh = node.getMesh();
     if (!mesh) continue;
+    const nodeName = node.getName() || '<unnamed>';
     for (const prim of mesh.listPrimitives()) {
       totalPrims++;
       const idx = prim.getIndices();
@@ -518,11 +662,52 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes) {
 
       const matName = prim.getMaterial()?.getName() || '';
       const spec = contract.materials[matName] || {};
+
+      if (matName === 'Mat_Emissive_Warm') {
+        emissiveWarmPrims++;
+      } else if (matName === 'Mat_Emissive_Signal') {
+        emissiveSignalPrims++;
+        if (nodeName.startsWith('Batch_')) {
+          errors.push(`[${tier}] Mat_Emissive_Signal mesh ${nodeName} must never be merged`);
+        }
+      }
+
+      if (matName === 'Mat_Miniature_Enamel' || spec.vertexColors === true) {
+        enamelPrims++;
+        const col0 = prim.getAttribute('COLOR_0');
+        if (!col0) {
+          errors.push(`[${tier}] Missing COLOR_0 on ${matName} mesh ${nodeName}`);
+        } else if (!pos || col0.getCount() !== pos.getCount()) {
+          errors.push(
+            `[${tier}] COLOR_0 vertex count mismatch (${col0.getCount()} != ${pos?.getCount() || 0}) on ${nodeName} (${matName})`,
+          );
+        } else {
+          const elemSize = col0.getElementSize();
+          const tmp = new Array(elemSize).fill(0);
+          let badColor = false;
+          for (let i = 0; i < col0.getCount(); i++) {
+            col0.getElement(i, tmp);
+            for (let c = 0; c < elemSize; c++) {
+              if (!Number.isFinite(tmp[c])) {
+                badColor = true;
+                break;
+              }
+            }
+            if (badColor) break;
+          }
+          if (badColor) {
+            errors.push(`[${tier}] Non-finite COLOR_0 values on ${nodeName} (${matName})`);
+          } else {
+            enamelColor0Prims++;
+          }
+        }
+      }
+
       if (spec.lightmapped && !isUnderPivotNode(node)) {
         lightmappedPrims++;
         const uv1 = prim.getAttribute('TEXCOORD_1');
         if (!uv1) {
-          errors.push(`[${tier}] Missing TEXCOORD_1 on baked mesh ${node.getName()} (${matName})`);
+          errors.push(`[${tier}] Missing TEXCOORD_1 on baked mesh ${nodeName} (${matName})`);
         } else {
           const tmp = [0, 0];
           let bad = false;
@@ -541,7 +726,7 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes) {
             }
           }
           if (bad) {
-            errors.push(`[${tier}] Out-of-bounds/NaN TEXCOORD_1 on ${node.getName()}`);
+            errors.push(`[${tier}] Out-of-bounds/NaN TEXCOORD_1 on ${nodeName}`);
           } else {
             uv2ValidPrims++;
           }
@@ -553,24 +738,38 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes) {
   if (lightmappedPrims === 0) {
     errors.push(`[${tier}] Zero lightmapped architectural primitives found`);
   }
+  if (!smokeTest && enamelPrims === 0) {
+    errors.push(`[${tier}] Zero Mat_Miniature_Enamel primitives found in V2 GLB`);
+  }
 
   let opaquePhysicalExts = 0;
+  const badPhysicalExtTags = [];
   for (const mat of root.listMaterials()) {
     const name = mat.getName() || '';
     const spec = contract.materials[name] || {};
-    const isGlass = spec.family === 'glass' || /glass|water/i.test(name) || mat.getAlphaMode() === 'BLEND';
-    if (!isGlass) {
+    const alphaMode = mat.getAlphaMode();
+    const isGlass =
+      alphaMode !== 'OPAQUE' &&
+      (spec.family === 'glass' || /glass|water/i.test(name) || alphaMode === 'BLEND');
+    if (alphaMode === 'OPAQUE' || !isGlass) {
       for (const extName of PHYSICAL_EXT_NAMES) {
-        if (mat.getExtension(extName)) opaquePhysicalExts++;
+        if (mat.getExtension(extName)) {
+          opaquePhysicalExts++;
+          badPhysicalExtTags.push(`${name}:${extName}`);
+        }
       }
     }
   }
   if (opaquePhysicalExts > 0) {
-    errors.push(`[${tier}] Found ${opaquePhysicalExts} Physical material extensions on opaque materials`);
+    errors.push(
+      `[${tier}] Found ${opaquePhysicalExts} Physical material extensions on opaque materials (${badPhysicalExtTags.join(', ')})`,
+    );
   }
 
   if (stat.size > maxBytes) {
-    errors.push(`[${tier}] Byte size ${stat.size} exceeds budget ${maxBytes}`);
+    errors.push(
+      `[${tier}] Byte size ${stat.size.toLocaleString()} B (${fmtMiB(stat.size)}) exceeds contract budget ${maxBytes.toLocaleString()} B (${fmtMiB(maxBytes)})`,
+    );
   }
 
   return {
@@ -584,6 +783,12 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes) {
     pivotsOk,
     pivotsRequired: requiredPivots.length,
     maxPivotDrift,
+    codexOk,
+    codexRequired: requiredCodexProps.length,
+    enamelPrims,
+    enamelColor0Prims,
+    emissiveWarmPrims,
+    emissiveSignalPrims,
     uv2ValidPrims,
     lightmappedPrims,
     opaquePhysicalExts,
@@ -595,69 +800,105 @@ function fmtKB(bytes) {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-function fmtMB(bytes) {
-  return `${(bytes / (1024 * 1024)).toFixed(3)} MB`;
+function fmtMiB(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(3)} MiB`;
 }
 
 async function main() {
   const smokeTest = process.argv.includes('--smoke-test');
   const contract = JSON.parse(await fs.readFile(CONTRACT_PATH, 'utf8'));
+  const budgets = readContractBudgets(contract);
+  const protectedNames = getProtectedNodeNames(contract);
   const io = await createIO();
 
-  const texInfo = await processTextures(contract);
-  const deskLimit = Math.min(DESKTOP_GLB_BUDGET, contract.budgets.desktopGlbMaxBytes);
-  const mobLimit = Math.min(MOBILE_GLB_BUDGET, contract.budgets.mobileGlbMaxBytes);
+  const texInfo = await processTextures(budgets);
 
-  await buildOptimizedTier(io, contract, DESKTOP_GLB_OUT, 'desktop');
-  await buildOptimizedTier(io, contract, MOBILE_GLB_OUT, 'mobile');
+  const deskBuild = await buildOptimizedTier(io, contract, protectedNames, DESKTOP_GLB_OUT, 'desktop');
+  const mobBuild = await buildOptimizedTier(io, contract, protectedNames, MOBILE_GLB_OUT, 'mobile');
 
-  const deskAudit = await validateGlbTier(io, contract, DESKTOP_GLB_OUT, 'Desktop Ultra', deskLimit);
-  const mobAudit = await validateGlbTier(io, contract, MOBILE_GLB_OUT, 'Mobile Eco', mobLimit);
+  const deskAudit = await validateGlbTier(
+    io,
+    contract,
+    DESKTOP_GLB_OUT,
+    'Desktop Ultra',
+    budgets.desktopGlbMaxBytes,
+    smokeTest,
+  );
+  const mobAudit = await validateGlbTier(
+    io,
+    contract,
+    MOBILE_GLB_OUT,
+    'Mobile Eco',
+    budgets.mobileGlbMaxBytes,
+    smokeTest,
+  );
 
-  const deskLmLimit = Math.min(DESKTOP_LM_BUDGET, contract.budgets.desktopLightmapMaxBytes);
-  const mobLmLimit = Math.min(MOBILE_LM_BUDGET, contract.budgets.mobileLightmapMaxBytes);
-  const deskLmAudit = await inspectLightmapWebP(DESKTOP_LM_OUT, 2048, deskLmLimit);
-  const mobLmAudit = await inspectLightmapWebP(MOBILE_LM_OUT, 1024, mobLmLimit);
+  const deskLmAudit = await inspectLightmapWebP(DESKTOP_LM_OUT, 2048, budgets.desktopLightmapMaxBytes);
+  const mobLmAudit = await inspectLightmapWebP(MOBILE_LM_OUT, 1024, budgets.mobileLightmapMaxBytes);
   const waterStat = await fs.stat(WATER_NORMAL_OUT);
 
-  console.log(`\n=== ChillPark 3D Island Asset Audit (${smokeTest ? 'SMOKE-TEST' : 'FULL'}) ===`);
+  console.log(`\n=== ChillPark 3D Island V2 Asset Audit (${smokeTest ? 'SMOKE-TEST' : 'FULL'}) ===`);
   console.table([
     {
       Tier: deskAudit.tier,
-      GLB: `${fmtMB(deskAudit.bytes)} / ${fmtMB(deskAudit.maxBytes)}`,
-      Lightmap: `${fmtKB(deskLmAudit.bytes)} / ${fmtKB(deskLmAudit.maxBytes)} (2048px)`,
-      Tris: deskAudit.triangles,
+      GLB: `${deskAudit.bytes.toLocaleString()} B (${fmtMiB(deskAudit.bytes)} / ${fmtMiB(deskAudit.maxBytes)})`,
+      Lightmap_VP8L: `${deskLmAudit.bytes.toLocaleString()} B (${fmtKB(deskLmAudit.bytes)} / ${fmtKB(deskLmAudit.maxBytes)}, 2048px)`,
       Prims: deskAudit.primitives,
+      Tris: deskAudit.triangles,
       Mats: deskAudit.materials,
       Pivots: `${deskAudit.pivotsOk}/${deskAudit.pivotsRequired} (max ${(deskAudit.maxPivotDrift * 1000).toFixed(3)}mm)`,
+      Codex: `${deskAudit.codexOk}/${deskAudit.codexRequired}`,
+      Enamel_COLOR_0: `${deskAudit.enamelColor0Prims}/${deskAudit.enamelPrims}`,
+      EmWarm_Prims: deskAudit.emissiveWarmPrims,
       UV2_Baked: `${deskAudit.uv2ValidPrims}/${deskAudit.lightmappedPrims}`,
       OpaquePhysExt: deskAudit.opaquePhysicalExts,
     },
     {
       Tier: mobAudit.tier,
-      GLB: `${fmtMB(mobAudit.bytes)} / ${fmtMB(mobAudit.maxBytes)}`,
-      Lightmap: `${fmtKB(mobLmAudit.bytes)} / ${fmtKB(mobLmAudit.maxBytes)} (1024px)`,
-      Tris: mobAudit.triangles,
+      GLB: `${mobAudit.bytes.toLocaleString()} B (${fmtMiB(mobAudit.bytes)} / ${fmtMiB(mobAudit.maxBytes)})`,
+      Lightmap_VP8L: `${mobLmAudit.bytes.toLocaleString()} B (${fmtKB(mobLmAudit.bytes)} / ${fmtKB(mobLmAudit.maxBytes)}, 1024px)`,
       Prims: mobAudit.primitives,
+      Tris: mobAudit.triangles,
       Mats: mobAudit.materials,
       Pivots: `${mobAudit.pivotsOk}/${mobAudit.pivotsRequired} (max ${(mobAudit.maxPivotDrift * 1000).toFixed(3)}mm)`,
+      Codex: `${mobAudit.codexOk}/${mobAudit.codexRequired}`,
+      Enamel_COLOR_0: `${mobAudit.enamelColor0Prims}/${mobAudit.enamelPrims}`,
+      EmWarm_Prims: mobAudit.emissiveWarmPrims,
       UV2_Baked: `${mobAudit.uv2ValidPrims}/${mobAudit.lightmappedPrims}`,
       OpaquePhysExt: mobAudit.opaquePhysicalExts,
     },
   ]);
+
+  const deskEnamelPct = deskAudit.enamelPrims > 0 ? ((deskAudit.enamelColor0Prims / deskAudit.enamelPrims) * 100).toFixed(1) : 'n/a';
+  const mobEnamelPct = mobAudit.enamelPrims > 0 ? ((mobAudit.enamelColor0Prims / mobAudit.enamelPrims) * 100).toFixed(1) : 'n/a';
   console.log(
-    `[Textures] water_normal.webp=${fmtKB(waterStat.size)} | Lightmap RGB stds: [${deskLmAudit.stds.map((s) => s.toFixed(3)).join(', ')}]`,
+    `[Merging] Desktop merged=${deskBuild.mergedNodes} nodes (Mat_Emissive_Warm reclaimed -${deskBuild.emissiveWarmReclaimed} calls) | ` +
+      `Mobile merged=${mobBuild.mergedNodes} nodes (Mat_Emissive_Warm reclaimed -${mobBuild.emissiveWarmReclaimed} calls, simplified=${mobBuild.simplifiedPrims})`,
+  );
+  console.log(
+    `[Enamel COLOR_0] Desktop=${deskAudit.enamelColor0Prims}/${deskAudit.enamelPrims} (${deskEnamelPct}%) | ` +
+      `Mobile=${mobAudit.enamelColor0Prims}/${mobAudit.enamelPrims} (${mobEnamelPct}%)`,
+  );
+  console.log(
+    `[Textures VP8L] DesktopLM=${deskLmAudit.bytes.toLocaleString()} B (step=${texInfo.deskLm.step}) | ` +
+      `MobileLM=${mobLmAudit.bytes.toLocaleString()} B (step=${texInfo.mobLm.step}) | ` +
+      `water_normal.webp=${waterStat.size.toLocaleString()} B (${fmtKB(waterStat.size)}) | ` +
+      `Lightmap RGB stds=[${deskLmAudit.stds.map((s) => s.toFixed(3)).join(', ')}]`,
   );
 
   const allErrors = [...deskAudit.errors, ...mobAudit.errors];
-  if (!deskLmAudit.ok) allErrors.push('Desktop lightmap WebP failed size/dimension/channel variance check');
-  if (!mobLmAudit.ok) allErrors.push('Mobile lightmap WebP failed size/dimension/channel variance check');
+  if (!deskLmAudit.ok) {
+    allErrors.push(`[Desktop Lightmap] ${deskLmAudit.reasons.join('; ')}`);
+  }
+  if (!mobLmAudit.ok) {
+    allErrors.push(`[Mobile Lightmap] ${mobLmAudit.reasons.join('; ')}`);
+  }
 
   if (allErrors.length > 0) {
     console.error('\n[Gate A5/A6/A7] VALIDATION FAILED:\n  - ' + allErrors.join('\n  - '));
     process.exit(1);
   }
-  console.log('[Gate A5/A6/A7] ALL CHECKS PASSED.');
+  console.log('[Gate A5/A6/A7] ALL V2 CHECKS PASSED.');
 }
 
 main().catch((err) => {
