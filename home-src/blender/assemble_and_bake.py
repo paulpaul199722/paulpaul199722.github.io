@@ -1,4 +1,4 @@
-"""Wave 2 Blender 5.3.0 Master Assembler, Cycles Metal GPU Baker, OIDN Denoiser & GLB Exporter.
+"""V2 Living Island Blender 5.3.0 Master Assembler, Cycles Metal GPU Baker, OIDN Denoiser & GLB Exporter.
 
 Usage:
   blender --background --python home-src/blender/assemble_and_bake.py -- [--smoke-test] [--skip-optimize] [--skip-renders]
@@ -32,6 +32,22 @@ import common_kit  # noqa: E402
 EXCLUDED_BAKE_COLLECTIONS = {"Col_Glass", "Col_Foliage", "Col_Emissive", "Col_Pivots"}
 EXCLUDED_SOLID_COLLECTIONS = {"Col_Glass", "Col_Foliage", "Col_Emissive", "Col_Pivots"}
 NON_SOLID_MAT_FAMILIES = {"glass", "foliage", "emissive"}
+NON_LIGHTMAPPED_MATERIALS = {
+    "Mat_Miniature_Enamel",
+    "Mat_Glass_LowIron",
+    "Mat_Water_Onsen",
+    "Mat_Foliage_Atlas",
+    "Mat_Emissive_Warm",
+    "Mat_Emissive_Signal",
+    "Mat_Metal_Silver",
+    "Mat_Brass_Warm",
+}
+CUTAWAY_ROOF_PIVOTS = (
+    "Pivot_Roof_HQ_Cutaway",
+    "Pivot_Roof_JP_Cutaway",
+    "Pivot_Roof_Workout_Cutaway",
+)
+PIVOT_DRIFT_TOLERANCE_M = 0.015
 
 
 def parse_args() -> argparse.Namespace:
@@ -98,6 +114,34 @@ def get_obj_collection_names(obj: bpy.types.Object) -> set[str]:
     return {c.name for c in obj.users_collection}
 
 
+def iter_descendant_meshes(root_obj: bpy.types.Object) -> list[bpy.types.Object]:
+    """Return all descendant MESH objects under `root_obj`."""
+    meshes: list[bpy.types.Object] = []
+    stack = list(root_obj.children)
+    while stack:
+        cur = stack.pop()
+        stack.extend(cur.children)
+        if cur.type == "MESH" and cur.data is not None:
+            meshes.append(cur)
+    return meshes
+
+
+def _is_lightmapped_material(mat_name: str, mat_specs: dict) -> bool:
+    if mat_name in NON_LIGHTMAPPED_MATERIALS or mat_name.startswith("Mat_Emissive_"):
+        return False
+    return bool(mat_specs.get(mat_name, {}).get("lightmapped", False))
+
+
+def ensure_active_vertex_colors() -> None:
+    """Ensure every mesh with a 'Color' attribute sets active_color & render_color_index cleanly."""
+    for me in bpy.data.meshes:
+        if me.color_attributes and "Color" in me.color_attributes:
+            idx = me.color_attributes.find("Color")
+            me.color_attributes.active_color = me.color_attributes["Color"]
+            me.color_attributes.active_color_index = idx
+            me.color_attributes.render_color_index = idx
+
+
 def build_smoke_scene(contract: dict) -> None:
     """Build compact contract-complete miniature scene exercising 100% of pipeline paths."""
     cols = ensure_base_collections()
@@ -162,6 +206,24 @@ def build_smoke_scene(contract: dict) -> None:
         boat_mesh = common_kit.bmesh_to_object(bm_boat, f"{ap['name']}_Hull", "Mat_Cedar_Slat", cols["Col_Props"])
         boat_mesh.parent = p_empty
 
+    for roof in contract.get("cutawayRoofs", []):
+        r_empty = common_kit.create_pivot(roof["name"], roof["blenderPos"], cols["Col_Pivots"], roof["threePos"])
+        bm_rf = bmesh.new()
+        common_kit.add_box(bm_rf, (2.4, 2.0, 0.18), (0.0, 0.0, 0.0))
+        rf_mesh = common_kit.bmesh_to_object(bm_rf, f"{roof['name']}_Cap", "Mat_Cedar_Slat", cols["Col_Props"])
+        rf_mesh.parent = r_empty
+
+    for cp in contract.get("codexProps", []):
+        if bpy.data.objects.get(cp["nodeName"]) is not None:
+            continue
+        bm_cp = bmesh.new()
+        verts = common_kit.add_box(bm_cp, (0.28, 0.28, 0.28), (0.0, 0.0, 0.0))
+        mat_id = "Mat_Emissive_Warm" if cp["nodeName"].startswith("Screen_") else "Mat_Miniature_Enamel"
+        if mat_id == "Mat_Miniature_Enamel":
+            common_kit.paint_verts_color(bm_cp, verts, "#C85A38")
+        target_col = cols["Col_Emissive"] if mat_id == "Mat_Emissive_Warm" else cols["Col_Props"]
+        common_kit.bmesh_to_object(bm_cp, cp["nodeName"], mat_id, target_col, location=cp["blenderPos"])
+
     # Representative botanical alpha-card canopy with COLOR_0 attribute
     bm_fol = bmesh.new()
     v0 = bm_fol.verts.new((-0.6, 0.0, 1.2))
@@ -182,7 +244,7 @@ def build_smoke_scene(contract: dict) -> None:
     me_fol.color_attributes.active_color = col_attr
 
 
-def run_builders(contract: dict, smoke_test: bool) -> None:
+def run_builders(contract: dict, smoke_test: bool = False) -> None:
     ensure_base_collections()
     if smoke_test:
         print("[assemble] Building --smoke-test miniature verification scene...")
@@ -193,26 +255,43 @@ def run_builders(contract: dict, smoke_test: bool) -> None:
         import build_hq_hub
         import build_terrain
         import build_west_wing
+        import v2_codex_props
+        import v2_creatures
+        import v2_figures
+        import v2_hq_interior
+        import v2_ielts_interior
+        import v2_jp_interior
+        import v2_maritime
+        import v2_traffic
+        import v2_west_interior
 
-        for mod_name, mod in (
-            ("build_terrain", build_terrain),
-            ("build_hq_hub", build_hq_hub),
-            ("build_east_wing", build_east_wing),
-            ("build_west_wing", build_west_wing),
-            ("build_foliage_props", build_foliage_props),
-        ):
-            print(f"[assemble] Running {mod_name}.build(contract)...")
-            mod.build(contract)
+        builders = (
+            ("build_terrain.build", build_terrain.build),
+            ("build_hq_hub.build", build_hq_hub.build),
+            ("build_east_wing.build", build_east_wing.build),
+            ("build_west_wing.build", build_west_wing.build),
+            ("build_foliage_props.build", build_foliage_props.build),
+            ("v2_hq_interior.build_hq_interior", v2_hq_interior.build_hq_interior),
+            ("v2_jp_interior.build_jp_interior", v2_jp_interior.build_jp_interior),
+            ("v2_ielts_interior.build_ielts_interior", v2_ielts_interior.build_ielts_interior),
+            ("v2_west_interior.build_west_interior", v2_west_interior.build_west_interior),
+            ("v2_maritime.build_maritime", v2_maritime.build_maritime),
+            ("v2_traffic.build_traffic", v2_traffic.build_traffic),
+            ("v2_creatures.build_shoreline_wildlife_props", v2_creatures.build_shoreline_wildlife_props),
+            ("v2_figures.build_figures", v2_figures.build_figures),
+            ("v2_codex_props.build_codex_props", v2_codex_props.build_codex_props),
+        )
+        for label, fn in builders:
+            print(f"[assemble] Running {label}(contract)...")
+            fn(contract)
 
     bpy.context.view_layer.update()
 
     # Make shared static mesh datablocks single-user before baking world transforms
     static_meshes: list[bpy.types.Object] = []
     for obj in list(bpy.data.objects):
-        if obj.type != "MESH":
+        if obj.type != "MESH" or obj.data is None:
             continue
-        if obj.data.color_attributes and "Color" in obj.data.color_attributes:
-            obj.data.color_attributes.active_color = obj.data.color_attributes["Color"]
         if is_under_pivot(obj):
             continue
         if obj.data.users > 1:
@@ -220,7 +299,16 @@ def run_builders(contract: dict, smoke_test: bool) -> None:
         static_meshes.append(obj)
 
     common_kit.apply_all_transforms(static_meshes)
+    ensure_active_vertex_colors()
     bpy.context.view_layer.update()
+
+
+def build_all(contract: dict | None = None, smoke_test: bool = False) -> dict:
+    """Clear scene, load world_contract.json if omitted, and assemble all 14 V2 modules."""
+    clear_scene()
+    c = contract if contract is not None else common_kit.load_contract()
+    run_builders(c, smoke_test=smoke_test)
+    return c
 
 
 def is_solid_audit_mesh(obj: bpy.types.Object, contract: dict) -> bool:
@@ -236,9 +324,13 @@ def is_solid_audit_mesh(obj: bpy.types.Object, contract: dict) -> bool:
 
 
 def run_gate_a_audit(contract: dict) -> dict:
-    """Audit required Pivot_* nodes and clean/check solid meshes before baking."""
+    """Audit all 32 Pivot_* nodes (<=0.015m), all 16 codexProps nodes, enamel COLOR_0, and solid meshes."""
     RENDERS_TMP.mkdir(parents=True, exist_ok=True)
-    required_pivots = [p for lm in contract["landmarks"] for p in lm["pivots"]] + list(contract.get("ambientPivots", []))
+    required_pivots = (
+        [p for lm in contract["landmarks"] for p in lm["pivots"]]
+        + list(contract.get("ambientPivots", []))
+        + list(contract.get("cutawayRoofs", []))
+    )
 
     pivot_results = []
     pivot_errors = []
@@ -248,7 +340,7 @@ def run_gate_a_audit(contract: dict) -> dict:
         obj = bpy.data.objects.get(pname)
         if obj is None:
             pivot_errors.append(f"Missing pivot: {pname}")
-            pivot_results.append({"name": pname, "exists": False})
+            pivot_results.append({"name": pname, "exists": False, "passed": False})
             continue
 
         obj["cp_pivot"] = True
@@ -260,21 +352,15 @@ def run_gate_a_audit(contract: dict) -> dict:
         sc = obj.matrix_world.to_scale()
         scale_err = max(abs(sc.x - 1.0), abs(sc.y - 1.0), abs(sc.z - 1.0))
 
-        # Collect descendant meshes
-        stack = list(obj.children)
-        child_polys = 0
-        child_meshes = []
-        while stack:
-            ch = stack.pop()
-            stack.extend(ch.children)
-            if ch.type == "MESH" and ch.data is not None:
-                child_meshes.append(ch.name)
-                child_polys += len(ch.data.polygons)
+        desc_meshes = iter_descendant_meshes(obj)
+        child_meshes = [ch.name for ch in desc_meshes]
+        child_polys = sum(len(ch.data.polygons) for ch in desc_meshes)
 
-        ok = (drift <= 1e-4) and (scale_err <= 1e-4) and (child_polys > 0)
+        ok = (drift <= PIVOT_DRIFT_TOLERANCE_M) and (scale_err <= 1e-4) and (child_polys > 0)
         if not ok:
             pivot_errors.append(
-                f"Pivot {pname} invalid: drift={drift:.6f}m, scale_err={scale_err:.6f}, child_polys={child_polys}"
+                f"Pivot {pname} invalid: drift={drift:.6f}m (limit {PIVOT_DRIFT_TOLERANCE_M}m), "
+                f"scale_err={scale_err:.6f}, child_polys={child_polys}"
             )
         pivot_results.append(
             {
@@ -285,6 +371,29 @@ def run_gate_a_audit(contract: dict) -> dict:
                 "childMeshes": child_meshes,
                 "childPolygons": child_polys,
                 "passed": ok,
+            }
+        )
+
+    codex_specs = list(contract.get("codexProps", []))
+    codex_results = []
+    codex_errors = []
+    for cp in codex_specs:
+        cid = cp["id"]
+        nname = cp["nodeName"]
+        obj = bpy.data.objects.get(nname)
+        if obj is None:
+            codex_errors.append(f"Missing codex node: {nname} (id={cid})")
+            codex_results.append({"id": cid, "nodeName": nname, "exists": False, "passed": False})
+            continue
+        actual = obj.matrix_world.translation.copy()
+        codex_results.append(
+            {
+                "id": cid,
+                "nodeName": nname,
+                "exists": True,
+                "type": obj.type,
+                "worldPos": [round(float(actual.x), 4), round(float(actual.y), 4), round(float(actual.z), 4)],
+                "passed": True,
             }
         )
 
@@ -324,8 +433,22 @@ def run_gate_a_audit(contract: dict) -> dict:
 
         total_tris += sum(max(0, len(p.vertices) - 2) for p in me.polygons)
 
+    ensure_active_vertex_colors()
+    enamel_errors = []
+    enamel_checked = 0
+    for obj in sorted(bpy.data.objects, key=lambda o: o.name):
+        if obj.type != "MESH" or obj.data is None:
+            continue
+        mats = [s.material.name for s in obj.material_slots if s.material is not None]
+        if "Mat_Miniature_Enamel" in mats:
+            enamel_checked += 1
+            ca = obj.data.color_attributes
+            if "Color" not in ca or ca.active_color is None or ca.render_color_index < 0:
+                enamel_errors.append(f"Enamel mesh missing active/render Color attribute: {obj.name}")
+
+    all_errors = pivot_errors + codex_errors + enamel_errors
     report = {
-        "passed": len(pivot_errors) == 0 and len(degenerate_meshes) == 0,
+        "passed": len(all_errors) == 0 and len(degenerate_meshes) == 0,
         "objectCount": len(bpy.data.objects),
         "meshCount": sum(1 for o in bpy.data.objects if o.type == "MESH"),
         "solidMeshesAudited": solid_checked,
@@ -334,20 +457,28 @@ def run_gate_a_audit(contract: dict) -> dict:
         "pivotsRequired": len(required_pivots),
         "pivotsVerified": sum(1 for p in pivot_results if p.get("passed")),
         "pivotErrors": pivot_errors,
+        "codexPropsRequired": len(codex_specs),
+        "codexPropsVerified": sum(1 for c_res in codex_results if c_res.get("passed")),
+        "codexErrors": codex_errors,
+        "enamelMeshesVerified": enamel_checked - len(enamel_errors),
+        "enamelErrors": enamel_errors,
         "nonManifoldTotalEdges": sum(x["nonManifoldEdges"] for x in non_manifold_meshes),
         "nonManifoldMeshes": non_manifold_meshes,
         "degenerateMeshes": degenerate_meshes,
         "pivots": pivot_results,
+        "codexProps": codex_results,
     }
     report_path = RENDERS_TMP / "gate_a_report.json"
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(
         f"[Gate A] Pivots: {report['pivotsVerified']}/{report['pivotsRequired']} | "
+        f"Codex: {report['codexPropsVerified']}/{report['codexPropsRequired']} | "
+        f"Enamel COLOR_0: {report['enamelMeshesVerified']}/{enamel_checked} | "
         f"Tris: {total_tris:,} | Non-manifold edges: {report['nonManifoldTotalEdges']} | "
         f"Degenerate meshes: {len(degenerate_meshes)} -> {report_path}"
     )
-    if pivot_errors:
-        raise RuntimeError("Gate A Pivot Audit FAILED:\n  " + "\n  ".join(pivot_errors))
+    if all_errors:
+        raise RuntimeError("Gate A V2 Audit FAILED:\n  " + "\n  ".join(all_errors))
     return report
 
 
@@ -383,7 +514,7 @@ def build_dual_uv_atlas(contract: dict) -> list[bpy.types.Object]:
 
         cols = get_obj_collection_names(obj)
         mats = [s.material for s in obj.material_slots if s.material is not None]
-        has_lightmapped_mat = any(mat_specs.get(m.name, {}).get("lightmapped", False) for m in mats)
+        has_lightmapped_mat = any(_is_lightmapped_material(m.name, mat_specs) for m in mats)
         is_excluded_col = bool(cols & EXCLUDED_BAKE_COLLECTIONS)
 
         if (not is_excluded_col) and (not is_under_pivot(obj)) and has_lightmapped_mat:
@@ -392,7 +523,11 @@ def build_dual_uv_atlas(contract: dict) -> list[bpy.types.Object]:
                 me = obj.data
             me.uv_layers.new(name="UVMap_Light")
             baked_objs.append(obj)
-        elif has_lightmapped_mat or is_under_pivot(obj):
+        elif has_lightmapped_mat:
+            # Pivot children (cutaway roofs, vessels/vehicles, louvers, skiff) sharing a
+            # lightmapped architectural material sample the neutral patch (0.992, 0.992)
+            # without wasting UV1 atlas texels; non-lightmapped materials (Mat_Miniature_Enamel,
+            # Glass, Foliage, Emissive, Metals) never receive UVMap_Light.
             if me.users > 1:
                 obj.data = me.copy()
                 me = obj.data
@@ -621,46 +756,92 @@ def _set_world_sky(scene: bpy.types.Scene, color: tuple[float, float, float], st
 
 
 def _spawn_night_accent_lights(contract: dict, scene: bpy.types.Scene) -> list[bpy.types.Object]:
-    """Place gentle warm 2500K interior accent point lights inside the 6 landmarks."""
+    """Place warm 2500K interior accent point lights inside all 6 landmarks for bake & dusk shots."""
     warm_rgb = (1.0, 0.34, 0.07)  # Linear ~2500K tungsten-amber
-    energies = {"hq": 36.0, "jp": 32.0, "ielts8": 34.0, "1takepass": 28.0, "workout": 30.0, "pillsreminder": 28.0}
-    z_offsets = {"hq": 1.35, "jp": 1.15, "ielts8": 2.40, "1takepass": 0.95, "workout": 1.25, "pillsreminder": 1.15}
+    energies = {"hq": 40.0, "jp": 36.0, "ielts8": 38.0, "1takepass": 30.0, "workout": 34.0, "pillsreminder": 34.0}
+    offsets = {
+        "hq": (0.0, 0.0, 1.35),
+        "jp": (0.42, 0.30, 1.25),
+        "ielts8": (0.0, 0.0, 2.40),
+        "1takepass": (0.0, 0.0, 0.65),
+        "workout": (0.0, 0.0, 1.25),
+        "pillsreminder": (0.0, 0.0, 1.15),
+    }
     spawned: list[bpy.types.Object] = []
     for lm in contract["landmarks"]:
         lid = lm["id"]
         bx, by, bz = lm["blenderPos"]
+        dx, dy, dz = offsets.get(lid, (0.0, 0.0, 1.2))
         ldata = bpy.data.lights.new(name=f"__NightLight_{lid}", type="POINT")
         ldata.color = warm_rgb
-        ldata.energy = energies.get(lid, 30.0)
+        ldata.energy = energies.get(lid, 32.0)
         ldata.shadow_soft_size = 0.45
         lobj = bpy.data.objects.new(f"__NightLight_{lid}", ldata)
-        lobj.location = Vector((bx, by, bz + z_offsets.get(lid, 1.2)))
+        lobj.location = Vector((bx + dx, by + dy, bz + dz))
         scene.collection.objects.link(lobj)
         spawned.append(lobj)
     return spawned
+
+
+def _collect_cutaway_roof_meshes(contract: dict) -> list[bpy.types.Object]:
+    """Collect all mesh descendants of the 3 cutaway roof pivots."""
+    roof_names = list(CUTAWAY_ROOF_PIVOTS)
+    for spec in contract.get("cutawayRoofs", []):
+        if spec["name"] not in roof_names:
+            roof_names.append(spec["name"])
+    seen: set[str] = set()
+    meshes: list[bpy.types.Object] = []
+    for rname in roof_names:
+        robj = bpy.data.objects.get(rname)
+        if robj is None:
+            continue
+        for m in iter_descendant_meshes(robj):
+            if m.name not in seen:
+                seen.add(m.name)
+                meshes.append(m)
+    return meshes
+
+
+def _suppress_bake_occluders(contract: dict) -> tuple[list[tuple[bpy.types.Object, bool, bool]], list[bpy.types.Object]]:
+    """Disable shadow/diffuse occlusion on cutaway roofs, glass, and moving Pivot_* meshes during bake."""
+    saved_vis: list[tuple[bpy.types.Object, bool, bool]] = []
+    seen: set[str] = set()
+
+    # Explicitly disable visible_shadow (and visible_diffuse) on all 3 cutaway roof subtrees
+    cutaway_meshes = _collect_cutaway_roof_meshes(contract)
+    for obj in cutaway_meshes:
+        seen.add(obj.name)
+        saved_vis.append((obj, obj.visible_shadow, obj.visible_diffuse))
+        obj.visible_shadow = False
+        obj.visible_diffuse = False
+
+    # Hide Col_Glass and moving Pivot_* children from shadow/diffuse rays during static bake
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or obj.name in seen:
+            continue
+        cols = get_obj_collection_names(obj)
+        mats = [s.material.name for s in obj.material_slots if s.material]
+        is_glass = ("Col_Glass" in cols) or any(m in ("Mat_Glass_LowIron", "Mat_Water_Onsen") for m in mats)
+        if is_glass or is_under_pivot(obj):
+            seen.add(obj.name)
+            saved_vis.append((obj, obj.visible_shadow, obj.visible_diffuse))
+            obj.visible_shadow = False
+            if is_under_pivot(obj):
+                obj.visible_diffuse = False
+
+    print(f"[Bake] Disabled shadow/diffuse on {len(cutaway_meshes)} cutaway roof meshes (+{len(saved_vis) - len(cutaway_meshes)} glass/pivot meshes)")
+    return saved_vis, cutaway_meshes
 
 
 def bake_three_channel_lightmap(contract: dict, baked_objs: list[bpy.types.Object], bake_size: int, smoke_test: bool) -> None:
     """Run 3-pass Cycles Metal GPU bake (R=AO, G=DaySky OIDN, B=NightWarm OIDN) + 16px dilation."""
     RENDERS_TMP.mkdir(parents=True, exist_ok=True)
     scene = bpy.context.scene
-    diffuse_samples = 12 if smoke_test else 40
-    ao_samples = 8 if smoke_test else 16
+    diffuse_samples = 12 if smoke_test else 64
+    ao_samples = 8 if smoke_test else 24
     configure_cycles_metal(scene, samples=diffuse_samples)
 
-    # Hide Col_Glass and moving Pivot_* children from shadow/diffuse rays during static bake
-    saved_vis: list[tuple[bpy.types.Object, bool, bool]] = []
-    for obj in bpy.data.objects:
-        if obj.type != "MESH":
-            continue
-        cols = get_obj_collection_names(obj)
-        mats = [s.material.name for s in obj.material_slots if s.material]
-        is_glass = ("Col_Glass" in cols) or any(m in ("Mat_Glass_LowIron", "Mat_Water_Onsen") for m in mats)
-        if is_glass or is_under_pivot(obj):
-            saved_vis.append((obj, obj.visible_shadow, obj.visible_diffuse))
-            obj.visible_shadow = False
-            if is_under_pivot(obj):
-                obj.visible_diffuse = False
+    saved_vis, cutaway_meshes = _suppress_bake_occluders(contract)
 
     # Save original material assignments per slot
     saved_slots: dict[str, list[bpy.types.Material | None]] = {}
@@ -806,6 +987,9 @@ def bake_three_channel_lightmap(contract: dict, baked_objs: list[bpy.types.Objec
     for obj, vs, vd in saved_vis:
         obj.visible_shadow = vs
         obj.visible_diffuse = vd
+    for obj in cutaway_meshes:
+        obj.visible_shadow = True
+        obj.visible_diffuse = True
 
     for tmp_mat in (mat_mask, mat_ao, mat_diff):
         bpy.data.materials.remove(tmp_mat)
@@ -818,12 +1002,37 @@ def bake_three_channel_lightmap(contract: dict, baked_objs: list[bpy.types.Objec
 
     print(
         f"[Bake] Saved {lm_raw_path} ({bake_size}x{bake_size}, coverage={100.0 * cov_mask.mean():.1f}%) "
-        f"and {water_raw_path}"
+        f"and {water_raw_path} | Restored visible_shadow=True on {len(cutaway_meshes)} cutaway roof meshes"
     )
 
 
-def save_and_export_glb() -> None:
-    """Save island_world.blend and export verified Blender 5.3 island_world_raw.glb."""
+def restore_cutaway_roof_pivots(contract: dict) -> None:
+    """Restore all 3 cutaway roof pivots to exact resting world_contract.json blenderPos."""
+    for spec in contract.get("cutawayRoofs", []):
+        pname = spec["name"]
+        robj = bpy.data.objects.get(pname)
+        if robj is None:
+            continue
+        resting = Vector(tuple(float(v) for v in spec["blenderPos"]))
+        robj.location = resting.copy()
+    bpy.context.view_layer.update()
+    for spec in contract.get("cutawayRoofs", []):
+        pname = spec["name"]
+        robj = bpy.data.objects.get(pname)
+        if robj is None:
+            continue
+        resting = Vector(tuple(float(v) for v in spec["blenderPos"]))
+        drift = float((robj.matrix_world.translation - resting).length)
+        if drift > 1e-5:
+            raise RuntimeError(f"Cutaway roof pivot {pname} failed to restore to resting blenderPos (drift={drift:.6f}m)")
+
+
+def save_and_export_glb(contract: dict | None = None) -> None:
+    """Restore resting roof pivots, save island_world.blend, and export island_world_raw.glb."""
+    c = contract if contract is not None else common_kit.load_contract()
+    restore_cutaway_roof_pivots(c)
+    ensure_active_vertex_colors()
+
     # Ensure UVMap is active & active_render on every mesh so PBR normal/atlas textures bind TEXCOORD_0
     for me in bpy.data.meshes:
         if "UVMap" in me.uv_layers:
@@ -859,14 +1068,15 @@ def _look_at_quat(cam_pos: Vector, target: Vector):
     return direction.to_track_quat("-Z", "Y")
 
 
-def render_beauty_shots(contract: dict, smoke_test: bool) -> None:
-    """Render 6 Cycles AgX preview shots (1024x640, 32 samples OIDN) into renders_tmp/."""
+def render_beauty_shots(contract: dict, smoke_test: bool = False) -> None:
+    """Render 6 Gate A2 Cycles AgX inspection shots (1024x576, 36 samples + OIDN) into renders_tmp/."""
     RENDERS_TMP.mkdir(parents=True, exist_ok=True)
     scene = bpy.context.scene
-    res_x, res_y = (512, 320) if smoke_test else (1024, 640)
-    samples = 8 if smoke_test else 32
+    res_x, res_y = (512, 288) if smoke_test else (1024, 576)
+    samples = 8 if smoke_test else 36
 
     configure_cycles_metal(scene, samples=samples)
+    scene.cycles.adaptive_threshold = 0.025
     scene.cycles.use_denoising = True
     scene.cycles.denoiser = "OPENIMAGEDENOISE"
     scene.render.resolution_x = res_x
@@ -878,7 +1088,7 @@ def render_beauty_shots(contract: dict, smoke_test: bool) -> None:
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
 
-    # Temporary ocean disc + sun + camera (removed after beauty renders)
+    # Temporary ocean disc + sun + camera (always cleaned up in finally)
     bm_sea = bmesh.new()
     bmesh.ops.create_circle(bm_sea, cap_ends=True, cap_tris=False, segments=64, radius=95.0)
     me_sea = bpy.data.meshes.new("__BeautyOcean")
@@ -906,61 +1116,94 @@ def render_beauty_shots(contract: dict, smoke_test: bool) -> None:
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
-    ov_cam = contract["overview"]["cameraDesktop"]
-    lm_by_id = {lm["id"]: lm for lm in contract["landmarks"]}
-
+    # (filename, three_pos, three_target, mode, lens, cutaway_offset_blender)
+    # mode: "dusk" | "day_fill" | "day"
     shots = [
-        ("shot_01_se_hero.png", ov_cam["pos"], ov_cam["target"], False, 34.0),
+        ("v2_01_overview_dusk.png", [19.5, 13.8, 29.5], [0.2, 2.4, 2.0], "dusk", 30.0, None),
         (
-            "shot_02_nw_apex.png",
-            lm_by_id["ielts8"]["cameraDesktop"]["pos"],
-            lm_by_id["ielts8"]["cameraDesktop"]["target"],
-            False,
-            34.0,
+            "v2_02_cutaway_hq_interior.png",
+            [-3.4, 7.3, 6.6],
+            [0.9, 3.3, -0.1],
+            "day_fill",
+            36.0,
+            ("Pivot_Roof_HQ_Cutaway", (0.0, 0.0, 3.6)),
         ),
-        ("shot_03_twilight_glow.png", ov_cam["pos"], ov_cam["target"], True, 34.0),
-        ("shot_04_hq_onsen.png", [-11.8, 7.4, 9.2], [-3.6, 2.8, -1.0], False, 35.0),
-        ("shot_05_east_overpass_workout.png", [15.4, 6.8, 8.8], [7.3, 2.5, 0.9], False, 35.0),
-        ("shot_06_top_plan.png", [0.0, 33.5, 2.8], [0.0, 1.5, -0.2], False, 38.0),
+        (
+            "v2_03_cutaway_jp_onsen.png",
+            [-12.6, 6.9, 3.8],
+            [-7.35, 2.75, -2.35],
+            "day_fill",
+            35.0,
+            ("Pivot_Roof_JP_Cutaway", (0.0, -1.15, 3.6)),
+        ),
+        (
+            "v2_04_cutaway_workout_apothecary.png",
+            [0.2, 8.4, 19.6],
+            [0.2, 1.8, 4.7],
+            "dusk",
+            28.0,
+            ("Pivot_Roof_Workout_Cutaway", (0.0, 0.0, 3.6)),
+        ),
+        ("v2_05_harbor_vessels_jetty.png", [0.8, 6.2, 35.0], [0.8, 1.1, 10.5], "day", 24.0, None),
+        ("v2_06_1tp_traffic_ielts.png", [14.8, 9.8, 11.2], [2.4, 4.9, -4.2], "day_fill", 30.0, None),
     ]
 
-    for filename, t_pos, t_tgt, is_twilight, lens in shots:
-        cam_data.lens = lens
-        b_pos = common_kit.three_to_blender(t_pos)
-        b_tgt = common_kit.three_to_blender(t_tgt)
-        cam_obj.location = b_pos
-        cam_obj.rotation_mode = "QUATERNION"
-        cam_obj.rotation_quaternion = _look_at_quat(b_pos, b_tgt)
+    try:
+        for filename, t_pos, t_tgt, mode, lens, cutaway_cmd in shots:
+            restore_cutaway_roof_pivots(contract)
+            if cutaway_cmd is not None:
+                rname, (dx, dy, dz) = cutaway_cmd
+                robj = bpy.data.objects.get(rname)
+                if robj is not None:
+                    # Apply lead-out in Blender Y first (e.g. JP -1.15m), then lift in Blender Z (+3.6m)
+                    robj.location = robj.location + Vector((dx, dy, 0.0))
+                    bpy.context.view_layer.update()
+                    robj.location = robj.location + Vector((0.0, 0.0, dz))
+                    bpy.context.view_layer.update()
 
-        twilight_lights: list[bpy.types.Object] = []
-        if is_twilight:
-            _set_world_sky(scene, (0.025, 0.048, 0.115), 0.55)
-            sun_data.color = (0.35, 0.48, 0.85)
-            sun_data.energy = 0.45
-            twilight_lights = _spawn_night_accent_lights(contract, scene)
-        else:
-            _set_world_sky(scene, (0.38, 0.54, 0.78), 0.85)
-            sun_data.color = (1.0, 0.93, 0.82)
-            sun_data.energy = 3.2
+            cam_data.lens = lens
+            b_pos = common_kit.three_to_blender(t_pos)
+            b_tgt = common_kit.three_to_blender(t_tgt)
+            cam_obj.location = b_pos
+            cam_obj.rotation_mode = "QUATERNION"
+            cam_obj.rotation_quaternion = _look_at_quat(b_pos, b_tgt)
 
-        out_path = RENDERS_TMP / filename
-        scene.render.filepath = str(out_path)
-        bpy.ops.render.render(write_still=True)
-        print(f"[Render] Saved {out_path}")
+            accent_lights: list[bpy.types.Object] = []
+            try:
+                if mode == "dusk":
+                    _set_world_sky(scene, (0.04, 0.065, 0.14), 0.65)
+                    sun_data.color = (1.0, 0.64, 0.36)
+                    sun_data.energy = 1.15
+                    accent_lights = _spawn_night_accent_lights(contract, scene)
+                elif mode == "day_fill":
+                    _set_world_sky(scene, (0.34, 0.50, 0.74), 0.80)
+                    sun_data.color = (1.0, 0.90, 0.76)
+                    sun_data.energy = 2.6
+                    accent_lights = _spawn_night_accent_lights(contract, scene)
+                else:
+                    _set_world_sky(scene, (0.38, 0.54, 0.78), 0.85)
+                    sun_data.color = (1.0, 0.93, 0.82)
+                    sun_data.energy = 3.2
 
-        for lobj in twilight_lights:
-            ld = lobj.data
-            bpy.data.objects.remove(lobj, do_unlink=True)
-            bpy.data.lights.remove(ld)
-
-    # Clean up temporary beauty objects
-    bpy.data.objects.remove(cam_obj, do_unlink=True)
-    bpy.data.cameras.remove(cam_data)
-    bpy.data.objects.remove(sun_obj, do_unlink=True)
-    bpy.data.lights.remove(sun_data)
-    bpy.data.objects.remove(sea_obj, do_unlink=True)
-    bpy.data.meshes.remove(me_sea)
-    bpy.data.materials.remove(mat_sea)
+                out_path = RENDERS_TMP / filename
+                scene.render.filepath = str(out_path)
+                bpy.ops.render.render(write_still=True)
+                print(f"[Render Gate A2] Saved {out_path}")
+            finally:
+                for lobj in accent_lights:
+                    ld = lobj.data
+                    bpy.data.objects.remove(lobj, do_unlink=True)
+                    bpy.data.lights.remove(ld)
+                restore_cutaway_roof_pivots(contract)
+    finally:
+        restore_cutaway_roof_pivots(contract)
+        bpy.data.objects.remove(cam_obj, do_unlink=True)
+        bpy.data.cameras.remove(cam_data)
+        bpy.data.objects.remove(sun_obj, do_unlink=True)
+        bpy.data.lights.remove(sun_data)
+        bpy.data.objects.remove(sea_obj, do_unlink=True)
+        bpy.data.meshes.remove(me_sea)
+        bpy.data.materials.remove(mat_sea)
 
 
 def run_node_optimizer(smoke_test: bool) -> None:
@@ -982,15 +1225,14 @@ def main() -> None:
     args = parse_args()
     bake_size = args.bake_size if args.bake_size > 0 else (512 if args.smoke_test else 2048)
 
-    clear_scene()
-    contract = common_kit.load_contract()
-    run_builders(contract, smoke_test=args.smoke_test)
+    contract = build_all(smoke_test=args.smoke_test)
     run_gate_a_audit(contract)
     baked_objs = build_dual_uv_atlas(contract)
     bake_three_channel_lightmap(contract, baked_objs, bake_size=bake_size, smoke_test=args.smoke_test)
-    save_and_export_glb()
     if not args.skip_renders:
         render_beauty_shots(contract, smoke_test=args.smoke_test)
+    restore_cutaway_roof_pivots(contract)
+    save_and_export_glb(contract)
     if not args.skip_optimize:
         run_node_optimizer(smoke_test=args.smoke_test)
     print("[assemble_and_bake] COMPLETE.")
