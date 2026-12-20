@@ -1,0 +1,296 @@
+{
+  "version": "1.0.0",
+  "title": "ChillPark 3D Personal HQ Island",
+  "coordinateSystem": {
+    "threeUp": "Y",
+    "blenderUp": "Z",
+    "formula": "blenderPos = [threePos.x, -threePos.z, threePos.y] (matches Blender glTF export_yup=True)"
+  },
+  "assets": {
+    "desktopGlb": "/home/models/island_world.glb",
+    "mobileGlb": "/home/models/island_world_mobile.glb",
+    "desktopLightmap": "/home/textures/island_lightmap.webp",
+    "mobileLightmap": "/home/textures/island_lightmap_mobile.webp",
+    "waterNormal": "/home/textures/water_normal.webp"
+  },
+  "budgets": {
+    "desktopGlbMaxBytes": 4718592,
+    "mobileGlbMaxBytes": 2306867,
+    "desktopLightmapMaxBytes": 996147,
+    "mobileLightmapMaxBytes": 367001,
+    "mobileColdPayloadMaxBytes": 4194304,
+    "mobileMaxDrawCalls": 120,
+    "desktopMaxDrawCalls": 150,
+    "mobileMaxPrograms": 48
+  },
+  "island": {
+    "widthX": 26.0,
+    "depthZ": 22.0,
+    "seaLevelY": 0.0,
+    "plinthBottomY": -1.6,
+    "tiers": {
+      "waterfront": 0.75,
+      "ridge": 1.65,
+      "crown": 2.55,
+      "apex": 3.1
+    },
+    "sdfLobes": [
+      { "id": "main", "cx": 0.0, "cz": 0.0, "rx": 13.0, "rz": 11.0, "sminK": 2.2 },
+      { "id": "onsen_promontory", "cx": -10.2, "cz": -2.4, "rx": 4.4, "rz": 4.4, "sminK": 2.2 },
+      { "id": "south_jetty", "cx": 0.0, "cz": 9.6, "rx": 2.6, "rz": 1.6, "sminK": 1.8 }
+    ]
+  },
+  "materials": {
+    "Mat_Basalt_Plinth": { "hex": "#1E2228", "roughness": 0.86, "metallic": 0.0, "lightmapped": true, "family": "terrain" },
+    "Mat_Basalt_Paver": { "hex": "#2B3038", "roughness": 0.80, "metallic": 0.0, "lightmapped": true, "family": "terrain" },
+    "Mat_Travertine_Wall": { "hex": "#D8CEC0", "roughness": 0.74, "metallic": 0.0, "lightmapped": true, "family": "arch" },
+    "Mat_Cedar_Slat": { "hex": "#9A663F", "roughness": 0.64, "metallic": 0.0, "lightmapped": true, "family": "arch" },
+    "Mat_Oak_Deck": { "hex": "#6B4B32", "roughness": 0.68, "metallic": 0.0, "lightmapped": true, "family": "arch" },
+    "Mat_Bronze_Frame": { "hex": "#2A2623", "roughness": 0.38, "metallic": 0.88, "lightmapped": true, "family": "arch" },
+    "Mat_Glass_LowIron": { "hex": "#D7E6E4", "roughness": 0.06, "metallic": 0.05, "alpha": 0.32, "lightmapped": false, "family": "glass" },
+    "Mat_Terracotta_Accent": { "hex": "#B85136", "roughness": 0.72, "metallic": 0.0, "lightmapped": true, "family": "arch" },
+    "Mat_Foliage_Atlas": { "hex": "#486043", "roughness": 0.78, "metallic": 0.0, "alphaCutoff": 0.45, "lightmapped": false, "family": "foliage" },
+    "Mat_Water_Onsen": { "hex": "#3B8A8C", "roughness": 0.10, "metallic": 0.04, "alpha": 0.82, "lightmapped": false, "family": "glass" },
+    "Mat_Emissive_Warm": { "hex": "#FFB969", "roughness": 0.9, "metallic": 0.0, "emissiveStrength": 2.2, "lightmapped": false, "family": "emissive" },
+    "Mat_Emissive_Signal": { "hex": "#34D399", "roughness": 0.4, "metallic": 0.0, "emissiveStrength": 2.0, "lightmapped": false, "family": "emissive" },
+    "Mat_Metal_Silver": { "hex": "#C8CFD8", "roughness": 0.24, "metallic": 0.85, "lightmapped": false, "family": "arch" },
+    "Mat_Brass_Warm": { "hex": "#C9A45C", "roughness": 0.30, "metallic": 0.90, "lightmapped": false, "family": "arch" }
+  },
+  "overview": {
+    "stationIndex": 0,
+    "id": "overview",
+    "cameraDesktop": { "pos": [19.5, 14.2, 20.5], "target": [0.0, 1.8, -0.4] },
+    "mobileDistanceMultiplier": 1.24,
+    "mobileTargetOffsetY": -1.1,
+    "copy": {
+      "zh": {
+        "shortLabel": "全島總覽",
+        "title": "ChillPark 微縮主嶼",
+        "summary": "六座建築地標立於玄武岩海島，隨日夜與四季靜靜呼吸。",
+        "cta": "探索六大地標"
+      },
+      "en": {
+        "shortLabel": "Overview",
+        "title": "ChillPark Island",
+        "summary": "Six architectural landmarks resting on a basalt sanctuary, shifting softly with tide, light, and season.",
+        "cta": "Explore Landmarks"
+      }
+    }
+  },
+  "landmarks": [
+    {
+      "stationIndex": 1,
+      "id": "hq",
+      "route": "/",
+      "collection": "Col_Landmark_HQ",
+      "tier": "crown",
+      "threePos": [0.4, 2.55, 0.2],
+      "blenderPos": [0.4, -0.2, 2.55],
+      "footprint": [6.8, 5.2],
+      "peakY": 6.2,
+      "hitbox": { "center": [0.4, 4.35, 0.2], "size": [7.2, 3.8, 5.6] },
+      "meltZone": [0.4, 2.55, 0.2, 3.8],
+      "cameraDesktop": { "pos": [7.6, 6.2, 7.8], "target": [0.4, 3.6, 0.2] },
+      "mobileDistanceMultiplier": 1.18,
+      "pivots": [
+        { "name": "Pivot_HQ_GlassDoor", "threePos": [0.4, 3.65, 2.15], "blenderPos": [0.4, -2.15, 3.65], "motion": "slide_x", "amplitude": 1.35 },
+        { "name": "Pivot_HQ_Beacon", "threePos": [2.2, 5.65, -0.8], "blenderPos": [2.2, 0.8, 5.65], "motion": "spin_y", "amplitude": 6.283185 }
+      ],
+      "copy": {
+        "zh": {
+          "shortLabel": "主嶼指揮閣",
+          "title": "主嶼指揮閣",
+          "summary": "懸挑雪松屋簷俯瞰海灣，掌管全港泊車即時搜尋與路線比較。",
+          "mechanicLabel": "展開玻璃廳與海港風標",
+          "cta": "前往 ChillPark ↗"
+        },
+        "en": {
+          "shortLabel": "ChillPark HQ",
+          "title": "ChillPark Main Pavilion",
+          "summary": "Cantilevered cedar eaves overlooking the cove — headquarters for Hong Kong live parking search.",
+          "mechanicLabel": "Slide Atrium & Sweep Vane",
+          "cta": "Open ChillPark ↗"
+        }
+      }
+    },
+    {
+      "stationIndex": 2,
+      "id": "jp",
+      "route": "/jp/",
+      "collection": "Col_Landmark_JP",
+      "tier": "ridge",
+      "threePos": [-7.6, 1.65, -2.2],
+      "blenderPos": [-7.6, 2.2, 1.65],
+      "footprint": [5.4, 4.6],
+      "peakY": 5.5,
+      "hitbox": { "center": [-7.6, 3.55, -2.2], "size": [6.0, 4.0, 5.2] },
+      "meltZone": [-7.6, 1.65, -2.2, 4.4],
+      "cameraDesktop": { "pos": [-13.8, 5.6, 4.4], "target": [-7.6, 2.8, -2.2] },
+      "mobileDistanceMultiplier": 1.18,
+      "pivots": [
+        { "name": "Pivot_JP_ShishiOdoshi", "threePos": [-9.1, 2.25, -0.75], "blenderPos": [-9.1, 0.75, 2.25], "motion": "tip_z", "amplitude": -0.56 },
+        { "name": "Pivot_JP_RopewayCar", "threePos": [-7.6, 4.85, -3.55], "blenderPos": [-7.6, 3.55, 4.85], "motion": "glide_x", "amplitude": 1.6 }
+      ],
+      "copy": {
+        "zh": {
+          "shortLabel": "仙台藏王湯屋",
+          "title": "仙台・藏王湯屋",
+          "summary": "檜木飛簷映照火山露天湯池，收錄東北雪國行程與選宿手冊。",
+          "mechanicLabel": "傾倒鹿威與啟動纜車",
+          "cta": "打開冬日旅程手冊 ↗"
+        },
+        "en": {
+          "shortLabel": "Sendai Onsen",
+          "title": "Sendai & Zao Onsen Pavilion",
+          "summary": "Sweeping cedar eaves over a volcanic rotenburo pool, housing the Tohoku winter journey and hotel guide.",
+          "mechanicLabel": "Tip Shishi-Odoshi & Glide Ropeway",
+          "cta": "Open Trip Guide ↗"
+        }
+      }
+    },
+    {
+      "stationIndex": 3,
+      "id": "ielts8",
+      "route": "/ielts8/",
+      "collection": "Col_Landmark_IELTS",
+      "tier": "apex",
+      "threePos": [-3.8, 3.1, -6.4],
+      "blenderPos": [-3.8, 6.4, 3.1],
+      "footprint": [3.8, 3.8],
+      "peakY": 9.8,
+      "hitbox": { "center": [-3.8, 6.45, -6.4], "size": [4.4, 6.9, 4.4] },
+      "meltZone": [-3.8, 3.1, -6.4, 2.6],
+      "cameraDesktop": { "pos": [2.4, 8.2, -0.6], "target": [-3.8, 6.2, -6.4] },
+      "mobileDistanceMultiplier": 1.2,
+      "pivots": [
+        { "name": "Pivot_IELTS_Louvers_L", "threePos": [-4.75, 5.85, -4.65], "blenderPos": [-4.75, 4.65, 5.85], "motion": "swing_y", "amplitude": -0.78 },
+        { "name": "Pivot_IELTS_Louvers_R", "threePos": [-2.85, 5.85, -4.65], "blenderPos": [-2.85, 4.65, 5.85], "motion": "swing_y", "amplitude": 0.78 },
+        { "name": "Pivot_IELTS_Armillary", "threePos": [-3.8, 8.95, -6.4], "blenderPos": [-3.8, 6.4, 8.95], "motion": "spin_y", "amplitude": 6.283185 }
+      ],
+      "copy": {
+        "zh": {
+          "shortLabel": "學術書塔",
+          "title": "學術書塔",
+          "summary": "洞石與垂木交織的島嶼燈塔，每日十分鐘精進 IELTS 8.0 詞彙與寫作。",
+          "mechanicLabel": "開啟百葉書窗與渾儀",
+          "cta": "進入每日詞彙訓練 ↗"
+        },
+        "en": {
+          "shortLabel": "Library Tower",
+          "title": "IELTS 8 Archival Tower",
+          "summary": "Travertine and vertical-cedar campanile crowned by an armillary beacon for daily IELTS 8.0 study.",
+          "mechanicLabel": "Open Louvers & Spin Armillary",
+          "cta": "Open Study Folio ↗"
+        }
+      }
+    },
+    {
+      "stationIndex": 4,
+      "id": "1takepass",
+      "route": "/1takepass/",
+      "collection": "Col_Landmark_1TP",
+      "tier": "ridge",
+      "threePos": [7.8, 1.65, -2.6],
+      "blenderPos": [7.8, 2.6, 1.65],
+      "footprint": [6.0, 4.4],
+      "peakY": 5.4,
+      "hitbox": { "center": [7.8, 3.45, -2.6], "size": [6.4, 3.9, 4.8] },
+      "meltZone": [7.8, 1.65, -2.6, 3.2],
+      "cameraDesktop": { "pos": [14.8, 5.8, 3.8], "target": [7.8, 3.0, -2.6] },
+      "mobileDistanceMultiplier": 1.18,
+      "pivots": [
+        { "name": "Pivot_1TP_Car", "threePos": [7.8, 3.18, -2.6], "blenderPos": [7.8, 2.6, 3.18], "motion": "arc_car", "amplitude": 1.0 },
+        { "name": "Pivot_1TP_SignalGantry", "threePos": [8.6, 4.25, -1.65], "blenderPos": [8.6, 1.65, 4.25], "motion": "signal_cycle", "amplitude": 1.0 }
+      ],
+      "copy": {
+        "zh": {
+          "shortLabel": "駕考天橋館",
+          "title": "都市駕考天橋館",
+          "summary": "弧形洞石高架橋橫越東岸岩隙，收錄三百題 1A 自動波筆試與路標庫。",
+          "mechanicLabel": "轉綠燈並駛過天橋",
+          "cta": "開始 1A 筆試練習 ↗"
+        },
+        "en": {
+          "shortLabel": "Driving Overpass",
+          "title": "Urban Driving Overpass",
+          "summary": "Curved travertine hillside flyover and glazed study lounge with 300 HK 1A driving exam questions.",
+          "mechanicLabel": "Green Signal & Run Coupe",
+          "cta": "Start 1A Practice ↗"
+        }
+      }
+    },
+    {
+      "stationIndex": 5,
+      "id": "workout",
+      "route": "/workout/",
+      "collection": "Col_Landmark_Workout",
+      "tier": "waterfront",
+      "threePos": [6.8, 0.75, 4.4],
+      "blenderPos": [6.8, -4.4, 0.75],
+      "footprint": [5.0, 4.0],
+      "peakY": 4.5,
+      "hitbox": { "center": [6.8, 2.6, 4.4], "size": [5.4, 3.8, 4.4] },
+      "meltZone": [6.8, 0.75, 4.4, 2.8],
+      "cameraDesktop": { "pos": [12.6, 4.6, 10.6], "target": [6.8, 2.2, 4.4] },
+      "mobileDistanceMultiplier": 1.16,
+      "pivots": [
+        { "name": "Pivot_Workout_Skylight", "threePos": [6.8, 3.65, 4.05], "blenderPos": [6.8, -4.05, 3.65], "motion": "tilt_x", "amplitude": 0.49 },
+        { "name": "Pivot_Workout_Dial", "threePos": [6.8, 2.55, 5.75], "blenderPos": [6.8, -5.75, 2.55], "motion": "sweep_z", "amplitude": -6.283185 }
+      ],
+      "copy": {
+        "zh": {
+          "shortLabel": "日光健身室",
+          "title": "日光玻璃健身室",
+          "summary": "鋸齒天窗引入海岸晨光，以精準六十分鐘訓練計時器刻畫每日節奏。",
+          "mechanicLabel": "開啟鋸齒天窗與計時盤",
+          "cta": "啟動訓練計時器 ↗"
+        },
+        "en": {
+          "shortLabel": "Athletic Studio",
+          "title": "Sunlit Glass Athletic Studio",
+          "summary": "Sawtooth north-light studio cantilevered over the waterfront deck for 60-minute interval workouts.",
+          "mechanicLabel": "Open Skylight & Sweep Timer",
+          "cta": "Launch Workout Timer ↗"
+        }
+      }
+    },
+    {
+      "stationIndex": 6,
+      "id": "pillsreminder",
+      "route": "/pillsreminder/",
+      "collection": "Col_Landmark_Pills",
+      "tier": "waterfront",
+      "threePos": [-6.4, 0.75, 4.8],
+      "blenderPos": [-6.4, -4.8, 0.75],
+      "footprint": [4.6, 3.8],
+      "peakY": 4.6,
+      "hitbox": { "center": [-6.4, 2.65, 4.8], "size": [5.0, 4.0, 4.2] },
+      "meltZone": [-6.4, 0.75, 4.8, 3.0],
+      "cameraDesktop": { "pos": [-11.8, 4.4, 11.2], "target": [-6.4, 2.1, 4.8] },
+      "mobileDistanceMultiplier": 1.16,
+      "pivots": [
+        { "name": "Pivot_Pills_Vent_L", "threePos": [-6.85, 3.85, 4.8], "blenderPos": [-6.85, -4.8, 3.85], "motion": "tilt_z", "amplitude": 0.42 },
+        { "name": "Pivot_Pills_Vent_R", "threePos": [-5.95, 3.85, 4.8], "blenderPos": [-5.95, -4.8, 3.85], "motion": "tilt_z", "amplitude": -0.42 }
+      ],
+      "copy": {
+        "zh": {
+          "shortLabel": "草本溫室",
+          "title": "靜謐草本溫室",
+          "summary": "黑銅拱架覆蓋琉璃花房，以溫和清晰節律陪伴每日服藥與照護紀錄。",
+          "mechanicLabel": "升起溫室蝶翼天窗",
+          "cta": "檢視四日食藥表 ↗"
+        },
+        "en": {
+          "shortLabel": "Apothecary",
+          "title": "Botanical Apothecary Greenhouse",
+          "summary": "Ribbed bronze conservatory over a travertine reflection pond keeping calm daily medication logs.",
+          "mechanicLabel": "Lift Butterfly Ridge Vents",
+          "cta": "Open Dose Schedule ↗"
+        }
+      }
+    }
+  ],
+  "ambientPivots": [
+    { "name": "Pivot_Dock_Boat", "threePos": [2.2, 0.04, 10.2], "blenderPos": [2.2, -10.2, 0.04], "motion": "bob_water", "amplitude": 0.06 }
+  ]
+}

@@ -1,7 +1,8 @@
 node_modules/
-blender/renders_tmp/
-blender/*.blend1
-blender/__pycache__/
-blender/nordic_cabin_raw.glb
+dist/
 .DS_Store
-*.local
+*.blend1
+*.blend2
+__pycache__/
+blender/renders_tmp/
+blender/*_raw.glb

@@ -1,25 +1,18 @@
 {
-  "name": "chillpark-home-cabin",
+  "name": "chillpark-home-island",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "enrich": "node scripts/enrich-pipeline.mjs",
-    "enrich:atlas": "node scripts/enrich-pipeline.mjs --atlas-only",
-    "mcp:status": "node scripts/blender-mcp-bridge.mjs --status",
-    "mcp:audit": "node scripts/blender-mcp-bridge.mjs --audit-mesh",
-    "mcp:sync-cameras": "node scripts/blender-mcp-bridge.mjs --sync-cameras",
-    "mcp:fast-export": "node scripts/blender-mcp-bridge.mjs --fast-export"
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173"
   },
   "dependencies": {
     "meshoptimizer": "^1.3.0",
     "postprocessing": "^6.39.6",
-    "three": "^0.187.0",
-    "three-mesh-bvh": "^0.10.0"
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",
@@ -27,7 +20,8 @@
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
     "@types/three": "^0.187.0",
-    "typescript": "^7.0.2",
+    "sharp": "^0.34.5",
+    "typescript": "^5.9.3",
     "vite": "^8.4.1",
     "vite-plugin-glsl": "^1.6.4"
   }
