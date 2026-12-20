@@ -21,9 +21,9 @@ const PORTRAIT_MAX_FOV = 52;
 const LANDSCAPE_MAX_HEIGHT = 450;
 const LANDSCAPE_DIST_MULT = 1.08;
 
-const DESKTOP_CARD_SHIFT_X = 0.85;
-const LANDSCAPE_CARD_SHIFT_X = 0.9;
-const PORTRAIT_FOCUS_OFFSET_Y = -0.7;
+const DESKTOP_CARD_SHIFT_X = 0.35;
+const LANDSCAPE_CARD_SHIFT_X = 0.85;
+const PORTRAIT_FOCUS_OFFSET_Y = -0.65;
 
 const DESKTOP_ROTATE_SPEED = 0.72;
 const MOBILE_ROTATE_SPEED = 0.62;
@@ -113,7 +113,7 @@ export function createCameraRig(
   controls.minPolarAngle = 0.28;
   controls.maxPolarAngle = 1.38;
   controls.minDistance = 6.0;
-  controls.maxDistance = 44.0;
+  controls.maxDistance = 68.0;
 
   let viewportW = Math.max(1, domElement.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1440));
   let viewportH = Math.max(1, domElement.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 900));

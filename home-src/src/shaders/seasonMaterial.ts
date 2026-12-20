@@ -44,17 +44,20 @@ function buildSeasonColorFragment(isTerrain: boolean): string {
 float cpSnowMask = 0.0;
 float cpWetMask = 0.0;
 if ( uWeather.x > 0.004 ) {
-  float cpUpMask = smoothstep( 0.56, 0.86, vCpWorldNormal.y );
-  float cpSeaGuard = smoothstep( 0.08, 0.36, vCpWorldPos.y );
-  float cpEdgeNoise = 0.055 * sin( vCpWorldPos.x * 2.7 + vCpWorldPos.z * 2.3 );
+  float cpUpMask = smoothstep( 0.54, 0.84, vCpWorldNormal.y );
+  float cpSeaGuard = smoothstep( 0.10, 0.40, vCpWorldPos.y );
+  float cpEdgeNoise = 0.075 * sin( vCpWorldPos.x * 2.4 + vCpWorldPos.z * 2.1 )
+                    + 0.045 * cos( vCpWorldPos.x * 5.3 - vCpWorldPos.z * 4.7 );
   float cpMelt = 0.0;
   for ( int i = 0; i < 6; i++ ) {
     vec3 dp = vCpWorldPos - uMeltZones[ i ].xyz;
-    float d2 = dot( dp, dp ) * uMeltZones[ i ].w + cpEdgeNoise;
-    cpMelt = max( cpMelt, smoothstep( 1.0, 0.22, d2 ) );
+    float d2 = dot( dp.xz, dp.xz ) * uMeltZones[ i ].w + ( dp.y * dp.y ) * ( uMeltZones[ i ].w * 0.28 ) + cpEdgeNoise;
+    cpMelt = max( cpMelt, smoothstep( 1.0, 0.28, d2 ) );
   }
   cpSnowMask = clamp( cpUpMask * cpSeaGuard * uWeather.x * ( 1.0 - cpMelt * 0.96 ), 0.0, 1.0 );
-  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.79, 0.84, 0.91 ), cpSnowMask );
+  float cpMeltRim = smoothstep( 0.12, 0.58, cpMelt ) * ( 1.0 - smoothstep( 0.68, 0.96, cpMelt ) ) * cpUpMask * uWeather.x;
+  diffuseColor.rgb *= mix( 1.0, 0.78, cpMeltRim );
+  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.76, 0.82, 0.90 ), cpSnowMask );
 }
 if ( uWeather.z > 0.004 ) {
   float cpUpWet = smoothstep( 0.22, 0.85, vCpWorldNormal.y );
@@ -83,8 +86,8 @@ float cpBakedAo = 1.0;
   #ifdef USE_LIGHTMAP
     vec3 cpLm = texture2D( lightMap, vLightMapUv ).rgb;
     cpBakedAo = mix( 1.0, cpLm.r, uBakedAOStrength );
-    vec3 cpDayIrr = cpLm.g * uDaySkyTint * uEnvWeights.x * 2.45;
-    vec3 cpWarmIrr = cpLm.b * uNightWarmTint * ( uEnvWeights.y + uEnvWeights.w ) * 2.85;
+    vec3 cpDayIrr = cpLm.g * uDaySkyTint * uEnvWeights.x * 2.35;
+    vec3 cpWarmIrr = cpLm.b * uNightWarmTint * ( uEnvWeights.y + uEnvWeights.w ) * 3.35;
     irradiance += ( cpDayIrr + cpWarmIrr ) * lightMapIntensity;
   #endif
   #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
@@ -123,9 +126,9 @@ vec3 cpGlassV = normalize( cameraPosition - vCpWorldPos );
 vec3 cpGlassN = normalize( vCpWorldNormal );
 if ( !gl_FrontFacing ) cpGlassN = -cpGlassN;
 float cpGlassF = pow( 1.0 - max( dot( cpGlassN, cpGlassV ), 0.0 ), 4.0 );
-vec3 cpSkyEdge = mix( uHorizonColor, uSkyMid, 0.45 ) * ( 0.45 + 0.55 * uWaterIrradiance );
-outgoingLight += cpSkyEdge * ( cpGlassF * 0.55 );
-diffuseColor.a = clamp( diffuseColor.a + cpGlassF * 0.36, 0.0, 0.96 );
+vec3 cpSkyEdge = mix( uHorizonColor, uSkyMid, 0.45 ) * ( 0.32 + 0.58 * uWaterIrradiance );
+outgoingLight += cpSkyEdge * ( cpGlassF * 0.34 );
+diffuseColor.a = clamp( diffuseColor.a + cpGlassF * 0.24, 0.0, 0.92 );
 #include <opaque_fragment>
 `;
 
@@ -187,9 +190,9 @@ function patchGlassMaterial(
   mat.aoMap = null;
 
   if (mat.name === 'Mat_Glass_LowIron') {
-    mat.roughness = 0.06;
-    mat.metalness = 0.05;
-    mat.opacity = 0.3;
+    mat.roughness = 0.05;
+    mat.metalness = 0.04;
+    mat.opacity = 0.16;
   } else if (mat.name === 'Mat_Water_Onsen') {
     mat.roughness = 0.09;
     mat.metalness = 0.04;

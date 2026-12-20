@@ -557,7 +557,11 @@ export function mountIslandHud(
         timeSlider.value = valStr;
       }
       for (let i = 0; i < TIME_PRESETS.length; i += 1) {
-        const isMatch = Math.abs(TIME_PRESETS[i].phase - clampedPhase) < 0.04;
+        const preset = TIME_PRESETS[i];
+        const isMatch =
+          preset.key === 'night'
+            ? clampedPhase >= 0.8 || clampedPhase < 0.14
+            : Math.abs(preset.phase - clampedPhase) < 0.05;
         presetBtns[i].classList.toggle('is-active', isMatch);
       }
     }

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta id="meta-theme-color" name="theme-color" content="#0c1118" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="ChillPark 微縮主嶼 3D — 六座建築地標立於玄武岩海島，隨日夜與四季靜靜呼吸。" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c1118'/%3E%3Cpath d='M5 23h22M8 21l4-4h8l4 4zM13 17V9h6v8' fill='none' stroke='%23e8b878' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <title>ChillPark · 微縮主嶼 3D</title>
+    <style>html,body{color:#f4efe6;background:#0c1118;height:100%;margin:0;font-family:Noto Sans TC,PingFang HK,-apple-system,sans-serif;overflow:hidden}#app-shell{background:#0c1118;width:100%;height:100dvh;position:fixed;inset:0;overflow:hidden}#island-canvas{width:100%;height:100%;display:block;position:absolute;inset:0}#lcp-preloader{z-index:90;opacity:1;background:radial-gradient(circle at 50% 42%,#162235 0%,#0c1118 68%,#080c12 100%);flex-direction:column;justify-content:center;align-items:center;gap:18px;padding:24px;transition:opacity .26s cubic-bezier(.22,1,.36,1);display:flex;position:fixed;inset:0}#lcp-preloader.is-hidden{opacity:0;pointer-events:none}.lcp-mark{width:128px;height:68px;display:block}.lcp-title{letter-spacing:.12em;color:#f4efe6;margin:0;font-family:Noto Serif TC,Songti TC,Georgia,serif;font-size:18px;font-weight:600}.lcp-track{background:#f4e4c824;border-radius:999px;width:148px;height:2px;overflow:hidden}#lcp-progress-fill{transform-origin:0;width:100%;height:100%;transform:scaleX(var(--p,.08));background:#e8b878;transition:transform .18s cubic-bezier(.22,1,.36,1)}@media (prefers-reduced-motion:reduce){#lcp-preloader,#lcp-progress-fill{transition:none}}</style>
+    <script type="module" crossorigin src="/home/assets/index-xb5j0V-y.js"></script>
+    <link rel="modulepreload" crossorigin href="/home/assets/vendor-three-core-Cz92Sknm.js">
+    <link rel="modulepreload" crossorigin href="/home/assets/vendor-three-addons-DrsaaTWP.js">
+    <link rel="modulepreload" crossorigin href="/home/assets/vendor-three-Drew2hq-.js">
+    <link rel="stylesheet" crossorigin href="/home/assets/index-zq6APzMH.css">
+  </head>
+  <body>
+    <div id="app-shell">
+      <canvas id="island-canvas" aria-label="ChillPark 微縮主嶼 3D 場景"></canvas>
+      <div id="hud-root"></div>
+    </div>
+    <div id="lcp-preloader" role="status" aria-live="polite" aria-label="正在載入 ChillPark 微縮主嶼">
+      <svg class="lcp-mark" viewBox="0 0 128 68" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M10 54H118M20 50L34 42H94L108 50Z" stroke="#f4efe6" stroke-opacity=".34" stroke-width="1.25" stroke-linejoin="round" />
+        <path d="M42 42V15H52V42" stroke="#f4efe6" stroke-opacity=".72" stroke-width="1.25" stroke-linejoin="round" />
+        <path d="M55 31H81M58 42V31H78V42" stroke="#e8b878" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M24 38L34 32L42 36M83 37C89 33 96 33 102 38" stroke="#f4efe6" stroke-opacity=".56" stroke-width="1.25" stroke-linecap="round" />
+        <circle cx="47" cy="11" r="2" stroke="#e8b878" stroke-width="1.25" />
+      </svg>
+      <p class="lcp-title">ChillPark 微縮主嶼</p>
+      <div class="lcp-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8">
+        <div id="lcp-progress-fill"></div>
+      </div>
+    </div>
+  </body>
+</html>

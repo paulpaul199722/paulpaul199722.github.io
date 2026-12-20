@@ -146,15 +146,16 @@ void main() {
   vec3 col = mix(bodyCol, reflCol, clamp(F * 0.92, 0.0, 0.94));
   col += uSunGlowColor * (sunGlitter * sunSpecVis) + vec3(0.68, 0.82, 1.0) * (moonGlitter * moonSpecVis);
 
-  // Shoreline foam & advancing tide ripples tinted by irradiance (never neon white at night)
-  float shoreMask = smoothstep(2.5, 0.0, openDist);
-  float ripple = sin(openDist * 5.8 - uTime * 2.2 + (n1.x + n2.y) * 2.4);
-  float microBreak = smoothstep(0.18, 0.82, 0.5 + 0.5 * (n1.y - n2.x));
-  float contactFoam = smoothstep(0.48, 0.0, openDist) * (0.70 + 0.30 * microBreak);
-  float tideFoam = smoothstep(0.68, 0.94, ripple) * shoreMask * (0.45 + 0.55 * microBreak) * 0.72;
-  float foam = clamp(contactFoam + tideFoam, 0.0, 1.0) * smoothstep(-0.35, 0.02, d);
-  vec3 foamTint = uHorizonColor * 0.34 + vec3(0.66) * uWaterIrradiance;
-  col = mix(col, foamTint, foam * 0.82);
+  // Organic lacy shoreline foam (normal-warped breakup, zero cartoon concentric rings)
+  float warp = (n1.x - n2.y) * 0.42 + (n1.y + n2.x) * 0.24;
+  float warpedDist = max(openDist + warp, 0.0);
+  float lacyNoise = smoothstep(0.28, 0.78, 0.5 + 0.5 * (n1.y - n2.x) + 0.32 * sin(vWorldPos.x * 1.9 - vWorldPos.z * 1.7 + uTime * 0.55));
+  float contactFoam = smoothstep(0.46, 0.0, warpedDist) * (0.42 + 0.58 * lacyNoise);
+  float whisperWave = smoothstep(0.76, 0.97, sin(warpedDist * 4.4 - uTime * 1.65 + warp * 4.2))
+                    * smoothstep(1.95, 0.12, openDist) * lacyNoise * 0.38;
+  float foam = clamp(contactFoam + whisperWave, 0.0, 1.0) * smoothstep(-0.32, 0.04, d);
+  vec3 foamTint = uHorizonColor * 0.42 + vec3(0.58) * uWaterIrradiance;
+  col = mix(col, foamTint, foam * 0.44);
 
   // Zero-seam radial fade into uHorizonColor before AgX tone mapping & sRGB encode
   float horizonFade = smoothstep(54.0, 228.0, distXZ);

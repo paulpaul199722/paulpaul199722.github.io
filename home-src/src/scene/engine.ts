@@ -135,6 +135,7 @@ export function createIslandEngine(
   let isBusy = false;
   let isIdle = false;
   let lastInputAt = performance.now();
+  let lastRenderedAt = performance.now();
   let idleAccum = 0;
   let smoothedFps = 60;
   let lastCalls = 0;
@@ -305,9 +306,10 @@ export function createIslandEngine(
     if (nextIdle) {
       idleAccum += rawDt;
       if (idleAccum < IDLE_STEP) return;
-      stepDt = Math.min(idleAccum, 0.1);
-      idleAccum %= IDLE_STEP;
+      idleAccum = Math.min(idleAccum - IDLE_STEP, IDLE_STEP * 0.5);
+      stepDt = Math.min(Math.max((now - lastRenderedAt) / 1000, 0.004), 0.1);
     }
+    lastRenderedAt = now;
 
     const frameMs = stepDt * 1000;
     const instFps = stepDt > 0.001 ? Math.min(120, 1 / stepDt) : 60;

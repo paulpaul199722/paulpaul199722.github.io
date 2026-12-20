@@ -8,8 +8,8 @@ export interface ParticleSystemController {
   dispose(): void;
 }
 
-const DRIFTERS_DESKTOP = 420;
-const DRIFTERS_MOBILE = 180;
+const DRIFTERS_DESKTOP = 210;
+const DRIFTERS_MOBILE = 96;
 const GLOW_DESKTOP = 160;
 const GLOW_MOBILE = 72;
 const VAPOR_DESKTOP = 84;
@@ -99,13 +99,13 @@ void main() {
     float flutterX = sin(ang) * 0.55 * wAutumn + cos(ang * 0.85) * 0.42 * wWinter + sin(ang * 0.9) * 0.45 * wSpring;
     float flutterZ = sin(ang * 2.0) * 0.28 * wAutumn + sin(ang * 0.85) * 0.42 * wWinter + cos(ang * 0.75) * 0.38 * wSpring;
 
-    vec2 drift = uWindDir * uTime * (0.28 + windStrength * 0.45) * (0.65 + speed * 0.5);
+    vec2 drift = uWindDir * uTime * (0.24 + windStrength * 0.38) * (0.65 + speed * 0.5);
     vec2 xz = aHomePos.xz + drift + vec2(flutterX, flutterZ);
-    xz.x = mod(xz.x + 15.0, 30.0) - 15.0;
-    xz.y = mod(xz.y + 13.0, 26.0) - 13.0;
+    xz.x = mod(xz.x + 11.5, 23.0) - 11.5;
+    xz.y = mod(xz.y + 9.5, 19.0) - 9.5;
     worldCenter = vec3(xz.x, yPos, xz.y);
 
-    float sz = baseScale * (0.13 * wSpring + 0.16 * wAutumn + 0.105 * wWinter) / max(seasonActive, 0.001);
+    float sz = baseScale * (0.082 * wSpring + 0.135 * wAutumn + 0.095 * wWinter) / max(seasonActive, 0.001);
     float spin = uTime * (1.7 + speed * 2.1) + phase * 12.56637;
     float cs = cos(spin);
     float sn = sin(spin);
@@ -158,7 +158,7 @@ void main() {
   vec2 sp = vec2(p.x * 1.15, p.y - 0.18 * sqrt(abs(p.x) + 0.001));
   float dSakura = length(sp * vec2(1.0, 0.86));
   float mSakura = 1.0 - smoothstep(0.56, 0.86, dSakura);
-  vec3 cSakura = mix(vec3(0.97, 0.67, 0.76), vec3(1.0, 0.94, 0.96), 1.0 - smoothstep(0.1, 0.75, dSakura));
+  vec3 cSakura = mix(vec3(0.94, 0.56, 0.70), vec3(0.99, 0.78, 0.86), 1.0 - smoothstep(0.1, 0.75, dSakura));
 
   // Autumn maple leaf silhouette SDF
   float aTheta = atan(p.y, p.x + 0.00001);
@@ -179,11 +179,12 @@ void main() {
 
   float shapeMask = mSakura * wSp + mMaple * wAu + mSnow * wWi;
   float rainAtten = 1.0 - uWeather.z * 0.45;
-  float alpha = shapeMask * smoothstep(0.02, 0.22, vSeasonActive) * rainAtten * 0.88;
+  float diurnalDim = mix(0.42, 0.86, clamp(uEnvWeights.x * 1.2 + 0.1, 0.0, 1.0));
+  float alpha = shapeMask * smoothstep(0.02, 0.22, vSeasonActive) * rainAtten * mix(diurnalDim, 0.78, wWi);
   if (alpha < 0.02) discard;
 
   vec3 baseCol = cSakura * wSp + cMaple * wAu + cSnow * wWi;
-  vec3 ambientLit = mix(uSkyMid * 0.55 + uNightWarmTint * 0.25, vec3(1.0), clamp(uEnvWeights.x * 1.15 + 0.15, 0.0, 1.0));
+  vec3 ambientLit = mix(uSkyMid * 0.48 + uNightWarmTint * 0.18, vec3(0.96), clamp(uEnvWeights.x * 1.1 + 0.12, 0.0, 1.0));
   gl_FragColor = vec4(baseCol * ambientLit, alpha);
 
   #include <tonemapping_fragment>
@@ -415,8 +416,8 @@ export function createParticleSystem(
   const group = new THREE.Group();
   group.name = 'CP_Particle_Pools';
 
-  const halfX = contract.island.widthX * 0.5 + 1.5;
-  const halfZ = contract.island.depthZ * 0.5 + 1.5;
+  const halfX = 11.5;
+  const halfZ = 9.5;
 
   const jpSpec = contract.landmarks.find((lm) => lm.id === 'jp');
   const hqSpec = contract.landmarks.find((lm) => lm.id === 'hq');

@@ -34,6 +34,7 @@ interface DiurnalStop {
   hearthIntensity: number;
   fogColor: THREE.Color;
   fogDensity: number;
+  envIntensity: number;
   emissiveScale: number;
   haloOpacity: number;
 }
@@ -41,32 +42,34 @@ interface DiurnalStop {
 const DIURNAL_STOPS: readonly DiurnalStop[] = [
   {
     phase: 0.0, // Midnight (N-NW Moonlight Rim)
-    keyColor: new THREE.Color('#8cafd4'),
-    keyIntensity: 0.65,
+    keyColor: new THREE.Color('#7ca3cf'),
+    keyIntensity: 0.52,
     elevDeg: 38,
     azimDeg: 215,
-    hemiSky: new THREE.Color('#1d3150'),
-    hemiGround: new THREE.Color('#0c1420'),
-    hemiIntensity: 0.15,
-    hearthIntensity: 5.2,
-    fogColor: new THREE.Color('#132033'),
-    fogDensity: 0.0092,
-    emissiveScale: 2.2,
-    haloOpacity: 0.48,
+    hemiSky: new THREE.Color('#192c4a'),
+    hemiGround: new THREE.Color('#09101a'),
+    hemiIntensity: 0.11,
+    hearthIntensity: 7.4,
+    fogColor: new THREE.Color('#0e192a'),
+    fogDensity: 0.0086,
+    envIntensity: 0.11,
+    emissiveScale: 2.75,
+    haloOpacity: 0.52,
   },
   {
     phase: 0.22, // Dawn (East Sunrise)
-    keyColor: new THREE.Color('#ffd2a6'),
-    keyIntensity: 1.6,
+    keyColor: new THREE.Color('#ffd0a0'),
+    keyIntensity: 1.65,
     elevDeg: 14,
     azimDeg: 82,
     hemiSky: new THREE.Color('#d9b59d'),
     hemiGround: new THREE.Color('#2d2524'),
-    hemiIntensity: 0.2,
-    hearthIntensity: 2.6,
+    hemiIntensity: 0.18,
+    hearthIntensity: 2.8,
     fogColor: new THREE.Color('#d6a17c'),
-    fogDensity: 0.0086,
-    emissiveScale: 1.15,
+    fogDensity: 0.008,
+    envIntensity: 0.36,
+    emissiveScale: 1.25,
     haloOpacity: 0.22,
   },
   {
@@ -77,42 +80,45 @@ const DIURNAL_STOPS: readonly DiurnalStop[] = [
     azimDeg: 38,
     hemiSky: new THREE.Color('#c8dff5'),
     hemiGround: new THREE.Color('#3c3a36'),
-    hemiIntensity: 0.28,
+    hemiIntensity: 0.26,
     hearthIntensity: 0.35,
     fogColor: new THREE.Color('#bfd5e6'),
-    fogDensity: 0.0054,
+    fogDensity: 0.005,
+    envIntensity: 0.66,
     emissiveScale: 0.25,
     haloOpacity: 0.0,
   },
   {
     phase: 0.76, // Golden Hour (W-SW Raking Amber)
-    keyColor: new THREE.Color('#ffa960'),
-    keyIntensity: 2.2,
+    keyColor: new THREE.Color('#ffa659'),
+    keyIntensity: 2.25,
     elevDeg: 14,
     azimDeg: 285,
     hemiSky: new THREE.Color('#e3a273'),
     hemiGround: new THREE.Color('#2c211d'),
-    hemiIntensity: 0.22,
-    hearthIntensity: 3.1,
+    hemiIntensity: 0.2,
+    hearthIntensity: 3.6,
     fogColor: new THREE.Color('#dc8e56'),
-    fogDensity: 0.0076,
-    emissiveScale: 1.4,
+    fogDensity: 0.0072,
+    envIntensity: 0.42,
+    emissiveScale: 1.55,
     haloOpacity: 0.28,
   },
   {
-    phase: 0.86, // Signature Twilight Blue Hour (NW Rim)
-    keyColor: new THREE.Color('#84a9d9'),
-    keyIntensity: 0.85,
+    phase: 0.86, // Signature Twilight Blue Hour (NW Rim vs 2450K Molten Gold)
+    keyColor: new THREE.Color('#7ca3d4'),
+    keyIntensity: 0.68,
     elevDeg: 20,
     azimDeg: 235,
-    hemiSky: new THREE.Color('#35527a'),
-    hemiGround: new THREE.Color('#171c26'),
-    hemiIntensity: 0.18,
-    hearthIntensity: 4.6,
-    fogColor: new THREE.Color('#2f4a6e'),
-    fogDensity: 0.0085,
-    emissiveScale: 1.88,
-    haloOpacity: 0.42,
+    hemiSky: new THREE.Color('#2a456b'),
+    hemiGround: new THREE.Color('#111620'),
+    hemiIntensity: 0.14,
+    hearthIntensity: 6.2,
+    fogColor: new THREE.Color('#233a59'),
+    fogDensity: 0.008,
+    envIntensity: 0.18,
+    emissiveScale: 2.38,
+    haloOpacity: 0.46,
   },
 ];
 
@@ -411,6 +417,10 @@ export function createIslandLighting(
     const baseFog =
       stopA.fogDensity + (stopB.fogDensity - stopA.fogDensity) * t;
     fog.density = baseFog + clampedMist * 0.0085;
+
+    // Modulate PMREM RoomEnvironment IBL per diurnal stop so Twilight/Midnight keep crisp chiaroscuro
+    scene.environmentIntensity =
+      stopA.envIntensity + (stopB.envIntensity - stopA.envIntensity) * t;
 
     currentEmissiveScale =
       stopA.emissiveScale + (stopB.emissiveScale - stopA.emissiveScale) * t;

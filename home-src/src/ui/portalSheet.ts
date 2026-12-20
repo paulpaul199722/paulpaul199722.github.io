@@ -262,6 +262,7 @@ export function createPortalSheet(
         titleEl.textContent = copy.title;
         routeEl.textContent = spec.route;
         summaryEl.textContent = copy.summary;
+        replayLabelEl.textContent = copy.mechanicLabel || strings.portal.replayMechanic;
         replayBtn.setAttribute('title', copy.mechanicLabel);
         replayBtn.setAttribute(
           'aria-label',

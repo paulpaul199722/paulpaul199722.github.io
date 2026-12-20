@@ -59,9 +59,9 @@
   "overview": {
     "stationIndex": 0,
     "id": "overview",
-    "cameraDesktop": { "pos": [19.5, 14.2, 20.5], "target": [0.0, 1.8, -0.4] },
-    "mobileDistanceMultiplier": 1.24,
-    "mobileTargetOffsetY": -1.1,
+    "cameraDesktop": { "pos": [22.8, 10.6, 23.6], "target": [0.0, 2.75, -0.6] },
+    "mobileDistanceMultiplier": 1.76,
+    "mobileTargetOffsetY": -0.75,
     "copy": {
       "zh": {
         "shortLabel": "全島總覽",
@@ -88,10 +88,10 @@
       "blenderPos": [0.4, -0.2, 2.55],
       "footprint": [6.8, 5.2],
       "peakY": 6.2,
-      "hitbox": { "center": [0.4, 4.35, 0.2], "size": [7.2, 3.8, 5.6] },
-      "meltZone": [0.4, 2.55, 0.2, 3.8],
-      "cameraDesktop": { "pos": [7.6, 6.2, 7.8], "target": [0.4, 3.6, 0.2] },
-      "mobileDistanceMultiplier": 1.18,
+      "hitbox": { "center": [0.4, 4.15, 0.2], "size": [6.4, 3.3, 4.8] },
+      "meltZone": [0.4, 2.55, 0.2, 5.8],
+      "cameraDesktop": { "pos": [5.0, 6.2, 9.6], "target": [0.4, 3.85, 0.2] },
+      "mobileDistanceMultiplier": 1.26,
       "pivots": [
         { "name": "Pivot_HQ_GlassDoor", "threePos": [0.4, 3.65, 2.15], "blenderPos": [0.4, -2.15, 3.65], "motion": "slide_x", "amplitude": 1.35 },
         { "name": "Pivot_HQ_Beacon", "threePos": [2.2, 5.65, -0.8], "blenderPos": [2.2, 0.8, 5.65], "motion": "spin_y", "amplitude": 6.283185 }
@@ -124,9 +124,9 @@
       "footprint": [5.4, 4.6],
       "peakY": 5.5,
       "hitbox": { "center": [-7.6, 3.55, -2.2], "size": [6.0, 4.0, 5.2] },
-      "meltZone": [-7.6, 1.65, -2.2, 4.4],
-      "cameraDesktop": { "pos": [-13.8, 5.6, 4.4], "target": [-7.6, 2.8, -2.2] },
-      "mobileDistanceMultiplier": 1.18,
+      "meltZone": [-7.6, 1.65, -2.2, 6.2],
+      "cameraDesktop": { "pos": [-13.4, 5.8, 4.2], "target": [-7.6, 3.15, -2.2] },
+      "mobileDistanceMultiplier": 1.24,
       "pivots": [
         { "name": "Pivot_JP_ShishiOdoshi", "threePos": [-9.1, 2.25, -0.75], "blenderPos": [-9.1, 0.75, 2.25], "motion": "tip_z", "amplitude": -0.56 },
         { "name": "Pivot_JP_RopewayCar", "threePos": [-7.6, 4.85, -3.55], "blenderPos": [-7.6, 3.55, 4.85], "motion": "glide_x", "amplitude": 1.6 }
@@ -159,9 +159,9 @@
       "footprint": [3.8, 3.8],
       "peakY": 9.8,
       "hitbox": { "center": [-3.8, 6.45, -6.4], "size": [4.4, 6.9, 4.4] },
-      "meltZone": [-3.8, 3.1, -6.4, 2.6],
-      "cameraDesktop": { "pos": [2.4, 8.2, -0.6], "target": [-3.8, 6.2, -6.4] },
-      "mobileDistanceMultiplier": 1.2,
+      "meltZone": [-3.8, 3.1, -6.4, 4.5],
+      "cameraDesktop": { "pos": [5.6, 9.4, 3.8], "target": [-3.8, 6.3, -6.4] },
+      "mobileDistanceMultiplier": 1.28,
       "pivots": [
         { "name": "Pivot_IELTS_Louvers_L", "threePos": [-4.75, 5.85, -4.65], "blenderPos": [-4.75, 4.65, 5.85], "motion": "swing_y", "amplitude": -0.78 },
         { "name": "Pivot_IELTS_Louvers_R", "threePos": [-2.85, 5.85, -4.65], "blenderPos": [-2.85, 4.65, 5.85], "motion": "swing_y", "amplitude": 0.78 },
@@ -195,9 +195,9 @@
       "footprint": [6.0, 4.4],
       "peakY": 5.4,
       "hitbox": { "center": [7.8, 3.45, -2.6], "size": [6.4, 3.9, 4.8] },
-      "meltZone": [7.8, 1.65, -2.6, 3.2],
-      "cameraDesktop": { "pos": [14.8, 5.8, 3.8], "target": [7.8, 3.0, -2.6] },
-      "mobileDistanceMultiplier": 1.18,
+      "meltZone": [7.8, 1.65, -2.6, 5.4],
+      "cameraDesktop": { "pos": [14.4, 6.0, 4.4], "target": [7.8, 3.1, -2.6] },
+      "mobileDistanceMultiplier": 1.24,
       "pivots": [
         { "name": "Pivot_1TP_Car", "threePos": [7.8, 3.18, -2.6], "blenderPos": [7.8, 2.6, 3.18], "motion": "arc_car", "amplitude": 1.0 },
         { "name": "Pivot_1TP_SignalGantry", "threePos": [8.6, 4.25, -1.65], "blenderPos": [8.6, 1.65, 4.25], "motion": "signal_cycle", "amplitude": 1.0 }
@@ -230,9 +230,9 @@
       "footprint": [5.0, 4.0],
       "peakY": 4.5,
       "hitbox": { "center": [6.8, 2.6, 4.4], "size": [5.4, 3.8, 4.4] },
-      "meltZone": [6.8, 0.75, 4.4, 2.8],
-      "cameraDesktop": { "pos": [12.6, 4.6, 10.6], "target": [6.8, 2.2, 4.4] },
-      "mobileDistanceMultiplier": 1.16,
+      "meltZone": [6.8, 0.75, 4.4, 4.8],
+      "cameraDesktop": { "pos": [13.2, 5.0, 11.4], "target": [6.8, 2.3, 4.4] },
+      "mobileDistanceMultiplier": 1.22,
       "pivots": [
         { "name": "Pivot_Workout_Skylight", "threePos": [6.8, 3.65, 4.05], "blenderPos": [6.8, -4.05, 3.65], "motion": "tilt_x", "amplitude": 0.49 },
         { "name": "Pivot_Workout_Dial", "threePos": [6.8, 2.55, 5.75], "blenderPos": [6.8, -5.75, 2.55], "motion": "sweep_z", "amplitude": -6.283185 }
@@ -265,9 +265,9 @@
       "footprint": [4.6, 3.8],
       "peakY": 4.6,
       "hitbox": { "center": [-6.4, 2.65, 4.8], "size": [5.0, 4.0, 4.2] },
-      "meltZone": [-6.4, 0.75, 4.8, 3.0],
-      "cameraDesktop": { "pos": [-11.8, 4.4, 11.2], "target": [-6.4, 2.1, 4.8] },
-      "mobileDistanceMultiplier": 1.16,
+      "meltZone": [-6.4, 0.75, 4.8, 5.0],
+      "cameraDesktop": { "pos": [-12.4, 4.8, 11.8], "target": [-6.4, 2.2, 4.8] },
+      "mobileDistanceMultiplier": 1.22,
       "pivots": [
         { "name": "Pivot_Pills_Vent_L", "threePos": [-6.85, 3.85, 4.8], "blenderPos": [-6.85, -4.8, 3.85], "motion": "tilt_z", "amplitude": 0.42 },
         { "name": "Pivot_Pills_Vent_R", "threePos": [-5.95, 3.85, 4.8], "blenderPos": [-5.95, -4.8, 3.85], "motion": "tilt_z", "amplitude": -0.42 }

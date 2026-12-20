@@ -729,19 +729,19 @@ def build(contract: dict) -> list[bpy.types.Object]:
 
     created: list[bpy.types.Object] = []
 
-    # 3 Sculpted Japanese Black Pines (NW & West ridges)
+    # 3 Sculpted Japanese Black Pines (NW & West ridges, keeping Onsen focus sightline 100% open)
     pines = [
         ("BlackPine_NW", (-10.8, 5.2, 1.65), 3.35, (0.52, -0.36)),
         ("BlackPine_Apex", (-1.0, 8.8, 3.10), 3.20, (0.44, -0.28)),
-        ("BlackPine_West", (-9.8, -0.8, 1.65), 2.75, (-0.48, -0.24)),
+        ("BlackPine_West", (-10.8, 3.4, 1.65), 2.55, (-0.42, 0.24)),
     ]
     for idx, (stem, pos, h, lean) in enumerate(pines):
         created.extend(_build_sculpted_tree(idx + 1, stem, pos, h, lean, "pine", col_props, col_foliage))
 
-    # 2 Specimen Sakura / Maple Trees (SW Apothecary cove & East ridge garden)
+    # 2 Specimen Sakura / Maple Trees (SW cove outer rim & NE ridge behind 1TakePass overpass)
     specimens = [
-        ("Sakura_SW", (-9.2, -3.5, 0.75), 2.65, (-0.42, 0.22), "sakura"),
-        ("Maple_East", (10.8, -0.2, 1.65), 2.70, (0.34, -0.26), "maple"),
+        ("Sakura_SW", (-9.9, -5.8, 0.75), 2.50, (-0.36, -0.18), "sakura"),
+        ("Maple_East", (10.6, 4.4, 1.65), 2.75, (0.30, 0.24), "maple"),
     ]
     for idx, (stem, pos, h, lean, sp) in enumerate(specimens):
         created.extend(_build_sculpted_tree(idx + 10, stem, pos, h, lean, sp, col_props, col_foliage))
