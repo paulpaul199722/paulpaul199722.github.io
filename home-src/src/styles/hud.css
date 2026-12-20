@@ -1520,6 +1520,11 @@
   overflow-wrap: anywhere;
 }
 
+.micro-card[hidden],
+.codex-story-jump[hidden] {
+  display: none;
+}
+
 .micro-card.is-active {
   border-color: var(--hud-border-strong);
   background: rgba(232, 184, 120, 0.1);
@@ -1649,6 +1654,16 @@
     top: calc(54px + env(safe-area-inset-top));
   }
 
+  #hud-toast,
+  .hud-toast {
+    font-size: 12px;
+    max-width: calc(100vw - 24px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 8px 14px;
+  }
+
   .hud-dock {
     inset: auto 0 0 0;
     display: flex;
@@ -1768,7 +1783,7 @@
     bottom: 0;
     width: 100%;
     max-width: 100%;
-    max-height: 78dvh;
+    max-height: calc(62dvh + 32px);
     display: flex;
     flex-direction: column;
     border-radius: 20px 20px 0 0;
@@ -1790,7 +1805,7 @@
   .portal-sheet-body {
     padding: 4px 16px calc(16px + env(safe-area-inset-bottom));
     gap: 12px;
-    max-height: 78dvh;
+    max-height: 62dvh;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -1968,7 +1983,7 @@
     flex-direction: row;
     flex-wrap: nowrap;
     gap: 6px;
-    padding: 0;
+    padding: 0 18px 0 0;
     border: 0;
     border-radius: 0;
     background: none;
@@ -1978,6 +1993,12 @@
     scroll-snap-type: x mandatory;
     touch-action: pan-x;
     scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(
+      to right,
+      #000 calc(100% - 18px),
+      transparent
+    );
+    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
   }
 
   .hud-rail::-webkit-scrollbar {
