@@ -301,6 +301,12 @@ def _build_landmark_1tp(contract: dict) -> list[bpy.types.Object]:
         v_tail.extend(ck.add_box(bm_car, (0.022, 0.10, 0.042), (-0.588, hy, 0.132)))
     ck.paint_verts_color(bm_car, v_tail, "#B83227")
 
+    # Scale coupe proportionally to HK Bus (0.88x0.28m) & Taxi (0.60x0.25m) while keeping tires flush at z=-0.06m
+    for v in bm_car.verts:
+        v.co.x *= 0.58
+        v.co.y *= 0.56
+        v.co.z = -0.06 + (v.co.z + 0.06) * 0.62
+
     car_body = ck.bmesh_to_object(bm_car, "Pivot_1TP_Car_Body", "Mat_Miniature_Enamel", col_pivots, bevel_width=0.0)
     if car_body.data.color_attributes and "Color" in car_body.data.color_attributes:
         car_body.data.color_attributes.active_color = car_body.data.color_attributes["Color"]
@@ -310,6 +316,10 @@ def _build_landmark_1tp(contract: dict) -> list[bpy.types.Object]:
     bm_head = bmesh.new()
     for hy in (-0.16, 0.16):
         ck.add_box(bm_head, (0.025, 0.09, 0.045), (0.588, hy, 0.125))
+    for v in bm_head.verts:
+        v.co.x *= 0.58
+        v.co.y *= 0.56
+        v.co.z = -0.06 + (v.co.z + 0.06) * 0.62
     car_head = ck.bmesh_to_object(bm_head, "Emissive_1TP_CarHeadlights", "Mat_Emissive_Warm", col_emissive)
     objs.append(_attach_to_pivot(car_head, piv_car))
 

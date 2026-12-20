@@ -56,6 +56,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--smoke-test", action="store_true", help="Build fast smoke scene when builders are absent")
     parser.add_argument("--skip-optimize", action="store_true", help="Do not auto-invoke scripts/optimize-glb.mjs")
     parser.add_argument("--skip-renders", action="store_true", help="Skip 6 Cycles AgX beauty preview shots")
+    parser.add_argument("--skip-bake", action="store_true", help="Reuse existing island_lightmap_raw.png without rebaking")
     parser.add_argument("--bake-size", type=int, default=0, help="Override lightmap bake resolution")
     return parser.parse_args(argv)
 
@@ -1228,7 +1229,10 @@ def main() -> None:
     contract = build_all(smoke_test=args.smoke_test)
     run_gate_a_audit(contract)
     baked_objs = build_dual_uv_atlas(contract)
-    bake_three_channel_lightmap(contract, baked_objs, bake_size=bake_size, smoke_test=args.smoke_test)
+    if not args.skip_bake:
+        bake_three_channel_lightmap(contract, baked_objs, bake_size=bake_size, smoke_test=args.smoke_test)
+    else:
+        print("[Bake] --skip-bake active: reusing existing renders_tmp/island_lightmap_raw.png")
     if not args.skip_renders:
         render_beauty_shots(contract, smoke_test=args.smoke_test)
     restore_cutaway_roof_pivots(contract)

@@ -200,7 +200,7 @@
       "cameraDesktop": { "pos": [14.4, 6.0, 4.4], "target": [7.8, 3.1, -2.6] },
       "mobileDistanceMultiplier": 1.24,
       "pivots": [
-        { "name": "Pivot_1TP_Car", "threePos": [7.8, 3.18, -2.6], "blenderPos": [7.8, 2.6, 3.18], "motion": "arc_car", "amplitude": 1.0 },
+        { "name": "Pivot_1TP_Car", "threePos": [7.8, 3.18, -2.92], "blenderPos": [7.8, 2.92, 3.18], "motion": "arc_car", "amplitude": 1.0 },
         { "name": "Pivot_1TP_SignalGantry", "threePos": [8.6, 4.25, -1.65], "blenderPos": [8.6, 1.65, 4.25], "motion": "signal_cycle", "amplitude": 1.0 }
       ],
       "copy": {
