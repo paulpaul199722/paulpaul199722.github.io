@@ -1,3 +1,4 @@
+import worldContractJson from '../../world_contract.json';
 import type {
   AudioState,
   InteractionMode,
@@ -5,11 +6,18 @@ import type {
   LangCode,
   QualityTier,
   SeasonIndex,
+  VinylMood,
   WeatherSnapshot,
   WorldState,
 } from '../types/world';
 
 export type StateListener = (state: WorldState, prev: WorldState) => void;
+
+export interface CodexDiscoveryResult {
+  isNew: boolean;
+  completedNow: boolean;
+  total: number;
+}
 
 export interface WorldStore {
   getState(): WorldState;
@@ -28,6 +36,15 @@ export interface WorldStore {
   setWeatherSyncEnabled(enabled: boolean): void;
   setWeather(snap: WeatherSnapshot): void;
   setAudioState(audioState: AudioState): void;
+  setCutaway(open: boolean): void;
+  toggleCutaway(): boolean;
+  setCinemaTour(active: boolean): void;
+  toggleCinemaTour(): boolean;
+  discoverCodex(id: string): CodexDiscoveryResult;
+  resetCodex(): void;
+  setActiveCodex(id: string | null): void;
+  setMusicMood(mood: VinylMood | null): void;
+  setFireworksActive(active: boolean): void;
 }
 
 interface StoredPrefs {
@@ -37,9 +54,16 @@ interface StoredPrefs {
 }
 
 const PREFS_KEY = 'chillpark_home_prefs_v1';
+const CODEX_KEY = 'chillpark_codex_v2';
 const DEFAULT_TIME_PHASE = 0.86;
 const SEASON_SNAP_EPS = 0.001;
 const SEASON_RATE = 3.6;
+
+const VALID_CODEX_IDS: readonly string[] = Array.isArray(worldContractJson.codexProps)
+  ? worldContractJson.codexProps.map((prop) => prop.id)
+  : [];
+const VALID_CODEX_ID_SET: ReadonlySet<string> = new Set(VALID_CODEX_IDS);
+const TOTAL_CODEX_COUNT = VALID_CODEX_IDS.length;
 
 const STATION_TO_LANDMARK: readonly (LandmarkId | null)[] = [
   null,
@@ -81,6 +105,80 @@ function parseStation(raw: string | null): number | null {
   return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null;
 }
 
+function parseBoolFlag(raw: string | null): boolean | null {
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  return null;
+}
+
+function parseCodexCount(raw: string | null): number | null {
+  if (raw === null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= TOTAL_CODEX_COUNT ? n : null;
+}
+
+function isVinylMood(v: unknown): v is VinylMood {
+  return v === 'hearth' || v === 'rain' || v === 'lofi';
+}
+
+function sanitizeCodexIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (typeof item === 'string' && VALID_CODEX_ID_SET.has(item) && !seen.has(item)) {
+      seen.add(item);
+      clean.push(item);
+    }
+  }
+  return clean;
+}
+
+function readStoredCodex(): string[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(CODEX_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return sanitizeCodexIds(parsed);
+    if (parsed && typeof parsed === 'object') {
+      const record = parsed as Record<string, unknown>;
+      if (Array.isArray(record.found)) return sanitizeCodexIds(record.found);
+      if (Array.isArray(record.discoveredIds)) return sanitizeCodexIds(record.discoveredIds);
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredCodex(ids: readonly string[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      CODEX_KEY,
+      JSON.stringify({
+        v: 2,
+        found: ids,
+        celebrated: TOTAL_CODEX_COUNT > 0 && ids.length >= TOTAL_CODEX_COUNT,
+        updatedAt: Date.now(),
+      }),
+    );
+  } catch {
+    // Ignore private-mode / quota errors silently
+  }
+}
+
+function removeStoredCodex(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(CODEX_KEY);
+  } catch {
+    // Ignore private-mode / storage errors silently
+  }
+}
+
 function readStoredPrefs(): StoredPrefs {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return {};
@@ -113,9 +211,21 @@ function readQueryOverrides(): {
   timePhase: number | null;
   season: SeasonIndex | null;
   station: number | null;
+  cutaway: boolean | null;
+  cinemaTour: boolean | null;
+  codexCount: number | null;
 } {
   if (typeof window === 'undefined' || !window.location) {
-    return { quality: null, lang: null, timePhase: null, season: null, station: null };
+    return {
+      quality: null,
+      lang: null,
+      timePhase: null,
+      season: null,
+      station: null,
+      cutaway: null,
+      cinemaTour: null,
+      codexCount: null,
+    };
   }
   const params = new URLSearchParams(window.location.search);
   const qQuality = params.get('quality');
@@ -129,6 +239,9 @@ function readQueryOverrides(): {
     timePhase: Number.isFinite(parsedTime) ? wrapPhase(parsedTime) : null,
     season: parseSeason(params.get('season')),
     station: parseStation(params.get('station')),
+    cutaway: parseBoolFlag(params.get('cutaway')),
+    cinemaTour: parseBoolFlag(params.get('tour')),
+    codexCount: parseCodexCount(params.get('codex')),
   };
 }
 
@@ -160,6 +273,10 @@ export function createWorldStore(
   const targetSeason: SeasonIndex = query.season ?? stored.targetSeason ?? 0;
   const initialStation = query.station ?? 0;
   const initialFocused = STATION_TO_LANDMARK[initialStation] ?? null;
+  const initialDiscovered =
+    query.codexCount !== null
+      ? VALID_CODEX_IDS.slice(0, query.codexCount)
+      : readStoredCodex();
   const motionMql =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -188,6 +305,12 @@ export function createWorldStore(
       pillsreminder: 0,
     },
     reducedMotion: motionMql ? motionMql.matches : false,
+    cutaway: query.cutaway ?? false,
+    cinemaTour: query.cinemaTour ?? false,
+    discoveredIds: initialDiscovered,
+    activeCodexId: null,
+    musicMood: null,
+    fireworksActive: false,
   };
 
   const listeners = new Set<StateListener>();
@@ -363,6 +486,72 @@ export function createWorldStore(
     setAudioState(audioState: AudioState): void {
       if (state.audioState === audioState) return;
       commit({ ...state, audioState });
+    },
+
+    setCutaway(open: boolean): void {
+      const next = Boolean(open);
+      if (Boolean(state.cutaway) === next) return;
+      commit({ ...state, cutaway: next });
+    },
+
+    toggleCutaway(): boolean {
+      const next = !state.cutaway;
+      commit({ ...state, cutaway: next });
+      return next;
+    },
+
+    setCinemaTour(active: boolean): void {
+      const next = Boolean(active);
+      if (Boolean(state.cinemaTour) === next) return;
+      commit({ ...state, cinemaTour: next });
+    },
+
+    toggleCinemaTour(): boolean {
+      const next = !state.cinemaTour;
+      commit({ ...state, cinemaTour: next });
+      return next;
+    },
+
+    discoverCodex(id: string): CodexDiscoveryResult {
+      const current = state.discoveredIds ?? [];
+      if (!VALID_CODEX_ID_SET.has(id) || current.includes(id)) {
+        return { isNew: false, completedNow: false, total: current.length };
+      }
+      const prevTotal = current.length;
+      const nextDiscovered = [...current, id];
+      const total = nextDiscovered.length;
+      const completedNow =
+        TOTAL_CODEX_COUNT > 0 &&
+        prevTotal === TOTAL_CODEX_COUNT - 1 &&
+        total === TOTAL_CODEX_COUNT;
+      writeStoredCodex(nextDiscovered);
+      commit({ ...state, discoveredIds: nextDiscovered });
+      return { isNew: true, completedNow, total };
+    },
+
+    resetCodex(): void {
+      removeStoredCodex();
+      const current = state.discoveredIds ?? [];
+      if (current.length === 0) return;
+      commit({ ...state, discoveredIds: [] });
+    },
+
+    setActiveCodex(id: string | null): void {
+      const next = id !== null && VALID_CODEX_ID_SET.has(id) ? id : null;
+      if ((state.activeCodexId ?? null) === next) return;
+      commit({ ...state, activeCodexId: next });
+    },
+
+    setMusicMood(mood: VinylMood | null): void {
+      const next: VinylMood | null = mood !== null && isVinylMood(mood) ? mood : null;
+      if ((state.musicMood ?? null) === next) return;
+      commit({ ...state, musicMood: next });
+    },
+
+    setFireworksActive(active: boolean): void {
+      const next = Boolean(active);
+      if (Boolean(state.fireworksActive) === next) return;
+      commit({ ...state, fireworksActive: next });
     },
   };
 }

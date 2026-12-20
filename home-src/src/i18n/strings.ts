@@ -24,6 +24,36 @@ export interface HudStrings {
   readonly audio: Record<AudioState, string>;
   readonly weatherSync: string;
   readonly weatherFallback: string;
+  readonly codexBtn: string;
+  readonly toolsBtn: string;
+  readonly cutawayLabel: string;
+  readonly cutawayOn: string;
+  readonly cutawayOff: string;
+  readonly cinemaTourLabel: string;
+  readonly cinemaTourActiveBanner: string;
+  readonly postcardLabel: string;
+  readonly postcardSaving: string;
+  readonly postcardSaved: string;
+  readonly postcardFailed: string;
+  readonly codexTitle: string;
+  readonly codexSubtitle: string;
+  readonly codexDiscovered: string;
+  readonly codexUndiscovered: string;
+  readonly codexInspect: string;
+  readonly codexJumpLandmark: string;
+  readonly codexCutawayHint: string;
+  readonly codexNewToast: string;
+  readonly codexAllUnlockedToast: string;
+  readonly codexReplayFireworks: string;
+  readonly codexReset: string;
+  readonly codexResetConfirm: string;
+  readonly closeLabel: string;
+  readonly microHqTitle: string;
+  readonly microJpTitle: string;
+  readonly microIeltsTitle: string;
+  readonly microOtpTitle: string;
+  readonly microWorkoutTitle: string;
+  readonly microPillsTitle: string;
   readonly portal: {
     readonly replayMechanic: string;
     readonly backToOverview: string;
@@ -70,6 +100,36 @@ export const STRINGS: Record<LangCode, HudStrings> = {
     },
     weatherSync: '實時天氣',
     weatherFallback: '香港實時',
+    codexBtn: '圖鑑',
+    toolsBtn: '工具',
+    cutawayLabel: '建築剖面',
+    cutawayOn: '剖面已開',
+    cutawayOff: '剖面已關',
+    cinemaTourLabel: '電影巡航',
+    cinemaTourActiveBanner: '巡航中・點擊任意處結束',
+    postcardLabel: '明信片',
+    postcardSaving: '正在製作明信片',
+    postcardSaved: '已儲存海島明信片',
+    postcardFailed: '明信片製作失敗',
+    codexTitle: '島嶼探索圖鑑',
+    codexSubtitle: '探索散落海島內外的十六件微縮藏品',
+    codexDiscovered: '已發現',
+    codexUndiscovered: '未發現',
+    codexInspect: '檢視藏品',
+    codexJumpLandmark: '前往地標',
+    codexCutawayHint: '需開啟剖面',
+    codexNewToast: '發現藏品',
+    codexAllUnlockedToast: '十六件藏品全數解鎖・煙花慶典展開',
+    codexReplayFireworks: '重播煙花慶典',
+    codexReset: '重置進度',
+    codexResetConfirm: '再按確認重置',
+    closeLabel: '關閉',
+    microHqTitle: '黑膠氛圍唱盤',
+    microJpTitle: '湯屋御神籤',
+    microIeltsTitle: '每日 Band 8 詞卡',
+    microOtpTitle: '1A 筆試快答',
+    microWorkoutTitle: '60 秒伸展計時',
+    microPillsTitle: '4-4-6 靜心呼吸',
     portal: {
       replayMechanic: '重播機關',
       backToOverview: '返回總覽',
@@ -115,6 +175,36 @@ export const STRINGS: Record<LangCode, HudStrings> = {
     },
     weatherSync: 'Live Weather',
     weatherFallback: 'HK Live',
+    codexBtn: 'Codex',
+    toolsBtn: 'Tools',
+    cutawayLabel: 'Cutaway',
+    cutawayOn: 'Cutaway On',
+    cutawayOff: 'Cutaway Off',
+    cinemaTourLabel: 'Cinema Tour',
+    cinemaTourActiveBanner: 'Touring · Tap anywhere to exit',
+    postcardLabel: 'Postcard',
+    postcardSaving: 'Saving Postcard',
+    postcardSaved: 'Postcard Saved',
+    postcardFailed: 'Postcard Failed',
+    codexTitle: 'Island Codex',
+    codexSubtitle: 'Explore 16 miniature artifacts hidden across the island',
+    codexDiscovered: 'Discovered',
+    codexUndiscovered: 'Undiscovered',
+    codexInspect: 'Inspect',
+    codexJumpLandmark: 'Open Landmark',
+    codexCutawayHint: 'Cutaway',
+    codexNewToast: 'Discovered',
+    codexAllUnlockedToast: 'All 16 Unlocked · Island Fireworks',
+    codexReplayFireworks: 'Replay Fireworks',
+    codexReset: 'Reset Progress',
+    codexResetConfirm: 'Tap Again to Reset',
+    closeLabel: 'Close',
+    microHqTitle: 'Vinyl Ambience',
+    microJpTitle: 'Onsen Omikuji',
+    microIeltsTitle: 'Band 8 Word Folio',
+    microOtpTitle: '1A Flash Quiz',
+    microWorkoutTitle: '60s Stretch Timer',
+    microPillsTitle: '4-4-6 Calm Breath',
     portal: {
       replayMechanic: 'Replay Mechanic',
       backToOverview: 'Back to Overview',
