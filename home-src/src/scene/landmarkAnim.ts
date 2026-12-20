@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import type { LandmarkId, LoadedIslandWorld, PivotSpec, WorldContract } from '../types/world';
 
+export type PillsBreathPhase = 'idle' | 'inhale' | 'hold' | 'exhale';
+
 export interface LandmarkAnimator {
   trigger(id: LandmarkId): void;
+  setWorkoutStretchProgress(progress01: number | null): void;
+  setPillsBreathPhase(phase: PillsBreathPhase): void;
+  isSignalGreen(): boolean;
   update(dt: number, elapsed: number, timePhase: number): void;
 }
 
@@ -28,14 +33,11 @@ interface SpringScalar {
 const TAU = Math.PI * 2;
 const COLOR_AMBER = new THREE.Color(0xf59e0b);
 const COLOR_EMERALD = new THREE.Color(0x34d399);
+const AMBIENT_SIGNAL_PERIOD = 16.0;
+const AMBIENT_SIGNAL_GREEN_END = 11.5;
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
 }
 
 function easeInOutCubic(t: number): number {
@@ -138,15 +140,14 @@ export function createLandmarkAnimator(
     specsByName.set(ap.name, ap);
   }
 
-  // Capture initial resting transforms of all 14 contract pivots once at init (zero drift)
+  // Capture resting transforms of pivots owned by landmarkAnim.ts (zero drift).
+  // Pivot_1TP_Car & Pivot_JP_RopewayCar are owned by cutawayAndTraffic.ts to avoid transform fights.
   const hqDoor = capturePivot(world, specsByName, 'Pivot_HQ_GlassDoor', 1.35);
   const hqBeacon = capturePivot(world, specsByName, 'Pivot_HQ_Beacon', TAU);
   const jpShishi = capturePivot(world, specsByName, 'Pivot_JP_ShishiOdoshi', -0.56);
-  const jpRopeway = capturePivot(world, specsByName, 'Pivot_JP_RopewayCar', 1.6);
   const ieltsLouverL = capturePivot(world, specsByName, 'Pivot_IELTS_Louvers_L', -0.78);
   const ieltsLouverR = capturePivot(world, specsByName, 'Pivot_IELTS_Louvers_R', 0.78);
   const ieltsArmillary = capturePivot(world, specsByName, 'Pivot_IELTS_Armillary', TAU);
-  const otpCar = capturePivot(world, specsByName, 'Pivot_1TP_Car', 1.0);
   const otpGantry = capturePivot(world, specsByName, 'Pivot_1TP_SignalGantry', 1.0);
   const workoutSkylight = capturePivot(world, specsByName, 'Pivot_Workout_Skylight', 0.49);
   const workoutDial = capturePivot(world, specsByName, 'Pivot_Workout_Dial', -TAU);
@@ -165,11 +166,6 @@ export function createLandmarkAnimator(
 
   let shishiActive = false;
   let shishiTimer = 0;
-  let ropewayActive = false;
-  let ropewayTimer = 0;
-  let prevRopewayX = 0;
-  let prevRopewayVx = 0;
-  const ropewaySwaySpring: SpringScalar = { value: 0, velocity: 0 };
 
   let ieltsHold = 0;
   const ieltsLouverSpring: SpringScalar = { value: 0, velocity: 0 };
@@ -177,19 +173,49 @@ export function createLandmarkAnimator(
   let armillaryBoostTarget = 0;
   const armillaryBoostSpring: SpringScalar = { value: 0, velocity: 0 };
 
-  let carCycleActive = false;
-  let carCycleTimer = 0;
-  const CAR_CYCLE_DURATION = 4.6;
+  let signalCycleActive = false;
+  let signalCycleTimer = 0;
+  let currentSignalGreen = true;
+  const SIGNAL_CYCLE_DURATION = 4.6;
   const SHISHI_DURATION = 1.45;
-  const ROPEWAY_DURATION = 5.2;
 
   let skylightHold = 0;
   const skylightSpring: SpringScalar = { value: 0, velocity: 0 };
   let dialSweepTarget = 0;
   const dialSweepSpring: SpringScalar = { value: 0, velocity: 0 };
+  const dialStretchSpring: SpringScalar = { value: 0, velocity: 0 };
+  let workoutStretchProgress: number | null = null;
+  let lastAppliedDialOffset = 0;
 
   let pillsHold = 0;
+  let pillsBreathPhase: PillsBreathPhase = 'idle';
   const pillsSpring: SpringScalar = { value: 0, velocity: 0 };
+
+  function setWorkoutStretchProgress(progress01: number | null): void {
+    if (progress01 === null || !Number.isFinite(progress01)) {
+      if (workoutStretchProgress !== null) {
+        workoutStretchProgress = null;
+        dialSweepSpring.value = lastAppliedDialOffset;
+        dialSweepSpring.velocity = 0;
+        dialSweepTarget = Math.round(lastAppliedDialOffset / TAU) * TAU;
+      }
+      return;
+    }
+    const clamped = clamp01(progress01);
+    if (workoutStretchProgress === null) {
+      dialStretchSpring.value = lastAppliedDialOffset % TAU;
+      dialStretchSpring.velocity = 0;
+    }
+    workoutStretchProgress = clamped;
+  }
+
+  function setPillsBreathPhase(phase: PillsBreathPhase): void {
+    pillsBreathPhase = phase;
+  }
+
+  function isSignalGreen(): boolean {
+    return currentSignalGreen;
+  }
 
   function trigger(id: LandmarkId): void {
     switch (id) {
@@ -200,20 +226,21 @@ export function createLandmarkAnimator(
       case 'jp':
         shishiActive = true;
         shishiTimer = 0;
-        ropewayActive = true;
-        ropewayTimer = 0;
         break;
       case 'ielts8':
         ieltsHold = 5.0;
         armillaryBoostTarget += ieltsArmillary.amp;
         break;
       case '1takepass':
-        carCycleActive = true;
-        carCycleTimer = 0;
+        signalCycleActive = true;
+        signalCycleTimer = 0;
+        currentSignalGreen = true;
         break;
       case 'workout':
         skylightHold = 4.5;
-        dialSweepTarget += workoutDial.amp;
+        if (workoutStretchProgress === null) {
+          dialSweepTarget += workoutDial.amp;
+        }
         break;
       case 'pillsreminder':
         pillsHold = 5.0;
@@ -270,36 +297,7 @@ export function createLandmarkAnimator(
       jpShishi.obj.rotation.set(jpShishi.rx, jpShishi.ry, jpShishi.rz + shishiAngle);
     }
 
-    let ropewayOffset = 0.03 * Math.sin(elapsed * 0.35);
-    if (ropewayActive) {
-      ropewayTimer += safeDt;
-      if (ropewayTimer >= ROPEWAY_DURATION) {
-        ropewayActive = false;
-        ropewayTimer = 0;
-      } else {
-        const u = ropewayTimer / ROPEWAY_DURATION;
-        if (u < 0.28) {
-          ropewayOffset = jpRopeway.amp * easeInOutCubic(u / 0.28);
-        } else if (u < 0.72) {
-          ropewayOffset = jpRopeway.amp * (1 - 2 * easeInOutCubic((u - 0.28) / 0.44));
-        } else {
-          ropewayOffset = -jpRopeway.amp * (1 - easeInOutCubic((u - 0.72) / 0.28));
-        }
-      }
-    }
-    const ropewayVx = (ropewayOffset - prevRopewayX) / safeDt;
-    const ropewayAx = (ropewayVx - prevRopewayVx) / safeDt;
-    prevRopewayX = ropewayOffset;
-    prevRopewayVx = ropewayVx;
-    const targetSway =
-      0.022 * Math.sin(elapsed * 0.85) +
-      0.009 * Math.sin(elapsed * 1.63) +
-      Math.max(-0.14, Math.min(0.14, -ropewayAx * 0.022));
-    const ropewaySway = stepSpring(ropewaySwaySpring, targetSway, 9.0, safeDt);
-    if (jpRopeway.obj) {
-      jpRopeway.obj.position.set(jpRopeway.px + ropewayOffset, jpRopeway.py, jpRopeway.pz);
-      jpRopeway.obj.rotation.set(jpRopeway.rx, jpRopeway.ry, jpRopeway.rz + ropewaySway);
-    }
+    // Note: Pivot_JP_RopewayCar & Pivot_JP_RopewayCar_B are driven by cutawayAndTraffic.ts
 
     // 4. IELTS 8 — Louvers L/R (±45° for 5s) & Armillary (ceremonial spin + accelerated burst)
     if (ieltsHold > 0) ieltsHold = Math.max(0, ieltsHold - safeDt);
@@ -322,47 +320,43 @@ export function createLandmarkAnimator(
       );
     }
 
-    // 5. 1TakePass — Signal amber (#F59E0B) -> emerald (#34D399) HDR pulse + Car viaduct arc
+    // 5. 1TakePass — Calm ambient signal cycle + HDR emerald boost on mechanic trigger
+    // (Pivot_1TP_Car / Bus / Taxi are owned by cutawayAndTraffic.ts and read isSignalGreen())
+    const cycleT =
+      ((elapsed % AMBIENT_SIGNAL_PERIOD) + AMBIENT_SIGNAL_PERIOD) % AMBIENT_SIGNAL_PERIOD;
     let signalGreen = 0;
     let signalPulse = 0;
-    let carS = 0;
-    let carScaleFactor = 1;
-    let carPitch = 0;
+    if (cycleT < 0.38) {
+      signalGreen = easeOutCubic(cycleT / 0.38);
+    } else if (cycleT < AMBIENT_SIGNAL_GREEN_END - 0.38) {
+      signalGreen = 1;
+    } else if (cycleT < AMBIENT_SIGNAL_GREEN_END) {
+      signalGreen = 1 - easeInOutCubic((cycleT - (AMBIENT_SIGNAL_GREEN_END - 0.38)) / 0.38);
+    } else {
+      signalGreen = 0;
+    }
+    currentSignalGreen = cycleT < AMBIENT_SIGNAL_GREEN_END;
 
-    if (carCycleActive) {
-      carCycleTimer += safeDt;
-      if (carCycleTimer >= CAR_CYCLE_DURATION) {
-        carCycleActive = false;
-        carCycleTimer = 0;
+    if (signalCycleActive) {
+      signalCycleTimer += safeDt;
+      if (signalCycleTimer >= SIGNAL_CYCLE_DURATION) {
+        signalCycleActive = false;
+        signalCycleTimer = 0;
       } else {
-        const t = carCycleTimer;
+        const t = signalCycleTimer;
         if (t < 0.38) {
-          signalGreen = easeOutCubic(t / 0.38);
+          signalGreen = Math.max(signalGreen, easeOutCubic(t / 0.38));
           signalPulse = Math.sin((t / 0.38) * Math.PI);
-        } else if (t < 3.45) {
+          currentSignalGreen = true;
+        } else if (t < 3.65) {
           signalGreen = 1;
           signalPulse = 0.25 + 0.15 * Math.sin((t - 0.38) * 6.0);
+          currentSignalGreen = true;
         } else {
-          signalGreen = 1 - easeInOutCubic((t - 3.45) / (CAR_CYCLE_DURATION - 3.45));
+          const fade = 1 - easeInOutCubic((t - 3.65) / (SIGNAL_CYCLE_DURATION - 3.65));
+          signalGreen = Math.max(signalGreen, fade);
+          currentSignalGreen = signalGreen >= 0.5;
         }
-
-        if (t < 0.28) {
-          carS = 0;
-          carPitch = 0.015 * Math.sin((t / 0.28) * Math.PI);
-        } else if (t < 2.15) {
-          const u = (t - 0.28) / 1.87;
-          const v = 1 / 0.82;
-          const frac = u < 0.36 ? 0.5 * (v / 0.36) * u * u : 0.5 * v * 0.36 + v * (u - 0.36);
-          carS = 0.84 * frac;
-          carPitch = u < 0.36 ? -0.022 * Math.sin((u / 0.36) * Math.PI) : 0;
-        } else if (t < 2.38) {
-          carS = -0.84;
-        } else if (t < 4.35) {
-          const u = (t - 2.38) / 1.97;
-          carS = -0.84 * (1 - easeOutCubic(u));
-          carPitch = u > 0.72 ? 0.018 * Math.sin(((u - 0.72) / 0.28) * Math.PI) : 0;
-        }
-        carScaleFactor = Math.max(0.001, smoothstep(0.84, 0.66, Math.abs(carS)));
       }
     }
 
@@ -376,40 +370,52 @@ export function createLandmarkAnimator(
       mat.emissiveIntensity = sigIntensity;
     }
 
-    if (otpCar.obj) {
-      const dx = carS * 2.55 * otpCar.amp;
-      const dz = 0.48 * carS * carS * otpCar.amp;
-      const dy = carCycleActive ? 0 : 0.002 * Math.sin(elapsed * 4.5);
-      const dyaw = Math.atan2(-0.96 * carS, 2.55);
-      otpCar.obj.position.set(otpCar.px + dx, otpCar.py + dy, otpCar.pz + dz);
-      otpCar.obj.rotation.set(otpCar.rx, otpCar.ry + dyaw, otpCar.rz + carPitch);
-      otpCar.obj.scale.set(
-        otpCar.sx * carScaleFactor,
-        otpCar.sy * carScaleFactor,
-        otpCar.sz * carScaleFactor,
-      );
-    }
-
     if (otpGantry.obj) {
       otpGantry.obj.position.set(otpGantry.px, otpGantry.py, otpGantry.pz);
       otpGantry.obj.rotation.set(otpGantry.rx, otpGantry.ry, otpGantry.rz);
     }
 
-    // 6. Workout — Skylight (28° for 4.5s) & Dial (crisp 360° clockwise chronometer sweep)
+    // 6. Workout — Skylight (28° for 4.5s) & Dial (mechanic sweep or 60s desk-stretch timer sync)
     if (skylightHold > 0) skylightHold = Math.max(0, skylightHold - safeDt);
     const skylightAngle = stepSpring(skylightSpring, skylightHold > 0 ? workoutSkylight.amp : 0, 6.8, safeDt);
     if (workoutSkylight.obj) {
       workoutSkylight.obj.rotation.set(workoutSkylight.rx + skylightAngle, workoutSkylight.ry, workoutSkylight.rz);
     }
 
-    const dialAngle = stepSpring(dialSweepSpring, dialSweepTarget, 4.4, safeDt);
+    let dialAngle: number;
+    if (workoutStretchProgress !== null) {
+      dialAngle = stepSpring(
+        dialStretchSpring,
+        workoutDial.amp * workoutStretchProgress,
+        7.5,
+        safeDt,
+      );
+    } else {
+      dialAngle = stepSpring(dialSweepSpring, dialSweepTarget, 4.4, safeDt);
+    }
+    lastAppliedDialOffset = dialAngle;
     if (workoutDial.obj) {
       workoutDial.obj.rotation.set(workoutDial.rx, workoutDial.ry, workoutDial.rz + dialAngle);
     }
 
-    // 7. PillsReminder — Butterfly ridge vents L/R (±24° for 5s)
+    // 7. PillsReminder — Butterfly ridge vents L/R (±24° mechanic or 4-4-6 calm breath sync)
     if (pillsHold > 0) pillsHold = Math.max(0, pillsHold - safeDt);
-    const pillsFactor = stepSpring(pillsSpring, pillsHold > 0 ? 1 : 0, 5.8, safeDt);
+    let pillsTarget = 0;
+    let pillsOmega = 5.8;
+    if (pillsHold > 0) {
+      pillsTarget = 1;
+      pillsOmega = 5.8;
+    } else if (pillsBreathPhase === 'inhale') {
+      pillsTarget = 1;
+      pillsOmega = 2.2;
+    } else if (pillsBreathPhase === 'hold') {
+      pillsTarget = 1;
+      pillsOmega = 4.0;
+    } else if (pillsBreathPhase === 'exhale') {
+      pillsTarget = 0;
+      pillsOmega = 1.6;
+    }
+    const pillsFactor = stepSpring(pillsSpring, pillsTarget, pillsOmega, safeDt);
     if (pillsVentL.obj) {
       pillsVentL.obj.rotation.set(pillsVentL.rx, pillsVentL.ry, pillsVentL.rz + pillsVentL.amp * pillsFactor);
     }
@@ -418,5 +424,11 @@ export function createLandmarkAnimator(
     }
   }
 
-  return { trigger, update };
+  return {
+    trigger,
+    setWorkoutStretchProgress,
+    setPillsBreathPhase,
+    isSignalGreen,
+    update,
+  };
 }

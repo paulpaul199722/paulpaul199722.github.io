@@ -5,6 +5,12 @@ import type { LandmarkSpec, WorldContract } from '../types/world';
 export interface CameraRig {
   controls: OrbitControls;
   flyToStation(station: number, targetMode: 'overview' | 'focus', immediate?: boolean): void;
+  flyToPose(
+    pos: [number, number, number],
+    target: [number, number, number],
+    immediate?: boolean,
+  ): void;
+  applyExternalPose(pos: THREE.Vector3, target: THREE.Vector3): void;
   returnFromFocus(immediate?: boolean): void;
   handleResize(width: number, height: number, isMobile: boolean, cardOpen: boolean): void;
   update(dt: number, elapsed: number, isIdle: boolean): boolean;
@@ -27,6 +33,8 @@ const PORTRAIT_FOCUS_OFFSET_Y = -0.65;
 
 const DESKTOP_ROTATE_SPEED = 0.72;
 const MOBILE_ROTATE_SPEED = 0.62;
+const DEFAULT_MIN_DISTANCE = 6.0;
+const CLOSEUP_MIN_DISTANCE = 3.0;
 const SMOOTH_TIME = 0.3;
 const OMEGA = 2 / SMOOTH_TIME; // ~6.67 rad/s
 const POS_SNAP_EPS_SQ = 0.015 * 0.015;
@@ -112,7 +120,7 @@ export function createCameraRig(
   controls.enablePan = false;
   controls.minPolarAngle = 0.28;
   controls.maxPolarAngle = 1.38;
-  controls.minDistance = 6.0;
+  controls.minDistance = DEFAULT_MIN_DISTANCE;
   controls.maxDistance = 68.0;
 
   let viewportW = Math.max(1, domElement.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1440));
@@ -252,6 +260,9 @@ export function createCameraRig(
   }
 
   let returningToPreFocus = false;
+  let customPoseFlight = false;
+  let externalPoseThisFrame = false;
+  let needsExternalFlush = false;
 
   function applyInstantPose(station: number, mode: 'overview' | 'focus'): void {
     flying = false;
@@ -315,14 +326,94 @@ export function createCameraRig(
     isCardOpen = targetMode === 'focus' && clampedStation > 0;
     userHasOrbited = false;
     returningToPreFocus = false;
+    customPoseFlight = false;
+    externalPoseThisFrame = false;
+    needsExternalFlush = false;
+    controls.minDistance = DEFAULT_MIN_DISTANCE;
     computeStationPose(clampedStation, targetMode, isCardOpen, goalPos, goalTarget);
     startFlightToGoal(clampedStation, targetMode, immediate);
+  }
+
+  function flyToPose(
+    pos: [number, number, number],
+    target: [number, number, number],
+    immediate = false,
+  ): void {
+    if (disposed) return;
+
+    if (!hasPreFocusPose && logicalMode === 'overview') {
+      preFocusPos.copy(camera.position).sub(appliedParallax);
+      preFocusTarget.copy(controls.target);
+      hasPreFocusPose = true;
+    }
+
+    isCardOpen = false;
+    userHasOrbited = false;
+    returningToPreFocus = false;
+    externalPoseThisFrame = false;
+    needsExternalFlush = false;
+    controls.minDistance = CLOSEUP_MIN_DISTANCE;
+
+    goalPos.set(pos[0], pos[1], pos[2]);
+    goalTarget.set(target[0], target[1], target[2]);
+
+    if (immediate || reducedMotion) {
+      flying = false;
+      customPoseFlight = false;
+      posVel.set(0, 0, 0);
+      targetVel.set(0, 0, 0);
+      parallaxCurrX = 0;
+      parallaxCurrY = 0;
+      appliedParallax.set(0, 0, 0);
+      camera.position.copy(goalPos);
+      controls.target.copy(goalTarget);
+      flushControls();
+      return;
+    }
+
+    stripParallax();
+    flushControls();
+    if (!flying) {
+      posVel.set(0, 0, 0);
+      targetVel.set(0, 0, 0);
+    }
+    customPoseFlight = true;
+    flying = true;
+  }
+
+  function applyExternalPose(pos: THREE.Vector3, target: THREE.Vector3): void {
+    if (disposed) return;
+    if (!needsExternalFlush) {
+      stripParallax();
+      flushControls();
+    }
+    flying = false;
+    customPoseFlight = false;
+    returningToPreFocus = false;
+    posVel.set(0, 0, 0);
+    targetVel.set(0, 0, 0);
+    parallaxCurrX = 0;
+    parallaxCurrY = 0;
+    appliedParallax.set(0, 0, 0);
+    controls.minDistance = DEFAULT_MIN_DISTANCE;
+
+    camera.position.copy(pos);
+    controls.target.copy(target);
+    camera.lookAt(controls.target);
+    camera.updateMatrixWorld();
+
+    externalPoseThisFrame = true;
+    needsExternalFlush = true;
   }
 
   function returnFromFocus(immediate = false): void {
     if (disposed) return;
     isCardOpen = false;
     userHasOrbited = false;
+    customPoseFlight = false;
+    externalPoseThisFrame = false;
+    needsExternalFlush = false;
+    controls.minDistance = DEFAULT_MIN_DISTANCE;
 
     if (hasPreFocusPose) {
       goalPos.copy(preFocusPos);
@@ -360,7 +451,7 @@ export function createCameraRig(
     camera.updateProjectionMatrix();
 
     if (flying) {
-      if (!returningToPreFocus) {
+      if (!returningToPreFocus && !customPoseFlight) {
         computeStationPose(targetStation, targetModeState, isCardOpen, goalPos, goalTarget);
       }
       return;
@@ -392,6 +483,14 @@ export function createCameraRig(
 
   function update(dt: number, _elapsed: number, isIdle: boolean): boolean {
     if (disposed) return false;
+    if (externalPoseThisFrame) {
+      externalPoseThisFrame = false;
+      return true;
+    }
+    if (needsExternalFlush) {
+      needsExternalFlush = false;
+      flushControls();
+    }
     const safeDt = dt > 0 ? Math.min(dt, 0.05) : 0.016;
 
     scratchPrevPos.copy(camera.position);
@@ -412,14 +511,18 @@ export function createCameraRig(
         controls.target.copy(goalTarget);
         posVel.set(0, 0, 0);
         targetVel.set(0, 0, 0);
+        const wasCustomPose = customPoseFlight;
         flying = false;
+        customPoseFlight = false;
         returningToPreFocus = false;
-        currentStation = targetStation;
-        const arrivedMode = targetModeState;
-        logicalMode = arrivedMode;
         flushControls();
         completedThisFrame = true;
-        onFlightComplete(currentStation, arrivedMode);
+        if (!wasCustomPose) {
+          currentStation = targetStation;
+          const arrivedMode = targetModeState;
+          logicalMode = arrivedMode;
+          onFlightComplete(currentStation, arrivedMode);
+        }
       } else {
         camera.lookAt(controls.target);
       }
@@ -473,7 +576,13 @@ export function createCameraRig(
 
   function onControlStart(): void {
     if (disposed) return;
+    if (needsExternalFlush) {
+      needsExternalFlush = false;
+      externalPoseThisFrame = false;
+      flushControls();
+    }
     flying = false;
+    customPoseFlight = false;
     returningToPreFocus = false;
     posVel.set(0, 0, 0);
     targetVel.set(0, 0, 0);
@@ -526,6 +635,8 @@ export function createCameraRig(
   return {
     controls,
     flyToStation,
+    flyToPose,
+    applyExternalPose,
     returnFromFocus,
     handleResize,
     update,
