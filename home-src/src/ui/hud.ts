@@ -11,6 +11,7 @@ import {
 } from '../i18n/strings';
 import type {
   AudioState,
+  CodexPropSpec,
   InteractionMode,
   LandmarkId,
   LangCode,
@@ -31,6 +32,13 @@ export interface HudCallbacks {
   onToggleQuality(): void;
   onToggleLang(): void;
   onToggleAudio(): void;
+  onOpenCodex?: () => void;
+  onToggleCutaway?: () => void;
+  onToggleCinemaTour?: () => void;
+  onCapturePostcard?: () => void;
+  onCloseCodexStory?: () => void;
+  onJumpCodexLandmark?: (stationIndex: number, landmarkId: LandmarkId | null) => void;
+  onPortalLandmarkChange?: (id: LandmarkId | null, slot: HTMLElement, lang: LangCode) => void;
 }
 
 export interface HudController {
@@ -38,6 +46,9 @@ export interface HudController {
   sync(state: WorldState): void;
   hidePreloader(): void;
   setPreloaderProgress(pct: number): void;
+  showToast(text: string): void;
+  getPortalMicroSlot(): HTMLElement;
+  closeToolsPopover(): void;
   dispose(): void;
 }
 
@@ -54,10 +65,27 @@ interface HudSnapshot {
   quality: QualityTier;
   themeColor: string;
   reducedMotion: boolean;
+  cutaway: boolean;
+  cinemaTour: boolean;
+  discoveredCount: number;
+  activeCodexId: string | null;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SEASONS: readonly SeasonIndex[] = [0, 1, 2, 3];
+const TOAST_DURATION_MS = 2600;
+
+function readV2Str(
+  lang: LangCode,
+  key: string,
+  zhFallback: string,
+  enFallback: string,
+): string {
+  const dict = getStrings(lang) as unknown as Record<string, unknown>;
+  const val = dict[key];
+  if (typeof val === 'string' && val.length > 0) return val;
+  return lang === 'zh' ? zhFallback : enFallback;
+}
 
 function createIcon(paths: readonly string[], extraClass = ''): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -128,6 +156,31 @@ export function mountIslandHud(
   const utilityPill = document.createElement('div');
   utilityPill.className = 'hud-utility-pill';
 
+  const codexBtn = document.createElement('button');
+  codexBtn.id = 'hud-codex-btn';
+  codexBtn.type = 'button';
+  codexBtn.className = 'hud-util-btn hud-codex-btn';
+  codexBtn.setAttribute('aria-haspopup', 'dialog');
+  const codexLabel = document.createElement('span');
+  codexLabel.className = 'hud-codex-label';
+  const codexSep = document.createTextNode(' ');
+  const codexCount = document.createElement('span');
+  codexCount.className = 'hud-codex-count tnum';
+  codexCount.textContent = `0/${contract.codexProps?.length || 16}`;
+  codexBtn.append(codexLabel, codexSep, codexCount);
+
+  const toolsBtn = document.createElement('button');
+  toolsBtn.id = 'hud-tools-btn';
+  toolsBtn.type = 'button';
+  toolsBtn.className = 'hud-util-btn hud-tools-btn';
+  toolsBtn.setAttribute('aria-haspopup', 'menu');
+  toolsBtn.setAttribute('aria-expanded', 'false');
+  toolsBtn.setAttribute('aria-controls', 'hud-tools-popover');
+  const toolsLabel = document.createElement('span');
+  toolsLabel.className = 'hud-tools-label';
+  const toolsChevron = createIcon(['M4.5 6.2L8 9.8L11.5 6.2'], 'hud-tools-chevron');
+  toolsBtn.append(toolsLabel, toolsChevron);
+
   const qualityBtn = document.createElement('button');
   qualityBtn.type = 'button';
   qualityBtn.className = 'hud-util-btn';
@@ -144,7 +197,7 @@ export function mountIslandHud(
 
   const audioBtn = document.createElement('button');
   audioBtn.type = 'button';
-  audioBtn.className = 'hud-util-btn';
+  audioBtn.className = 'hud-util-btn hud-audio-btn';
   audioBtn.setAttribute('data-audio-toggle', '');
   audioBtn.setAttribute('aria-pressed', 'false');
   audioBtn.setAttribute('data-audio-state', 'idle');
@@ -159,6 +212,7 @@ export function mountIslandHud(
     ),
   );
   const audioLabel = document.createElement('span');
+  audioLabel.className = 'hud-audio-label';
   audioBtn.appendChild(audioLabel);
 
   const langBtn = document.createElement('button');
@@ -180,7 +234,7 @@ export function mountIslandHud(
   langSeg.append(langZhCode, langSep, langEnCode);
   langBtn.appendChild(langSeg);
 
-  utilityPill.append(qualityBtn, audioBtn, langBtn);
+  utilityPill.append(codexBtn, toolsBtn, qualityBtn, audioBtn, langBtn);
   topBar.append(brandPill, utilityPill);
 
   // --- 2. Unified Dock Wrapper (Atmosphere Bar + 7-Station Rail) ---
@@ -307,18 +361,146 @@ export function mountIslandHud(
 
   dock.append(atmosphere, railElement, atmoTriggerBtn);
 
+  // --- 2B. V2 Tools Popover (mounted on root to avoid contain:paint clipping) ---
+  const toolsPopover = document.createElement('div');
+  toolsPopover.id = 'hud-tools-popover';
+  toolsPopover.className = 'hud-tools-popover';
+  toolsPopover.setAttribute('role', 'menu');
+  toolsPopover.setAttribute('aria-hidden', 'true');
+
+  const toolCutawayBtn = document.createElement('button');
+  toolCutawayBtn.id = 'tool-cutaway-btn';
+  toolCutawayBtn.type = 'button';
+  toolCutawayBtn.className = 'hud-tool-row';
+  toolCutawayBtn.setAttribute('role', 'menuitemcheckbox');
+  toolCutawayBtn.setAttribute('aria-checked', 'false');
+  toolCutawayBtn.appendChild(
+    createIcon(['M2.5 6.8L8 3L13.5 6.8', 'M4 8V13H12V8', 'M6.5 13V9.5H9.5V13']),
+  );
+  const toolCutawayLabel = document.createElement('span');
+  toolCutawayLabel.className = 'hud-tool-label';
+  const toolCutawayState = document.createElement('span');
+  toolCutawayState.className = 'hud-tool-state';
+  toolCutawayBtn.append(toolCutawayLabel, toolCutawayState);
+
+  const toolTourBtn = document.createElement('button');
+  toolTourBtn.id = 'tool-tour-btn';
+  toolTourBtn.type = 'button';
+  toolTourBtn.className = 'hud-tool-row';
+  toolTourBtn.setAttribute('role', 'menuitemcheckbox');
+  toolTourBtn.setAttribute('aria-checked', 'false');
+  toolTourBtn.appendChild(
+    createIcon(['M3 5.2H10.5V10.8H3Z', 'M10.5 7L13.5 5.4V10.6L10.5 9']),
+  );
+  const toolTourLabel = document.createElement('span');
+  toolTourLabel.className = 'hud-tool-label';
+  const toolTourState = document.createElement('span');
+  toolTourState.className = 'hud-tool-state';
+  toolTourBtn.append(toolTourLabel, toolTourState);
+
+  const toolPostcardBtn = document.createElement('button');
+  toolPostcardBtn.id = 'tool-postcard-btn';
+  toolPostcardBtn.type = 'button';
+  toolPostcardBtn.className = 'hud-tool-row';
+  toolPostcardBtn.setAttribute('role', 'menuitem');
+  toolPostcardBtn.appendChild(
+    createIcon(['M2.5 4.8H5.4L6.5 3.4H9.5L10.6 4.8H13.5V12.2H2.5Z', 'M8 6.4A2.1 2.1 0 1 0 8 10.6A2.1 2.1 0 1 0 8 6.4Z']),
+  );
+  const toolPostcardLabel = document.createElement('span');
+  toolPostcardLabel.className = 'hud-tool-label';
+  const toolPostcardTag = document.createElement('span');
+  toolPostcardTag.className = 'hud-tool-state tnum';
+  toolPostcardTag.textContent = '2x PNG';
+  toolPostcardBtn.append(toolPostcardLabel, toolPostcardTag);
+
+  toolsPopover.append(toolCutawayBtn, toolTourBtn, toolPostcardBtn);
+
+  // --- 2C. Cinema Tour Floating Whisper Banner ---
+  const cinemaBanner = document.createElement('button');
+  cinemaBanner.id = 'cinema-tour-banner';
+  cinemaBanner.type = 'button';
+  cinemaBanner.className = 'cinema-tour-banner';
+  cinemaBanner.setAttribute('aria-hidden', 'true');
+  cinemaBanner.tabIndex = -1;
+  const cinemaDot = document.createElement('span');
+  cinemaDot.className = 'cinema-tour-dot';
+  cinemaDot.setAttribute('aria-hidden', 'true');
+  const cinemaLabel = document.createElement('span');
+  cinemaBanner.append(cinemaDot, cinemaLabel);
+
+  // --- 2D. Codex Discovery Story Pill ---
+  const codexStoryPill = document.createElement('aside');
+  codexStoryPill.id = 'codex-story-pill';
+  codexStoryPill.className = 'codex-story-pill';
+  codexStoryPill.setAttribute('role', 'region');
+  codexStoryPill.setAttribute('aria-hidden', 'true');
+
+  const storyHead = document.createElement('div');
+  storyHead.className = 'codex-story-head';
+  const storyMeta = document.createElement('div');
+  storyMeta.className = 'codex-story-meta';
+  const storyBadge = document.createElement('span');
+  storyBadge.className = 'codex-story-badge tnum';
+  const storyTitle = document.createElement('h3');
+  storyTitle.className = 'codex-story-title';
+  storyMeta.append(storyBadge, storyTitle);
+
+  const storyCloseBtn = document.createElement('button');
+  storyCloseBtn.type = 'button';
+  storyCloseBtn.className = 'codex-story-close';
+  storyCloseBtn.appendChild(createIcon(['M4 4L12 12', 'M12 4L4 12']));
+  storyHead.append(storyMeta, storyCloseBtn);
+
+  const storyText = document.createElement('p');
+  storyText.className = 'codex-story-text';
+
+  const storyFoot = document.createElement('div');
+  storyFoot.className = 'codex-story-foot';
+  const storyLandmarkTag = document.createElement('span');
+  storyLandmarkTag.className = 'codex-story-landmark';
+  const storyJumpBtn = document.createElement('button');
+  storyJumpBtn.type = 'button';
+  storyJumpBtn.className = 'codex-story-jump';
+  storyFoot.append(storyLandmarkTag, storyJumpBtn);
+
+  codexStoryPill.append(storyHead, storyText, storyFoot);
+
+  // --- 2E. Transient Obsidian-Amber Toast ---
+  const toastEl = document.createElement('div');
+  toastEl.id = 'hud-toast';
+  toastEl.className = 'hud-toast';
+  toastEl.setAttribute('role', 'status');
+  toastEl.setAttribute('aria-live', 'polite');
+  toastEl.setAttribute('aria-hidden', 'true');
+
   const liveRegion = document.createElement('div');
   liveRegion.className = 'sr-only';
   liveRegion.setAttribute('role', 'status');
   liveRegion.setAttribute('aria-live', 'polite');
   liveRegion.setAttribute('aria-atomic', 'true');
 
-  root.append(topBar, dock, liveRegion);
+  root.append(
+    topBar,
+    toolsPopover,
+    cinemaBanner,
+    codexStoryPill,
+    toastEl,
+    dock,
+    liveRegion,
+  );
 
   const portalSheet = createPortalSheet(root, contract, {
     onClose: callbacks.onCloseFocus,
     onReplayMechanic: callbacks.onReplayMechanic,
+    onLandmarkChange: callbacks.onPortalLandmarkChange,
   });
+
+  const codexPropMap = new Map<string, CodexPropSpec>();
+  const contractProps = contract.codexProps ?? [];
+  const totalCodex = contractProps.length > 0 ? contractProps.length : 16;
+  for (let i = 0; i < contractProps.length; i += 1) {
+    codexPropMap.set(contractProps[i].id, contractProps[i]);
+  }
 
   // --- 3. Preloader & Meta References ---
   const preloaderEl = document.getElementById('lcp-preloader');
@@ -330,7 +512,11 @@ export function mountIslandHud(
   let lastPreloaderPct = -1;
   let preloaderHidden = false;
   let preloaderTimer: ReturnType<typeof setTimeout> | null = null;
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let atmoPopoverOpen = false;
+  let toolsPopoverOpen = false;
+  let activeStoryStation = 0;
+  let activeStoryLandmarkId: LandmarkId | null = null;
   let disposed = false;
 
   function setAtmoPopoverOpen(next: boolean): void {
@@ -340,8 +526,88 @@ export function mountIslandHud(
     atmoTriggerBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
   }
 
+  function setToolsPopoverOpen(next: boolean): void {
+    if (toolsPopoverOpen === next) return;
+    toolsPopoverOpen = next;
+    toolsPopover.classList.toggle('is-open', next);
+    toolsPopover.setAttribute('aria-hidden', next ? 'false' : 'true');
+    toolsBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+    if (next) {
+      document.addEventListener('pointerdown', onOutsideToolsPointerDown, true);
+      document.addEventListener('keydown', onToolsKeyDown);
+    } else {
+      document.removeEventListener('pointerdown', onOutsideToolsPointerDown, true);
+      document.removeEventListener('keydown', onToolsKeyDown);
+    }
+  }
+
+  function closeToolsPopover(): void {
+    setToolsPopoverOpen(false);
+  }
+
+  function showToast(text: string): void {
+    if (disposed || !text) return;
+    toastEl.textContent = text;
+    toastEl.classList.add('is-visible');
+    toastEl.setAttribute('aria-hidden', 'false');
+    if (toastTimer !== null) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastTimer = null;
+      if (disposed) return;
+      toastEl.classList.remove('is-visible');
+      toastEl.setAttribute('aria-hidden', 'true');
+    }, TOAST_DURATION_MS);
+  }
+
+  function onOutsideToolsPointerDown(e: PointerEvent): void {
+    if (!toolsPopoverOpen) return;
+    const node = e.target as Node | null;
+    if (node && (toolsPopover.contains(node) || toolsBtn.contains(node))) return;
+    setToolsPopoverOpen(false);
+  }
+
+  function onToolsKeyDown(e: KeyboardEvent): void {
+    if (!toolsPopoverOpen) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setToolsPopoverOpen(false);
+      toolsBtn.focus({ preventScroll: true });
+    }
+  }
+
   // --- 4. Event Listeners (bound once, cleaned in dispose) ---
   const onBrandClick = (): void => callbacks.onSelectStation(0);
+  const onCodexClick = (): void => {
+    setToolsPopoverOpen(false);
+    callbacks.onOpenCodex?.();
+  };
+  const onToolsToggleClick = (): void => setToolsPopoverOpen(!toolsPopoverOpen);
+  const onToolCutawayClick = (): void => {
+    setToolsPopoverOpen(false);
+    callbacks.onToggleCutaway?.();
+  };
+  const onToolTourClick = (): void => {
+    setToolsPopoverOpen(false);
+    callbacks.onToggleCinemaTour?.();
+  };
+  const onToolPostcardClick = (): void => {
+    setToolsPopoverOpen(false);
+    callbacks.onCapturePostcard?.();
+  };
+  const onCinemaBannerClick = (): void => {
+    callbacks.onToggleCinemaTour?.();
+  };
+  const onStoryCloseClick = (): void => {
+    callbacks.onCloseCodexStory?.();
+  };
+  const onStoryJumpClick = (): void => {
+    if (callbacks.onJumpCodexLandmark) {
+      callbacks.onJumpCodexLandmark(activeStoryStation, activeStoryLandmarkId);
+    } else if (activeStoryStation > 0) {
+      callbacks.onSelectStation(activeStoryStation);
+    }
+  };
   const onQualityClick = (): void => callbacks.onToggleQuality();
   const onAudioClick = (): void => callbacks.onToggleAudio();
   const onLangClick = (): void => callbacks.onToggleLang();
@@ -389,6 +655,14 @@ export function mountIslandHud(
   };
 
   brandBtn.addEventListener('click', onBrandClick);
+  codexBtn.addEventListener('click', onCodexClick);
+  toolsBtn.addEventListener('click', onToolsToggleClick);
+  toolCutawayBtn.addEventListener('click', onToolCutawayClick);
+  toolTourBtn.addEventListener('click', onToolTourClick);
+  toolPostcardBtn.addEventListener('click', onToolPostcardClick);
+  cinemaBanner.addEventListener('click', onCinemaBannerClick);
+  storyCloseBtn.addEventListener('click', onStoryCloseClick);
+  storyJumpBtn.addEventListener('click', onStoryJumpClick);
   qualityBtn.addEventListener('click', onQualityClick);
   audioBtn.addEventListener('click', onAudioClick);
   langBtn.addEventListener('click', onLangClick);
@@ -448,6 +722,10 @@ export function mountIslandHud(
     const timeBucket = Math.round(clampedPhase * 100);
     const weatherKey = `${state.weather.source}|${state.weather.tempC ?? ''}|${state.weather.weatherCode}|${state.weather.labelZh}|${state.weather.labelEn}`;
     const themeColor = getThemeColorForTimePhase(clampedPhase);
+    const cutaway = state.cutaway ?? false;
+    const cinemaTour = state.cinemaTour ?? false;
+    const discoveredCount = state.discoveredIds?.length ?? 0;
+    const activeCodexId = state.activeCodexId ?? null;
 
     if (
       prev !== null &&
@@ -462,7 +740,11 @@ export function mountIslandHud(
       prev.audioState === state.audioState &&
       prev.quality === state.quality &&
       prev.themeColor === themeColor &&
-      prev.reducedMotion === state.reducedMotion
+      prev.reducedMotion === state.reducedMotion &&
+      prev.cutaway === cutaway &&
+      prev.cinemaTour === cinemaTour &&
+      prev.discoveredCount === discoveredCount &&
+      prev.activeCodexId === activeCodexId
     ) {
       return;
     }
@@ -481,6 +763,10 @@ export function mountIslandHud(
     const focusChanged =
       prev === null || prev.focusedLandmark !== state.focusedLandmark;
     const themeChanged = prev === null || prev.themeColor !== themeColor;
+    const cutawayChanged = prev === null || prev.cutaway !== cutaway;
+    const tourChanged = prev === null || prev.cinemaTour !== cinemaTour;
+    const codexCountChanged = prev === null || prev.discoveredCount !== discoveredCount;
+    const codexStoryChanged = prev === null || prev.activeCodexId !== activeCodexId;
 
     if (langChanged) {
       const htmlLang = state.lang === 'zh' ? 'zh-Hant' : 'en';
@@ -515,6 +801,31 @@ export function mountIslandHud(
       for (let i = 0; i < TIME_PRESETS.length; i += 1) {
         presetBtns[i].textContent = strings.timeStops[TIME_PRESETS[i].key];
       }
+
+      const codexTitle = readV2Str(state.lang, 'codexTitle', '島嶼探索圖鑑', 'Island Codex');
+      codexLabel.textContent = readV2Str(state.lang, 'codexBtn', '圖鑑', 'Codex');
+      codexBtn.setAttribute('aria-label', codexTitle);
+      toolsLabel.textContent = readV2Str(state.lang, 'toolsBtn', '工具', 'Tools');
+      toolsBtn.setAttribute('aria-label', toolsLabel.textContent);
+      toolCutawayLabel.textContent = readV2Str(state.lang, 'cutawayLabel', '建築剖面', 'Cutaway');
+      toolTourLabel.textContent = readV2Str(state.lang, 'cinemaTourLabel', '電影巡航', 'Cinema Tour');
+      toolPostcardLabel.textContent = readV2Str(state.lang, 'postcardLabel', '明信片', 'Postcard');
+      cinemaLabel.textContent = readV2Str(
+        state.lang,
+        'cinemaTourActiveBanner',
+        '巡航中·點擊任意處結束',
+        'Touring · Tap anywhere to exit',
+      );
+      storyCloseBtn.setAttribute(
+        'aria-label',
+        readV2Str(state.lang, 'closeLabel', '關閉', 'Close'),
+      );
+      storyJumpBtn.textContent = readV2Str(
+        state.lang,
+        'codexJumpLandmark',
+        '前往地標',
+        'Open Landmark',
+      );
     }
 
     if (stationChanged) {
@@ -602,6 +913,68 @@ export function mountIslandHud(
       portalSheet.sync(activeLandmark, state.lang);
     }
 
+    if (codexCountChanged || langChanged) {
+      const clampedFound = Math.max(0, Math.min(totalCodex, discoveredCount));
+      codexCount.textContent = `${clampedFound}/${totalCodex}`;
+      codexBtn.classList.toggle('is-complete', clampedFound >= totalCodex);
+    }
+
+    if (cutawayChanged || langChanged) {
+      toolCutawayBtn.classList.toggle('is-active', cutaway);
+      toolCutawayBtn.setAttribute('aria-checked', cutaway ? 'true' : 'false');
+      toolCutawayState.textContent = cutaway
+        ? readV2Str(state.lang, 'cutawayOn', '已開', 'On')
+        : readV2Str(state.lang, 'cutawayOff', '關閉', 'Off');
+    }
+
+    if (tourChanged || langChanged) {
+      toolTourBtn.classList.toggle('is-active', cinemaTour);
+      toolTourBtn.setAttribute('aria-checked', cinemaTour ? 'true' : 'false');
+      toolTourState.textContent = cinemaTour
+        ? state.lang === 'zh'
+          ? '巡航中'
+          : 'Active'
+        : state.lang === 'zh'
+          ? '啟動'
+          : 'Start';
+      cinemaBanner.classList.toggle('is-visible', cinemaTour);
+      cinemaBanner.setAttribute('aria-hidden', cinemaTour ? 'false' : 'true');
+      cinemaBanner.tabIndex = cinemaTour ? 0 : -1;
+    }
+
+    if (cutawayChanged || tourChanged) {
+      toolsBtn.classList.toggle('has-active', cutaway || cinemaTour);
+    }
+
+    if (codexStoryChanged || codexCountChanged || langChanged) {
+      const prop = activeCodexId ? codexPropMap.get(activeCodexId) ?? null : null;
+      if (prop) {
+        const clampedFound = Math.max(0, Math.min(totalCodex, discoveredCount));
+        storyBadge.textContent = `${clampedFound} / ${totalCodex}`;
+        storyTitle.textContent = state.lang === 'zh' ? prop.titleZh : prop.titleEn;
+        storyText.textContent = state.lang === 'zh' ? prop.storyZh : prop.storyEn;
+        const lm =
+          prop.stationIndex > 0
+            ? contract.landmarks.find((item) => item.stationIndex === prop.stationIndex) ?? null
+            : null;
+        activeStoryStation = prop.stationIndex;
+        activeStoryLandmarkId = lm ? lm.id : null;
+        storyLandmarkTag.textContent = lm
+          ? lm.copy[state.lang].shortLabel
+          : state.lang === 'zh'
+            ? '南岸海港'
+            : 'Harbor Quay';
+        storyJumpBtn.hidden = prop.stationIndex <= 0;
+        codexStoryPill.classList.add('is-open');
+        codexStoryPill.setAttribute('aria-hidden', 'false');
+      } else {
+        activeStoryStation = 0;
+        activeStoryLandmarkId = null;
+        codexStoryPill.classList.remove('is-open');
+        codexStoryPill.setAttribute('aria-hidden', 'true');
+      }
+    }
+
     if (themeChanged && themeColorMeta) {
       if (themeColorMeta.getAttribute('content') !== themeColor) {
         themeColorMeta.setAttribute('content', themeColor);
@@ -628,6 +1001,10 @@ export function mountIslandHud(
       quality: state.quality,
       themeColor,
       reducedMotion: state.reducedMotion,
+      cutaway,
+      cinemaTour,
+      discoveredCount,
+      activeCodexId,
     };
   }
 
@@ -638,7 +1015,20 @@ export function mountIslandHud(
       clearTimeout(preloaderTimer);
       preloaderTimer = null;
     }
+    if (toastTimer !== null) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    setToolsPopoverOpen(false);
     brandBtn.removeEventListener('click', onBrandClick);
+    codexBtn.removeEventListener('click', onCodexClick);
+    toolsBtn.removeEventListener('click', onToolsToggleClick);
+    toolCutawayBtn.removeEventListener('click', onToolCutawayClick);
+    toolTourBtn.removeEventListener('click', onToolTourClick);
+    toolPostcardBtn.removeEventListener('click', onToolPostcardClick);
+    cinemaBanner.removeEventListener('click', onCinemaBannerClick);
+    storyCloseBtn.removeEventListener('click', onStoryCloseClick);
+    storyJumpBtn.removeEventListener('click', onStoryJumpClick);
     qualityBtn.removeEventListener('click', onQualityClick);
     audioBtn.removeEventListener('click', onAudioClick);
     langBtn.removeEventListener('click', onLangClick);
@@ -657,6 +1047,9 @@ export function mountIslandHud(
     sync,
     hidePreloader,
     setPreloaderProgress,
+    showToast,
+    getPortalMicroSlot: portalSheet.getMicroSlot,
+    closeToolsPopover,
     dispose,
   };
 }

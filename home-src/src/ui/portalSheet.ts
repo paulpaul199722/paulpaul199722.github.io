@@ -4,10 +4,12 @@ import type { LandmarkId, LandmarkSpec, LangCode, WorldContract } from '../types
 export interface PortalSheetCallbacks {
   onClose: () => void;
   onReplayMechanic: (id: LandmarkId) => void;
+  onLandmarkChange?: (id: LandmarkId | null, slot: HTMLElement, lang: LangCode) => void;
 }
 
 export interface PortalSheetController {
   sync(landmarkId: LandmarkId | null, lang: LangCode): void;
+  getMicroSlot(): HTMLElement;
   dispose(): void;
 }
 
@@ -61,7 +63,7 @@ export function createPortalSheet(
   dragHandle.appendChild(dragPill);
 
   const body = document.createElement('div');
-  body.className = 'portal-body';
+  body.className = 'portal-body portal-sheet-body';
 
   // 1. Editorial Header: Title + route pill + close button
   const header = document.createElement('div');
@@ -105,6 +107,10 @@ export function createPortalSheet(
   const replayLabelEl = document.createElement('span');
   replayBtn.appendChild(replayLabelEl);
 
+  const microSlot = document.createElement('div');
+  microSlot.className = 'portal-micro';
+  microSlot.setAttribute('data-portal-micro', '');
+
   const ctaLink = document.createElement('a');
   ctaLink.className = 'portal-cta';
   ctaLink.setAttribute('data-portal-cta', '');
@@ -115,7 +121,7 @@ export function createPortalSheet(
     createSvgIcon(['M4.5 11.5L11.5 4.5', 'M6 4.5H11.5V10']),
   );
 
-  actions.append(replayBtn, ctaLink);
+  actions.append(replayBtn, microSlot, ctaLink);
   body.append(header, summaryEl, actions);
   sheet.append(dragHandle, body);
   container.append(backdrop, sheet);
@@ -217,7 +223,16 @@ export function createPortalSheet(
 
   function onSheetKeyDown(e: KeyboardEvent): void {
     if (!isOpen || e.key !== 'Tab') return;
-    const focusables: HTMLElement[] = [closeBtn, replayBtn, ctaLink];
+    const nodes = sheet.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    const focusables: HTMLElement[] = [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (nodes[i].offsetParent !== null) {
+        focusables.push(nodes[i]);
+      }
+    }
+    if (focusables.length === 0) return;
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
     const current = document.activeElement;
@@ -273,6 +288,9 @@ export function createPortalSheet(
       }
     }
 
+    const prevEffective = isOpen ? activeLandmark : null;
+    const nextEffective = nextOpen ? landmarkId : null;
+
     if (nextOpen !== isOpen) {
       isOpen = nextOpen;
       if (nextOpen) {
@@ -282,6 +300,7 @@ export function createPortalSheet(
             ? currentFocus
             : null;
         resetDragOffset();
+        body.scrollTop = 0;
         backdrop.classList.add('is-open');
         sheet.classList.add('is-open');
         sheet.setAttribute('aria-hidden', 'false');
@@ -302,15 +321,31 @@ export function createPortalSheet(
           target.focus({ preventScroll: true });
         }
       }
+    } else if (nextOpen && landmarkChanged) {
+      body.scrollTop = 0;
     }
 
     activeLandmark = landmarkId;
     lastLang = lang;
+
+    if (
+      callbacks.onLandmarkChange &&
+      (nextEffective !== prevEffective || (nextEffective !== null && langChanged))
+    ) {
+      callbacks.onLandmarkChange(nextEffective, microSlot, lang);
+    }
+  }
+
+  function getMicroSlot(): HTMLElement {
+    return microSlot;
   }
 
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    if (isOpen && callbacks.onLandmarkChange) {
+      callbacks.onLandmarkChange(null, microSlot, lastLang ?? 'zh');
+    }
     backdrop.removeEventListener('click', onBackdropClick);
     closeBtn.removeEventListener('click', onCloseClick);
     replayBtn.removeEventListener('click', onReplayClick);
@@ -323,5 +358,5 @@ export function createPortalSheet(
     sheet.remove();
   }
 
-  return { sync, dispose };
+  return { sync, getMicroSlot, dispose };
 }
