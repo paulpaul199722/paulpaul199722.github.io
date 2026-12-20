@@ -57,6 +57,22 @@ const DIURNAL_STOPS: readonly DiurnalStop[] = [
     haloOpacity: 0.52,
   },
   {
+    phase: 0.165, // Pre-dawn (~03:58 AM, deep nocturnal indigo before sunrise ramp)
+    keyColor: new THREE.Color('#80a6d2'),
+    keyIntensity: 0.55,
+    elevDeg: 28,
+    azimDeg: 185,
+    hemiSky: new THREE.Color('#1d3252'),
+    hemiGround: new THREE.Color('#0b121e'),
+    hemiIntensity: 0.12,
+    hearthIntensity: 7.0,
+    fogColor: new THREE.Color('#132136'),
+    fogDensity: 0.0085,
+    envIntensity: 0.12,
+    emissiveScale: 2.65,
+    haloOpacity: 0.5,
+  },
+  {
     phase: 0.22, // Dawn (East Sunrise)
     keyColor: new THREE.Color('#ffd0a0'),
     keyIntensity: 1.65,
@@ -75,7 +91,7 @@ const DIURNAL_STOPS: readonly DiurnalStop[] = [
   {
     phase: 0.5, // Noon (SE 58° Maquette Daylight)
     keyColor: new THREE.Color('#fff7ea'),
-    keyIntensity: 2.6,
+    keyIntensity: 2.22,
     elevDeg: 58,
     azimDeg: 38,
     hemiSky: new THREE.Color('#c8dff5'),
@@ -84,7 +100,7 @@ const DIURNAL_STOPS: readonly DiurnalStop[] = [
     hearthIntensity: 0.35,
     fogColor: new THREE.Color('#bfd5e6'),
     fogDensity: 0.005,
-    envIntensity: 0.66,
+    envIntensity: 0.58,
     emissiveScale: 0.25,
     haloOpacity: 0.0,
   },

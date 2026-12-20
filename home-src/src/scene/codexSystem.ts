@@ -327,12 +327,12 @@ interface FireworkShellSpec {
 const FIREWORKS_SHELLS: readonly FireworkShellSpec[] = [
   // 0: South Bay opener (warm gold + champagne)
   {
-    origin: [0.8, 13.8, 10.4],
+    origin: [0.8, 8.8, 10.4],
     burstTime: 0.55,
     lifeDur: 3.3,
-    speed: 9.2,
-    dragK: 1.92,
-    gravity: 3.2,
+    speed: 6.4,
+    dragK: 2.08,
+    gravity: 3.35,
     share: 0.175,
     primaryHex: '#FCD34D',
     accentHex: '#FEF3C7',
@@ -340,12 +340,12 @@ const FIREWORKS_SHELLS: readonly FireworkShellSpec[] = [
   },
   // 1: East Bay peony (coral rose + champagne core)
   {
-    origin: [10.8, 12.6, 3.6],
+    origin: [10.8, 8.6, 3.6],
     burstTime: 1.75,
     lifeDur: 3.2,
-    speed: 8.5,
-    dragK: 2.04,
-    gravity: 3.0,
+    speed: 6.2,
+    dragK: 2.12,
+    gravity: 3.2,
     share: 0.175,
     primaryHex: '#FB7185',
     accentHex: '#FEF3C7',
@@ -353,12 +353,12 @@ const FIREWORKS_SHELLS: readonly FireworkShellSpec[] = [
   },
   // 2: West Bay willow (serene jade + champagne tips)
   {
-    origin: [-10.4, 12.8, 3.2],
+    origin: [-10.4, 9.4, 3.2],
     burstTime: 2.85,
     lifeDur: 3.3,
-    speed: 8.7,
-    dragK: 1.96,
-    gravity: 3.35,
+    speed: 6.8,
+    dragK: 2.06,
+    gravity: 3.45,
     share: 0.175,
     primaryHex: '#34D399',
     accentHex: '#FEF3C7',
@@ -366,12 +366,12 @@ const FIREWORKS_SHELLS: readonly FireworkShellSpec[] = [
   },
   // 3: North Bay crown (champagne ivory + warm gold + coral sparks)
   {
-    origin: [3.6, 15.2, -9.8],
+    origin: [3.6, 9.6, -9.8],
     burstTime: 4.05,
     lifeDur: 3.5,
-    speed: 9.8,
-    dragK: 1.86,
-    gravity: 3.5,
+    speed: 7.2,
+    dragK: 2.04,
+    gravity: 3.65,
     share: 0.175,
     primaryHex: '#FEF3C7',
     accentHex: '#FCD34D',
@@ -379,18 +379,38 @@ const FIREWORKS_SHELLS: readonly FireworkShellSpec[] = [
   },
   // 4: Central Crown grand willow finale (multi-tone royal harbor canopy)
   {
-    origin: [0.2, 16.4, 0.8],
+    origin: [0.2, 9.0, 0.8],
     burstTime: 5.3,
     lifeDur: 3.98,
-    speed: 11.4,
-    dragK: 1.74,
-    gravity: 3.9,
+    speed: 8.0,
+    dragK: 2.06,
+    gravity: 4.1,
     share: 0.3,
     primaryHex: '#FCD34D',
     accentHex: '#FEF3C7',
     tipHex: '#34D399',
   },
 ];
+
+// Audited per-prop supporting deck/plinth/desk/water elevation so halos sit flush
+const CODEX_RING_Y: Readonly<Record<string, number>> = {
+  harbor_skiff: 0.06, // waterline
+  star_ferry_bell: 0.785, // jetty oak deck under bell post
+  plaza_compass: 0.785, // south plaza paving
+  hq_vinyl: 3.465, // credenza top
+  hq_monitors: 3.435, // walnut desk top (below live dual OLED screens)
+  hq_espresso: 3.595, // espresso bar counter top
+  jp_shishi: 2.14, // rotenburo pool rim/water
+  jp_omikuji: 2.1, // tatami floor mat
+  ielts_armillary: 8.33, // lantern terrace floor
+  ielts_telescope: 8.33, // SE rooftop terrace floor under tripod
+  otp_gantry: 1.64, // gantry footing on east ridge deck
+  otp_camera: 1.68, // east ridge deck under tripod legs
+  workout_rower: 0.99, // gym floor under rowing erg
+  workout_guitar: 0.99, // waterfront oak deck under guitar stand
+  pills_sundial: 0.785, // waterfront deck under travertine sundial pedestal
+  pills_mortar: 1.68, // apothecary table surface
+};
 
 interface CodexRingsBundle {
   mesh: THREE.InstancedMesh;
@@ -449,8 +469,10 @@ function buildCodexRings(codexProps: readonly CodexPropSpec[]): CodexRingsBundle
 
   const scratchMat = new THREE.Matrix4();
   for (let i = 0; i < count; i += 1) {
-    const [tx, ty, tz] = codexProps[i].threePos;
-    scratchMat.makeTranslation(tx, ty + 0.04, tz);
+    const prop = codexProps[i];
+    const [tx, ty, tz] = prop.threePos;
+    const ringY = CODEX_RING_Y[prop.id] ?? ty + 0.04;
+    scratchMat.makeTranslation(tx, ringY, tz);
     mesh.setMatrixAt(i, scratchMat);
   }
   mesh.instanceMatrix.needsUpdate = true;

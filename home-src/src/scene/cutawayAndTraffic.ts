@@ -68,7 +68,7 @@ const VIADUCT_HALF_SPAN_X = 2.55;
 const VIADUCT_CURVE_Z = 0.48;
 const S_LIMIT = 0.88;
 const S_SPAN = S_LIMIT * 2;
-const PORTAL_FADE_START = 0.72;
+const PORTAL_FADE_START = 0.835;
 
 // Dual-lane HK left-hand separation (>= 0.70m center-to-center, >= 0.40m body-to-body)
 const LANE_NORTH_OFFSET = -0.34;

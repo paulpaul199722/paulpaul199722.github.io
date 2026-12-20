@@ -41,7 +41,7 @@ interface DiurnalStop {
 
 const DEG2RAD = Math.PI / 180;
 
-// 5 authored architectural stops from 03-awwwards-art-direction.md §5
+// 6 authored architectural stops (with dark pre-dawn stop so 02:00–04:00 AM stays nocturnal)
 const DIURNAL_STOPS: readonly DiurnalStop[] = [
   {
     phase: 0.0, // Midnight — quiet starlit sanctuary
@@ -61,6 +61,25 @@ const DIURNAL_STOPS: readonly DiurnalStop[] = [
     waterIrradiance: 0.22,
     sunIntensity: 0.52,
     interiorWarmth: 1.75,
+  },
+  {
+    phase: 0.165, // Pre-dawn (~03:58 AM) — deep indigo night before first twilight glow
+    skyZenith: new THREE.Color('#070D19'),
+    skyMid: new THREE.Color('#0F1B30'),
+    horizonColor: new THREE.Color('#18273E'),
+    sunGlowColor: new THREE.Color('#53729C'),
+    daySkyTint: new THREE.Color('#6080AC'),
+    nightWarmTint: new THREE.Color('#FFB15E'),
+    sunAzimuthDeg: 108,
+    sunElevDeg: -18,
+    moonAzimuthDeg: -16,
+    moonElevDeg: 22,
+    daySkyWeight: 0.1,
+    nightWarmWeight: 1.78,
+    nightStarWeight: 0.94,
+    waterIrradiance: 0.24,
+    sunIntensity: 0.54,
+    interiorWarmth: 1.7,
   },
   {
     phase: 0.22, // Dawn — apricot horizon kissing basalt
@@ -97,7 +116,7 @@ const DIURNAL_STOPS: readonly DiurnalStop[] = [
     nightWarmWeight: 0.12,
     nightStarWeight: 0.0,
     waterIrradiance: 1.08,
-    sunIntensity: 2.6,
+    sunIntensity: 2.22,
     interiorWarmth: 0.15,
   },
   {
