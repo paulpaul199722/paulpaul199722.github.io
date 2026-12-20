@@ -12,8 +12,12 @@ const DRIFTERS_DESKTOP = 210;
 const DRIFTERS_MOBILE = 96;
 const GLOW_DESKTOP = 160;
 const GLOW_MOBILE = 72;
-const VAPOR_DESKTOP = 84;
-const VAPOR_MOBILE = 40;
+const VAPOR_DESKTOP = 108;
+const VAPOR_MOBILE = 54;
+// Audited HQ basalt chimney spark-arrestor flue exit (build_hq_hub.py:203-228 -> Three.js Y-up)
+const HQ_CHIMNEY_X = -2.03;
+const HQ_CHIMNEY_Y = 6.08;
+const HQ_CHIMNEY_Z = 0.35;
 
 function createRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -287,21 +291,23 @@ attribute vec4 aSeed;
 uniform float uTime;
 uniform vec2 uWindDir;
 uniform vec4 uWeather;
-uniform vec2 uVaporWeights;
+uniform vec3 uVaporWeights;
 
 varying vec2 vUv;
 varying float vAlpha;
 varying float vPhase;
-varying float vIsMist;
+varying float vKind;
+varying float vLife;
 
 void main() {
   vUv = uv;
   float phase = aSeed.x;
   float speed = aSeed.y;
   float scale = aSeed.z;
-  float isMist = step(0.5, aSeed.w);
-  vIsMist = isMist;
+  float kind = aSeed.w < 0.34 ? 0.0 : (aSeed.w < 0.66 ? 1.0 : 2.0);
+  vKind = kind;
   vPhase = phase;
+  vLife = 0.5;
 
   vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
@@ -309,9 +315,10 @@ void main() {
   vec3 worldCenter;
   vec2 sizeXY;
 
-  if (isMist < 0.5) {
+  if (kind < 0.5) {
     float steamGain = uVaporWeights.x;
     float life = fract(phase + uTime * (0.10 + speed * 0.075));
+    vLife = life;
     float riseBoost = mix(1.0, 1.32, clamp((steamGain - 0.6) / 1.2, 0.0, 1.0));
     float swirlAng = life * 5.2 + phase * 6.283185;
     float swirlR = 0.16 + life * 0.62;
@@ -327,9 +334,30 @@ void main() {
 
     float bell = smoothstep(0.0, 0.18, life) * (1.0 - smoothstep(0.22, 1.0, life));
     vAlpha = clamp(bell * 0.28 * steamGain, 0.0, 0.56);
+  } else if (kind < 1.5) {
+    float smokeGain = uVaporWeights.z;
+    float life = fract(phase + uTime * (0.068 + speed * 0.044));
+    vLife = life;
+    float curlOsc = sin(uTime * 0.45 + phase * 9.0) * 0.55;
+    float swirlAng = life * 4.4 + phase * 6.283185 + curlOsc;
+    float safeLife = max(life, 0.0001);
+    float swirlR = 0.06 + pow(safeLife, 1.12) * 0.48;
+    vec2 windShift = uWindDir * pow(safeLife, 1.35) * (0.95 + uWeather.w * 1.45);
+    worldCenter = aHomePos + vec3(
+      cos(swirlAng) * swirlR + windShift.x,
+      life * 3.5,
+      sin(swirlAng) * swirlR + windShift.y
+    );
+
+    float smokeVisible = step(0.004, smokeGain);
+    float sz = scale * mix(0.24, 1.15, pow(safeLife, 0.82)) * mix(0.90, 1.16, clamp(smokeGain * 0.7, 0.0, 1.0));
+    sizeXY = vec2(sz, sz * 1.08) * smokeVisible;
+
+    float bell = smoothstep(0.0, 0.14, life) * (1.0 - smoothstep(0.32, 1.0, life));
+    vAlpha = clamp(bell * 0.34 * smokeGain, 0.0, 0.54);
   } else {
     float mistGain = uVaporWeights.y;
-    float angle = atan(aHomePos.z, aHomePos.x) + uTime * (0.018 + speed * 0.016) * (aSeed.w > 0.75 ? 1.0 : -1.0);
+    float angle = atan(aHomePos.z, aHomePos.x) + uTime * (0.018 + speed * 0.016) * (aSeed.w > 0.83 ? 1.0 : -1.0);
     float radius = length(aHomePos.xz) + sin(uTime * 0.22 + phase * 6.283185) * 0.65;
     float bobY = sin(uTime * 0.35 + phase * 9.0) * 0.18;
     worldCenter = vec3(cos(angle) * radius, aHomePos.y + bobY, sin(angle) * radius);
@@ -354,7 +382,8 @@ uniform vec4 uEnvWeights;
 varying vec2 vUv;
 varying float vAlpha;
 varying float vPhase;
-varying float vIsMist;
+varying float vKind;
+varying float vLife;
 
 void main() {
   if (vAlpha < 0.004) discard;
@@ -369,11 +398,21 @@ void main() {
   float alpha = puff * vAlpha;
   if (alpha < 0.006) discard;
 
-  vec3 dayVapor = mix(uHorizonColor, vec3(0.95, 0.97, 1.0), 0.52);
-  vec3 nightSteam = mix(uSkyMid * 0.55 + vec3(0.16, 0.20, 0.26), uNightWarmTint * 0.65, 0.48);
-  vec3 steamCol = mix(nightSteam, dayVapor, clamp(uEnvWeights.x * 1.1 + 0.1, 0.0, 1.0));
-  vec3 mistCol = mix(uHorizonColor * 0.92, uSkyMid * 0.85 + vec3(0.12), 0.35);
-  vec3 col = mix(steamCol, mistCol, vIsMist);
+  float dayMix = clamp(uEnvWeights.x * 1.1 + 0.1, 0.0, 1.0);
+  vec3 col;
+  if (vKind < 0.5) {
+    vec3 dayVapor = mix(uHorizonColor, vec3(0.95, 0.97, 1.0), 0.52);
+    vec3 nightSteam = mix(uSkyMid * 0.55 + vec3(0.16, 0.20, 0.26), uNightWarmTint * 0.65, 0.48);
+    col = mix(nightSteam, dayVapor, dayMix);
+  } else if (vKind < 1.5) {
+    vec3 daySmoke = mix(vec3(0.56, 0.55, 0.53), uHorizonColor * 0.90, 0.30);
+    vec3 twilightSmoke = mix(uSkyMid * 0.48 + vec3(0.16, 0.17, 0.20), uNightWarmTint * 0.62, 0.42);
+    vec3 smokeCol = mix(twilightSmoke, daySmoke, dayMix);
+    float flueEmber = (1.0 - smoothstep(0.0, 0.30, vLife)) * clamp(uEnvWeights.y * 0.45 + 0.12, 0.0, 0.85);
+    col = smokeCol + uNightWarmTint * (flueEmber * 0.36);
+  } else {
+    col = mix(uHorizonColor * 0.92, uSkyMid * 0.85 + vec3(0.12), 0.35);
+  }
 
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
@@ -523,24 +562,33 @@ export function createParticleSystem(
     glowMat,
   );
 
-  // 3. CP_Vapor_Mist (Desktop 84 / Mobile 40)
+  // 3. CP_Vapor_Mist (Desktop 108 / Mobile 54 — 3-way interleaved: Onsen / HQ Chimney / Mist, +0 draw calls)
   const vaporPos = new Float32Array(VAPOR_DESKTOP * 3);
   const vaporSeed = new Float32Array(VAPOR_DESKTOP * 4);
   for (let i = 0; i < VAPOR_DESKTOP; i += 1) {
-    // Interleave steam (even) & coastal mist (odd) so Mobile gets exact 50/50 split
-    const isMist = i % 2 === 1;
-    const tag = isMist ? 0.52 + rng() * 0.46 : rng() * 0.48;
-    if (!isMist) {
+    const slotKind = i % 3; // 0 = Onsen steam, 1 = HQ chimney hearth smoke, 2 = Coastal mist
+    const slotIdx = (i / 3) | 0;
+    let tag: number;
+    if (slotKind === 0) {
       // Anchor directly over /jp/ Onsen pool [-7.6, 2.0, -2.2] & adjacent rotenburo basin
-      const useBasin = (i >> 1) % 3 !== 0;
+      tag = rng() * 0.32;
+      const useBasin = slotIdx % 3 !== 0;
       const cx = useBasin ? onsenX - 1.05 : onsenX;
       const cz = useBasin ? onsenZ + 0.92 : onsenZ;
       vaporPos[i * 3] = cx + (rng() * 2 - 1) * 0.85;
       vaporPos[i * 3 + 1] = onsenY + rng() * 0.2;
       vaporPos[i * 3 + 2] = cz + (rng() * 2 - 1) * 0.68;
       vaporSeed[i * 4 + 2] = 0.85 + rng() * 0.65;
+    } else if (slotKind === 1) {
+      // Dedicated HQ basalt chimney hearth smoke rising from spark-arrestor louver flue exit
+      tag = 0.36 + rng() * 0.28;
+      vaporPos[i * 3] = HQ_CHIMNEY_X + (rng() * 2 - 1) * 0.13;
+      vaporPos[i * 3 + 1] = HQ_CHIMNEY_Y + (rng() * 2 - 1) * 0.03;
+      vaporPos[i * 3 + 2] = HQ_CHIMNEY_Z + (rng() * 2 - 1) * 0.13;
+      vaporSeed[i * 4 + 2] = 0.82 + rng() * 0.56;
     } else {
-      const ang = ((i >> 1) / (VAPOR_DESKTOP * 0.5)) * Math.PI * 2 + rng() * 0.35;
+      tag = 0.68 + rng() * 0.30;
+      const ang = ((slotIdx * 0.61803398875) % 1) * Math.PI * 2 + rng() * 0.25;
       const rX = 12.6 + rng() * 4.2;
       const rZ = 10.8 + rng() * 3.8;
       vaporPos[i * 3] = Math.cos(ang) * rX;
@@ -548,12 +596,13 @@ export function createParticleSystem(
       vaporPos[i * 3 + 2] = Math.sin(ang) * rZ;
       vaporSeed[i * 4 + 2] = 0.9 + rng() * 0.6;
     }
-    vaporSeed[i * 4] = rng();
+    // Golden-ratio phase stagger keeps chimney smoke continuous across [0,1) on both Mobile (18) & Desktop (36)
+    vaporSeed[i * 4] = slotKind === 1 ? (slotIdx * 0.61803398875 + 0.13) % 1 : rng();
     vaporSeed[i * 4 + 1] = 0.45 + rng() * 0.85;
     vaporSeed[i * 4 + 3] = tag;
   }
 
-  const uVaporWeights = { value: new THREE.Vector2(0.65, 0.15) };
+  const uVaporWeights = { value: new THREE.Vector3(0.65, 0.15, 0.62) };
   const vaporMat = new THREE.ShaderMaterial({
     vertexShader: VAPOR_VERT,
     fragmentShader: VAPOR_FRAG,
@@ -572,6 +621,7 @@ export function createParticleSystem(
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
   });
+  vaporMat.customProgramCacheKey = () => 'cp-vapor-v2';
 
   const vaporMesh = createPoolMesh(
     'CP_Vapor_Mist',
@@ -585,6 +635,7 @@ export function createParticleSystem(
   group.add(driftersMesh, glowMesh, vaporMesh);
 
   let steamSmooth = 0.65;
+  let smokeSmooth = 0.62;
 
   function update(dt: number, _elapsed: number, focusedLandmark: LandmarkId | null): void {
     const safeDt = dt > 0 ? Math.min(dt, 0.1) : 0.016;
@@ -617,15 +668,24 @@ export function createParticleSystem(
     const focusBoost = focusedLandmark === 'jp' ? 1.8 : 1.0;
     const envBoost = 1.0 + 0.8 * winterNightFactor;
     const targetSteam = Math.min(0.62 * Math.max(focusBoost, envBoost) * (focusedLandmark === 'jp' ? 1.15 : 1.0), 1.95);
-    steamSmooth += (targetSteam - steamSmooth) * (1 - Math.exp(-3.5 * safeDt));
+    const damp = 1 - Math.exp(-3.5 * safeDt);
+    steamSmooth += (targetSteam - steamSmooth) * damp;
+
+    // HQ basalt chimney hearth smoke: denser & warmer at dusk/night/winter, softer in heavy rain
+    const seasonSmoke = 0.62 * sw.x + 0.38 * sw.y + 0.64 * sw.z + 0.96 * sw.w;
+    const duskNightBoost = 1.0 + 0.30 * clamp01(nightWarm * 0.58 + nightStars * 0.52);
+    const hqFocusBoost = focusedLandmark === 'hq' ? 1.2 : 1.0;
+    const rainDamp = 1.0 - 0.55 * smoothstep(0.35, 0.95, rain);
+    const targetSmoke = Math.min(seasonSmoke * duskNightBoost * hqFocusBoost * rainDamp, 1.45);
+    smokeSmooth += (targetSmoke - smokeSmooth) * damp;
 
     const dawnDist = Math.abs(timePhase - 0.24);
     const dawnMist = Math.exp(-((dawnDist / 0.11) * (dawnDist / 0.11))) * 0.85;
     const rainMist = smoothstep(0.04, 0.65, rain) * 0.9;
     const nightCoveMist = nightStars * 0.22;
     const mistWeight = clamp01(Math.max(dawnMist, rainMist, nightCoveMist));
-    uVaporWeights.value.set(steamSmooth, mistWeight);
-    vaporMesh.visible = Math.max(steamSmooth, mistWeight) > 0.004;
+    uVaporWeights.value.set(steamSmooth, mistWeight, smokeSmooth);
+    vaporMesh.visible = Math.max(steamSmooth, mistWeight, smokeSmooth) > 0.004;
   }
 
   function setTier(nextMobileEco: boolean): void {
