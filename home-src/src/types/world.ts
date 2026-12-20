@@ -23,7 +23,38 @@ export type PivotMotionKind =
   | 'tilt_x'
   | 'sweep_z'
   | 'tilt_z'
-  | 'bob_water';
+  | 'bob_water'
+  | 'harbor_orbit'
+  | 'sway_x';
+
+export type VinylMood = 'hearth' | 'rain' | 'lofi';
+
+export interface CutawayRoofSpec {
+  name: string;
+  landmarkId: LandmarkId;
+  threePos: Vec3Tuple;
+  blenderPos: Vec3Tuple;
+  liftY: number;
+  leadSouthZ: number;
+}
+
+export interface CodexPropSpec {
+  id: string;
+  stationIndex: number;
+  nodeName: string;
+  threePos: Vec3Tuple;
+  blenderPos: Vec3Tuple;
+  hitbox: Vec3Tuple;
+  cameraPos: Vec3Tuple;
+  cameraTarget: Vec3Tuple;
+  indoor: boolean;
+  requiresCutaway: boolean;
+  sfx: string;
+  titleZh: string;
+  titleEn: string;
+  storyZh: string;
+  storyEn: string;
+}
 
 export interface PivotSpec {
   name: string;
@@ -125,6 +156,9 @@ export interface WorldContract {
   };
   landmarks: LandmarkSpec[];
   ambientPivots: PivotSpec[];
+  cutawayRoofs?: CutawayRoofSpec[];
+  codexProps?: CodexPropSpec[];
+  cinemaTourWaypoints?: CameraPose[];
 }
 
 export interface WeatherSnapshot {
@@ -157,6 +191,13 @@ export interface WorldState {
   audioState: AudioState;
   mechanicPulseCount: Record<LandmarkId, number>;
   reducedMotion: boolean;
+  // V2 Living Island state
+  cutaway?: boolean;
+  cinemaTour?: boolean;
+  discoveredIds?: string[];
+  activeCodexId?: string | null;
+  musicMood?: VinylMood | null;
+  fireworksActive?: boolean;
 }
 
 export interface SharedEnvUniforms {

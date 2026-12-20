@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "title": "ChillPark 3D Personal HQ Island",
   "coordinateSystem": {
     "threeUp": "Y",
@@ -15,9 +15,9 @@
   },
   "budgets": {
     "desktopGlbMaxBytes": 4718592,
-    "mobileGlbMaxBytes": 2306867,
+    "mobileGlbMaxBytes": 2569011,
     "desktopLightmapMaxBytes": 996147,
-    "mobileLightmapMaxBytes": 367001,
+    "mobileLightmapMaxBytes": 389120,
     "mobileColdPayloadMaxBytes": 4194304,
     "mobileMaxDrawCalls": 120,
     "desktopMaxDrawCalls": 150,
@@ -54,7 +54,8 @@
     "Mat_Emissive_Warm": { "hex": "#FFB969", "roughness": 0.9, "metallic": 0.0, "emissiveStrength": 2.2, "lightmapped": false, "family": "emissive" },
     "Mat_Emissive_Signal": { "hex": "#34D399", "roughness": 0.4, "metallic": 0.0, "emissiveStrength": 2.0, "lightmapped": false, "family": "emissive" },
     "Mat_Metal_Silver": { "hex": "#C8CFD8", "roughness": 0.24, "metallic": 0.85, "lightmapped": false, "family": "arch" },
-    "Mat_Brass_Warm": { "hex": "#C9A45C", "roughness": 0.30, "metallic": 0.90, "lightmapped": false, "family": "arch" }
+    "Mat_Brass_Warm": { "hex": "#C9A45C", "roughness": 0.30, "metallic": 0.90, "lightmapped": false, "family": "arch" },
+    "Mat_Miniature_Enamel": { "hex": "#FFFFFF", "roughness": 0.46, "metallic": 0.06, "lightmapped": false, "vertexColors": true, "family": "miniature" }
   },
   "overview": {
     "stationIndex": 0,
@@ -291,6 +292,56 @@
     }
   ],
   "ambientPivots": [
-    { "name": "Pivot_Dock_Boat", "threePos": [2.2, 0.04, 10.2], "blenderPos": [2.2, -10.2, 0.04], "motion": "bob_water", "amplitude": 0.06 }
+    { "name": "Pivot_Dock_Boat", "threePos": [2.2, 0.04, 10.2], "blenderPos": [2.2, -10.2, 0.04], "motion": "bob_water", "amplitude": 0.06 },
+    { "name": "Pivot_Star_Ferry", "threePos": [16.34, 0.0, 14.11], "blenderPos": [16.34, -14.11, 0.0], "motion": "harbor_orbit", "amplitude": 1.0 },
+    { "name": "Pivot_Harbor_Sailboat", "threePos": [-14.44, 0.0, 12.95], "blenderPos": [-14.44, -12.95, 0.0], "motion": "harbor_orbit", "amplitude": 1.0 },
+    { "name": "Pivot_JP_Noren", "threePos": [-7.22, 3.83, -1.5], "blenderPos": [-7.22, 1.5, 3.83], "motion": "sway_x", "amplitude": 0.12 },
+    { "name": "Pivot_JP_RopewayCar_B", "threePos": [-7.6, 4.85, -4.05], "blenderPos": [-7.6, 4.05, 4.85], "motion": "glide_x", "amplitude": -1.6 },
+    { "name": "Pivot_1TP_Bus", "threePos": [8.648, 3.18, -2.204], "blenderPos": [8.648, 2.204, 3.18], "motion": "arc_car", "amplitude": -1.0 },
+    { "name": "Pivot_1TP_Taxi", "threePos": [6.462, 3.18, -2.814], "blenderPos": [6.462, 2.814, 3.18], "motion": "arc_car", "amplitude": 1.0 },
+    { "name": "Pivot_HQ_Vinyl", "threePos": [-0.38, 3.485, -1.52], "blenderPos": [-0.38, 1.52, 3.485], "motion": "spin_y", "amplitude": 3.49 },
+    { "name": "Pivot_IELTS_Telescope", "threePos": [-2.78, 8.95, -5.38], "blenderPos": [-2.78, 5.38, 8.95], "motion": "swing_y", "amplitude": 0.52 },
+    { "name": "Pivot_Jetty_HarborBell", "threePos": [-1.05, 1.48, 9.95], "blenderPos": [-1.05, -9.95, 1.48], "motion": "tip_z", "amplitude": 0.45 },
+    { "name": "Pivot_Plaza_CompassNeedle", "threePos": [0.0, 0.78, 7.25], "blenderPos": [0.0, -7.25, 0.78], "motion": "spin_y", "amplitude": 12.566 },
+    { "name": "Pivot_1TP_CameraTripod", "threePos": [5.45, 2.42, -0.05], "blenderPos": [5.45, 0.05, 2.42], "motion": "swing_y", "amplitude": -0.18 },
+    { "name": "Pivot_Workout_RowingErg", "threePos": [5.71, 1.26, 5.08], "blenderPos": [5.71, -5.08, 1.26], "motion": "slide_x", "amplitude": 0.28 },
+    { "name": "Pivot_Workout_Guitar", "threePos": [5.02, 1.38, 5.9], "blenderPos": [5.02, -5.9, 1.38], "motion": "tip_z", "amplitude": 0.08 },
+    { "name": "Pivot_Pills_Sundial", "threePos": [-4.02, 1.44, 6.28], "blenderPos": [-4.02, -6.28, 1.44], "motion": "spin_y", "amplitude": 6.283 },
+    { "name": "Pivot_Pills_HerbMortar", "threePos": [-6.44, 1.7, 4.58], "blenderPos": [-6.44, -4.58, 1.7], "motion": "spin_y", "amplitude": 6.283 }
+  ],
+  "cutawayRoofs": [
+    { "name": "Pivot_Roof_HQ_Cutaway", "landmarkId": "hq", "threePos": [0.4, 5.12, 0.12], "blenderPos": [0.4, -0.12, 5.12], "liftY": 3.6, "leadSouthZ": 0.0 },
+    { "name": "Pivot_Roof_JP_Cutaway", "landmarkId": "jp", "threePos": [-7.22, 4.03, -2.5], "blenderPos": [-7.22, 2.5, 4.03], "liftY": 3.6, "leadSouthZ": 1.15 },
+    { "name": "Pivot_Roof_Workout_Cutaway", "landmarkId": "workout", "threePos": [6.8, 3.3, 4.3], "blenderPos": [6.8, -4.3, 3.3], "liftY": 3.6, "leadSouthZ": 0.0 }
+  ],
+  "codexProps": [
+    { "id": "harbor_skiff", "stationIndex": 0, "nodeName": "Pivot_Dock_Boat", "threePos": [2.2, 0.04, 10.2], "blenderPos": [2.2, -10.2, 0.04], "hitbox": [2.5, 0.95, 1.35], "cameraPos": [5.4, 2.35, 13.8], "cameraTarget": [2.2, 0.24, 10.2], "indoor": false, "requiresCutaway": false, "sfx": "tap", "titleZh": "泊岸雪松小艇", "titleEn": "Moored Harbor Skiff", "storyZh": "繫於南碼頭東灣的手工雪松木艇，隨海港潮汐輕輕起伏，見證每日啟航的靜謐時刻。", "storyEn": "Hand-built in clinker cedar along the east cove, rising gently with every harbor tide." },
+    { "id": "star_ferry_bell", "stationIndex": 0, "nodeName": "Pivot_Jetty_HarborBell", "threePos": [-1.05, 1.48, 9.95], "blenderPos": [-1.05, -9.95, 1.48], "hitbox": [0.65, 1.05, 0.65], "cameraPos": [-3.85, 2.55, 13.1], "cameraTarget": [-1.05, 1.38, 9.95], "indoor": false, "requiresCutaway": false, "sfx": "bell", "titleZh": "維港碼頭銅鐘", "titleEn": "Star Ferry Harbor Bell", "storyZh": "懸於潮汐碼頭盡頭的鑄銅報時鐘，清脆鐘聲喚起天星小輪靠岸時的舊日海港情懷。", "storyEn": "Cast in marine brass at the jetty pierhead, echoing classic Victoria Harbour crossings." },
+    { "id": "plaza_compass", "stationIndex": 0, "nodeName": "Pivot_Plaza_CompassNeedle", "threePos": [0.0, 0.78, 7.25], "blenderPos": [0.0, -7.25, 0.78], "hitbox": [1.3, 0.35, 1.3], "cameraPos": [1.85, 3.65, 10.65], "cameraTarget": [0.0, 0.8, 7.25], "indoor": false, "requiresCutaway": false, "sfx": "tap", "titleZh": "南岸黃銅羅盤", "titleEn": "South Plaza Compass Rose", "storyZh": "鑲嵌於南廣場玄武岩地磚中央的方位羅盤，指針恆指正北，為初臨海島的旅人引路。", "storyEn": "Set flush into the basalt arrival quay, anchoring every heading across the sanctuary." },
+    { "id": "hq_vinyl", "stationIndex": 1, "nodeName": "Pivot_HQ_Vinyl", "threePos": [-0.38, 3.485, -1.52], "blenderPos": [-0.38, 1.52, 3.485], "hitbox": [0.65, 0.42, 0.55], "cameraPos": [1.45, 5.45, 2.65], "cameraTarget": [-0.38, 3.44, -1.52], "indoor": true, "requiresCutaway": true, "sfx": "tap", "titleZh": "主嶼黑膠唱盤", "titleEn": "HQ Spinning Vinyl Turntable", "storyZh": "置於指揮閣北側木櫃上的胡桃木唱盤，唱針輕落即隨心境切換爐火、微雨與午夜樂章。", "storyEn": "A drop of its brass tonearm shifts the pavilion between hearth, rain, and lo-fi moods." },
+    { "id": "hq_monitors", "stationIndex": 1, "nodeName": "Screen_HQ_Left", "threePos": [2.32, 3.83, 0.54], "blenderPos": [2.32, -0.54, 3.83], "hitbox": [0.65, 0.58, 1.35], "cameraPos": [-0.85, 5.55, 3.25], "cameraTarget": [2.2, 3.8, 0.54], "indoor": true, "requiresCutaway": true, "sfx": "tap", "titleZh": "指揮閣雙螢幕桌", "titleEn": "HQ Live Dual-Monitor Desk", "storyZh": "面向海灣的實木工作檯配以雙螢幕顯示器，即時呈現全港泊車動態與海島氣象讀數。", "storyEn": "Twin angled displays overlook the harbor, streaming live Hong Kong parking and coastal weather." },
+    { "id": "hq_espresso", "stationIndex": 1, "nodeName": "Prop_HQ_EspressoCarafe", "threePos": [2.08, 3.68, -1.46], "blenderPos": [2.08, 1.46, 3.68], "hitbox": [0.85, 0.55, 0.65], "cameraPos": [4.35, 5.45, 1.95], "cameraTarget": [2.08, 3.62, -1.46], "indoor": true, "requiresCutaway": true, "sfx": "tap", "titleZh": "手沖咖啡玻璃壺", "titleEn": "Espresso Bar Carafe", "storyZh": "置於指揮閣東北角吧檯的手沖咖啡壺，晨間微熱蒸氣為規劃行程的一天揭開序幕。", "storyEn": "Warm steam curls from the walnut espresso counter, marking the calm morning ritual." },
+    { "id": "jp_shishi", "stationIndex": 2, "nodeName": "Pivot_JP_ShishiOdoshi", "threePos": [-9.1, 2.25, -0.75], "blenderPos": [-9.1, 0.75, 2.25], "hitbox": [0.9, 0.85, 0.75], "cameraPos": [-12.2, 3.95, 2.15], "cameraTarget": [-9.1, 2.25, -0.75], "indoor": false, "requiresCutaway": false, "sfx": "mechanic", "titleZh": "竹製驚鹿添水", "titleEn": "Bamboo Shishi-Odoshi", "storyZh": "湯池畔承接山泉的青竹鹿威，注滿傾瀉敲擊玄武岩的清響，令整個庭園瞬間靜謐。", "storyEn": "Fed by warm mineral runoff beside the rotenburo, each bamboo knock stills the courtyard." },
+    { "id": "jp_omikuji", "stationIndex": 2, "nodeName": "Prop_JP_OmikujiBox", "threePos": [-6.18, 2.39, -2.86], "blenderPos": [-6.18, 2.86, 2.39], "hitbox": [0.55, 0.65, 0.55], "cameraPos": [-9.4, 5.35, 1.35], "cameraTarget": [-6.18, 2.39, -2.86], "indoor": true, "requiresCutaway": true, "sfx": "omikuji", "titleZh": "湯屋木製御神籤筒", "titleEn": "Onsen Omikuji Box", "storyZh": "靜置於湯屋榻榻米茶室的六角雪松籤筒，輕搖一籤即可為東北雪國之旅占卜吉運。", "storyEn": "Resting beside the tatami chabudai, this hexagonal cedar shaker draws fortunes for Tohoku travels." },
+    { "id": "ielts_armillary", "stationIndex": 3, "nodeName": "Pivot_IELTS_Armillary", "threePos": [-3.8, 8.95, -6.4], "blenderPos": [-3.8, 6.4, 8.95], "hitbox": [1.25, 1.25, 1.25], "cameraPos": [0.35, 10.1, -2.45], "cameraTarget": [-3.8, 8.95, -6.4], "indoor": false, "requiresCutaway": false, "sfx": "chime", "titleZh": "書塔黃銅渾天儀", "titleEn": "Golden Armillary Sphere", "storyZh": "高踞學術書塔頂層八角燈樓的黃銅渾天儀，日夜緩緩運轉，如燈塔般守護每日詞彙修煉。", "storyEn": "Crowned inside the tower's octagonal lantern, keeping steady rhythm with daily IELTS study." },
+    { "id": "ielts_telescope", "stationIndex": 3, "nodeName": "Pivot_IELTS_Telescope", "threePos": [-2.78, 8.95, -5.38], "blenderPos": [-2.78, 5.38, 8.95], "hitbox": [0.78, 0.95, 0.78], "cameraPos": [0.95, 9.75, -2.1], "cameraTarget": [-2.78, 8.85, -5.38], "indoor": false, "requiresCutaway": false, "sfx": "tap", "titleZh": "書塔天臺黃銅望遠鏡", "titleEn": "Library Brass Telescope", "storyZh": "架設於書塔東南觀星露臺的折射式黃銅望遠鏡，能將維港夜色與遠岸星光盡收眼底。", "storyEn": "Mounted on the southeast travertine parapet, sweeping from harbor lights to winter constellations." },
+    { "id": "otp_gantry", "stationIndex": 4, "nodeName": "Pivot_1TP_SignalGantry", "threePos": [8.6, 4.25, -1.65], "blenderPos": [8.6, 1.65, 4.25], "hitbox": [0.95, 1.65, 1.65], "cameraPos": [12.55, 5.25, 1.15], "cameraTarget": [8.6, 4.08, -2.2], "indoor": false, "requiresCutaway": false, "sfx": "correct", "titleZh": "高架橋交通燈架", "titleEn": "1TakePass Traffic Gantry", "storyZh": "橫跨東岸弧形高架橋的懸臂交通燈架，一轉翠綠即放行銀色轎跑，重現香港駕考實景。", "storyEn": "Spanning the curved east viaduct, its emerald signal clears traffic across a miniature HK road test." },
+    { "id": "otp_camera", "stationIndex": 4, "nodeName": "Pivot_1TP_CameraTripod", "threePos": [5.45, 2.42, -0.05], "blenderPos": [5.45, 0.05, 2.42], "hitbox": [0.68, 0.95, 0.68], "cameraPos": [8.45, 3.65, 3.1], "cameraTarget": [5.45, 2.35, -0.05], "indoor": false, "requiresCutaway": false, "sfx": "shutter", "titleZh": "復古底片相機腳架", "titleEn": "Vintage Camera Tripod", "storyZh": "立於東岸景觀平臺的雙鏡復古相機與三腳架，專為捕捉天橋跑車與黃昏海面剪影而設。", "storyEn": "Poised on the east ridge overlook, framing golden-hour reflections along the curving flyover." },
+    { "id": "workout_rower", "stationIndex": 5, "nodeName": "Pivot_Workout_RowingErg", "threePos": [5.71, 1.26, 5.08], "blenderPos": [5.71, -5.08, 1.26], "hitbox": [1.5, 0.75, 0.65], "cameraPos": [9.2, 4.2, 8.6], "cameraTarget": [5.71, 1.26, 5.08], "indoor": true, "requiresCutaway": true, "sfx": "mechanic", "titleZh": "室內水阻划船機", "titleEn": "Workout Rowing Ergometer", "storyZh": "設於日光玻璃健身室南翼的精鋼划船機，每一下順暢拉槳皆與外牆六十分鐘計時盤共鳴。", "storyEn": "Aligned beneath the sawtooth north-light bay, pacing the studio's sixty-minute interval rhythm." },
+    { "id": "workout_guitar", "stationIndex": 5, "nodeName": "Pivot_Workout_Guitar", "threePos": [5.02, 1.38, 5.9], "blenderPos": [5.02, -5.9, 1.38], "hitbox": [0.55, 0.92, 0.55], "cameraPos": [3.45, 2.55, 9.75], "cameraTarget": [5.02, 1.38, 5.9], "indoor": false, "requiresCutaway": false, "sfx": "chime", "titleZh": "海畔木結他架", "titleEn": "Acoustic Guitar Stand", "storyZh": "靠立於健身室南面煙燻橡木露臺的原聲木結他，訓練過後輕撥數聲和弦，讓脈搏隨海風平復。", "storyEn": "Waiting on the sunlit waterfront deck for unhurried sunset chords after training." },
+    { "id": "pills_sundial", "stationIndex": 6, "nodeName": "Pivot_Pills_Sundial", "threePos": [-4.02, 1.44, 6.28], "blenderPos": [-4.02, -6.28, 1.44], "hitbox": [0.65, 0.98, 0.65], "cameraPos": [-2.35, 2.85, 10.15], "cameraTarget": [-4.02, 1.36, 6.28], "indoor": false, "requiresCutaway": false, "sfx": "glass_chime", "titleZh": "溫室花園黃銅日晷", "titleEn": "Apothecary Sundial", "storyZh": "矗立於草本溫室南畔步道的洞石黃銅日晷，隨日光斜影精準標記每日定時服藥與補水節律。", "storyEn": "Standing beside the reflection pond, tracing quiet daylight reminders for hydration and care." },
+    { "id": "pills_mortar", "stationIndex": 6, "nodeName": "Pivot_Pills_HerbMortar", "threePos": [-6.44, 1.7, 4.58], "blenderPos": [-6.44, -4.58, 1.7], "hitbox": [0.62, 0.52, 0.62], "cameraPos": [-6.44, 2.6, 8.75], "cameraTarget": [-6.44, 1.7, 4.58], "indoor": true, "requiresCutaway": false, "sfx": "glass_chime", "titleZh": "琉璃草本發光石臼", "titleEn": "Glowing Herb Mortar", "storyZh": "置於溫室中央橡木工作檯的火山岩藥臼，微暖琥珀草本光暈伴隨輕磨節奏，撫慰每日身心。", "storyEn": "Carved from dark basalt at the heart of the conservatory, honoring calm daily wellness rituals." }
+  ],
+  "cinemaTourWaypoints": [
+    { "pos": [22.8, 10.6, 23.6], "target": [0.0, 2.8, -0.6] },
+    { "pos": [4.5, 5.2, 18.2], "target": [1.2, 2.1, 4.2] },
+    { "pos": [-13.2, 5.4, 13.0], "target": [-6.4, 2.3, 4.8] },
+    { "pos": [-17.6, 6.4, 2.6], "target": [-7.6, 3.2, -2.2] },
+    { "pos": [-14.8, 9.8, -11.8], "target": [-4.2, 5.8, -5.6] },
+    { "pos": [-1.8, 11.4, -17.4], "target": [-3.4, 6.2, -5.4] },
+    { "pos": [13.2, 8.2, -13.6], "target": [7.2, 3.4, -2.6] },
+    { "pos": [18.4, 6.4, -0.4], "target": [7.8, 3.1, -2.4] },
+    { "pos": [15.4, 5.6, 11.8], "target": [6.8, 2.4, 4.4] },
+    { "pos": [12.0, 8.4, 17.6], "target": [0.4, 3.8, 0.2] }
   ]
 }

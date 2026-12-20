@@ -285,6 +285,11 @@ def get_material(mat_id: str) -> bpy.types.Material:
         em = hex_to_linear_rgba(spec["hex"], 1.0)
         bsdf.inputs["Emission Color"].default_value = em
         bsdf.inputs["Emission Strength"].default_value = float(spec.get("emissiveStrength", 2.0))
+    elif mat_id == "Mat_Miniature_Enamel":
+        vcol = nt.nodes.new("ShaderNodeVertexColor")
+        vcol.layer_name = "Color"
+        vcol.location = (-320, 140)
+        nt.links.new(vcol.outputs["Color"], bsdf.inputs["Base Color"])
 
     return mat
 
@@ -395,6 +400,23 @@ def add_cylinder(
         matrix=mat,
     )
     return res["verts"]
+
+
+def paint_verts_color(
+    bm: bmesh.types.BMesh,
+    verts: Sequence[bmesh.types.BMVert],
+    hex_str: str,
+    layer_name: str = "Color",
+) -> None:
+    """Paint all loops belonging to faces made of `verts` with linear RGBA vertex color."""
+    layer = bm.loops.layers.float_color.get(layer_name) or bm.loops.layers.float_color.new(layer_name)
+    rgba = hex_to_linear_rgba(hex_str, 1.0)
+    vert_set = set(verts)
+    for v in vert_set:
+        for f in v.link_faces:
+            if all(fv in vert_set for fv in f.verts):
+                for loop in f.loops:
+                    loop[layer] = rgba
 
 
 def apply_all_transforms(objs: Iterable[bpy.types.Object]) -> None:
