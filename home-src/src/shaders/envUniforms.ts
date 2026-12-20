@@ -1,0 +1,336 @@
+import * as THREE from 'three';
+import type { SharedEnvUniforms, WorldContract } from '../types/world.ts';
+
+export interface DiurnalState {
+  timePhase: number;
+  skyZenith: THREE.Color;
+  skyMid: THREE.Color;
+  horizonColor: THREE.Color;
+  sunGlowColor: THREE.Color;
+  daySkyTint: THREE.Color;
+  nightWarmTint: THREE.Color;
+  sunDir: THREE.Vector3;
+  moonDir: THREE.Vector3;
+  daySkyWeight: number;
+  nightWarmWeight: number;
+  nightStarWeight: number;
+  waterIrradiance: number;
+  sunIntensity: number;
+  interiorWarmth: number;
+}
+
+interface DiurnalStop {
+  phase: number;
+  skyZenith: THREE.Color;
+  skyMid: THREE.Color;
+  horizonColor: THREE.Color;
+  sunGlowColor: THREE.Color;
+  daySkyTint: THREE.Color;
+  nightWarmTint: THREE.Color;
+  sunAzimuthDeg: number;
+  sunElevDeg: number;
+  moonAzimuthDeg: number;
+  moonElevDeg: number;
+  daySkyWeight: number;
+  nightWarmWeight: number;
+  nightStarWeight: number;
+  waterIrradiance: number;
+  sunIntensity: number;
+  interiorWarmth: number;
+}
+
+const DEG2RAD = Math.PI / 180;
+
+// 5 authored architectural stops from 03-awwwards-art-direction.md §5
+const DIURNAL_STOPS: readonly DiurnalStop[] = [
+  {
+    phase: 0.0, // Midnight — quiet starlit sanctuary
+    skyZenith: new THREE.Color('#060B15'),
+    skyMid: new THREE.Color('#0C1628'),
+    horizonColor: new THREE.Color('#132033'),
+    sunGlowColor: new THREE.Color('#4B6B96'),
+    daySkyTint: new THREE.Color('#5A7BA8'),
+    nightWarmTint: new THREE.Color('#FFB15E'),
+    sunAzimuthDeg: -165,
+    sunElevDeg: -42,
+    moonAzimuthDeg: 42,
+    moonElevDeg: 38,
+    daySkyWeight: 0.14,
+    nightWarmWeight: 1.25,
+    nightStarWeight: 1.0,
+    waterIrradiance: 0.24,
+    sunIntensity: 0.65,
+    interiorWarmth: 1.5,
+  },
+  {
+    phase: 0.22, // Dawn — apricot horizon kissing basalt
+    skyZenith: new THREE.Color('#2C3E58'),
+    skyMid: new THREE.Color('#7C7682'),
+    horizonColor: new THREE.Color('#E6A87C'),
+    sunGlowColor: new THREE.Color('#FFBE85'),
+    daySkyTint: new THREE.Color('#D9C0A8'),
+    nightWarmTint: new THREE.Color('#FFB86B'),
+    sunAzimuthDeg: 82,
+    sunElevDeg: 10,
+    moonAzimuthDeg: -105,
+    moonElevDeg: -14,
+    daySkyWeight: 0.55,
+    nightWarmWeight: 0.65,
+    nightStarWeight: 0.12,
+    waterIrradiance: 0.7,
+    sunIntensity: 1.6,
+    interiorWarmth: 0.75,
+  },
+  {
+    phase: 0.5, // Noon — clean architectural maquette daylight
+    skyZenith: new THREE.Color('#3B6FA8'),
+    skyMid: new THREE.Color('#7EA9CE'),
+    horizonColor: new THREE.Color('#BFD5E6'),
+    sunGlowColor: new THREE.Color('#FFF4DE'),
+    daySkyTint: new THREE.Color('#DCEBFF'),
+    nightWarmTint: new THREE.Color('#FFC88A'),
+    sunAzimuthDeg: 40,
+    sunElevDeg: 58,
+    moonAzimuthDeg: -140,
+    moonElevDeg: -48,
+    daySkyWeight: 1.0,
+    nightWarmWeight: 0.12,
+    nightStarWeight: 0.0,
+    waterIrradiance: 1.08,
+    sunIntensity: 2.6,
+    interiorWarmth: 0.15,
+  },
+  {
+    phase: 0.76, // Golden — long amber raking shadows
+    skyZenith: new THREE.Color('#2E4A70'),
+    skyMid: new THREE.Color('#8C6E6E'),
+    horizonColor: new THREE.Color('#E89254'),
+    sunGlowColor: new THREE.Color('#FFA152'),
+    daySkyTint: new THREE.Color('#E2B78F'),
+    nightWarmTint: new THREE.Color('#FFB563'),
+    sunAzimuthDeg: -76,
+    sunElevDeg: 11,
+    moonAzimuthDeg: 108,
+    moonElevDeg: -6,
+    daySkyWeight: 0.6,
+    nightWarmWeight: 0.78,
+    nightStarWeight: 0.08,
+    waterIrradiance: 0.76,
+    sunIntensity: 2.2,
+    interiorWarmth: 0.8,
+  },
+  {
+    phase: 0.86, // Twilight (Default Hero) — 9000K blue hour vs 2450K molten gold
+    skyZenith: new THREE.Color('#0D1B32'),
+    skyMid: new THREE.Color('#1D3251'),
+    horizonColor: new THREE.Color('#2F4A6E'),
+    sunGlowColor: new THREE.Color('#7496C4'),
+    daySkyTint: new THREE.Color('#7E9EC7'),
+    nightWarmTint: new THREE.Color('#FFB25B'),
+    sunAzimuthDeg: -96,
+    sunElevDeg: -4,
+    moonAzimuthDeg: 78,
+    moonElevDeg: 20,
+    daySkyWeight: 0.28,
+    nightWarmWeight: 1.15,
+    nightStarWeight: 0.62,
+    waterIrradiance: 0.38,
+    sunIntensity: 0.85,
+    interiorWarmth: 1.35,
+  },
+];
+
+const SHALLOW_SPRING = new THREE.Color('#2B9692');
+const SHALLOW_SUMMER = new THREE.Color('#24A49B');
+const SHALLOW_AUTUMN = new THREE.Color('#268386');
+const SHALLOW_WINTER = new THREE.Color('#347C8B');
+const DEEP_OCEAN_BASE = new THREE.Color('#081E32');
+
+const _scratchDiurnal: DiurnalState = createEmptyDiurnalState();
+
+function createEmptyDiurnalState(): DiurnalState {
+  return {
+    timePhase: 0.86,
+    skyZenith: new THREE.Color(),
+    skyMid: new THREE.Color(),
+    horizonColor: new THREE.Color(),
+    sunGlowColor: new THREE.Color(),
+    daySkyTint: new THREE.Color(),
+    nightWarmTint: new THREE.Color(),
+    sunDir: new THREE.Vector3(0, 1, 0),
+    moonDir: new THREE.Vector3(0, 1, 0),
+    daySkyWeight: 0.28,
+    nightWarmWeight: 1.15,
+    nightStarWeight: 0.62,
+    waterIrradiance: 0.38,
+    sunIntensity: 0.85,
+    interiorWarmth: 1.35,
+  };
+}
+
+function clamp01(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function lerpAngleDeg(a: number, b: number, t: number): number {
+  let diff = ((b - a + 540) % 360) - 180;
+  if (diff < -180) diff += 360;
+  return a + diff * t;
+}
+
+function setDirFromAzEl(out: THREE.Vector3, azimuthDeg: number, elevDeg: number): void {
+  const az = azimuthDeg * DEG2RAD;
+  const el = elevDeg * DEG2RAD;
+  const cosEl = Math.cos(el);
+  out.set(Math.sin(az) * cosEl, Math.sin(el), Math.cos(az) * cosEl).normalize();
+}
+
+export function evaluateDiurnalState(timePhase: number, target?: DiurnalState): DiurnalState {
+  const out = target ?? createEmptyDiurnalState();
+  const phase = ((timePhase % 1) + 1) % 1;
+  out.timePhase = phase;
+
+  const count = DIURNAL_STOPS.length;
+  let idxA = count - 1;
+  for (let i = 0; i < count; i++) {
+    if (phase >= DIURNAL_STOPS[i].phase) {
+      idxA = i;
+    } else {
+      break;
+    }
+  }
+  const idxB = (idxA + 1) % count;
+  const stopA = DIURNAL_STOPS[idxA];
+  const stopB = DIURNAL_STOPS[idxB];
+
+  const span = idxB === 0 ? 1.0 - stopA.phase + stopB.phase : stopB.phase - stopA.phase;
+  const dist = phase >= stopA.phase ? phase - stopA.phase : 1.0 - stopA.phase + phase;
+  const rawT = span > 1e-5 ? clamp01(dist / span) : 0;
+  const t = rawT * rawT * (3 - 2 * rawT);
+
+  out.skyZenith.copy(stopA.skyZenith).lerp(stopB.skyZenith, t);
+  out.skyMid.copy(stopA.skyMid).lerp(stopB.skyMid, t);
+  out.horizonColor.copy(stopA.horizonColor).lerp(stopB.horizonColor, t);
+  out.sunGlowColor.copy(stopA.sunGlowColor).lerp(stopB.sunGlowColor, t);
+  out.daySkyTint.copy(stopA.daySkyTint).lerp(stopB.daySkyTint, t);
+  out.nightWarmTint.copy(stopA.nightWarmTint).lerp(stopB.nightWarmTint, t);
+
+  setDirFromAzEl(out.sunDir, lerpAngleDeg(stopA.sunAzimuthDeg, stopB.sunAzimuthDeg, t), lerp(stopA.sunElevDeg, stopB.sunElevDeg, t));
+  setDirFromAzEl(out.moonDir, lerpAngleDeg(stopA.moonAzimuthDeg, stopB.moonAzimuthDeg, t), lerp(stopA.moonElevDeg, stopB.moonElevDeg, t));
+
+  out.daySkyWeight = lerp(stopA.daySkyWeight, stopB.daySkyWeight, t);
+  out.nightWarmWeight = lerp(stopA.nightWarmWeight, stopB.nightWarmWeight, t);
+  out.nightStarWeight = lerp(stopA.nightStarWeight, stopB.nightStarWeight, t);
+  out.waterIrradiance = lerp(stopA.waterIrradiance, stopB.waterIrradiance, t);
+  out.sunIntensity = lerp(stopA.sunIntensity, stopB.sunIntensity, t);
+  out.interiorWarmth = lerp(stopA.interiorWarmth, stopB.interiorWarmth, t);
+  return out;
+}
+
+export function createSharedEnvUniforms(contract: WorldContract): SharedEnvUniforms {
+  const meltZones: THREE.Vector4[] = [];
+  for (let i = 0; i < 6; i++) {
+    const lm = contract.landmarks[i];
+    if (lm) {
+      const [mx, my, mz, radius] = lm.meltZone;
+      const r = Math.max(radius, 0.25);
+      meltZones.push(new THREE.Vector4(mx, my, mz, 1.0 / (r * r)));
+    } else {
+      meltZones.push(new THREE.Vector4(0, -100, 0, 1.0));
+    }
+  }
+
+  const uniforms: SharedEnvUniforms = {
+    uTime: { value: 0 },
+    uTimePhase: { value: 0.86 },
+    uSunDir: { value: new THREE.Vector3(-0.98, -0.07, -0.1) },
+    uMoonDir: { value: new THREE.Vector3(0.92, 0.34, 0.19) },
+    uSkyZenith: { value: new THREE.Color('#0D1B32') },
+    uSkyMid: { value: new THREE.Color('#1D3251') },
+    uHorizonColor: { value: new THREE.Color('#2F4A6E') },
+    uSunGlowColor: { value: new THREE.Color('#7496C4') },
+    uDaySkyTint: { value: new THREE.Color('#7E9EC7') },
+    uNightWarmTint: { value: new THREE.Color('#FFB25B') },
+    uEnvWeights: { value: new THREE.Vector4(0.28, 1.15, 0.62, 0.0) },
+    uSeason: { value: 0.0 },
+    uSeasonWeights: { value: new THREE.Vector4(1, 0, 0, 0) },
+    uWeather: { value: new THREE.Vector4(0, 0, 0, 0.45) },
+    uWindDir: { value: new THREE.Vector2(0.84, 0.54).normalize() },
+    uMeltZones: { value: meltZones },
+    uWaterIrradiance: { value: 0.38 },
+    uNormalStrength: { value: 0.48 },
+    uShallowWaterColor: { value: SHALLOW_SPRING.clone() },
+    uDeepWaterColor: { value: DEEP_OCEAN_BASE.clone() },
+    uBakedAOStrength: { value: 0.85 },
+  };
+
+  updateDiurnalUniforms(uniforms, 0.86, false);
+  updateSeasonUniforms(uniforms, 0.0, 0.0, 0.25);
+  return uniforms;
+}
+
+export function updateDiurnalUniforms(
+  uniforms: SharedEnvUniforms,
+  timePhase: number,
+  isMobileEco: boolean,
+): void {
+  const s = evaluateDiurnalState(timePhase, _scratchDiurnal);
+  uniforms.uTimePhase.value = s.timePhase;
+  uniforms.uSunDir.value.copy(s.sunDir);
+  uniforms.uMoonDir.value.copy(s.moonDir);
+  uniforms.uSkyZenith.value.copy(s.skyZenith);
+  uniforms.uSkyMid.value.copy(s.skyMid);
+  uniforms.uHorizonColor.value.copy(s.horizonColor);
+  uniforms.uSunGlowColor.value.copy(s.sunGlowColor);
+  uniforms.uDaySkyTint.value.copy(s.daySkyTint);
+  uniforms.uNightWarmTint.value.copy(s.nightWarmTint);
+  const singleLightBoost = isMobileEco ? 0.35 * s.nightWarmWeight : 0.0;
+  uniforms.uEnvWeights.value.set(s.daySkyWeight, s.nightWarmWeight, s.nightStarWeight, singleLightBoost);
+  uniforms.uWaterIrradiance.value = s.waterIrradiance;
+}
+
+export function updateSeasonUniforms(
+  uniforms: SharedEnvUniforms,
+  season: number,
+  rainWeight: number,
+  windNorm: number,
+): void {
+  const s = ((season % 4) + 4) % 4;
+  uniforms.uSeason.value = s;
+
+  const d0 = Math.min(Math.abs(s - 0), 4 - Math.abs(s - 0));
+  const d1 = Math.min(Math.abs(s - 1), 4 - Math.abs(s - 1));
+  const d2 = Math.min(Math.abs(s - 2), 4 - Math.abs(s - 2));
+  const d3 = Math.min(Math.abs(s - 3), 4 - Math.abs(s - 3));
+
+  const wSpring = smoothstep(1.0, 0.0, d0);
+  const wSummer = smoothstep(1.0, 0.0, d1);
+  const wAutumn = smoothstep(1.0, 0.0, d2);
+  const wWinter = smoothstep(1.0, 0.0, d3);
+  uniforms.uSeasonWeights.value.set(wSpring, wSummer, wAutumn, wWinter);
+
+  const snowAccum = smoothstep(0.08, 0.88, wWinter);
+  const deciduousThin = smoothstep(0.05, 0.85, wWinter);
+  const rain = clamp01(rainWeight);
+  const windN = clamp01(windNorm);
+  const windStrength = Math.min(2.0, Math.max(0.15, 0.35 + windN * 1.35 + wWinter * 0.16 + wAutumn * 0.1));
+  uniforms.uWeather.value.set(snowAccum, deciduousThin, rain, windStrength);
+
+  uniforms.uNormalStrength.value = 0.44 + windN * 0.22 + rain * 0.08;
+
+  const shallow = uniforms.uShallowWaterColor.value;
+  shallow.setRGB(
+    SHALLOW_SPRING.r * wSpring + SHALLOW_SUMMER.r * wSummer + SHALLOW_AUTUMN.r * wAutumn + SHALLOW_WINTER.r * wWinter,
+    SHALLOW_SPRING.g * wSpring + SHALLOW_SUMMER.g * wSummer + SHALLOW_AUTUMN.g * wAutumn + SHALLOW_WINTER.g * wWinter,
+    SHALLOW_SPRING.b * wSpring + SHALLOW_SUMMER.b * wSummer + SHALLOW_AUTUMN.b * wAutumn + SHALLOW_WINTER.b * wWinter,
+  );
+}
