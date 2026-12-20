@@ -1,10 +1,12 @@
-import type { WorldState } from '../types/world';
+import type { VinylMood, WorldState } from '../types/world';
 import type { MicroSfxKind } from './audioBridge';
 
 export interface IslandAudioHandle {
   update(state: WorldState): void;
   setMuted(muted: boolean): void;
   playSfx(kind: MicroSfxKind): void;
+  setVinylMood(mood: VinylMood | null): void;
+  playFireworksFinale(): void;
   fadeOut(ms: number): void;
   fadeIn(ms: number): void;
   dispose(): void;
@@ -231,6 +233,7 @@ function triggerMicroSfx(
   whiteBuf: AudioBuffer,
   kind: MicroSfxKind,
 ): void {
+  if (triggerV2MicroSfx(ctx, dest, whiteBuf, kind)) return;
   const now = ctx.currentTime;
 
   if (kind === 'tap') {
@@ -394,6 +397,745 @@ function triggerMicroSfx(
   chimeA.stop(now + 0.15);
   chimeB.start(now + 0.042);
   chimeB.stop(now + 0.21);
+}
+
+function playSinePartial(
+  ctx: AudioContext,
+  dest: AudioNode,
+  hz: number,
+  startAt: number,
+  attack: number,
+  decay: number,
+  peak: number,
+  type: OscillatorType = 'sine',
+  endHz?: number,
+): void {
+  const osc = ctx.createOscillator();
+  const env = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(safeFreq(ctx, hz), startAt);
+  if (endHz !== undefined) {
+    osc.frequency.exponentialRampToValueAtTime(safeFreq(ctx, endHz), startAt + decay);
+  }
+  env.gain.setValueAtTime(0.0001, startAt);
+  env.gain.linearRampToValueAtTime(peak, startAt + Math.max(0.002, attack));
+  env.gain.exponentialRampToValueAtTime(0.0001, startAt + decay);
+  osc.connect(env);
+  env.connect(dest);
+  osc.onended = () => {
+    osc.disconnect();
+    env.disconnect();
+  };
+  osc.start(startAt);
+  osc.stop(startAt + decay + 0.02);
+}
+
+function playNoiseTransient(
+  ctx: AudioContext,
+  dest: AudioNode,
+  buf: AudioBuffer,
+  startAt: number,
+  dur: number,
+  filterType: BiquadFilterType,
+  hz: number,
+  q: number,
+  peak: number,
+): void {
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const flt = ctx.createBiquadFilter();
+  flt.type = filterType;
+  flt.frequency.setValueAtTime(safeFreq(ctx, hz), startAt);
+  flt.Q.setValueAtTime(q, startAt);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startAt);
+  env.gain.linearRampToValueAtTime(peak, startAt + Math.min(0.002, dur * 0.25));
+  env.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+  src.connect(flt);
+  flt.connect(env);
+  env.connect(dest);
+  src.onended = () => {
+    src.disconnect();
+    flt.disconnect();
+    env.disconnect();
+  };
+  src.start(startAt, Math.random() * Math.max(0.1, buf.duration - dur - 0.1), dur + 0.01);
+}
+
+function triggerV2MicroSfx(
+  ctx: AudioContext,
+  dest: AudioNode,
+  whiteBuf: AudioBuffer,
+  kind: MicroSfxKind,
+): boolean {
+  const now = ctx.currentTime;
+
+  if (kind === 'bell') {
+    // Authentic cast-brass Star Ferry ship's bell: 660 + 1320 + 1995 Hz inharmonic bronze partials
+    playNoiseTransient(ctx, dest, whiteBuf, now, 0.008, 'bandpass', 3100, 3.0, 0.065);
+    playSinePartial(ctx, dest, 660, now, 0.005, 1.65, 0.145);
+    playSinePartial(ctx, dest, 1320, now, 0.004, 1.05, 0.075);
+    playSinePartial(ctx, dest, 1995, now, 0.003, 0.68, 0.042);
+    return true;
+  }
+
+  if (kind === 'omikuji') {
+    // 3 rapid wooden bamboo/cedar rattle clicks + gentle temple chime
+    const clicks: readonly [number, number, number][] = [
+      [0.0, 1520, 510],
+      [0.088, 1760, 595],
+      [0.175, 1960, 545],
+    ];
+    for (let i = 0; i < clicks.length; i += 1) {
+      const [off, noiseHz, woodHz] = clicks[i];
+      playNoiseTransient(ctx, dest, whiteBuf, now + off, 0.02, 'bandpass', noiseHz, 6.2, 0.085);
+      playSinePartial(ctx, dest, woodHz, now + off, 0.002, 0.028, 0.072);
+    }
+    playSinePartial(ctx, dest, 528, now + 0.27, 0.008, 1.15, 0.092);
+    playSinePartial(ctx, dest, 1056, now + 0.27, 0.006, 0.62, 0.028);
+    return true;
+  }
+
+  if (kind === 'correct') {
+    // Crisp ascending two-note jade chime: C5 -> G5
+    playSinePartial(ctx, dest, 523.25, now, 0.005, 0.34, 0.12);
+    playSinePartial(ctx, dest, 1046.5, now, 0.004, 0.16, 0.022, 'triangle');
+    playSinePartial(ctx, dest, 783.99, now + 0.075, 0.005, 0.54, 0.135);
+    playSinePartial(ctx, dest, 1567.98, now + 0.075, 0.004, 0.24, 0.025, 'triangle');
+    return true;
+  }
+
+  if (kind === 'wrong') {
+    // Soft damped wooden knock: 220 Hz -> 165 Hz
+    const osc = ctx.createOscillator();
+    const lpf = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(165, now + 0.085);
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(safeFreq(ctx, 620), now);
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.145, now + 0.003);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+    osc.connect(lpf);
+    lpf.connect(env);
+    env.connect(dest);
+    osc.onended = () => {
+      osc.disconnect();
+      lpf.disconnect();
+      env.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.12);
+    playNoiseTransient(ctx, dest, whiteBuf, now, 0.012, 'bandpass', 460, 2.6, 0.05);
+    return true;
+  }
+
+  if (kind === 'shutter') {
+    // Vintage twin-lens SLR double-click: 2ms filtered noise burst + 18ms mirror return
+    playNoiseTransient(ctx, dest, whiteBuf, now, 0.005, 'highpass', 2800, 0.8, 0.18);
+    playSinePartial(ctx, dest, 1150, now, 0.001, 0.008, 0.075, 'sine', 440);
+    playNoiseTransient(ctx, dest, whiteBuf, now + 0.018, 0.014, 'bandpass', 1850, 1.8, 0.145);
+    playSinePartial(ctx, dest, 290, now + 0.018, 0.002, 0.024, 0.088, 'sine', 115);
+    return true;
+  }
+
+  if (kind === 'glass_chime') {
+    // Delicate crystalline apothecary bell: 1046 Hz + 2093 Hz soft sine
+    playSinePartial(ctx, dest, 1046.5, now, 0.007, 1.15, 0.098);
+    playSinePartial(ctx, dest, 2093.0, now, 0.005, 0.75, 0.052);
+    return true;
+  }
+
+  if (kind === 'chime' || kind === 'chime_done') {
+    // Warm acoustic harmonic pluck: D4 + A4 + F#5
+    const notes: readonly [number, number, number][] = [
+      [293.66, 0.0, 0.095],
+      [440.0, 0.026, 0.085],
+      [739.99, 0.052, 0.075],
+    ];
+    for (let i = 0; i < notes.length; i += 1) {
+      const [hz, off, peak] = notes[i];
+      const t0 = now + off;
+      const oscT = ctx.createOscillator();
+      const oscS = ctx.createOscillator();
+      const lpf = ctx.createBiquadFilter();
+      const env = ctx.createGain();
+      oscT.type = 'triangle';
+      oscS.type = 'sine';
+      oscT.frequency.setValueAtTime(safeFreq(ctx, hz), t0);
+      oscS.frequency.setValueAtTime(safeFreq(ctx, hz), t0);
+      lpf.type = 'lowpass';
+      lpf.frequency.setValueAtTime(safeFreq(ctx, 2200), t0);
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(peak, t0 + 0.005);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.05);
+      oscT.connect(lpf);
+      oscS.connect(lpf);
+      lpf.connect(env);
+      env.connect(dest);
+      oscT.onended = () => {
+        oscT.disconnect();
+        oscS.disconnect();
+        lpf.disconnect();
+        env.disconnect();
+      };
+      oscT.start(t0);
+      oscS.start(t0);
+      oscT.stop(t0 + 1.08);
+      oscS.stop(t0 + 1.08);
+    }
+    return true;
+  }
+
+  if (kind === 'page') {
+    playNoiseTransient(ctx, dest, whiteBuf, now, 0.036, 'highpass', 2400, 0.9, 0.07);
+    return true;
+  }
+
+  return false;
+}
+
+const FIREWORK_SHELLS: readonly [number, number, number, number, number][] = [
+  // [burstSec, pan, weight, crackleCount, tailSec] — synced to CP_Fireworks 5 staggered shells (9.5s)
+  [0.55, 0.06, 0.88, 10, 1.9],
+  [1.75, 0.52, 0.84, 9, 1.8],
+  [2.85, -0.5, 0.86, 11, 2.0],
+  [4.05, 0.22, 0.92, 12, 2.1],
+  [5.3, 0.0, 1.15, 18, 3.4],
+];
+
+function connectWithPan(
+  ctx: AudioContext,
+  from: AudioNode,
+  dest: AudioNode,
+  panValue: number,
+  at: number,
+): StereoPannerNode | null {
+  if (typeof ctx.createStereoPanner === 'function') {
+    const p = ctx.createStereoPanner();
+    p.pan.setValueAtTime(clamp(panValue, -0.85, 0.85), at);
+    from.connect(p);
+    p.connect(dest);
+    return p;
+  }
+  from.connect(dest);
+  return null;
+}
+
+function scheduleFireworksFinale(
+  ctx: AudioContext,
+  dest: AudioNode,
+  whiteBuf: AudioBuffer,
+  pinkBuf: AudioBuffer,
+  activeStops: Set<() => void>,
+): void {
+  const base = ctx.currentTime + 0.02;
+  const track = (
+    src: AudioScheduledSourceNode,
+    cleanupNodes: readonly (AudioNode | null)[],
+  ): void => {
+    const teardown = (): void => {
+      activeStops.delete(teardown);
+      try {
+        src.stop();
+      } catch {}
+      for (let i = 0; i < cleanupNodes.length; i += 1) {
+        try {
+          cleanupNodes[i]?.disconnect();
+        } catch {}
+      }
+    };
+    activeStops.add(teardown);
+    src.onended = () => {
+      activeStops.delete(teardown);
+      for (let i = 0; i < cleanupNodes.length; i += 1) {
+        try {
+          cleanupNodes[i]?.disconnect();
+        } catch {}
+      }
+    };
+  };
+
+  for (let s = 0; s < FIREWORK_SHELLS.length; s += 1) {
+    const [burstSec, pan, weight, crackleCount, tailSec] = FIREWORK_SHELLS[s];
+    const tBurst = base + burstSec;
+    const tWhistle = Math.max(base, tBurst - 0.5);
+    const whistleDur = Math.max(0.18, tBurst - tWhistle - 0.02);
+
+    // 1. Soft rising launch whistle sweep
+    const wSrc = ctx.createBufferSource();
+    wSrc.buffer = pinkBuf;
+    const wBpf = ctx.createBiquadFilter();
+    wBpf.type = 'bandpass';
+    wBpf.Q.setValueAtTime(7.0, tWhistle);
+    wBpf.frequency.setValueAtTime(safeFreq(ctx, 480 + s * 28), tWhistle);
+    wBpf.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 1680 + s * 45), tWhistle + whistleDur);
+    const wEnv = ctx.createGain();
+    wEnv.gain.setValueAtTime(0.0001, tWhistle);
+    wEnv.gain.linearRampToValueAtTime(0.044 * weight, tWhistle + whistleDur * 0.72);
+    wEnv.gain.exponentialRampToValueAtTime(0.0001, tWhistle + whistleDur);
+    wSrc.connect(wBpf);
+    wBpf.connect(wEnv);
+    const wPan = connectWithPan(ctx, wEnv, dest, pan, tWhistle);
+    track(wSrc, [wSrc, wBpf, wEnv, wPan]);
+    wSrc.start(tWhistle, (s * 0.73) % 2.5, whistleDur + 0.02);
+
+    // 2. Warm low-pass sub-thump boom + air pressure bloom
+    const sub = ctx.createOscillator();
+    const subEnv = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(132 - s * 4, tBurst);
+    sub.frequency.exponentialRampToValueAtTime(36, tBurst + 0.34);
+    subEnv.gain.setValueAtTime(0.0001, tBurst);
+    subEnv.gain.linearRampToValueAtTime(0.24 * weight, tBurst + 0.012);
+    subEnv.gain.exponentialRampToValueAtTime(0.0001, tBurst + 0.44);
+    sub.connect(subEnv);
+    const subPan = connectWithPan(ctx, subEnv, dest, pan * 0.65, tBurst);
+    track(sub, [sub, subEnv, subPan]);
+    sub.start(tBurst);
+    sub.stop(tBurst + 0.46);
+
+    const boom = ctx.createBufferSource();
+    boom.buffer = pinkBuf;
+    const boomLpf = ctx.createBiquadFilter();
+    boomLpf.type = 'lowpass';
+    boomLpf.Q.setValueAtTime(0.95, tBurst);
+    boomLpf.frequency.setValueAtTime(safeFreq(ctx, 780), tBurst);
+    boomLpf.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 165), tBurst + 0.68);
+    const boomEnv = ctx.createGain();
+    boomEnv.gain.setValueAtTime(0.0001, tBurst);
+    boomEnv.gain.linearRampToValueAtTime(0.26 * weight, tBurst + 0.014);
+    boomEnv.gain.exponentialRampToValueAtTime(0.0001, tBurst + 0.82);
+    boom.connect(boomLpf);
+    boomLpf.connect(boomEnv);
+    const boomPan = connectWithPan(ctx, boomEnv, dest, pan, tBurst);
+    track(boom, [boom, boomLpf, boomEnv, boomPan]);
+    boom.start(tBurst, (s * 1.13 + 0.3) % 2.4, 0.86);
+
+    // 3. Twinkling high-passed crackle tail
+    for (let c = 0; c < crackleCount; c += 1) {
+      const frac = (c + 0.4) / crackleCount;
+      const tPop = tBurst + 0.16 + Math.pow(frac, 1.18) * tailSec + ((c * 17) % 7) * 0.012;
+      const dur = 0.016 + ((c * 13) % 5) * 0.003;
+      const cSrc = ctx.createBufferSource();
+      cSrc.buffer = whiteBuf;
+      const cHpf = ctx.createBiquadFilter();
+      cHpf.type = 'highpass';
+      cHpf.frequency.setValueAtTime(safeFreq(ctx, 3000 + ((c * 613 + s * 419) % 3400)), tPop);
+      const cEnv = ctx.createGain();
+      const fade = 1 - frac * 0.68;
+      cEnv.gain.setValueAtTime(0.0001, tPop);
+      cEnv.gain.linearRampToValueAtTime(0.046 * weight * fade, tPop + 0.002);
+      cEnv.gain.exponentialRampToValueAtTime(0.0001, tPop + dur);
+      cSrc.connect(cHpf);
+      cHpf.connect(cEnv);
+      const cPan = connectWithPan(ctx, cEnv, dest, pan + Math.sin(c * 2.3 + s) * 0.36, tPop);
+      track(cSrc, [cSrc, cHpf, cEnv, cPan]);
+      cSrc.start(tPop, ((c * 0.37 + s * 0.61) % 3.2), dur + 0.01);
+    }
+  }
+
+  // 4. Crowning ceremonial D-major pentatonic shimmer on Shell 4 (5.30s -> ~9.25s)
+  const finaleChord: readonly number[] = [587.33, 739.99, 880.0, 1174.66];
+  for (let i = 0; i < finaleChord.length; i += 1) {
+    const t0 = base + 5.36 + i * 0.085;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(safeFreq(ctx, finaleChord[i]), t0);
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.linearRampToValueAtTime(0.055 - i * 0.007, t0 + 0.045);
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + 3.4);
+    osc.connect(env);
+    const p = connectWithPan(ctx, env, dest, (i - 1.5) * 0.22, t0);
+    track(osc, [osc, env, p]);
+    osc.start(t0);
+    osc.stop(t0 + 3.46);
+  }
+}
+
+// 3-Mood Procedural HQ Vinyl Music Synthesizer (0 external files, 0 KB network)
+const HEARTH_CHORDS: readonly (readonly number[])[] = [
+  [174.61, 220.0, 261.63, 329.63, 392.0], // Fmaj7
+  [164.81, 196.0, 246.94, 293.66, 392.0], // Em7
+  [146.83, 220.0, 261.63, 329.63, 349.23], // Dm9
+  [130.81, 196.0, 246.94, 293.66, 329.63], // Cmaj9
+];
+const HEARTH_ARP: readonly number[] = [0, 1, 2, 3, 2, 4, 3, 1];
+
+const RAIN_CHORDS: readonly (readonly number[])[] = [
+  [110.0, 220.0, 246.94, 261.63, 329.63, 392.0], // Am9
+  [87.31, 174.61, 196.0, 220.0, 261.63, 329.63], // Fmaj9
+  [146.83, 220.0, 261.63, 329.63, 349.23], // Dm9
+  [164.81, 220.0, 246.94, 293.66, 329.63], // E7sus4
+];
+
+const LOFI_CHORDS: readonly (readonly number[])[] = [
+  [146.83, 261.63, 329.63, 349.23, 440.0], // Dm9
+  [98.0, 246.94, 293.66, 329.63, 349.23], // G13
+  [130.81, 246.94, 293.66, 329.63, 392.0], // Cmaj9
+  [110.0, 196.0, 246.94, 261.63, 329.63], // Am9
+];
+
+function playFeltRhodesNote(
+  ctx: AudioContext,
+  dest: AudioNode,
+  hz: number,
+  at: number,
+  dur: number,
+  peak: number,
+  cutoffHz: number,
+  detuneCents = 0,
+  pan = 0,
+): void {
+  const osc1 = ctx.createOscillator();
+  const osc2 = ctx.createOscillator();
+  const tineGain = ctx.createGain();
+  const lpf = ctx.createBiquadFilter();
+  const env = ctx.createGain();
+  osc1.type = 'sine';
+  osc2.type = 'triangle';
+  osc1.frequency.setValueAtTime(safeFreq(ctx, hz), at);
+  osc2.frequency.setValueAtTime(safeFreq(ctx, hz * 2), at);
+  if (detuneCents !== 0) {
+    osc1.detune.setValueAtTime(detuneCents, at);
+    osc2.detune.setValueAtTime(detuneCents * 1.4, at);
+  }
+  tineGain.gain.setValueAtTime(0.18, at);
+  tineGain.gain.exponentialRampToValueAtTime(0.015, at + Math.min(0.32, dur * 0.45));
+  lpf.type = 'lowpass';
+  lpf.Q.setValueAtTime(0.75, at);
+  lpf.frequency.setValueAtTime(safeFreq(ctx, cutoffHz), at);
+  lpf.frequency.exponentialRampToValueAtTime(safeFreq(ctx, cutoffHz * 0.58), at + dur);
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.linearRampToValueAtTime(peak, at + 0.016);
+  env.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  osc1.connect(lpf);
+  osc2.connect(tineGain);
+  tineGain.connect(lpf);
+  lpf.connect(env);
+  const p = connectWithPan(ctx, env, dest, pan, at);
+  osc1.onended = () => {
+    osc1.disconnect();
+    osc2.disconnect();
+    tineGain.disconnect();
+    lpf.disconnect();
+    env.disconnect();
+    p?.disconnect();
+  };
+  osc1.start(at);
+  osc2.start(at);
+  osc1.stop(at + dur + 0.03);
+  osc2.stop(at + dur + 0.03);
+}
+
+function playFoghornSwell(ctx: AudioContext, dest: AudioNode, at: number, rootHz: number): void {
+  const oscA = ctx.createOscillator();
+  const oscB = ctx.createOscillator();
+  const lpf = ctx.createBiquadFilter();
+  const env = ctx.createGain();
+  oscA.type = 'sawtooth';
+  oscB.type = 'triangle';
+  oscA.frequency.setValueAtTime(safeFreq(ctx, rootHz), at);
+  oscB.frequency.setValueAtTime(safeFreq(ctx, rootHz * 1.498), at);
+  oscA.detune.setValueAtTime(-5, at);
+  lpf.type = 'lowpass';
+  lpf.Q.setValueAtTime(0.9, at);
+  lpf.frequency.setValueAtTime(safeFreq(ctx, 210), at);
+  lpf.frequency.linearRampToValueAtTime(safeFreq(ctx, 310), at + 1.1);
+  lpf.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 165), at + 2.75);
+  env.gain.setValueAtTime(0.0001, at);
+  env.gain.linearRampToValueAtTime(0.045, at + 1.05);
+  env.gain.exponentialRampToValueAtTime(0.0001, at + 2.8);
+  oscA.connect(lpf);
+  oscB.connect(lpf);
+  lpf.connect(env);
+  const p = connectWithPan(ctx, env, dest, -0.34, at);
+  oscA.onended = () => {
+    oscA.disconnect();
+    oscB.disconnect();
+    lpf.disconnect();
+    env.disconnect();
+    p?.disconnect();
+  };
+  oscA.start(at);
+  oscB.start(at);
+  oscA.stop(at + 2.85);
+  oscB.stop(at + 2.85);
+}
+
+function playVinylCrackle(
+  ctx: AudioContext,
+  dest: AudioNode,
+  whiteBuf: AudioBuffer,
+  at: number,
+  warmWood: boolean,
+): void {
+  const hz = warmWood ? 1600 + Math.random() * 2600 : 3200 + Math.random() * 3400;
+  const dur = warmWood ? 0.004 + Math.random() * 0.006 : 0.002 + Math.random() * 0.004;
+  const peak = warmWood ? 0.022 + Math.random() * 0.026 : 0.012 + Math.random() * 0.018;
+  playNoiseTransient(ctx, dest, whiteBuf, at, dur, 'bandpass', hz, 2.6, peak);
+}
+
+function playLofiStepGroove(
+  ctx: AudioContext,
+  dest: AudioNode,
+  whiteBuf: AudioBuffer,
+  stepInBar: number,
+  at: number,
+): void {
+  // Muted low-pass sub-kick on beat 1 (step 0) & syncopated ghost (step 5)
+  if (stepInBar === 0 || stepInBar === 5) {
+    const osc = ctx.createOscillator();
+    const lpf = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(62, at);
+    osc.frequency.exponentialRampToValueAtTime(36, at + 0.09);
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(185, at);
+    const peak = stepInBar === 0 ? 0.145 : 0.095;
+    env.gain.setValueAtTime(0.0001, at);
+    env.gain.linearRampToValueAtTime(peak, at + 0.005);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + 0.11);
+    osc.connect(lpf);
+    lpf.connect(env);
+    env.connect(dest);
+    osc.onended = () => {
+      osc.disconnect();
+      lpf.disconnect();
+      env.disconnect();
+    };
+    osc.start(at);
+    osc.stop(at + 0.125);
+  }
+  // Muted low-pass wooden rim + soft brush on beats 2 & 4 (steps 2, 6)
+  if (stepInBar === 2 || stepInBar === 6) {
+    playNoiseTransient(ctx, dest, whiteBuf, at, 0.016, 'bandpass', 740, 4.0, 0.058);
+    playNoiseTransient(ctx, dest, whiteBuf, at + 0.003, 0.052, 'bandpass', 2400, 1.4, 0.032);
+  }
+  // Whisper brushed hi-hat on eighth notes
+  const hatPeak = stepInBar % 2 === 1 ? 0.022 : 0.013;
+  playNoiseTransient(ctx, dest, whiteBuf, at, 0.026, 'bandpass', 5400, 1.8, hatPeak);
+}
+
+interface VinylSynthController {
+  setMood(mood: VinylMood | null): void;
+  setPaused(paused: boolean): void;
+  dispose(): void;
+}
+
+const VINYL_STEP_SEC: Record<VinylMood, number> = {
+  hearth: 60 / 64 / 2, // 64 BPM eighth notes
+  rain: 60 / 68 / 2, // 68 BPM eighth notes
+  lofi: 60 / 74 / 2, // 74 BPM eighth notes
+};
+
+function createVinylSynth(
+  ctx: AudioContext,
+  mixBus: AudioNode,
+  whiteBuf: AudioBuffer,
+  pinkBuf: AudioBuffer,
+): VinylSynthController {
+  const vinylBus = ctx.createGain();
+  vinylBus.gain.value = 0.0001;
+  vinylBus.connect(mixBus);
+
+  let activeMood: VinylMood | null = null;
+  let paused = false;
+  let disposed = false;
+  let stepIndex = 0;
+  let nextStepTime = 0;
+  let schedulerTimer: ReturnType<typeof setInterval> | null = null;
+  let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
+  let texSource: AudioBufferSourceNode | null = null;
+  let texNodes: AudioNode[] = [];
+
+  const stopTextureNow = (): void => {
+    if (cleanupTimer !== null) {
+      clearTimeout(cleanupTimer);
+      cleanupTimer = null;
+    }
+    if (texSource) {
+      try {
+        texSource.stop();
+      } catch {}
+      texSource = null;
+    }
+    for (let i = 0; i < texNodes.length; i += 1) {
+      try {
+        texNodes[i].disconnect();
+      } catch {}
+    }
+    texNodes = [];
+  };
+
+  const stopScheduler = (): void => {
+    if (schedulerTimer !== null) {
+      clearInterval(schedulerTimer);
+      schedulerTimer = null;
+    }
+  };
+
+  const rampVinyl = (target: number, durSec: number): void => {
+    const now = ctx.currentTime;
+    const cur = Math.max(0.0001, vinylBus.gain.value);
+    vinylBus.gain.cancelScheduledValues(now);
+    vinylBus.gain.setValueAtTime(cur, now);
+    vinylBus.gain.exponentialRampToValueAtTime(Math.max(0.0001, target), now + Math.max(0.02, durSec));
+  };
+
+  const startTextureForMood = (mood: VinylMood): void => {
+    stopTextureNow();
+    if (mood === 'rain') {
+      const src = createLoopSource(ctx, pinkBuf, 0.4);
+      const bpf = ctx.createBiquadFilter();
+      bpf.type = 'bandpass';
+      bpf.frequency.value = safeFreq(ctx, 2150);
+      bpf.Q.value = 1.4;
+      const g = ctx.createGain();
+      g.gain.value = 0.052;
+      src.connect(bpf);
+      bpf.connect(g);
+      g.connect(vinylBus);
+      texSource = src;
+      texNodes = [src, bpf, g];
+    } else if (mood === 'lofi') {
+      const src = createLoopSource(ctx, whiteBuf, 1.3);
+      const hpf = ctx.createBiquadFilter();
+      hpf.type = 'highpass';
+      hpf.frequency.value = safeFreq(ctx, 2200);
+      const lpf = ctx.createBiquadFilter();
+      lpf.type = 'lowpass';
+      lpf.frequency.value = safeFreq(ctx, 6800);
+      const g = ctx.createGain();
+      g.gain.value = 0.015;
+      src.connect(hpf);
+      hpf.connect(lpf);
+      lpf.connect(g);
+      g.connect(vinylBus);
+      texSource = src;
+      texNodes = [src, hpf, lpf, g];
+    }
+  };
+
+  const scheduleStep = (mood: VinylMood, step: number, at: number): void => {
+    const bar = Math.floor(step / 8) % 4;
+    const inBar = step % 8;
+
+    if (mood === 'hearth') {
+      const chord = HEARTH_CHORDS[bar];
+      const hz = chord[HEARTH_ARP[inBar]];
+      const pan = ((inBar % 4) - 1.5) * 0.14;
+      playFeltRhodesNote(ctx, vinylBus, hz, at, inBar === 0 ? 1.85 : 1.15, inBar === 0 ? 0.115 : 0.088, 1400, 0, pan);
+      if (inBar === 0) {
+        playFeltRhodesNote(ctx, vinylBus, chord[0] * 0.5, at, 2.4, 0.085, 820, 0, 0);
+      }
+      if (Math.random() < 0.48) {
+        playVinylCrackle(ctx, vinylBus, whiteBuf, at + Math.random() * 0.34, true);
+      }
+      return;
+    }
+
+    if (mood === 'rain') {
+      const chord = RAIN_CHORDS[bar];
+      if (inBar === 0) {
+        for (let i = 0; i < chord.length; i += 1) {
+          playFeltRhodesNote(ctx, vinylBus, chord[i], at + i * 0.024, 2.75, 0.068 - i * 0.004, 1550, (i - 2) * 1.2, (i - 2.5) * 0.12);
+        }
+      } else if (inBar === 3 || inBar === 6) {
+        const hi = chord[inBar === 3 ? chord.length - 1 : chord.length - 2];
+        playFeltRhodesNote(ctx, vinylBus, hi * 2, at, 1.35, 0.042, 1850, 0, inBar === 3 ? 0.34 : -0.34);
+      }
+      if ((bar === 1 || bar === 3) && inBar === 4) {
+        playFoghornSwell(ctx, vinylBus, at, bar === 1 ? 87.31 : 110.0);
+      }
+      return;
+    }
+
+    // 'lofi' (74 BPM, slight swing on odd steps)
+    const swingAt = inBar % 2 === 1 ? at + 0.024 : at;
+    const chord = LOFI_CHORDS[bar];
+    if (inBar === 0 || inBar === 5) {
+      const dur = inBar === 0 ? 1.55 : 0.85;
+      const gain = inBar === 0 ? 0.064 : 0.044;
+      for (let i = 0; i < chord.length; i += 1) {
+        const detune = (Math.sin(step * 1.7 + i) * 3.5);
+        playFeltRhodesNote(ctx, vinylBus, chord[i], swingAt + i * 0.014, dur, gain, 840, detune, (i - 2) * 0.11);
+      }
+    }
+    playLofiStepGroove(ctx, vinylBus, whiteBuf, inBar, swingAt);
+    if (Math.random() < 0.55) {
+      playVinylCrackle(ctx, vinylBus, whiteBuf, swingAt + Math.random() * 0.28, false);
+    }
+  };
+
+  const startLoop = (mood: VinylMood): void => {
+    stopScheduler();
+    startTextureForMood(mood);
+    stepIndex = 0;
+    nextStepTime = ctx.currentTime + 0.04;
+    rampVinyl(0.38, 0.28);
+    const stepSec = VINYL_STEP_SEC[mood];
+    const pump = (): void => {
+      if (disposed || paused || activeMood !== mood || ctx.state !== 'running') return;
+      const now = ctx.currentTime;
+      if (nextStepTime < now - 0.5) nextStepTime = now + 0.04;
+      while (nextStepTime < now + 0.16) {
+        scheduleStep(mood, stepIndex, nextStepTime);
+        stepIndex = (stepIndex + 1) % 32;
+        nextStepTime += stepSec;
+      }
+    };
+    pump();
+    schedulerTimer = setInterval(pump, 75);
+  };
+
+  return {
+    setMood(mood: VinylMood | null): void {
+      if (disposed) return;
+      if (mood === null) {
+        activeMood = null;
+        stopScheduler();
+        rampVinyl(0.0001, 0.25);
+        if (texSource && cleanupTimer === null) {
+          cleanupTimer = setTimeout(() => {
+            cleanupTimer = null;
+            if (activeMood === null || paused) stopTextureNow();
+          }, 270);
+        }
+        return;
+      }
+      if (activeMood === mood && schedulerTimer !== null && !paused) return;
+      activeMood = mood;
+      if (!paused) startLoop(mood);
+    },
+
+    setPaused(nextPaused: boolean): void {
+      if (disposed || paused === nextPaused) return;
+      paused = nextPaused;
+      if (paused) {
+        stopScheduler();
+        rampVinyl(0.0001, 0.18);
+        stopTextureNow();
+      } else if (activeMood !== null) {
+        startLoop(activeMood);
+      }
+    },
+
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      activeMood = null;
+      stopScheduler();
+      stopTextureNow();
+      try {
+        vinylBus.disconnect();
+      } catch {}
+    },
+  };
 }
 
 export function mountIslandAudio(
@@ -563,6 +1305,17 @@ export function mountIslandAudio(
   onsenEnvGain.connect(onsenLayerGain);
   onsenLayerGain.connect(mixBus);
 
+  const vinylSynth = createVinylSynth(ctx, mixBus, whiteBuf, pinkBuf);
+  const fireworkStops = new Set<() => void>();
+
+  const stopActiveFireworks = (): void => {
+    const list = Array.from(fireworkStops);
+    fireworkStops.clear();
+    for (let i = 0; i < list.length; i += 1) {
+      list[i]();
+    }
+  };
+
   let disposed = false;
   let isMuted = false;
   let isFadedOut = false;
@@ -642,8 +1395,10 @@ export function mountIslandAudio(
   const syncSchedulers = (): void => {
     if (!canSchedule()) {
       stopTimers();
+      vinylSynth.setPaused(true);
       return;
     }
+    vinylSynth.setPaused(false);
     if (onsenTargetGain > 0.005) {
       if (onsenTimer === null) scheduleOnsenPulse();
     } else if (onsenTimer !== null) {
@@ -737,10 +1492,23 @@ export function mountIslandAudio(
     triggerMicroSfx(ctx, sfxBus, whiteBuf, kind);
   }
 
+  function setVinylMood(mood: VinylMood | null): void {
+    if (disposed) return;
+    vinylSynth.setMood(mood);
+  }
+
+  function playFireworksFinale(): void {
+    if (disposed || isMuted || isFadedOut || ctx.state !== 'running') return;
+    stopActiveFireworks();
+    scheduleFireworksFinale(ctx, sfxBus, whiteBuf, pinkBuf, fireworkStops);
+  }
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
     stopTimers();
+    vinylSynth.dispose();
+    stopActiveFireworks();
     for (let i = 0; i < sources.length; i += 1) {
       try {
         sources[i].stop();
@@ -757,6 +1525,9 @@ export function mountIslandAudio(
     }
     sources.length = 0;
     nodes.length = 0;
+    if (ctx.state !== 'closed') {
+      void ctx.close().catch(() => {});
+    }
   }
 
   update(initialState);
@@ -766,6 +1537,8 @@ export function mountIslandAudio(
     update,
     setMuted,
     playSfx,
+    setVinylMood,
+    playFireworksFinale,
     fadeOut,
     fadeIn,
     dispose,

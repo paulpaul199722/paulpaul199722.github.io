@@ -1,11 +1,29 @@
-import type { AudioState, WorldState } from '../types/world';
+import type { AudioState, VinylMood, WorldState } from '../types/world';
 
-export type MicroSfxKind = 'tap' | 'rail' | 'fly' | 'dismiss' | 'mechanic';
+export type MicroSfxKind =
+  | 'tap'
+  | 'rail'
+  | 'fly'
+  | 'dismiss'
+  | 'mechanic'
+  | 'bell'
+  | 'omikuji'
+  | 'correct'
+  | 'wrong'
+  | 'shutter'
+  | 'glass_chime'
+  | 'chime'
+  | 'page'
+  | 'chime_done';
+
+export type SfxKind = MicroSfxKind;
 
 export interface AudioBridge {
   toggle(): Promise<void>;
   sync(state: WorldState): void;
   playSfx(kind: MicroSfxKind): void;
+  setVinylMood(mood: VinylMood | null): void;
+  playFireworksFinale(): void;
   getState(): AudioState;
   dispose(): void;
 }
@@ -14,6 +32,8 @@ interface IslandAudioHandle {
   update(state: WorldState): void;
   setMuted(muted: boolean): void;
   playSfx(kind: MicroSfxKind): void;
+  setVinylMood(mood: VinylMood | null): void;
+  playFireworksFinale(): void;
   fadeOut(ms: number): void;
   fadeIn(ms: number): void;
   dispose(): void;
@@ -55,6 +75,8 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
   let engine: IslandAudioHandle | null = null;
   let loading: Promise<IslandAudioHandle | null> | null = null;
   let latest: WorldState | null = null;
+  let desiredMood: VinylMood | null = null;
+  let pendingFireworksUntil = 0;
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
   let armed = false;
   let dead = false;
@@ -87,7 +109,13 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
       engine?.setMuted(false);
       engine?.fadeIn(200);
       set('on');
+      if (pendingFireworksUntil > 0 && engine) {
+        const fresh = Date.now() <= pendingFireworksUntil;
+        pendingFireworksUntil = 0;
+        if (fresh) engine.playFireworksFinale();
+      }
     } else if (cs === 'interrupted' || cs === 'suspended') {
+      engine?.fadeOut(100);
       set('interrupted');
       setRecovery(true);
     }
@@ -132,59 +160,76 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
     win?.[m]('pageshow', onVis);
   };
 
-  return {
-    async toggle(): Promise<void> {
-      if (dead || !win) return;
-      if (wantOn && state === 'on') {
-        wantOn = false;
-        setRecovery(false);
-        clearHide();
-        engine?.setMuted(true);
-        set('muted');
-        return;
-      }
-      if (!ctx) {
-        const Ctor =
-          win.AudioContext ||
-          (win as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!Ctor) return;
-        ctx = new Ctor();
-        bind(ctx, 'addEventListener');
-      }
-      // Synchronous iOS Safari audio unlock before any await
-      wantOn = true;
-      setRecovery(false);
-      clearHide();
-      unlockSync(ctx);
+  const primeAudioSync = (): AudioContext | null => {
+    if (dead || !win) return null;
+    if (!ctx) {
+      const Ctor =
+        win.AudioContext ||
+        (win as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return null;
+      ctx = new Ctor();
+      bind(ctx, 'addEventListener');
+    }
+    // Synchronous iOS Safari audio unlock before any await
+    wantOn = true;
+    setRecovery(false);
+    clearHide();
+    unlockSync(ctx);
+    return ctx;
+  };
 
-      const audioCtx = ctx;
-      const mounted =
-        engine ??
-        (await (loading ??= import('./islandAudioEngine')
-          .then((mod) => {
-            if (dead || ctx !== audioCtx) return null;
-            engine = mod.mountIslandAudio(audioCtx, (latest ?? {}) as WorldState);
-            if (latest) engine.update(latest);
-            return engine;
-          })
-          .catch(() => {
-            loading = null;
-            return null;
-          })));
-      if (dead || !ctx) return;
-      if (!mounted) {
-        wantOn = false;
-        set('idle');
-      } else if (!wantOn) {
-        mounted.setMuted(true);
-        set('muted');
-      } else if (doc?.hidden) {
+  const activateAudio = async (audioCtx: AudioContext): Promise<void> => {
+    const mounted =
+      engine ??
+      (await (loading ??= import('./islandAudioEngine')
+        .then((mod) => {
+          if (dead || ctx !== audioCtx) return null;
+          engine = mod.mountIslandAudio(audioCtx, (latest ?? {}) as WorldState);
+          if (latest) engine.update(latest);
+          if (desiredMood !== null) engine.setVinylMood(desiredMood);
+          return engine;
+        })
+        .catch(() => {
+          loading = null;
+          return null;
+        })));
+    if (dead || !ctx || ctx !== audioCtx) return;
+    if (!mounted) {
+      wantOn = false;
+      pendingFireworksUntil = 0;
+      set('idle');
+    } else if (!wantOn) {
+      pendingFireworksUntil = 0;
+      mounted.setVinylMood(null);
+      mounted.setMuted(true);
+      set('muted');
+    } else {
+      mounted.setVinylMood(desiredMood);
+      if (doc?.hidden) {
         onVis();
       } else if ((ctx.state as string) === 'running') {
         syncCtx();
       } else {
         await resumeNow();
       }
+    }
+  };
+
+  return {
+    async toggle(): Promise<void> {
+      if (dead || !win) return;
+      if (wantOn && state === 'on') {
+        wantOn = false;
+        pendingFireworksUntil = 0;
+        setRecovery(false);
+        clearHide();
+        engine?.setMuted(true);
+        set('muted');
+        return;
+      }
+      const audioCtx = primeAudioSync();
+      if (!audioCtx) return;
+      await activateAudio(audioCtx);
     },
 
     sync(s: WorldState): void {
@@ -198,12 +243,56 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
       }
     },
 
+    setVinylMood(mood: VinylMood | null): void {
+      if (dead) return;
+      desiredMood = mood;
+      if (mood === null) {
+        engine?.setVinylMood(null);
+        return;
+      }
+      const audioCtx = primeAudioSync();
+      if (!audioCtx) return;
+      if (engine) {
+        engine.setVinylMood(mood);
+        if (doc?.hidden) {
+          onVis();
+        } else if ((audioCtx.state as string) === 'running') {
+          syncCtx();
+        } else {
+          void resumeNow();
+        }
+        return;
+      }
+      void activateAudio(audioCtx);
+    },
+
+    playFireworksFinale(): void {
+      if (dead || !win || doc?.hidden || state === 'muted') return;
+      if (engine && ctx && wantOn) {
+        if ((ctx.state as string) === 'running') {
+          pendingFireworksUntil = 0;
+          engine.playFireworksFinale();
+          return;
+        }
+        pendingFireworksUntil = Date.now() + 2500;
+        unlockSync(ctx);
+        void resumeNow();
+        return;
+      }
+      const audioCtx = primeAudioSync();
+      if (!audioCtx) return;
+      pendingFireworksUntil = Date.now() + 2500;
+      void activateAudio(audioCtx);
+    },
+
     getState: () => state,
 
     dispose(): void {
       if (dead) return;
       dead = true;
       wantOn = false;
+      desiredMood = null;
+      pendingFireworksUntil = 0;
       clearHide();
       setRecovery(false);
       const closing = ctx;
