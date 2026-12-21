@@ -35,6 +35,9 @@
   justify-content: space-between;
   gap: 10px;
   pointer-events: none;
+  transition:
+    opacity var(--dur-med) var(--ease-out),
+    visibility var(--dur-med) var(--ease-out);
 }
 
 .hud-brand-pill,
@@ -204,6 +207,9 @@
   inset: 0;
   z-index: 25;
   pointer-events: none;
+  transition:
+    opacity var(--dur-med) var(--ease-out),
+    visibility var(--dur-med) var(--ease-out);
 }
 
 /* --- Desktop Left Vertical Chapter Rail (208px) --- */
@@ -765,6 +771,23 @@
 
 .hud-tool-row.is-active .hud-tool-state {
   color: var(--hud-accent);
+}
+
+.hud-tool-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-surface-subtle);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--hud-muted);
 }
 
 .cinema-tour-banner {
@@ -1947,6 +1970,9 @@
   .hud-tools-popover {
     top: 50px;
     right: max(12px, env(safe-area-inset-right));
+    max-height: calc(100dvh - 60px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .cinema-tour-banner,
@@ -2104,6 +2130,128 @@
   }
 }
 
+/* === V3 Zen Wallpaper Mode & Desktop-Only Museum Hover Plaque === */
+.hud-zen-restore {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: var(--hud-radius-pill);
+  border: 1px solid var(--hud-border-strong);
+  background: var(--hud-bg-desktop-strong);
+  color: var(--hud-ink);
+  box-shadow: var(--hud-shadow);
+  pointer-events: auto;
+  opacity: 0.42;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition:
+    opacity var(--dur-med) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.hud-zen-restore:focus-visible {
+  opacity: 0.95;
+  border-color: var(--hud-accent);
+  color: var(--hud-accent);
+}
+
+.hud-zen-restore:active {
+  opacity: 0.95;
+  transform: scale(0.95);
+}
+
+body.is-zen-mode .hud-topbar,
+body.is-zen-mode .hud-dock,
+body.is-zen-mode .portal-sheet,
+body.is-zen-mode .portal-sheet.is-open,
+body.is-zen-mode .mobile-sheet-backdrop,
+body.is-zen-mode .mobile-sheet-backdrop.is-open,
+body.is-zen-mode .codex-story-pill,
+body.is-zen-mode .codex-story-pill.is-open,
+body.is-zen-mode .hud-tools-popover,
+body.is-zen-mode .hud-tools-popover.is-open,
+body.is-zen-mode .cinema-tour-banner,
+body.is-zen-mode .cinema-tour-banner.is-visible,
+body.is-zen-mode #hover-beacon,
+body.is-zen-mode #hover-beacon.is-visible {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+body.is-zen-mode .hud-brand-pill,
+body.is-zen-mode .hud-utility-pill,
+body.is-zen-mode .hud-rail,
+body.is-zen-mode .hud-atmosphere {
+  pointer-events: none;
+}
+
+#hover-beacon {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 34;
+  align-items: center;
+  gap: 6px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 6px 12px;
+  border-radius: var(--hud-radius-pill);
+  border: 1px solid var(--hud-border-strong);
+  background: var(--hud-bg-desktop-strong);
+  box-shadow: var(--hud-shadow);
+  pointer-events: none;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  will-change: transform, opacity;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    visibility var(--dur-fast) var(--ease-out);
+}
+
+.hover-beacon-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  background: var(--hud-accent);
+  transform: rotate(45deg);
+}
+
+.hover-beacon-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hud-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hover-beacon-sep {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--hud-muted);
+  opacity: 0.72;
+}
+
+.hover-beacon-hint {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--hud-accent);
+}
+
 /* --- Coarse Pointer Touch Ergonomics --- */
 @media (pointer: coarse) {
   .hud-brand-pill,
@@ -2122,9 +2270,12 @@
 
   .portal-close,
   .codex-close,
-  .codex-story-close {
+  .codex-story-close,
+  .hud-zen-restore {
     width: 44px;
     height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .portal-replay,
@@ -2216,5 +2367,33 @@
     background: var(--hud-surface-hover);
     border-color: var(--hud-border-strong);
     color: var(--hud-ink);
+  }
+
+  .hud-zen-restore:hover {
+    opacity: 0.95;
+    border-color: var(--hud-accent);
+    color: var(--hud-accent);
+  }
+
+  #hover-beacon {
+    display: inline-flex;
+  }
+
+  #hover-beacon.is-visible {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+/* --- Strict Modality & Mobile Guard for Desktop-Only Hover Plaque --- */
+@media (hover: none), (pointer: coarse) {
+  #hover-beacon {
+    display: none !important;
+  }
+}
+
+@media (max-width: 767px), (max-height: 480px) {
+  #hover-beacon {
+    display: none !important;
   }
 }

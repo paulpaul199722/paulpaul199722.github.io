@@ -22,6 +22,12 @@ import type {
 } from '../types/world';
 import { createPortalSheet } from './portalSheet';
 
+export type HoverBeaconPayload = {
+  key: string;
+  title: string;
+  hint: string;
+} | null;
+
 export interface HudCallbacks {
   onSelectStation(station: number): void;
   onCloseFocus(): void;
@@ -36,6 +42,8 @@ export interface HudCallbacks {
   onToggleCutaway?: () => void;
   onToggleCinemaTour?: () => void;
   onCapturePostcard?: () => void;
+  onToggleBlueprint?: () => void;
+  onToggleZen?: () => void;
   onCloseCodexStory?: () => void;
   onJumpCodexLandmark?: (stationIndex: number, landmarkId: LandmarkId | null) => void;
   onPortalLandmarkChange?: (id: LandmarkId | null, slot: HTMLElement, lang: LangCode) => void;
@@ -47,10 +55,14 @@ export interface HudController {
   hidePreloader(): void;
   setPreloaderProgress(pct: number): void;
   showToast(text: string): void;
+  setHoverBeacon(payload: HoverBeaconPayload, clientX: number, clientY: number): void;
+  isToolsPopoverOpen(): boolean;
   getPortalMicroSlot(): HTMLElement;
   closeToolsPopover(): void;
   dispose(): void;
 }
+
+export type IslandHud = HudController;
 
 interface HudSnapshot {
   station: number;
@@ -67,6 +79,8 @@ interface HudSnapshot {
   reducedMotion: boolean;
   cutaway: boolean;
   cinemaTour: boolean;
+  blueprintMode: boolean;
+  zenMode: boolean;
   discoveredCount: number;
   activeCodexId: string | null;
 }
@@ -413,7 +427,54 @@ export function mountIslandHud(
   toolPostcardTag.textContent = '2x PNG';
   toolPostcardBtn.append(toolPostcardLabel, toolPostcardTag);
 
-  toolsPopover.append(toolCutawayBtn, toolTourBtn, toolPostcardBtn);
+  const toolBlueprintBtn = document.createElement('button');
+  toolBlueprintBtn.id = 'tool-blueprint-btn';
+  toolBlueprintBtn.type = 'button';
+  toolBlueprintBtn.className = 'hud-tool-row';
+  toolBlueprintBtn.setAttribute('role', 'menuitemcheckbox');
+  toolBlueprintBtn.setAttribute('aria-checked', 'false');
+  toolBlueprintBtn.appendChild(
+    createIcon([
+      'M2.5 3H11.5V13H2.5Z',
+      'M11.5 5H13.5V13H11.5',
+      'M4.8 8.2L7 6L9.2 8.2',
+      'M5.4 8.2V10.6H8.6V8.2',
+    ]),
+  );
+  const toolBlueprintLabel = document.createElement('span');
+  toolBlueprintLabel.className = 'hud-tool-label';
+  const toolBlueprintState = document.createElement('span');
+  toolBlueprintState.className = 'hud-tool-state';
+  toolBlueprintBtn.append(toolBlueprintLabel, toolBlueprintState);
+
+  const toolZenBtn = document.createElement('button');
+  toolZenBtn.id = 'tool-zen-btn';
+  toolZenBtn.type = 'button';
+  toolZenBtn.className = 'hud-tool-row';
+  toolZenBtn.setAttribute('role', 'menuitem');
+  toolZenBtn.appendChild(
+    createIcon([
+      'M3 6V3.5A0.5 0.5 0 0 1 3.5 3H6',
+      'M10 3H12.5A0.5 0.5 0 0 1 13 3.5V6',
+      'M13 10V12.5A0.5 0.5 0 0 1 12.5 13H10',
+      'M6 13H3.5A0.5 0.5 0 0 1 3 12.5V10',
+    ]),
+  );
+  const toolZenLabel = document.createElement('span');
+  toolZenLabel.className = 'hud-tool-label';
+  const toolZenKbd = document.createElement('span');
+  toolZenKbd.className = 'hud-tool-kbd tnum';
+  toolZenKbd.setAttribute('aria-hidden', 'true');
+  toolZenKbd.textContent = 'H';
+  toolZenBtn.append(toolZenLabel, toolZenKbd);
+
+  toolsPopover.append(
+    toolCutawayBtn,
+    toolTourBtn,
+    toolPostcardBtn,
+    toolBlueprintBtn,
+    toolZenBtn,
+  );
 
   // --- 2C. Cinema Tour Floating Whisper Banner ---
   const cinemaBanner = document.createElement('button');
@@ -473,6 +534,39 @@ export function mountIslandHud(
   toastEl.setAttribute('aria-live', 'polite');
   toastEl.setAttribute('aria-hidden', 'true');
 
+  // --- 2F. V3 Whisper-Quiet Zen Restore Pill ---
+  const zenRestoreBtn = document.createElement('button');
+  zenRestoreBtn.id = 'hud-zen-restore';
+  zenRestoreBtn.type = 'button';
+  zenRestoreBtn.className = 'hud-zen-restore';
+  zenRestoreBtn.hidden = true;
+  zenRestoreBtn.tabIndex = -1;
+  zenRestoreBtn.setAttribute('aria-hidden', 'true');
+  zenRestoreBtn.appendChild(
+    createIcon([
+      'M1.8 8C3.2 5.2 5.4 3.8 8 3.8C10.6 3.8 12.8 5.2 14.2 8C12.8 10.8 10.6 12.2 8 12.2C5.4 12.2 3.2 10.8 1.8 8Z',
+      'M8 6.1A1.9 1.9 0 1 0 8 9.9A1.9 1.9 0 1 0 8 6.1Z',
+    ]),
+  );
+
+  // --- 2G. V3 Desktop-Only Museum Hover Plaque (#hover-beacon) ---
+  const hoverBeaconEl = document.createElement('div');
+  hoverBeaconEl.id = 'hover-beacon';
+  hoverBeaconEl.className = 'hover-beacon';
+  hoverBeaconEl.setAttribute('aria-hidden', 'true');
+  const hoverBeaconDot = document.createElement('span');
+  hoverBeaconDot.className = 'hover-beacon-dot';
+  hoverBeaconDot.setAttribute('aria-hidden', 'true');
+  const hoverBeaconTitle = document.createElement('span');
+  hoverBeaconTitle.className = 'hover-beacon-title';
+  const hoverBeaconSep = document.createElement('span');
+  hoverBeaconSep.className = 'hover-beacon-sep';
+  hoverBeaconSep.setAttribute('aria-hidden', 'true');
+  hoverBeaconSep.textContent = '·';
+  const hoverBeaconHint = document.createElement('span');
+  hoverBeaconHint.className = 'hover-beacon-hint';
+  hoverBeaconEl.append(hoverBeaconDot, hoverBeaconTitle, hoverBeaconSep, hoverBeaconHint);
+
   const liveRegion = document.createElement('div');
   liveRegion.className = 'sr-only';
   liveRegion.setAttribute('role', 'status');
@@ -485,6 +579,8 @@ export function mountIslandHud(
     cinemaBanner,
     codexStoryPill,
     toastEl,
+    hoverBeaconEl,
+    zenRestoreBtn,
     dock,
     liveRegion,
   );
@@ -519,6 +615,85 @@ export function mountIslandHud(
   let activeStoryLandmarkId: LandmarkId | null = null;
   let disposed = false;
 
+  const hoverFineMedia =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(hover: hover) and (pointer: fine)')
+      : null;
+  let hoverVisible = false;
+  let hoverKey = '';
+  let hoverTitle = '';
+  let hoverHint = '';
+  let hoverCachedW = 0;
+  let hoverCachedH = 0;
+  let hoverLastX = Number.NaN;
+  let hoverLastY = Number.NaN;
+
+  function hideHoverBeacon(): void {
+    if (!hoverVisible) return;
+    hoverVisible = false;
+    hoverBeaconEl.classList.remove('is-visible');
+  }
+
+  function setHoverBeacon(
+    payload: HoverBeaconPayload,
+    clientX: number,
+    clientY: number,
+  ): void {
+    if (disposed) return;
+    if (
+      payload === null ||
+      prev?.zenMode === true ||
+      (hoverFineMedia !== null && !hoverFineMedia.matches) ||
+      window.innerWidth < 768 ||
+      window.innerHeight < 500
+    ) {
+      hideHoverBeacon();
+      return;
+    }
+
+    const contentChanged =
+      payload.key !== hoverKey ||
+      payload.title !== hoverTitle ||
+      payload.hint !== hoverHint;
+    if (contentChanged) {
+      hoverKey = payload.key;
+      hoverTitle = payload.title;
+      hoverHint = payload.hint;
+      hoverBeaconTitle.textContent = payload.title;
+      hoverBeaconHint.textContent = payload.hint;
+      const hideHint = payload.hint.length === 0;
+      if (hoverBeaconSep.hidden !== hideHint) hoverBeaconSep.hidden = hideHint;
+      if (hoverBeaconHint.hidden !== hideHint) hoverBeaconHint.hidden = hideHint;
+      hoverCachedW = hoverBeaconEl.offsetWidth || 168;
+      hoverCachedH = hoverBeaconEl.offsetHeight || 30;
+    }
+
+    if (!hoverVisible) {
+      hoverVisible = true;
+      hoverBeaconEl.classList.add('is-visible');
+      if (hoverCachedW <= 0 || hoverCachedH <= 0) {
+        hoverCachedW = hoverBeaconEl.offsetWidth || 168;
+        hoverCachedH = hoverBeaconEl.offsetHeight || 30;
+      }
+    }
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const bw = hoverCachedW > 0 ? hoverCachedW : 168;
+    const bh = hoverCachedH > 0 ? hoverCachedH : 30;
+    const maxX = Math.max(12, vw - bw - 12);
+    const maxY = Math.max(12, vh - bh - 12);
+    const rawX = Math.round(clientX + 16);
+    const rawY = Math.round(clientY - 22);
+    const nextX = rawX < 12 ? 12 : rawX > maxX ? maxX : rawX;
+    const nextY = rawY < 12 ? 12 : rawY > maxY ? maxY : rawY;
+    if (nextX !== hoverLastX || nextY !== hoverLastY) {
+      hoverLastX = nextX;
+      hoverLastY = nextY;
+      hoverBeaconEl.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
+    }
+  }
+
   function setAtmoPopoverOpen(next: boolean): void {
     if (atmoPopoverOpen === next) return;
     atmoPopoverOpen = next;
@@ -543,6 +718,10 @@ export function mountIslandHud(
 
   function closeToolsPopover(): void {
     setToolsPopoverOpen(false);
+  }
+
+  function isToolsPopoverOpen(): boolean {
+    return toolsPopoverOpen;
   }
 
   function showToast(text: string): void {
@@ -594,6 +773,17 @@ export function mountIslandHud(
   const onToolPostcardClick = (): void => {
     setToolsPopoverOpen(false);
     callbacks.onCapturePostcard?.();
+  };
+  const onToolBlueprintClick = (): void => {
+    setToolsPopoverOpen(false);
+    callbacks.onToggleBlueprint?.();
+  };
+  const onToolZenClick = (): void => {
+    setToolsPopoverOpen(false);
+    callbacks.onToggleZen?.();
+  };
+  const onZenRestoreClick = (): void => {
+    callbacks.onToggleZen?.();
   };
   const onCinemaBannerClick = (): void => {
     callbacks.onToggleCinemaTour?.();
@@ -660,6 +850,9 @@ export function mountIslandHud(
   toolCutawayBtn.addEventListener('click', onToolCutawayClick);
   toolTourBtn.addEventListener('click', onToolTourClick);
   toolPostcardBtn.addEventListener('click', onToolPostcardClick);
+  toolBlueprintBtn.addEventListener('click', onToolBlueprintClick);
+  toolZenBtn.addEventListener('click', onToolZenClick);
+  zenRestoreBtn.addEventListener('click', onZenRestoreClick);
   cinemaBanner.addEventListener('click', onCinemaBannerClick);
   storyCloseBtn.addEventListener('click', onStoryCloseClick);
   storyJumpBtn.addEventListener('click', onStoryJumpClick);
@@ -724,6 +917,8 @@ export function mountIslandHud(
     const themeColor = getThemeColorForTimePhase(clampedPhase);
     const cutaway = state.cutaway ?? false;
     const cinemaTour = state.cinemaTour ?? false;
+    const blueprintMode = Boolean(state.blueprintMode);
+    const zenMode = Boolean(state.zenMode);
     const discoveredCount = state.discoveredIds?.length ?? 0;
     const activeCodexId = state.activeCodexId ?? null;
 
@@ -743,6 +938,8 @@ export function mountIslandHud(
       prev.reducedMotion === state.reducedMotion &&
       prev.cutaway === cutaway &&
       prev.cinemaTour === cinemaTour &&
+      prev.blueprintMode === blueprintMode &&
+      prev.zenMode === zenMode &&
       prev.discoveredCount === discoveredCount &&
       prev.activeCodexId === activeCodexId
     ) {
@@ -765,6 +962,8 @@ export function mountIslandHud(
     const themeChanged = prev === null || prev.themeColor !== themeColor;
     const cutawayChanged = prev === null || prev.cutaway !== cutaway;
     const tourChanged = prev === null || prev.cinemaTour !== cinemaTour;
+    const blueprintChanged = prev === null || prev.blueprintMode !== blueprintMode;
+    const zenChanged = prev === null || prev.zenMode !== zenMode;
     const codexCountChanged = prev === null || prev.discoveredCount !== discoveredCount;
     const codexStoryChanged = prev === null || prev.activeCodexId !== activeCodexId;
 
@@ -810,6 +1009,11 @@ export function mountIslandHud(
       toolCutawayLabel.textContent = readV2Str(state.lang, 'cutawayLabel', '建築剖面', 'Cutaway');
       toolTourLabel.textContent = readV2Str(state.lang, 'cinemaTourLabel', '電影巡航', 'Cinema Tour');
       toolPostcardLabel.textContent = readV2Str(state.lang, 'postcardLabel', '明信片', 'Postcard');
+      toolBlueprintLabel.textContent = readV2Str(state.lang, 'blueprintLabel', '建築藍圖', 'Blueprint');
+      toolZenLabel.textContent = readV2Str(state.lang, 'zenLabel', '純淨畫幅', 'Zen View');
+      const zenRestoreText = readV2Str(state.lang, 'zenRestoreLabel', '顯示介面', 'Show Interface');
+      zenRestoreBtn.setAttribute('aria-label', zenRestoreText);
+      zenRestoreBtn.setAttribute('title', zenRestoreText);
       cinemaLabel.textContent = readV2Str(
         state.lang,
         'cinemaTourActiveBanner',
@@ -942,8 +1146,28 @@ export function mountIslandHud(
       cinemaBanner.tabIndex = cinemaTour ? 0 : -1;
     }
 
-    if (cutawayChanged || tourChanged) {
-      toolsBtn.classList.toggle('has-active', cutaway || cinemaTour);
+    if (blueprintChanged || langChanged) {
+      toolBlueprintBtn.classList.toggle('is-active', blueprintMode);
+      toolBlueprintBtn.setAttribute('aria-checked', blueprintMode ? 'true' : 'false');
+      toolBlueprintState.textContent = blueprintMode
+        ? readV2Str(state.lang, 'blueprintOn', '已開', 'On')
+        : readV2Str(state.lang, 'blueprintOff', '關閉', 'Off');
+    }
+
+    if (cutawayChanged || tourChanged || blueprintChanged) {
+      toolsBtn.classList.toggle('has-active', cutaway || cinemaTour || blueprintMode);
+    }
+
+    if (zenChanged) {
+      document.body.classList.toggle('is-zen-mode', zenMode);
+      zenRestoreBtn.hidden = !zenMode;
+      zenRestoreBtn.tabIndex = zenMode ? 0 : -1;
+      zenRestoreBtn.setAttribute('aria-hidden', zenMode ? 'false' : 'true');
+      if (zenMode) {
+        if (toolsPopoverOpen) setToolsPopoverOpen(false);
+        if (atmoPopoverOpen) setAtmoPopoverOpen(false);
+        hideHoverBeacon();
+      }
     }
 
     if (codexStoryChanged || codexCountChanged || langChanged) {
@@ -1003,6 +1227,8 @@ export function mountIslandHud(
       reducedMotion: state.reducedMotion,
       cutaway,
       cinemaTour,
+      blueprintMode,
+      zenMode,
       discoveredCount,
       activeCodexId,
     };
@@ -1020,12 +1246,17 @@ export function mountIslandHud(
       toastTimer = null;
     }
     setToolsPopoverOpen(false);
+    hideHoverBeacon();
+    document.body.classList.remove('is-zen-mode');
     brandBtn.removeEventListener('click', onBrandClick);
     codexBtn.removeEventListener('click', onCodexClick);
     toolsBtn.removeEventListener('click', onToolsToggleClick);
     toolCutawayBtn.removeEventListener('click', onToolCutawayClick);
     toolTourBtn.removeEventListener('click', onToolTourClick);
     toolPostcardBtn.removeEventListener('click', onToolPostcardClick);
+    toolBlueprintBtn.removeEventListener('click', onToolBlueprintClick);
+    toolZenBtn.removeEventListener('click', onToolZenClick);
+    zenRestoreBtn.removeEventListener('click', onZenRestoreClick);
     cinemaBanner.removeEventListener('click', onCinemaBannerClick);
     storyCloseBtn.removeEventListener('click', onStoryCloseClick);
     storyJumpBtn.removeEventListener('click', onStoryJumpClick);
@@ -1048,6 +1279,8 @@ export function mountIslandHud(
     hidePreloader,
     setPreloaderProgress,
     showToast,
+    setHoverBeacon,
+    isToolsPopoverOpen,
     getPortalMicroSlot: portalSheet.getMicroSlot,
     closeToolsPopover,
     dispose,
