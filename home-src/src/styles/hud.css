@@ -189,6 +189,7 @@
 .portal-replay:active,
 .portal-cta:active,
 .codex-close:active,
+.hud-shortcuts-close:active,
 .codex-replay-btn:active,
 .codex-item.is-discovered:active,
 .codex-reset-btn:active,
@@ -700,8 +701,11 @@
   top: 70px;
   right: 16px;
   z-index: 45;
-  width: 224px;
+  width: 236px;
   max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 86px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -710,6 +714,8 @@
   border: 1px solid var(--hud-border);
   background: var(--hud-bg-mobile-sheet);
   box-shadow: var(--hud-shadow);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -770,6 +776,27 @@
 }
 
 .hud-tool-row.is-active .hud-tool-state {
+  color: var(--hud-accent);
+}
+
+.hud-tool-film-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--hud-radius-pill);
+  border: 1px solid var(--hud-border);
+  background: var(--hud-surface-subtle);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hud-tool-row.is-active .hud-tool-film-state {
+  border-color: var(--hud-border-strong);
+  background: var(--hud-surface-active);
   color: var(--hud-accent);
 }
 
@@ -1596,6 +1623,8 @@
   .hud-utility-pill,
   .hud-atmosphere,
   .hud-tools-popover,
+  .hud-shortcuts-backdrop,
+  .hud-shortcuts-modal,
   .codex-drawer,
   .codex-story-pill,
   .cinema-tour-banner,
@@ -1927,6 +1956,8 @@
   .hud-utility-pill,
   .hud-atmosphere,
   .hud-tools-popover,
+  .hud-shortcuts-backdrop,
+  .hud-shortcuts-modal,
   .codex-drawer,
   .codex-story-pill,
   .cinema-tour-banner,
@@ -2130,6 +2161,152 @@
   }
 }
 
+/* === V4 Whisper-Quiet Keyboard Shortcuts Modal (#hud-shortcuts-modal) === */
+.hud-shortcuts-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 52;
+  background: rgba(5, 8, 13, 0.62);
+  pointer-events: auto;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.hud-shortcuts-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 54;
+  width: min(460px, calc(100vw - 24px));
+  max-height: min(82dvh, 560px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--hud-radius-card);
+  border: 1px solid var(--hud-border-strong);
+  background: var(--hud-bg-mobile-sheet);
+  box-shadow: var(--hud-shadow);
+  pointer-events: auto;
+  transform: translate3d(-50%, -50%, 0);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.hud-shortcuts-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hud-border);
+}
+
+.hud-shortcuts-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.hud-shortcuts-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: var(--hud-ink);
+}
+
+.hud-shortcuts-subtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--hud-muted);
+}
+
+.hud-shortcuts-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 40px;
+  min-height: 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--hud-radius-pill);
+  border: 1px solid var(--hud-border);
+  color: var(--hud-muted);
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.hud-shortcuts-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.hud-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: var(--hud-radius-chip);
+  border: 1px solid var(--hud-border);
+  background: var(--hud-surface-subtle);
+}
+
+.hud-shortcut-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--hud-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-shortcut-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--hud-border-strong);
+  background: rgba(12, 16, 22, 0.62);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--hud-accent);
+  white-space: nowrap;
+}
+
+@media (max-width: 479px) {
+  .hud-shortcuts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* === V3 Zen Wallpaper Mode & Desktop-Only Museum Hover Plaque === */
 .hud-zen-restore {
   position: fixed;
@@ -2182,6 +2359,8 @@ body.is-zen-mode .hud-tools-popover,
 body.is-zen-mode .hud-tools-popover.is-open,
 body.is-zen-mode .cinema-tour-banner,
 body.is-zen-mode .cinema-tour-banner.is-visible,
+body.is-zen-mode .hud-shortcuts-backdrop,
+body.is-zen-mode .hud-shortcuts-modal,
 body.is-zen-mode #hover-beacon,
 body.is-zen-mode #hover-beacon.is-visible {
   opacity: 0;
@@ -2252,12 +2431,24 @@ body.is-zen-mode .hud-atmosphere {
   color: var(--hud-accent);
 }
 
+/* --- Explicit Zero-Blur Guard across Tablet / Mobile Viewports (<= 900px) --- */
+@media (max-width: 900px) {
+  .hud-tools-popover,
+  .hud-shortcuts-backdrop,
+  .hud-shortcuts-modal {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 /* --- Coarse Pointer Touch Ergonomics --- */
 @media (pointer: coarse) {
   .hud-brand-pill,
   .hud-utility-pill,
   .hud-atmosphere,
   .hud-tools-popover,
+  .hud-shortcuts-backdrop,
+  .hud-shortcuts-modal,
   .codex-drawer,
   .codex-story-pill,
   .cinema-tour-banner,
@@ -2271,6 +2462,7 @@ body.is-zen-mode .hud-atmosphere {
   .portal-close,
   .codex-close,
   .codex-story-close,
+  .hud-shortcuts-close,
   .hud-zen-restore {
     width: 44px;
     height: 44px;
@@ -2338,7 +2530,8 @@ body.is-zen-mode .hud-atmosphere {
 
   .portal-close:hover,
   .codex-close:hover,
-  .codex-story-close:hover {
+  .codex-story-close:hover,
+  .hud-shortcuts-close:hover {
     background: var(--hud-surface-hover);
     color: var(--hud-ink);
   }

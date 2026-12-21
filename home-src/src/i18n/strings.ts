@@ -1,4 +1,16 @@
-import type { AudioState, LangCode, QualityTier, SeasonIndex, WeatherSnapshot } from '../types/world';
+import type {
+  AudioState,
+  FilmGrade,
+  LangCode,
+  QualityTier,
+  SeasonIndex,
+  WeatherSnapshot,
+} from '../types/world';
+
+export interface ShortcutRow {
+  readonly key: string;
+  readonly label: string;
+}
 
 export type TimeStopKey = 'midnight' | 'dawn' | 'noon' | 'golden' | 'night';
 export type TimePresetKey = 'dawn' | 'noon' | 'golden' | 'night';
@@ -70,6 +82,13 @@ export interface HudStrings {
   readonly vesselSailName: string;
   readonly vesselSailHint: string;
   readonly vesselSailToast: string;
+  readonly lanternsLabel: string;
+  readonly lanternsToast: string;
+  readonly filmLabel: string;
+  readonly filmGrades: Record<FilmGrade, string>;
+  readonly shortcutsTitle: string;
+  readonly shortcutsSubtitle: string;
+  readonly shortcutsRows: readonly ShortcutRow[];
   readonly portal: {
     readonly replayMechanic: string;
     readonly backToOverview: string;
@@ -162,6 +181,32 @@ export const STRINGS: Record<LangCode, HudStrings> = {
     vesselSailName: '海灣帆船',
     vesselSailHint: '揚帆致意',
     vesselSailToast: '海灣帆船 · 乘風破浪',
+    lanternsLabel: '天燈祈願',
+    lanternsToast: '天燈冉冉升空 · 祈願平安',
+    filmLabel: '膠片色調',
+    filmGrades: {
+      classic: '標準底片',
+      noir: '青金夜港',
+      fuji: '富士日系',
+      kodak: '暖陽膠卷',
+    },
+    shortcutsTitle: '快捷鍵一覽',
+    shortcutsSubtitle: '快速切換海島章節、光影與攝影工具',
+    shortcutsRows: [
+      { key: '0', label: '全島總覽' },
+      { key: '1–6', label: '六大地標' },
+      { key: '↑ / ↓', label: '上下切換章節' },
+      { key: 'C', label: '建築剖面' },
+      { key: 'B', label: '建築藍圖' },
+      { key: 'T', label: '電影巡航' },
+      { key: 'L', label: '天燈祈願' },
+      { key: 'F', label: '膠片色調' },
+      { key: 'H', label: '純淨畫幅' },
+      { key: 'P', label: '明信片' },
+      { key: 'M', label: '環境音效' },
+      { key: '?', label: '快捷鍵一覽' },
+      { key: 'Esc', label: '關閉面板' },
+    ],
     portal: {
       replayMechanic: '重播機關',
       backToOverview: '返回總覽',
@@ -253,6 +298,32 @@ export const STRINGS: Record<LangCode, HudStrings> = {
     vesselSailName: 'Harbor Sailboat',
     vesselSailHint: 'Salute',
     vesselSailToast: 'Harbor Sailboat · Catching the Breeze',
+    lanternsLabel: 'Sky Lanterns',
+    lanternsToast: 'Sky Lanterns Released',
+    filmLabel: 'Film Look',
+    filmGrades: {
+      classic: 'Classic',
+      noir: 'Noir',
+      fuji: 'Fuji',
+      kodak: 'Kodak',
+    },
+    shortcutsTitle: 'Keyboard Shortcuts',
+    shortcutsSubtitle: 'Navigate chapters, atmosphere & camera tools',
+    shortcutsRows: [
+      { key: '0', label: 'Overview' },
+      { key: '1–6', label: 'Landmarks 1–6' },
+      { key: '↑ / ↓', label: 'Step Chapters' },
+      { key: 'C', label: 'Cutaway' },
+      { key: 'B', label: 'Blueprint' },
+      { key: 'T', label: 'Cinema Tour' },
+      { key: 'L', label: 'Sky Lanterns' },
+      { key: 'F', label: 'Film Look' },
+      { key: 'H', label: 'Zen View' },
+      { key: 'P', label: 'Postcard' },
+      { key: 'M', label: 'Sound' },
+      { key: '?', label: 'Shortcuts' },
+      { key: 'Esc', label: 'Dismiss' },
+    ],
     portal: {
       replayMechanic: 'Replay Mechanic',
       backToOverview: 'Back to Overview',

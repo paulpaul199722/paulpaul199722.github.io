@@ -12,6 +12,7 @@ import {
 import type {
   AudioState,
   CodexPropSpec,
+  FilmGrade,
   InteractionMode,
   LandmarkId,
   LangCode,
@@ -44,6 +45,8 @@ export interface HudCallbacks {
   onCapturePostcard?: () => void;
   onToggleBlueprint?: () => void;
   onToggleZen?: () => void;
+  onReleaseLanterns?: () => void;
+  onCycleFilmGrade?: () => void;
   onCloseCodexStory?: () => void;
   onJumpCodexLandmark?: (stationIndex: number, landmarkId: LandmarkId | null) => void;
   onPortalLandmarkChange?: (id: LandmarkId | null, slot: HTMLElement, lang: LangCode) => void;
@@ -59,6 +62,9 @@ export interface HudController {
   isToolsPopoverOpen(): boolean;
   getPortalMicroSlot(): HTMLElement;
   closeToolsPopover(): void;
+  isShortcutsModalOpen(): boolean;
+  toggleShortcutsModal(): boolean;
+  closeShortcutsModal(): void;
   dispose(): void;
 }
 
@@ -81,8 +87,14 @@ interface HudSnapshot {
   cinemaTour: boolean;
   blueprintMode: boolean;
   zenMode: boolean;
+  filmGrade: FilmGrade;
   discoveredCount: number;
   activeCodexId: string | null;
+}
+
+function resolveFilmGrade(grade: FilmGrade | undefined): FilmGrade {
+  if (grade === 'noir' || grade === 'fuji' || grade === 'kodak') return grade;
+  return 'classic';
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -468,12 +480,60 @@ export function mountIslandHud(
   toolZenKbd.textContent = 'H';
   toolZenBtn.append(toolZenLabel, toolZenKbd);
 
+  const toolLanternsBtn = document.createElement('button');
+  toolLanternsBtn.id = 'tool-lanterns-btn';
+  toolLanternsBtn.type = 'button';
+  toolLanternsBtn.className = 'hud-tool-row';
+  toolLanternsBtn.setAttribute('role', 'menuitem');
+  toolLanternsBtn.appendChild(
+    createIcon([
+      'M5.3 11.4L4.1 6.6C4.1 4.3 5.8 2.6 8 2.6C10.2 2.6 11.9 4.3 11.9 6.6L10.7 11.4Z',
+      'M8 7.8V9.8',
+      'M6.4 13.4H9.6',
+    ]),
+  );
+  const toolLanternsLabel = document.createElement('span');
+  toolLanternsLabel.className = 'hud-tool-label';
+  const toolLanternsKbd = document.createElement('span');
+  toolLanternsKbd.className = 'hud-tool-kbd tnum';
+  toolLanternsKbd.setAttribute('aria-hidden', 'true');
+  toolLanternsKbd.textContent = 'L';
+  toolLanternsBtn.append(toolLanternsLabel, toolLanternsKbd);
+
+  const toolFilmBtn = document.createElement('button');
+  toolFilmBtn.id = 'tool-film-btn';
+  toolFilmBtn.type = 'button';
+  toolFilmBtn.className = 'hud-tool-row';
+  toolFilmBtn.setAttribute('role', 'menuitem');
+  toolFilmBtn.appendChild(
+    createIcon([
+      'M2.5 3.5H13.5V12.5H2.5Z',
+      'M5 3.5V12.5',
+      'M11 3.5V12.5',
+      'M2.5 6.5H5',
+      'M2.5 9.5H5',
+      'M11 6.5H13.5',
+      'M11 9.5H13.5',
+    ]),
+  );
+  const toolFilmLabel = document.createElement('span');
+  toolFilmLabel.className = 'hud-tool-label';
+  const toolFilmState = document.createElement('span');
+  toolFilmState.className = 'hud-tool-state hud-tool-film-state';
+  const toolFilmKbd = document.createElement('span');
+  toolFilmKbd.className = 'hud-tool-kbd tnum';
+  toolFilmKbd.setAttribute('aria-hidden', 'true');
+  toolFilmKbd.textContent = 'F';
+  toolFilmBtn.append(toolFilmLabel, toolFilmState, toolFilmKbd);
+
   toolsPopover.append(
     toolCutawayBtn,
     toolTourBtn,
     toolPostcardBtn,
     toolBlueprintBtn,
     toolZenBtn,
+    toolLanternsBtn,
+    toolFilmBtn,
   );
 
   // --- 2C. Cinema Tour Floating Whisper Banner ---
@@ -567,6 +627,49 @@ export function mountIslandHud(
   hoverBeaconHint.className = 'hover-beacon-hint';
   hoverBeaconEl.append(hoverBeaconDot, hoverBeaconTitle, hoverBeaconSep, hoverBeaconHint);
 
+  // --- 2H. V4 Whisper-Quiet Keyboard Shortcuts Modal (#hud-shortcuts-modal) ---
+  const shortcutsBackdrop = document.createElement('div');
+  shortcutsBackdrop.id = 'hud-shortcuts-backdrop';
+  shortcutsBackdrop.className = 'hud-shortcuts-backdrop';
+  shortcutsBackdrop.setAttribute('aria-hidden', 'true');
+  shortcutsBackdrop.hidden = true;
+
+  const shortcutsModal = document.createElement('section');
+  shortcutsModal.id = 'hud-shortcuts-modal';
+  shortcutsModal.className = 'hud-shortcuts-modal';
+  shortcutsModal.setAttribute('role', 'dialog');
+  shortcutsModal.setAttribute('aria-modal', 'true');
+  shortcutsModal.setAttribute('aria-labelledby', 'hud-shortcuts-title');
+  shortcutsModal.setAttribute('aria-describedby', 'hud-shortcuts-subtitle');
+  shortcutsModal.setAttribute('aria-hidden', 'true');
+  shortcutsModal.tabIndex = -1;
+  shortcutsModal.hidden = true;
+
+  const shortcutsHeader = document.createElement('header');
+  shortcutsHeader.className = 'hud-shortcuts-header';
+  const shortcutsHeading = document.createElement('div');
+  shortcutsHeading.className = 'hud-shortcuts-heading';
+  const shortcutsTitleEl = document.createElement('h2');
+  shortcutsTitleEl.id = 'hud-shortcuts-title';
+  shortcutsTitleEl.className = 'hud-shortcuts-title';
+  const shortcutsSubtitleEl = document.createElement('p');
+  shortcutsSubtitleEl.id = 'hud-shortcuts-subtitle';
+  shortcutsSubtitleEl.className = 'hud-shortcuts-subtitle';
+  shortcutsHeading.append(shortcutsTitleEl, shortcutsSubtitleEl);
+
+  const shortcutsCloseBtn = document.createElement('button');
+  shortcutsCloseBtn.id = 'hud-shortcuts-close';
+  shortcutsCloseBtn.type = 'button';
+  shortcutsCloseBtn.className = 'hud-shortcuts-close';
+  shortcutsCloseBtn.appendChild(createIcon(['M4 4L12 12', 'M12 4L4 12']));
+  shortcutsHeader.append(shortcutsHeading, shortcutsCloseBtn);
+
+  const shortcutsListEl = document.createElement('ul');
+  shortcutsListEl.className = 'hud-shortcuts-grid';
+  const shortcutRowRefs: Array<{ kbd: HTMLElement; label: HTMLSpanElement }> = [];
+
+  shortcutsModal.append(shortcutsHeader, shortcutsListEl);
+
   const liveRegion = document.createElement('div');
   liveRegion.className = 'sr-only';
   liveRegion.setAttribute('role', 'status');
@@ -581,6 +684,8 @@ export function mountIslandHud(
     toastEl,
     hoverBeaconEl,
     zenRestoreBtn,
+    shortcutsBackdrop,
+    shortcutsModal,
     dock,
     liveRegion,
   );
@@ -611,6 +716,8 @@ export function mountIslandHud(
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let atmoPopoverOpen = false;
   let toolsPopoverOpen = false;
+  let shortcutsModalOpen = false;
+  let shortcutsRestoreFocusEl: HTMLElement | null = null;
   let activeStoryStation = 0;
   let activeStoryLandmarkId: LandmarkId | null = null;
   let disposed = false;
@@ -643,6 +750,7 @@ export function mountIslandHud(
     if (
       payload === null ||
       prev?.zenMode === true ||
+      shortcutsModalOpen ||
       (hoverFineMedia !== null && !hoverFineMedia.matches) ||
       window.innerWidth < 768 ||
       window.innerHeight < 500
@@ -727,6 +835,73 @@ export function mountIslandHud(
     return toolsPopoverOpen;
   }
 
+  function onShortcutsKeyDown(e: KeyboardEvent): void {
+    if (!shortcutsModalOpen || e.isComposing) return;
+    if (e.key === 'Escape') {
+      if (e.repeat) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeShortcutsModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      shortcutsCloseBtn.focus({ preventScroll: true });
+    }
+  }
+
+  function setShortcutsModalOpen(next: boolean): boolean {
+    if (disposed && next) return false;
+    if (shortcutsModalOpen === next) return shortcutsModalOpen;
+    shortcutsModalOpen = next;
+    if (next) {
+      if (toolsPopoverOpen) setToolsPopoverOpen(false);
+      if (atmoPopoverOpen) setAtmoPopoverOpen(false);
+      hideHoverBeacon();
+      const activeEl = document.activeElement;
+      shortcutsRestoreFocusEl =
+        activeEl instanceof HTMLElement && !shortcutsModal.contains(activeEl)
+          ? activeEl
+          : null;
+      shortcutsBackdrop.hidden = false;
+      shortcutsBackdrop.classList.add('is-open');
+      shortcutsModal.hidden = false;
+      shortcutsModal.classList.add('is-open');
+      shortcutsModal.setAttribute('aria-hidden', 'false');
+      document.addEventListener('keydown', onShortcutsKeyDown, true);
+      queueMicrotask(() => {
+        if (!disposed && shortcutsModalOpen) {
+          shortcutsCloseBtn.focus({ preventScroll: true });
+        }
+      });
+    } else {
+      shortcutsBackdrop.classList.remove('is-open');
+      shortcutsBackdrop.hidden = true;
+      shortcutsModal.classList.remove('is-open');
+      shortcutsModal.setAttribute('aria-hidden', 'true');
+      shortcutsModal.hidden = true;
+      document.removeEventListener('keydown', onShortcutsKeyDown, true);
+      const target = shortcutsRestoreFocusEl;
+      shortcutsRestoreFocusEl = null;
+      if (!disposed && target && target.isConnected) {
+        target.focus({ preventScroll: true });
+      }
+    }
+    return shortcutsModalOpen;
+  }
+
+  function isShortcutsModalOpen(): boolean {
+    return shortcutsModalOpen;
+  }
+
+  function toggleShortcutsModal(): boolean {
+    return setShortcutsModalOpen(!shortcutsModalOpen);
+  }
+
+  function closeShortcutsModal(): void {
+    setShortcutsModalOpen(false);
+  }
+
   function showToast(text: string): void {
     if (disposed || !text) return;
     toastEl.textContent = text;
@@ -784,6 +959,16 @@ export function mountIslandHud(
   const onToolZenClick = (): void => {
     setToolsPopoverOpen(false);
     callbacks.onToggleZen?.();
+  };
+  const onToolLanternsClick = (): void => {
+    setToolsPopoverOpen(false);
+    callbacks.onReleaseLanterns?.();
+  };
+  const onToolFilmClick = (): void => {
+    callbacks.onCycleFilmGrade?.();
+  };
+  const onShortcutsDismissClick = (): void => {
+    closeShortcutsModal();
   };
   const onZenRestoreClick = (): void => {
     callbacks.onToggleZen?.();
@@ -855,6 +1040,10 @@ export function mountIslandHud(
   toolPostcardBtn.addEventListener('click', onToolPostcardClick);
   toolBlueprintBtn.addEventListener('click', onToolBlueprintClick);
   toolZenBtn.addEventListener('click', onToolZenClick);
+  toolLanternsBtn.addEventListener('click', onToolLanternsClick);
+  toolFilmBtn.addEventListener('click', onToolFilmClick);
+  shortcutsBackdrop.addEventListener('click', onShortcutsDismissClick);
+  shortcutsCloseBtn.addEventListener('click', onShortcutsDismissClick);
   zenRestoreBtn.addEventListener('click', onZenRestoreClick);
   cinemaBanner.addEventListener('click', onCinemaBannerClick);
   storyCloseBtn.addEventListener('click', onStoryCloseClick);
@@ -922,6 +1111,7 @@ export function mountIslandHud(
     const cinemaTour = state.cinemaTour ?? false;
     const blueprintMode = Boolean(state.blueprintMode);
     const zenMode = Boolean(state.zenMode);
+    const filmGrade = resolveFilmGrade(state.filmGrade);
     const discoveredCount = state.discoveredIds?.length ?? 0;
     const activeCodexId = state.activeCodexId ?? null;
 
@@ -943,6 +1133,7 @@ export function mountIslandHud(
       prev.cinemaTour === cinemaTour &&
       prev.blueprintMode === blueprintMode &&
       prev.zenMode === zenMode &&
+      prev.filmGrade === filmGrade &&
       prev.discoveredCount === discoveredCount &&
       prev.activeCodexId === activeCodexId
     ) {
@@ -967,6 +1158,7 @@ export function mountIslandHud(
     const tourChanged = prev === null || prev.cinemaTour !== cinemaTour;
     const blueprintChanged = prev === null || prev.blueprintMode !== blueprintMode;
     const zenChanged = prev === null || prev.zenMode !== zenMode;
+    const filmGradeChanged = prev === null || prev.filmGrade !== filmGrade;
     const codexCountChanged = prev === null || prev.discoveredCount !== discoveredCount;
     const codexStoryChanged = prev === null || prev.activeCodexId !== activeCodexId;
 
@@ -1014,6 +1206,31 @@ export function mountIslandHud(
       toolPostcardLabel.textContent = readV2Str(state.lang, 'postcardLabel', '明信片', 'Postcard');
       toolBlueprintLabel.textContent = readV2Str(state.lang, 'blueprintLabel', '建築藍圖', 'Blueprint');
       toolZenLabel.textContent = readV2Str(state.lang, 'zenLabel', '純淨畫幅', 'Zen View');
+      toolLanternsLabel.textContent = strings.lanternsLabel;
+      toolFilmLabel.textContent = strings.filmLabel;
+      shortcutsTitleEl.textContent = strings.shortcutsTitle;
+      shortcutsSubtitleEl.textContent = strings.shortcutsSubtitle;
+      shortcutsCloseBtn.setAttribute('aria-label', strings.closeLabel);
+      const rows = strings.shortcutsRows;
+      if (shortcutRowRefs.length !== rows.length) {
+        shortcutsListEl.replaceChildren();
+        shortcutRowRefs.length = 0;
+        for (let i = 0; i < rows.length; i += 1) {
+          const li = document.createElement('li');
+          li.className = 'hud-shortcut-row';
+          const label = document.createElement('span');
+          label.className = 'hud-shortcut-label';
+          const kbd = document.createElement('kbd');
+          kbd.className = 'hud-shortcut-key tnum';
+          li.append(label, kbd);
+          shortcutsListEl.appendChild(li);
+          shortcutRowRefs.push({ kbd, label });
+        }
+      }
+      for (let i = 0; i < rows.length; i += 1) {
+        shortcutRowRefs[i].label.textContent = rows[i].label;
+        shortcutRowRefs[i].kbd.textContent = rows[i].key;
+      }
       const zenRestoreText = readV2Str(state.lang, 'zenRestoreLabel', '顯示介面', 'Show Interface');
       zenRestoreBtn.setAttribute('aria-label', zenRestoreText);
       zenRestoreBtn.setAttribute('title', zenRestoreText);
@@ -1157,8 +1374,16 @@ export function mountIslandHud(
         : readV2Str(state.lang, 'blueprintOff', '關閉', 'Off');
     }
 
-    if (cutawayChanged || tourChanged || blueprintChanged) {
-      toolsBtn.classList.toggle('has-active', cutaway || cinemaTour || blueprintMode);
+    if (filmGradeChanged || langChanged) {
+      toolFilmBtn.classList.toggle('is-active', filmGrade !== 'classic');
+      toolFilmState.textContent = strings.filmGrades[filmGrade];
+    }
+
+    if (cutawayChanged || tourChanged || blueprintChanged || filmGradeChanged) {
+      toolsBtn.classList.toggle(
+        'has-active',
+        cutaway || cinemaTour || blueprintMode || filmGrade !== 'classic',
+      );
     }
 
     if (zenChanged) {
@@ -1169,6 +1394,7 @@ export function mountIslandHud(
       if (zenMode) {
         if (toolsPopoverOpen) setToolsPopoverOpen(false);
         if (atmoPopoverOpen) setAtmoPopoverOpen(false);
+        if (shortcutsModalOpen) closeShortcutsModal();
         hideHoverBeacon();
       }
     }
@@ -1232,6 +1458,7 @@ export function mountIslandHud(
       cinemaTour,
       blueprintMode,
       zenMode,
+      filmGrade,
       discoveredCount,
       activeCodexId,
     };
@@ -1249,6 +1476,8 @@ export function mountIslandHud(
       toastTimer = null;
     }
     setToolsPopoverOpen(false);
+    shortcutsRestoreFocusEl = null;
+    setShortcutsModalOpen(false);
     hideHoverBeacon();
     document.body.classList.remove('is-zen-mode');
     brandBtn.removeEventListener('click', onBrandClick);
@@ -1259,6 +1488,10 @@ export function mountIslandHud(
     toolPostcardBtn.removeEventListener('click', onToolPostcardClick);
     toolBlueprintBtn.removeEventListener('click', onToolBlueprintClick);
     toolZenBtn.removeEventListener('click', onToolZenClick);
+    toolLanternsBtn.removeEventListener('click', onToolLanternsClick);
+    toolFilmBtn.removeEventListener('click', onToolFilmClick);
+    shortcutsBackdrop.removeEventListener('click', onShortcutsDismissClick);
+    shortcutsCloseBtn.removeEventListener('click', onShortcutsDismissClick);
     zenRestoreBtn.removeEventListener('click', onZenRestoreClick);
     cinemaBanner.removeEventListener('click', onCinemaBannerClick);
     storyCloseBtn.removeEventListener('click', onStoryCloseClick);
@@ -1286,6 +1519,9 @@ export function mountIslandHud(
     isToolsPopoverOpen,
     getPortalMicroSlot: portalSheet.getMicroSlot,
     closeToolsPopover,
+    isShortcutsModalOpen,
+    toggleShortcutsModal,
+    closeShortcutsModal,
     dispose,
   };
 }
