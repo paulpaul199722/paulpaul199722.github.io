@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { SharedEnvUniforms } from '../types/world.ts';
+import { FILM_GRADE_GLSL, SURFACE_LIGHTNING_GLSL } from './envUniforms.ts';
 
 const patchedMaterials = new WeakSet<THREE.Material>();
 
@@ -82,6 +83,8 @@ vec3 oklabToLinear( vec3 lab ) {
     -0.0041960863 * lms.x - 0.7034186147 * lms.y + 1.7076147010 * lms.z
   ), 0.0 );
 }
+${SURFACE_LIGHTNING_GLSL}
+${FILM_GRADE_GLSL}
 `;
 
 const OKLAB_COLOR_FRAGMENT = /* glsl */ `
@@ -126,6 +129,11 @@ if ( uWeather.y > 0.004 && vDeciduousMask > 0.45 && vCardSeed < uWeather.y * 0.7
 `;
 
 const FOLIAGE_BLUEPRINT_OPAQUE = /* glsl */ `
+outgoingLight = applyFilmGrade(
+  applySurfaceLightning( outgoingLight, vFoliageWorldNormal, 0.75, 0.10, uBlueprintMix ),
+  uFilmGrade,
+  uBlueprintMix
+);
 if ( uBlueprintMix > 0.001 ) {
   vec3 bpFolN = normalize( vFoliageWorldNormal );
   if ( !gl_FrontFacing ) bpFolN = -bpFolN;
@@ -191,13 +199,16 @@ function patchFoliageStandardMaterial(
   }
   patchedMaterials.add(mat);
 
-  mat.customProgramCacheKey = () => 'cp-foliage-v1';
+  mat.customProgramCacheKey = () => 'cp-foliage-v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uSeasonWeights = uniforms.uSeasonWeights;
     shader.uniforms.uWeather = uniforms.uWeather;
     shader.uniforms.uWindDir = uniforms.uWindDir;
     shader.uniforms.uBlueprintMix = uniforms.uBlueprintMix;
+    shader.uniforms.uTideOffset = uniforms.uTideOffset;
+    shader.uniforms.uLightningFlash = uniforms.uLightningFlash;
+    shader.uniforms.uFilmGrade = uniforms.uFilmGrade;
 
     const stdVertPars = `${WIND_VERTEX_PARS}\nvarying vec3 vFoliageWorldPos;\nvarying vec3 vFoliageWorldNormal;\n`;
     const worldNormalChunk = /* glsl */ `
