@@ -28,7 +28,7 @@ if str(BLENDER_DIR) not in sys.path:
 import common_kit as ck  # noqa: E402
 
 # Verified world coordinates grounded against build_terrain / east / west / foliage
-BUOY_XY = (10.50, -12.50)             # SE outer cove (Three [10.5, 0.0, 12.5])
+BUOY_XY = (12.00, -11.50)             # SE outer cove, V3 +1.803m ENE (Three [12.0, 0.0, 11.5])
 JETTY_DECK_Z = 0.750                  # Plinth_Tier_Pavers south jetty top
 BOULDER18_PERCH = (3.99, -7.99, 0.3865)  # Boulder_Basalt_18 flattest top shelf
 
