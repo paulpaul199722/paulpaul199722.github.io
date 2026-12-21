@@ -398,7 +398,7 @@ const CODEX_RING_Y: Readonly<Record<string, number>> = {
   star_ferry_bell: 0.785, // jetty oak deck under bell post
   plaza_compass: 0.785, // south plaza paving
   hq_vinyl: 3.465, // credenza top
-  hq_monitors: 3.435, // walnut desk top (below live dual OLED screens)
+  hq_monitors: 3.562, // walnut desk surface (3.550m) + 12mm clearance below live dual OLED screens
   hq_espresso: 3.595, // espresso bar counter top
   jp_shishi: 2.14, // rotenburo pool rim/water
   jp_omikuji: 2.1, // tatami floor mat

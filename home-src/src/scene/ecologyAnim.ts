@@ -3,7 +3,11 @@ import {
   evaluateDiurnalState,
   type DiurnalState,
 } from '../shaders/envUniforms.ts';
-import type { LoadedIslandWorld, WeatherSnapshot } from '../types/world';
+import type {
+  HarborVesselId,
+  LoadedIslandWorld,
+  WeatherSnapshot,
+} from '../types/world';
 
 export type EcologyWeatherInput =
   | WeatherSnapshot
@@ -17,6 +21,13 @@ export type EcologyWeatherInput =
   | null
   | undefined;
 
+export interface HarborVesselTarget {
+  id: HarborVesselId;
+  object: THREE.Object3D;
+  radius: number;
+  yOffset: number;
+}
+
 export interface EcologyController {
   readonly group: THREE.Group;
   update(
@@ -27,6 +38,7 @@ export interface EcologyController {
     season?: number,
   ): void;
   setTier(isMobile: boolean): void;
+  getVesselTargets(): ReadonlyArray<HarborVesselTarget>;
   dispose(): void;
 }
 
@@ -63,6 +75,7 @@ const TAU = Math.PI * 2;
 const GULL_DESKTOP = 10;
 const GULL_MOBILE = 6;
 const KOI_COUNT = 8;
+const VESSEL_WAKE_COUNT = 3;
 
 // 10 tilted thermal orbits (r = 12.6..19.0m, y = 7.8..12.6m) clearing IELTS spire & all trees.
 // First 6 rows span full azimuth & altitude so Mobile Eco (count = 6) stays balanced.
@@ -106,9 +119,10 @@ interface VesselOrbitSpec {
   wakeWidth: number;
 }
 
-// Outer harbor disjoint elliptical lanes clearing SE buoy [10.5, 0, 12.5] & island cliffs
+// Outer harbor disjoint elliptical lanes clearing relocated SE buoy [12.0, 0, 11.5], offshore sea stacks & island cliffs
 const FERRY_ORBIT: VesselOrbitSpec = { rx: 19.8, rz: 16.8, period: 76, dir: -1, phase0: 0.78, sternOffset: 0.86, wakeLen: 4.6, wakeWidth: 1.95 };
 const SAIL_ORBIT: VesselOrbitSpec = { rx: 16.2, rz: 13.9, period: 62, dir: 1, phase0: 2.34, sternOffset: 0.64, wakeLen: 3.3, wakeWidth: 1.32 };
+const JUNK_ORBIT: VesselOrbitSpec = { rx: 22.8, rz: 19.6, period: 94.0, dir: 1, phase0: 3.05, sternOffset: 0.90, wakeLen: 4.3, wakeWidth: 1.78 };
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -746,7 +760,7 @@ export function createEcologySystem(
   koiMesh.receiveShadow = false;
   koiMesh.renderOrder = 0; // Renders cleanly beneath transparent Mat_Water_Onsen (renderOrder = 1)
 
-  // 3. CP_Vessel_Wakes (2-instance foaming V-wake ribbons at y = 0.035m, 1 draw call, 'cp-wake-v2')
+  // 3. CP_Vessel_Wakes (3-instance foaming V-wake ribbons at y = 0.035m, 1 draw call, 'cp-wake-v2')
   const wakeGeom = buildWakeGeometry();
   const wakeMat = new THREE.ShaderMaterial({
     name: 'Mat_CP_Vessel_Wakes',
@@ -770,9 +784,9 @@ export function createEcologySystem(
   });
   wakeMat.customProgramCacheKey = () => 'cp-wake-v2';
 
-  const wakeMesh = new THREE.InstancedMesh(wakeGeom, wakeMat, 2);
+  const wakeMesh = new THREE.InstancedMesh(wakeGeom, wakeMat, VESSEL_WAKE_COUNT);
   wakeMesh.name = 'CP_Vessel_Wakes';
-  wakeMesh.count = 2;
+  wakeMesh.count = VESSEL_WAKE_COUNT;
   wakeMesh.frustumCulled = false;
   wakeMesh.castShadow = false;
   wakeMesh.receiveShadow = false;
@@ -784,11 +798,25 @@ export function createEcologySystem(
 
   // Resolve existing GLB ambient pivots (+0 draw calls)
   const ferryPivot = resolvePivot(world, scene, 'Pivot_Star_Ferry');
+  const junkPivot = resolvePivot(world, scene, 'Pivot_HK_Junk');
   const sailPivot = resolvePivot(world, scene, 'Pivot_Harbor_Sailboat');
   const norenPivot = resolvePivot(world, scene, 'Pivot_JP_Noren');
   if (ferryPivot) ferryPivot.rotation.order = 'YZX';
+  if (junkPivot) junkPivot.rotation.order = 'YZX';
   if (sailPivot) sailPivot.rotation.order = 'YZX';
   const norenBaseRx = norenPivot ? norenPivot.rotation.x : 0;
+
+  // Pre-allocated live vessel raycast targets for poiRaycast.ts (0 allocs per call)
+  const vesselTargets: HarborVesselTarget[] = [];
+  if (ferryPivot) {
+    vesselTargets.push({ id: 'star_ferry', object: ferryPivot, radius: 1.55, yOffset: 0.55 });
+  }
+  if (junkPivot) {
+    vesselTargets.push({ id: 'hk_junk', object: junkPivot, radius: 1.65, yOffset: 0.72 });
+  }
+  if (sailPivot) {
+    vesselTargets.push({ id: 'harbor_sailboat', object: sailPivot, radius: 1.25, yOffset: 0.65 });
+  }
 
   // Pre-allocated scratch buffers (0 B/frame heap allocations)
   const scratchDiurnal: DiurnalState = evaluateDiurnalState(0.86);
@@ -837,7 +865,11 @@ export function createEcologySystem(
     scratchPos.set(x - fx * orbit.sternOffset, 0.035, z - fz * orbit.sternOffset);
     scratchEuler.set(0, yaw, 0, 'YXZ');
     scratchQuat.setFromEuler(scratchEuler);
-    scratchScale.set(orbit.wakeLen, 1, orbit.wakeWidth);
+    if (pivot) {
+      scratchScale.set(orbit.wakeLen, 1, orbit.wakeWidth);
+    } else {
+      scratchScale.set(0, 0, 0);
+    }
     scratchMat.compose(scratchPos, scratchQuat, scratchScale);
     wakeMesh.setMatrixAt(wakeIndex, scratchMat);
   }
@@ -946,10 +978,12 @@ export function createEcologySystem(
     }
     koiMesh.instanceMatrix.needsUpdate = true;
 
-    // 3. Harbor vessels & synchronized foaming V-wakes
+    // 3. Harbor vessels & synchronized foaming V-wakes (3 instances in 1 draw call)
     updateVesselAndWake(ferryPivot, 0, FERRY_ORBIT, elapsed, windStrength, 0);
     const sailHeel = 0.075 + 0.068 * windNorm + 0.022 * Math.sin(elapsed * 0.65 + 0.5);
     updateVesselAndWake(sailPivot, 1, SAIL_ORBIT, elapsed, windStrength, sailHeel);
+    const junkRoll = 0.038 + 0.042 * windNorm + 0.028 * Math.sin(elapsed * 0.52 + 1.4);
+    updateVesselAndWake(junkPivot, 2, JUNK_ORBIT, elapsed, windStrength, junkRoll);
     wakeMesh.instanceMatrix.needsUpdate = true;
 
     // 4. JP Onsen Terracotta Noren asymmetric ocean-breeze sway around local rotation.x
@@ -973,9 +1007,14 @@ export function createEcologySystem(
     }
   }
 
+  function getVesselTargets(): ReadonlyArray<HarborVesselTarget> {
+    return vesselTargets;
+  }
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    vesselTargets.length = 0;
     gullGeom.dispose();
     gullMat.dispose();
     koiGeom.dispose();
@@ -986,9 +1025,9 @@ export function createEcologySystem(
     group.removeFromParent();
   }
 
-  // Initialize valid non-zero instance transforms for all 10 gulls, 8 koi & 2 wakes before prewarm()
+  // Initialize valid non-zero instance transforms for all 10 gulls, 8 koi & 3 wakes before prewarm()
   updateGulls(0, GULL_DESKTOP);
   update(0.016, lastElapsed, lastTimeOfDay, lastWeather, lastSeason);
 
-  return { group, update, setTier, dispose };
+  return { group, update, setTier, getVesselTargets, dispose };
 }
