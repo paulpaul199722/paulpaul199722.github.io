@@ -54,6 +54,22 @@ export interface HudStrings {
   readonly microOtpTitle: string;
   readonly microWorkoutTitle: string;
   readonly microPillsTitle: string;
+  readonly blueprintLabel: string;
+  readonly blueprintOn: string;
+  readonly blueprintOff: string;
+  readonly zenLabel: string;
+  readonly zenRestoreLabel: string;
+  readonly hoverLandmarkHint: string;
+  readonly hoverCodexHint: string;
+  readonly vesselFerryName: string;
+  readonly vesselFerryHint: string;
+  readonly vesselFerryToast: string;
+  readonly vesselJunkName: string;
+  readonly vesselJunkHint: string;
+  readonly vesselJunkToast: string;
+  readonly vesselSailName: string;
+  readonly vesselSailHint: string;
+  readonly vesselSailToast: string;
   readonly portal: {
     readonly replayMechanic: string;
     readonly backToOverview: string;
@@ -130,6 +146,22 @@ export const STRINGS: Record<LangCode, HudStrings> = {
     microOtpTitle: '1A 筆試快答',
     microWorkoutTitle: '60 秒伸展計時',
     microPillsTitle: '4-4-6 靜心呼吸',
+    blueprintLabel: '建築藍圖',
+    blueprintOn: '已開',
+    blueprintOff: '關閉',
+    zenLabel: '純淨畫幅',
+    zenRestoreLabel: '顯示介面',
+    hoverLandmarkHint: '點擊聚焦',
+    hoverCodexHint: '探索藏品',
+    vesselFerryName: '天星小輪',
+    vesselFerryHint: '鳴笛致意',
+    vesselFerryToast: '天星小輪 · 橫渡維港',
+    vesselJunkName: '赤帆古帆船',
+    vesselJunkHint: '鳴鐘致意',
+    vesselJunkToast: '赤帆古帆船 · 巡航外灣',
+    vesselSailName: '海灣帆船',
+    vesselSailHint: '揚帆致意',
+    vesselSailToast: '海灣帆船 · 乘風破浪',
     portal: {
       replayMechanic: '重播機關',
       backToOverview: '返回總覽',
@@ -205,6 +237,22 @@ export const STRINGS: Record<LangCode, HudStrings> = {
     microOtpTitle: '1A Flash Quiz',
     microWorkoutTitle: '60s Stretch Timer',
     microPillsTitle: '4-4-6 Calm Breath',
+    blueprintLabel: 'Blueprint',
+    blueprintOn: 'On',
+    blueprintOff: 'Off',
+    zenLabel: 'Zen View',
+    zenRestoreLabel: 'Show Interface',
+    hoverLandmarkHint: 'Click to focus',
+    hoverCodexHint: 'Inspect relic',
+    vesselFerryName: 'Star Ferry',
+    vesselFerryHint: 'Sound horn',
+    vesselFerryToast: 'Star Ferry · Crossing Victoria Harbour',
+    vesselJunkName: 'Crimson Junk',
+    vesselJunkHint: 'Ring bell',
+    vesselJunkToast: 'Crimson Junk · Cruising Outer Bay',
+    vesselSailName: 'Harbor Sailboat',
+    vesselSailHint: 'Salute',
+    vesselSailToast: 'Harbor Sailboat · Catching the Breeze',
     portal: {
       replayMechanic: 'Replay Mechanic',
       backToOverview: 'Back to Overview',

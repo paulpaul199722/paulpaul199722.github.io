@@ -45,6 +45,10 @@ export interface WorldStore {
   setActiveCodex(id: string | null): void;
   setMusicMood(mood: VinylMood | null): void;
   setFireworksActive(active: boolean): void;
+  setBlueprintMode(enabled: boolean): void;
+  toggleBlueprintMode(): boolean;
+  setZenMode(enabled: boolean): void;
+  toggleZenMode(): boolean;
 }
 
 interface StoredPrefs {
@@ -214,6 +218,8 @@ function readQueryOverrides(): {
   cutaway: boolean | null;
   cinemaTour: boolean | null;
   codexCount: number | null;
+  blueprintMode: boolean | null;
+  zenMode: boolean | null;
 } {
   if (typeof window === 'undefined' || !window.location) {
     return {
@@ -225,6 +231,8 @@ function readQueryOverrides(): {
       cutaway: null,
       cinemaTour: null,
       codexCount: null,
+      blueprintMode: null,
+      zenMode: null,
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -242,6 +250,8 @@ function readQueryOverrides(): {
     cutaway: parseBoolFlag(params.get('cutaway')),
     cinemaTour: parseBoolFlag(params.get('tour')),
     codexCount: parseCodexCount(params.get('codex')),
+    blueprintMode: parseBoolFlag(params.get('blueprint')),
+    zenMode: parseBoolFlag(params.get('zen')),
   };
 }
 
@@ -311,6 +321,8 @@ export function createWorldStore(
     activeCodexId: null,
     musicMood: null,
     fireworksActive: false,
+    blueprintMode: query.blueprintMode ?? false,
+    zenMode: query.zenMode ?? false,
   };
 
   const listeners = new Set<StateListener>();
@@ -552,6 +564,30 @@ export function createWorldStore(
       const next = Boolean(active);
       if (Boolean(state.fireworksActive) === next) return;
       commit({ ...state, fireworksActive: next });
+    },
+
+    setBlueprintMode(enabled: boolean): void {
+      const next = Boolean(enabled);
+      if (Boolean(state.blueprintMode) === next) return;
+      commit({ ...state, blueprintMode: next });
+    },
+
+    toggleBlueprintMode(): boolean {
+      const next = !state.blueprintMode;
+      commit({ ...state, blueprintMode: next });
+      return next;
+    },
+
+    setZenMode(enabled: boolean): void {
+      const next = Boolean(enabled);
+      if (Boolean(state.zenMode) === next) return;
+      commit({ ...state, zenMode: next });
+    },
+
+    toggleZenMode(): boolean {
+      const next = !state.zenMode;
+      commit({ ...state, zenMode: next });
+      return next;
     },
   };
 }

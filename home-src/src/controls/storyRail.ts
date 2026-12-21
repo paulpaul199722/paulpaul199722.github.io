@@ -3,6 +3,12 @@ export interface StoryRailController {
   dispose(): void;
 }
 
+export interface StoryRailOptions {
+  onToggleZen?: () => void;
+}
+
+export type StoryRailCallbacks = StoryRailOptions;
+
 const MIN_STATION = 0;
 const MAX_STATION = 6;
 const WHEEL_THRESHOLD_PX = 90;
@@ -35,7 +41,9 @@ export function createStoryRail(
   onSelectStation: (station: number) => void,
   onEscape: () => void,
   onToggleAudio: () => void,
+  options?: StoryRailOptions | (() => void),
 ): StoryRailController {
+  const onToggleZen = typeof options === 'function' ? options : options?.onToggleZen;
   let disposed = false;
   let wheelAccum = 0;
   let lastStepAt = -Infinity;
@@ -129,6 +137,13 @@ export function createStoryRail(
       if (e.repeat) return;
       e.preventDefault();
       onToggleAudio();
+      return;
+    }
+
+    if ((key === 'h' || key === 'H') && onToggleZen) {
+      if (e.repeat) return;
+      e.preventDefault();
+      onToggleZen();
     }
   }
 
