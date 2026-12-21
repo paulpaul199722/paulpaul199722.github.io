@@ -54,9 +54,9 @@ vec3 applySurfaceLightning(vec3 col, vec3 worldN, float ao, float wetMask, float
   float rim = pow(max(1.0 - clamp(abs(nW.y), 0.0, 1.0), 1e-5), 1.6) * 0.07;
   float gate = 1.0 - smoothstep(0.0, 0.20, bpMix);
   float wM = clamp(wetMask, 0.0, 1.0);
-  float knee = 1.0 / (1.0 + max(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0) * 1.6);
-  float gain = min(min(uLightningFlash, 1.0) * gate * (up * (0.10 + 0.24 * wM) + rim) * (0.28 + 0.72 * ao), 0.36);
-  return col + mix(col * 0.85, vec3(0.56, 0.70, 1.0), 0.36 + 0.40 * wM) * (gain * knee);
+  float knee = 1.0 / (1.0 + max(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0) * 1.8);
+  float gain = min(min(uLightningFlash, 1.0) * gate * (up * (0.09 + 0.12 * wM) + rim) * (0.28 + 0.72 * ao), 0.26);
+  return col + mix(col * 0.85, vec3(0.56, 0.70, 1.0), 0.34 + 0.38 * wM) * (gain * knee);
 }
 `;
 

@@ -371,9 +371,9 @@ export function createIslandLighting(
       hemiLight.intensity = baseHemiIntensity;
       return;
     }
-    sunLight.intensity = baseKeyIntensity + Math.min(boost * 0.42, 0.45);
-    sunLight.color.copy(baseKeyColor).lerp(LIGHTNING_SILVER_VIOLET, boost * 0.55);
-    hemiLight.intensity = baseHemiIntensity + boost * 0.1;
+    sunLight.intensity = baseKeyIntensity + Math.min(boost * 0.22, 0.26);
+    sunLight.color.copy(baseKeyColor).lerp(LIGHTNING_SILVER_VIOLET, boost * 0.52);
+    hemiLight.intensity = baseHemiIntensity + boost * 0.08;
   }
 
   function applyBlueprintFog(rawMix: number): void {

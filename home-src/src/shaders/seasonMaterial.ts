@@ -202,7 +202,7 @@ if ( uWeather.x > 0.004 ) {
 }
 roughnessFactor = mix( roughnessFactor, 0.14, cpTideWet * 0.92 );
 if ( uRainWetness > 0.004 ) {
-  roughnessFactor = mix( roughnessFactor, 0.08, cpPuddleMask * uRainWetness );
+  roughnessFactor = mix( roughnessFactor, 0.22, cpPuddleMask * uRainWetness );
 }
 `;
   }
@@ -215,7 +215,7 @@ if ( uWeather.x > 0.004 ) {
   roughnessFactor = mix( roughnessFactor, 0.84, cpSnowMask );
 }
 if ( uRainWetness > 0.004 ) {
-  roughnessFactor = mix( roughnessFactor, 0.08, cpPuddleMask * uRainWetness );
+  roughnessFactor = mix( roughnessFactor, 0.22, cpPuddleMask * uRainWetness );
 }
 `;
 }
@@ -316,7 +316,10 @@ if ( uRainWetness > 0.004 && cpPuddleMask > 0.004 && uBlueprintMix < 0.995 ) {
   float cpWetLum = max( dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.0 );
   float cpWetKnee = 1.0 / ( 1.0 + cpWetLum * 1.5 );
   vec3 cpPuddleBoost = ( wetSkyRefl * 0.42 + wetWarmRefl * 0.52 ) * ( cpRainRip * cpPuddleMask * uRainWetness * ( 1.0 - uBlueprintMix ) * cpWetKnee );
-  outgoingLight += min( cpPuddleBoost, vec3( 0.24 ) );
+  outgoingLight += min( cpPuddleBoost, vec3( 0.20 ) );
+  // Gentle specular highlight shoulder on rain puddles so direct lightning/key GGX never clips to #FFFFFF
+  vec3 cpPudOver = max( outgoingLight - vec3( 1.05 ), vec3( 0.0 ) );
+  outgoingLight -= cpPudOver * ( cpPudOver / ( cpPudOver + vec3( 0.55 ) ) ) * ( cpPuddleMask * uRainWetness * ( 1.0 - uBlueprintMix ) );
 }
 ${extraChunk}
 if ( uBlueprintMix > 0.001 ) {
