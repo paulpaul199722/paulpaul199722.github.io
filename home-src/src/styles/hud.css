@@ -773,6 +773,7 @@
   flex: 0 0 auto;
   font-size: 11px;
   color: var(--hud-muted);
+  white-space: nowrap;
 }
 
 .hud-tool-row.is-active .hud-tool-state {
@@ -815,6 +816,11 @@
   font-weight: 500;
   line-height: 1;
   color: var(--hud-muted);
+}
+
+.hud-tool-row.is-active .hud-tool-kbd {
+  border-color: var(--hud-border-strong);
+  color: var(--hud-accent);
 }
 
 .cinema-tour-banner {
@@ -2185,25 +2191,37 @@
   -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px;
+  gap: 0;
+  padding: 0;
   border-radius: var(--hud-radius-card);
   border: 1px solid var(--hud-border-strong);
   background: var(--hud-bg-mobile-sheet);
   box-shadow: var(--hud-shadow);
+  outline: none;
   pointer-events: auto;
   transform: translate3d(-50%, -50%, 0);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
+.hud-shortcuts-modal:focus,
+.hud-shortcuts-modal:focus-visible {
+  outline: none;
+}
+
 .hud-shortcuts-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 12px;
+  padding: 18px 18px 12px;
   border-bottom: 1px solid var(--hud-border);
+  background: var(--hud-bg-mobile-sheet);
+  background-color: #0c1118;
 }
 
 .hud-shortcuts-heading {
@@ -2252,7 +2270,8 @@
 .hud-shortcuts-grid {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 14px 18px 18px;
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -2304,6 +2323,39 @@
 @media (max-width: 479px) {
   .hud-shortcuts-grid {
     grid-template-columns: minmax(0, 1fr);
+    padding: 14px 18px 26px;
+  }
+}
+
+@media (max-height: 480px) {
+  .hud-shortcuts-header {
+    padding: 14px 16px 10px;
+  }
+
+  .hud-shortcuts-grid {
+    padding: 12px 16px 26px;
+  }
+}
+
+@media (max-height: 480px), (max-width: 479px) {
+  .hud-shortcuts-modal::after {
+    content: '';
+    position: sticky;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    flex: 0 0 auto;
+    display: block;
+    height: 28px;
+    margin-top: -28px;
+    pointer-events: none;
+    background: linear-gradient(
+      180deg,
+      rgba(9, 12, 17, 0) 0%,
+      rgba(9, 12, 17, 0.78) 64%,
+      rgba(9, 12, 17, 0.98) 100%
+    );
   }
 }
 

@@ -126,6 +126,14 @@ function createIcon(paths: readonly string[], extraClass = ''): SVGSVGElement {
   return svg;
 }
 
+function createToolKbd(key: string): HTMLSpanElement {
+  const kbd = document.createElement('span');
+  kbd.className = 'hud-tool-kbd tnum';
+  kbd.setAttribute('aria-hidden', 'true');
+  kbd.textContent = key;
+  return kbd;
+}
+
 function clampPhase(value: number): number {
   if (!Number.isFinite(value)) return 0.86;
   return value < 0 ? 0 : value > 0.99 ? 0.99 : value;
@@ -407,7 +415,7 @@ export function mountIslandHud(
   toolCutawayLabel.className = 'hud-tool-label';
   const toolCutawayState = document.createElement('span');
   toolCutawayState.className = 'hud-tool-state';
-  toolCutawayBtn.append(toolCutawayLabel, toolCutawayState);
+  toolCutawayBtn.append(toolCutawayLabel, toolCutawayState, createToolKbd('C'));
 
   const toolTourBtn = document.createElement('button');
   toolTourBtn.id = 'tool-tour-btn';
@@ -422,7 +430,7 @@ export function mountIslandHud(
   toolTourLabel.className = 'hud-tool-label';
   const toolTourState = document.createElement('span');
   toolTourState.className = 'hud-tool-state';
-  toolTourBtn.append(toolTourLabel, toolTourState);
+  toolTourBtn.append(toolTourLabel, toolTourState, createToolKbd('T'));
 
   const toolPostcardBtn = document.createElement('button');
   toolPostcardBtn.id = 'tool-postcard-btn';
@@ -437,7 +445,7 @@ export function mountIslandHud(
   const toolPostcardTag = document.createElement('span');
   toolPostcardTag.className = 'hud-tool-state tnum';
   toolPostcardTag.textContent = '2x PNG';
-  toolPostcardBtn.append(toolPostcardLabel, toolPostcardTag);
+  toolPostcardBtn.append(toolPostcardLabel, toolPostcardTag, createToolKbd('P'));
 
   const toolBlueprintBtn = document.createElement('button');
   toolBlueprintBtn.id = 'tool-blueprint-btn';
@@ -457,7 +465,7 @@ export function mountIslandHud(
   toolBlueprintLabel.className = 'hud-tool-label';
   const toolBlueprintState = document.createElement('span');
   toolBlueprintState.className = 'hud-tool-state';
-  toolBlueprintBtn.append(toolBlueprintLabel, toolBlueprintState);
+  toolBlueprintBtn.append(toolBlueprintLabel, toolBlueprintState, createToolKbd('B'));
 
   const toolZenBtn = document.createElement('button');
   toolZenBtn.id = 'tool-zen-btn';
@@ -474,11 +482,7 @@ export function mountIslandHud(
   );
   const toolZenLabel = document.createElement('span');
   toolZenLabel.className = 'hud-tool-label';
-  const toolZenKbd = document.createElement('span');
-  toolZenKbd.className = 'hud-tool-kbd tnum';
-  toolZenKbd.setAttribute('aria-hidden', 'true');
-  toolZenKbd.textContent = 'H';
-  toolZenBtn.append(toolZenLabel, toolZenKbd);
+  toolZenBtn.append(toolZenLabel, createToolKbd('H'));
 
   const toolLanternsBtn = document.createElement('button');
   toolLanternsBtn.id = 'tool-lanterns-btn';
@@ -494,11 +498,7 @@ export function mountIslandHud(
   );
   const toolLanternsLabel = document.createElement('span');
   toolLanternsLabel.className = 'hud-tool-label';
-  const toolLanternsKbd = document.createElement('span');
-  toolLanternsKbd.className = 'hud-tool-kbd tnum';
-  toolLanternsKbd.setAttribute('aria-hidden', 'true');
-  toolLanternsKbd.textContent = 'L';
-  toolLanternsBtn.append(toolLanternsLabel, toolLanternsKbd);
+  toolLanternsBtn.append(toolLanternsLabel, createToolKbd('L'));
 
   const toolFilmBtn = document.createElement('button');
   toolFilmBtn.id = 'tool-film-btn';
@@ -520,11 +520,7 @@ export function mountIslandHud(
   toolFilmLabel.className = 'hud-tool-label';
   const toolFilmState = document.createElement('span');
   toolFilmState.className = 'hud-tool-state hud-tool-film-state';
-  const toolFilmKbd = document.createElement('span');
-  toolFilmKbd.className = 'hud-tool-kbd tnum';
-  toolFilmKbd.setAttribute('aria-hidden', 'true');
-  toolFilmKbd.textContent = 'F';
-  toolFilmBtn.append(toolFilmLabel, toolFilmState, toolFilmKbd);
+  toolFilmBtn.append(toolFilmLabel, toolFilmState, createToolKbd('F'));
 
   toolsPopover.append(
     toolCutawayBtn,
@@ -868,10 +864,11 @@ export function mountIslandHud(
       shortcutsModal.hidden = false;
       shortcutsModal.classList.add('is-open');
       shortcutsModal.setAttribute('aria-hidden', 'false');
+      shortcutsModal.scrollTop = 0;
       document.addEventListener('keydown', onShortcutsKeyDown, true);
       queueMicrotask(() => {
         if (!disposed && shortcutsModalOpen) {
-          shortcutsCloseBtn.focus({ preventScroll: true });
+          shortcutsModal.focus({ preventScroll: true });
         }
       });
     } else {
