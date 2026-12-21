@@ -3,6 +3,7 @@ import type { MicroSfxKind } from './audioBridge';
 
 export interface IslandAudioHandle {
   update(state: WorldState): void;
+  updateSpatial(camDistToWaterfall: number, camHeight: number): void;
   setMuted(muted: boolean): void;
   playSfx(kind: MicroSfxKind): void;
   setVinylMood(mood: VinylMood | null): void;
@@ -15,6 +16,7 @@ export interface IslandAudioHandle {
 const NOISE_SECONDS = 4;
 const MASTER_LEVEL = 0.82;
 const SMOOTH_TC = 0.35;
+const SPATIAL_TC = 0.22;
 const PENTATONIC_HZ: readonly number[] = [587.33, 659.25, 783.99, 880.0, 987.77, 1174.66];
 
 const NIGHT_STOPS: readonly [number, number][] = [
@@ -27,6 +29,17 @@ const NIGHT_STOPS: readonly [number, number][] = [
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const denom = edge1 - edge0;
+  if (Math.abs(denom) < 1e-6) return x < edge0 ? 0 : 1;
+  const t = clamp01((x - edge0) / denom);
+  return t * t * (3 - 2 * t);
 }
 
 function safeFreq(ctx: AudioContext, hz: number): number {
@@ -233,6 +246,7 @@ function triggerMicroSfx(
   whiteBuf: AudioBuffer,
   kind: MicroSfxKind,
 ): void {
+  if (triggerV3MicroSfx(ctx, dest, whiteBuf, kind)) return;
   if (triggerV2MicroSfx(ctx, dest, whiteBuf, kind)) return;
   const now = ctx.currentTime;
 
@@ -591,6 +605,140 @@ function triggerV2MicroSfx(
 
   if (kind === 'page') {
     playNoiseTransient(ctx, dest, whiteBuf, now, 0.036, 'highpass', 2400, 0.9, 0.07);
+    return true;
+  }
+
+  return false;
+}
+
+function triggerGullCall(ctx: AudioContext, dest: AudioNode, gainScale = 1.0): void {
+  const now = ctx.currentTime;
+  const jitter = 0.97 + Math.random() * 0.06;
+  const oscTri = ctx.createOscillator();
+  const oscSine = ctx.createOscillator();
+  const bpf = ctx.createBiquadFilter();
+  const env = ctx.createGain();
+
+  oscTri.type = 'triangle';
+  oscSine.type = 'sine';
+  const startHz = safeFreq(ctx, 1480 * jitter);
+  const apexHz = safeFreq(ctx, 2080 * jitter);
+  const endHz = safeFreq(ctx, 1180 * jitter);
+  oscTri.frequency.setValueAtTime(startHz, now);
+  oscTri.frequency.exponentialRampToValueAtTime(apexHz, now + 0.09);
+  oscTri.frequency.exponentialRampToValueAtTime(endHz, now + 0.37);
+  oscSine.frequency.setValueAtTime(startHz, now);
+  oscSine.frequency.exponentialRampToValueAtTime(apexHz, now + 0.09);
+  oscSine.frequency.exponentialRampToValueAtTime(endHz, now + 0.37);
+
+  bpf.type = 'bandpass';
+  bpf.frequency.setValueAtTime(safeFreq(ctx, 1750), now);
+  bpf.Q.setValueAtTime(3.2, now);
+
+  const peak = 0.055 * gainScale;
+  env.gain.setValueAtTime(0.0001, now);
+  env.gain.linearRampToValueAtTime(peak, now + 0.065);
+  env.gain.linearRampToValueAtTime(peak * 0.85, now + 0.14);
+  env.gain.exponentialRampToValueAtTime(0.0001, now + 0.39);
+
+  oscTri.connect(bpf);
+  oscSine.connect(bpf);
+  bpf.connect(env);
+  const pan = (Math.random() * 2 - 1) * 0.65;
+  const panner = connectWithPan(ctx, env, dest, pan, now);
+  oscTri.onended = () => {
+    oscTri.disconnect();
+    oscSine.disconnect();
+    bpf.disconnect();
+    env.disconnect();
+    panner?.disconnect();
+  };
+  oscTri.start(now);
+  oscSine.start(now);
+  oscTri.stop(now + 0.41);
+  oscSine.stop(now + 0.41);
+}
+
+function triggerV3MicroSfx(
+  ctx: AudioContext,
+  dest: AudioNode,
+  whiteBuf: AudioBuffer,
+  kind: MicroSfxKind,
+): boolean {
+  const now = ctx.currentTime;
+
+  if (kind === 'ferry_horn') {
+    // Authentic warm Victoria Harbour dual low-brass horn (130.81 Hz saw + 196.00 Hz tri +4c)
+    const oscSaw = ctx.createOscillator();
+    const oscTri = ctx.createOscillator();
+    const lpf = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    oscSaw.type = 'sawtooth';
+    oscTri.type = 'triangle';
+    oscSaw.frequency.setValueAtTime(safeFreq(ctx, 130.81), now);
+    oscTri.frequency.setValueAtTime(safeFreq(ctx, 196.0), now);
+    oscTri.detune.setValueAtTime(4, now);
+
+    lpf.type = 'lowpass';
+    lpf.Q.setValueAtTime(1.4, now);
+    lpf.frequency.setValueAtTime(safeFreq(ctx, 460), now);
+    lpf.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 340), now + 1.23);
+
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.16, now + 0.06);
+    env.gain.linearRampToValueAtTime(0.16, now + 0.68);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 1.23);
+
+    oscSaw.connect(lpf);
+    oscTri.connect(lpf);
+    lpf.connect(env);
+    env.connect(dest);
+    oscSaw.onended = () => {
+      oscSaw.disconnect();
+      oscTri.disconnect();
+      lpf.disconnect();
+      env.disconnect();
+    };
+    oscSaw.start(now);
+    oscTri.start(now);
+    oscSaw.stop(now + 1.25);
+    oscTri.stop(now + 1.25);
+    return true;
+  }
+
+  if (kind === 'water_plink') {
+    // Crystalline ocean droplet sine (620 -> 1180 Hz in 65ms, +-6% jitter) + upper shimmer
+    const jitter = 0.94 + Math.random() * 0.12;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(safeFreq(ctx, 620 * jitter), now);
+    osc.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 1180 * jitter), now + 0.065);
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.11, now + 0.005);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    osc.connect(env);
+    env.connect(dest);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.24);
+    playSinePartial(ctx, dest, 1860 * jitter, now, 0.004, 0.08, 0.035, 'sine', 2360 * jitter);
+    return true;
+  }
+
+  if (kind === 'gull_call') {
+    triggerGullCall(ctx, dest, 1.0);
+    return true;
+  }
+
+  if (kind === 'blueprint_toggle') {
+    // Crisp architectural drafting click: 10ms HPF noise snap + dual-sine detent
+    playNoiseTransient(ctx, dest, whiteBuf, now, 0.01, 'highpass', 3400, 0.9, 0.09);
+    playSinePartial(ctx, dest, 880, now, 0.002, 0.045, 0.075);
+    playSinePartial(ctx, dest, 1320, now + 0.003, 0.002, 0.045, 0.05);
     return true;
   }
 
@@ -1305,6 +1453,29 @@ export function mountIslandAudio(
   onsenEnvGain.connect(onsenLayerGain);
   onsenLayerGain.connect(mixBus);
 
+  // Layer 5: Onsen Waterfall Cascade Bed (reuses pinkBuf & whiteBuf, 0 B extra alloc)
+  const waterfallPinkSrc = trackSource(createLoopSource(ctx, pinkBuf, 2.9));
+  const waterfallLpf = trackNode(ctx.createBiquadFilter());
+  const waterfallWhiteSrc = trackSource(createLoopSource(ctx, whiteBuf, 3.1));
+  const waterfallSprayBpf = trackNode(ctx.createBiquadFilter());
+  const waterfallSprayGain = trackNode(ctx.createGain());
+  const waterfallLayerGain = trackNode(ctx.createGain());
+  waterfallLpf.type = 'lowpass';
+  waterfallLpf.frequency.value = safeFreq(ctx, 520);
+  waterfallLpf.Q.value = 0.85;
+  waterfallSprayBpf.type = 'bandpass';
+  waterfallSprayBpf.frequency.value = safeFreq(ctx, 1950);
+  waterfallSprayBpf.Q.value = 1.6;
+  waterfallSprayGain.gain.value = 0.38;
+  waterfallLayerGain.gain.value = 0.002;
+
+  waterfallPinkSrc.connect(waterfallLpf);
+  waterfallLpf.connect(waterfallLayerGain);
+  waterfallWhiteSrc.connect(waterfallSprayBpf);
+  waterfallSprayBpf.connect(waterfallSprayGain);
+  waterfallSprayGain.connect(waterfallLayerGain);
+  waterfallLayerGain.connect(mixBus);
+
   const vinylSynth = createVinylSynth(ctx, mixBus, whiteBuf, pinkBuf);
   const fireworkStops = new Set<() => void>();
 
@@ -1320,11 +1491,15 @@ export function mountIslandAudio(
   let isMuted = false;
   let isFadedOut = false;
   let onsenTargetGain = 0.015;
+  let baseBreezeGain = 0.05;
+  let baseBreezeHz = 500;
+  let spatialAltLift = 0;
   let nightWeight = 0.62;
   let rainWeight = 0;
   let lastChimeAt = 0;
   let onsenTimer: ReturnType<typeof setTimeout> | null = null;
   let nightTimer: ReturnType<typeof setTimeout> | null = null;
+  let gullTimer: ReturnType<typeof setTimeout> | null = null;
 
   const stopTimers = (): void => {
     if (onsenTimer !== null) {
@@ -1334,6 +1509,10 @@ export function mountIslandAudio(
     if (nightTimer !== null) {
       clearTimeout(nightTimer);
       nightTimer = null;
+    }
+    if (gullTimer !== null) {
+      clearTimeout(gullTimer);
+      gullTimer = null;
     }
   };
 
@@ -1392,6 +1571,22 @@ export function mountIslandAudio(
     }, delayMs);
   };
 
+  const scheduleDaytimeGulls = (): void => {
+    if (!canSchedule() || nightWeight >= 0.25 || rainWeight >= 0.25) {
+      gullTimer = null;
+      return;
+    }
+    const delayMs = 13000 + Math.random() * 9000;
+    gullTimer = setTimeout(() => {
+      gullTimer = null;
+      if (!canSchedule() || nightWeight >= 0.25 || rainWeight >= 0.25) return;
+      if (ctx.state === 'running') {
+        triggerGullCall(ctx, mixBus, 0.55);
+      }
+      scheduleDaytimeGulls();
+    }, delayMs);
+  };
+
   const syncSchedulers = (): void => {
     if (!canSchedule()) {
       stopTimers();
@@ -1411,6 +1606,12 @@ export function mountIslandAudio(
       clearTimeout(nightTimer);
       nightTimer = null;
     }
+    if (nightWeight < 0.25 && rainWeight < 0.25) {
+      if (gullTimer === null) scheduleDaytimeGulls();
+    } else if (gullTimer !== null) {
+      clearTimeout(gullTimer);
+      gullTimer = null;
+    }
   };
 
   const rampMaster = (target: number, durationSec: number): void => {
@@ -1420,6 +1621,13 @@ export function mountIslandAudio(
     masterGain.gain.cancelScheduledValues(now);
     masterGain.gain.setValueAtTime(current, now);
     masterGain.gain.exponentialRampToValueAtTime(goal, now + Math.max(0.015, durationSec));
+  };
+
+  const applyBreezeTargets = (now: number, tc: number): void => {
+    const breezeGain = baseBreezeGain * (1 + 0.55 * spatialAltLift);
+    const breezeHz = baseBreezeHz + 210 * spatialAltLift;
+    breezeLayerGain.gain.setTargetAtTime(breezeGain, now, tc);
+    breezeBpf.frequency.setTargetAtTime(safeFreq(ctx, breezeHz), now, tc);
   };
 
   function update(state: WorldState): void {
@@ -1441,12 +1649,11 @@ export function mountIslandAudio(
     oceanLayerGain.gain.setTargetAtTime(oceanGain, now, SMOOTH_TC);
     oceanLpf1.frequency.setTargetAtTime(safeFreq(ctx, 290 + windNorm * 130), now, SMOOTH_TC);
 
-    // 2. Coastal breeze: scaled by wind & autumn/winter crispness
+    // 2. Coastal breeze: scaled by wind, autumn/winter crispness & spatial altitude lift
     const seasonWindScale = 1 + autumnW * 0.15 + winterW * 0.25;
-    const breezeGain = (0.025 + windNorm * 0.095) * seasonWindScale;
-    const breezeHz = clamp(320 + windNorm * 440 + winterW * 70, 320, 850);
-    breezeLayerGain.gain.setTargetAtTime(breezeGain, now, SMOOTH_TC);
-    breezeBpf.frequency.setTargetAtTime(safeFreq(ctx, breezeHz), now, SMOOTH_TC);
+    baseBreezeGain = (0.025 + windNorm * 0.095) * seasonWindScale;
+    baseBreezeHz = clamp(320 + windNorm * 440 + winterW * 70, 320, 850);
+    applyBreezeTargets(now, SMOOTH_TC);
 
     // 3. Rain: strictly gated to 0.0 when rainWeight < 0.02
     const rainGain = rainWeight < 0.02 ? 0.0 : 0.03 + rainWeight * 0.21;
@@ -1458,6 +1665,17 @@ export function mountIslandAudio(
     onsenLayerGain.gain.setTargetAtTime(onsenTargetGain, now, SMOOTH_TC);
 
     syncSchedulers();
+  }
+
+  function updateSpatial(camDistToWaterfall: number, camHeight: number): void {
+    if (disposed || isMuted || isFadedOut) return;
+    if (!Number.isFinite(camDistToWaterfall) || !Number.isFinite(camHeight)) return;
+    const now = ctx.currentTime;
+    const p = smoothstep(19.0, 4.5, camDistToWaterfall);
+    waterfallLayerGain.gain.setTargetAtTime(0.002 + 0.168 * p, now, SPATIAL_TC);
+    waterfallLpf.frequency.setTargetAtTime(safeFreq(ctx, 520 + 960 * p), now, SPATIAL_TC);
+    spatialAltLift = clamp01((camHeight - 6.0) / 16.0);
+    applyBreezeTargets(now, SPATIAL_TC);
   }
 
   function setMuted(muted: boolean): void {
@@ -1535,6 +1753,7 @@ export function mountIslandAudio(
 
   return {
     update,
+    updateSpatial,
     setMuted,
     playSfx,
     setVinylMood,

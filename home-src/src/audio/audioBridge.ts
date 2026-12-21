@@ -14,13 +14,18 @@ export type MicroSfxKind =
   | 'glass_chime'
   | 'chime'
   | 'page'
-  | 'chime_done';
+  | 'chime_done'
+  | 'ferry_horn'
+  | 'water_plink'
+  | 'gull_call'
+  | 'blueprint_toggle';
 
 export type SfxKind = MicroSfxKind;
 
 export interface AudioBridge {
   toggle(): Promise<void>;
   sync(state: WorldState): void;
+  updateSpatial(camDistToWaterfall: number, camHeight: number): void;
   playSfx(kind: MicroSfxKind): void;
   setVinylMood(mood: VinylMood | null): void;
   playFireworksFinale(): void;
@@ -30,6 +35,7 @@ export interface AudioBridge {
 
 interface IslandAudioHandle {
   update(state: WorldState): void;
+  updateSpatial(camDistToWaterfall: number, camHeight: number): void;
   setMuted(muted: boolean): void;
   playSfx(kind: MicroSfxKind): void;
   setVinylMood(mood: VinylMood | null): void;
@@ -75,6 +81,8 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
   let engine: IslandAudioHandle | null = null;
   let loading: Promise<IslandAudioHandle | null> | null = null;
   let latest: WorldState | null = null;
+  let lastSpatialDist = Number.NaN;
+  let lastSpatialHeight = Number.NaN;
   let desiredMood: VinylMood | null = null;
   let pendingFireworksUntil = 0;
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -108,6 +116,9 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
       setRecovery(false);
       engine?.setMuted(false);
       engine?.fadeIn(200);
+      if (engine && Number.isFinite(lastSpatialDist) && Number.isFinite(lastSpatialHeight)) {
+        engine.updateSpatial(lastSpatialDist, lastSpatialHeight);
+      }
       set('on');
       if (pendingFireworksUntil > 0 && engine) {
         const fresh = Date.now() <= pendingFireworksUntil;
@@ -186,6 +197,9 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
           if (dead || ctx !== audioCtx) return null;
           engine = mod.mountIslandAudio(audioCtx, (latest ?? {}) as WorldState);
           if (latest) engine.update(latest);
+          if (Number.isFinite(lastSpatialDist) && Number.isFinite(lastSpatialHeight)) {
+            engine.updateSpatial(lastSpatialDist, lastSpatialHeight);
+          }
           if (desiredMood !== null) engine.setVinylMood(desiredMood);
           return engine;
         })
@@ -235,6 +249,14 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
     sync(s: WorldState): void {
       latest = s;
       engine?.update(s);
+    },
+
+    updateSpatial(camDistToWaterfall: number, camHeight: number): void {
+      if (dead) return;
+      lastSpatialDist = camDistToWaterfall;
+      lastSpatialHeight = camHeight;
+      if (state !== 'on' || !engine || (ctx?.state as string) !== 'running') return;
+      engine.updateSpatial(camDistToWaterfall, camHeight);
     },
 
     playSfx(kind: MicroSfxKind): void {
@@ -291,6 +313,8 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
       if (dead) return;
       dead = true;
       wantOn = false;
+      lastSpatialDist = Number.NaN;
+      lastSpatialHeight = Number.NaN;
       desiredMood = null;
       pendingFireworksUntil = 0;
       clearHide();
