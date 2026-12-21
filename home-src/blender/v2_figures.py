@@ -1,9 +1,10 @@
-"""Wave 3 Builder #14 (`v2-bld-figures`) — 12 Architectural Maquette Figures & HQ Bistro Set.
+"""Wave 3 / V4 Builder (`v2-bld-figures` / `v4-bld-figures-v4`) — 16 Architectural Maquette Figures & HQ Bistro Set.
 
 Exposes `build_figures(contract=None) -> list[bpy.types.Object]` creating:
-  1. `Props_Maquette_Figures` (`Mat_Miniature_Enamel`, `Col_Props`): 12 stylized
+  1. `Props_Maquette_Figures` (`Mat_Miniature_Enamel`, `Col_Props`): 16 stylized
      architectural scale-model human figures (0.58-0.64m standing scale) grounded
-     cleanly across the island at the 12 thematic positions from `v2-02-interiors.md` §3.
+     cleanly across the island (#01-12 from `v2-02-interiors.md` §3, #13-16 from
+     `v4-04-blender-v4.md` §3).
   2. `Props_HQ_Bistro_Bronze` (`Mat_Bronze_Frame`, `Col_Props`) &
      `Props_HQ_Bistro_Travertine` (`Mat_Travertine_Wall`, `Col_Props`):
      HQ East Terrace café bistro table, 2 slim café chairs, and 2 tiny espresso cups.
@@ -298,6 +299,14 @@ def _build_standing_figure(bm: bmesh.types.BMesh, spec: dict) -> None:
             (0.148 * s, -0.078 * s, 0.250 * s), (0.205 * s, -0.078 * s, 0.278 * s),
             (0.011 * s, 0.011 * s), (0.006 * s, 0.006 * s), BRASS_ACCENT, segments=3,
         )
+    elif prop == "walking_staff":
+        # Slender grounded cedar hiking staff held neatly in left hand (+2mm flat sole, closed manifold)
+        _add_tapered_limb(
+            bm, org, yaw,
+            (0.128 * s, +0.092 * s, GROUND_GAP), (0.092 * s, +0.086 * s, 0.565 * s),
+            (0.008 * s, 0.008 * s), (0.010 * s, 0.010 * s),
+            WARM_CEDAR_COAT, segments=4, flat_z0=True,
+        )
 
 
 def _build_seated_figure(bm: bmesh.types.BMesh, spec: dict) -> None:
@@ -477,11 +486,39 @@ FIGURE_SPECS: tuple[dict, ...] = (
         "coat": SAGE_JACKET, "legs": SOFT_STONE, "prop": "watering_can",
         "arm_l": (-0.020, +0.090, 0.290), "arm_r": (+0.112, -0.078, 0.292), "head_pitch": 0.14,
     },
+    # 13: East Ridge Photographer — framing shot behind Pivot_1TP_CameraTripod (d_codex=0.480m)
+    {
+        "id": "13_east_photographer", "pose": "stand", "pos": (5.022, -0.167, 1.650),
+        "height": 0.62, "yaw": +0.4700, "stride": 0.028, "stance_y": 0.042, "lean_x": 0.018, "hem_frac": 0.200,
+        "coat": WARM_CEDAR_COAT, "legs": SLATE_CHARCOAL, "scarf": OCHRE_SCARF,
+        "arm_l": (+0.136, +0.052, 0.516), "arm_r": (+0.136, -0.052, 0.526), "head_pitch": -0.04,
+    },
+    # 14: IELTS Rooftop Stargazer — seated on bench Slat 1 (y=+5.155, seat_z=8.542) gazing skyward
+    {
+        "id": "14_rooftop_stargazer", "pose": "sit", "pos": (-4.660, +5.155, 8.300), "seat_z": 8.542,
+        "height": 0.60, "yaw": -1.5708, "lean_x": -0.006,
+        "coat": INDIGO_HAORI, "legs": DARK_ESPRESSO, "scarf": OCHRE_SCARF,
+        "arm_l": (+0.068, +0.094, 0.342), "arm_r": (+0.126, -0.068, 0.432), "head_pitch": -0.26,
+    },
+    # 15: Onsen Waterfall Hiker — south of thermal stream kerb with grounded slender cedar staff
+    {
+        "id": "15_waterfall_hiker", "pose": "stand", "pos": (-11.420, -0.340, 1.650),
+        "height": 0.62, "yaw": +2.5500, "stride": 0.034, "lean_x": 0.014, "hem_frac": 0.220,
+        "coat": SAGE_JACKET, "legs": DARK_ESPRESSO, "scarf": WARM_TERRACOTTA, "prop": "walking_staff",
+        "arm_l": (+0.106, +0.088, 0.340), "arm_r": (-0.025, -0.095, 0.285), "head_pitch": -0.04,
+    },
+    # 16: South Jetty Arch Greeter — raised welcoming wave greeting visitors emerging from pierhead arch
+    {
+        "id": "16_jetty_greeter", "pose": "stand", "pos": (+0.840, -7.720, 0.750),
+        "height": 0.61, "yaw": -2.1800, "stride": 0.022, "lean_x": 0.010, "hem_frac": 0.195,
+        "coat": WARM_TERRACOTTA, "legs": SLATE_CHARCOAL, "scarf": IVORY_LINEN,
+        "arm_l": (+0.018, +0.090, 0.295), "arm_r": (+0.072, -0.145, 0.548), "head_pitch": -0.04,
+    },
 )
 
 
 def _build_all_figures(col_props: bpy.types.Collection) -> bpy.types.Object:
-    """Merge all 12 vertex-colored architectural maquette figures into 1 static mesh."""
+    """Merge all 16 vertex-colored architectural maquette figures into 1 static mesh."""
     bm = bmesh.new()
     for spec in FIGURE_SPECS:
         pose = spec["pose"]
@@ -497,7 +534,10 @@ def _build_all_figures(col_props: bpy.types.Collection) -> bpy.types.Object:
     )
     me = obj.data
     if me.color_attributes and "Color" in me.color_attributes:
+        idx = me.color_attributes.find("Color")
         me.color_attributes.active_color = me.color_attributes["Color"]
+        me.color_attributes.active_color_index = idx
+        me.color_attributes.render_color_index = idx
     return obj
 
 
@@ -537,7 +577,7 @@ def _build_hq_bistro(col_props: bpy.types.Collection) -> list[bpy.types.Object]:
 
 
 def build_figures(contract: dict | None = None) -> list[bpy.types.Object]:
-    """Build 12 grounded architectural maquette figures & HQ terrace bistro set in Col_Props."""
+    """Build 16 grounded architectural maquette figures & HQ terrace bistro set in Col_Props."""
     _ = contract
     _clear_previous_figures()
     col_props = ck.get_or_create_collection("Col_Props")
@@ -551,10 +591,17 @@ build = build_figures
 
 
 def _verify_in_full_scene() -> None:
-    """Self-test against ALL 9 island builders: budget, manifold, enamel, grounding & BVH."""
+    """Self-test against full V1-V4 island builders: budget, manifold, enamel, grounding & BVH."""
     from mathutils.bvhtree import BVHTree
     import build_east_wing, build_foliage_props, build_hq_hub, build_terrain, build_west_wing
-    import v2_hq_interior, v2_ielts_interior, v2_jp_interior, v2_west_interior
+    import v2_codex_props, v2_creatures, v2_hq_interior, v2_ielts_interior, v2_jp_interior
+    import v2_maritime, v2_traffic, v2_west_interior
+    import v3_arch_jewels, v3_coastal_flora, v3_harbor_story
+
+    try:
+        import v4_island_craft
+    except ImportError:
+        v4_island_craft = None
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     contract = ck.load_contract()
@@ -564,6 +611,15 @@ def _verify_in_full_scene() -> None:
     v2_jp_interior.build_jp_interior(contract)
     v2_ielts_interior.build_ielts_interior(contract)
     v2_west_interior.build_west_interior(contract)
+    v2_maritime.build_maritime(contract)
+    v2_traffic.build_traffic(contract)
+    v2_creatures.build_shoreline_wildlife_props(contract)
+    v2_codex_props.build_codex_props(contract)
+    v3_harbor_story.build_harbor_story(contract)
+    v3_arch_jewels.build_arch_jewels(contract)
+    v3_coastal_flora.build_coastal_flora(contract)
+    if v4_island_craft is not None:
+        v4_island_craft.build_island_craft(contract)
 
     existing_meshes = [o for o in bpy.data.objects if o.type == "MESH" and o.data and len(o.data.polygons) > 0]
     created = build_figures(contract)
@@ -620,13 +676,19 @@ def _verify_in_full_scene() -> None:
         for p in contract.get("ambientPivots", [])
         if p["name"] in ("Pivot_Jetty_HarborBell", "Pivot_Plaza_CompassNeedle", "Pivot_1TP_CameraTripod", "Pivot_Workout_Guitar")
     }
+    min_codex_d = 99.0
     for spec in FIGURE_SPECS:
         fp = Vector(spec["pos"])
+        nearest_d, nearest_p = 99.0, ""
         for pname, pp in codex_pivs.items():
             d_xy = math.hypot(fp.x - pp.x, fp.y - pp.y)
+            if d_xy < nearest_d:
+                nearest_d, nearest_p = d_xy, pname
             assert d_xy >= 0.45, f"Figure {spec['id']} too close to {pname}: {d_xy:.3f}m"
+        min_codex_d = min(min_codex_d, nearest_d)
+        print(f"  [codex]  {spec['id']:<22} d_codex={nearest_d:.3f}m ({nearest_p})")
 
-    # Per-figure raycast gap verification
+    # Per-figure raycast gap verification (<= 5mm Gate-A redline)
     max_gap = 0.0
     for spec in FIGURE_SPECS:
         org = Vector(spec["pos"])
@@ -638,6 +700,8 @@ def _verify_in_full_scene() -> None:
             sy = float(spec.get("stance_y", 0.038)) * s
             checks.append(("footL", _to_world(org, yaw, (+st, +sy, float(spec.get("dz_l", 0.0)) + GROUND_GAP))))
             checks.append(("footR", _to_world(org, yaw, (-st, -sy, float(spec.get("dz_r", 0.0)) + GROUND_GAP))))
+            if spec.get("prop") == "walking_staff":
+                checks.append(("staff", _to_world(org, yaw, (0.128 * s, +0.092 * s, GROUND_GAP))))
         elif spec["pose"] == "sit":
             checks.append(("seat", Vector((org.x, org.y, float(spec["seat_z"]) + GROUND_GAP))))
             checks.append(("feet", _to_world(org, yaw, (float(spec.get("foot_x", 0.138)) * s, 0.0, GROUND_GAP))))
@@ -655,10 +719,25 @@ def _verify_in_full_scene() -> None:
             gap = abs(pt.z - best_z)
             max_gap = max(max_gap, gap)
             print(f"  [ground] {spec['id']:<22} {tag:<5} pt_z={pt.z:.4f} surf_z={best_z:.4f} gap={gap:.4f}m ({best_n})")
-            assert gap <= 0.015, f"Grounding gap > 0.015m on {spec['id']} {tag}: {gap:.4f}m"
+            assert gap <= 0.005, f"Grounding gap > 0.005m on {spec['id']} {tag}: {gap:.4f}m"
 
-    print(f"[v2_figures] SUMMARY: meshes={len(created)} tris={total_tris}/1500 nm={nm_total} dg={degen_total} unpainted={unpainted} max_gap={max_gap:.4f}m overlaps={all_overlaps}")
-    assert len(created) == 3 and total_tris <= 1500 and nm_total == 0 and degen_total == 0 and unpainted == 0 and not all_overlaps
+    v4_tag = "loaded" if v4_island_craft is not None else "standalone"
+    print(
+        f"[v2_figures] SUMMARY: figs={len(FIGURE_SPECS)} meshes={len(created)} tris={total_tris}/2000 "
+        f"nm={nm_total} dg={degen_total} unpainted={unpainted} max_gap={max_gap:.4f}m "
+        f"min_codex={min_codex_d:.3f}m v4_craft={v4_tag} overlaps={all_overlaps}"
+    )
+    assert (
+        len(FIGURE_SPECS) == 16
+        and len(created) == 3
+        and total_tris <= 2000
+        and nm_total == 0
+        and degen_total == 0
+        and unpainted == 0
+        and max_gap <= 0.005
+        and min_codex_d >= 0.45
+        and not all_overlaps
+    )
 
 
 if __name__ == "__main__":
