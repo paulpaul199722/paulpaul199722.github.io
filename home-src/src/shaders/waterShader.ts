@@ -1,6 +1,88 @@
 import * as THREE from 'three';
 import type { SharedEnvUniforms, WorldContract } from '../types/world.ts';
 
+export interface IslandSdfLobe {
+  cx: number;
+  cz: number;
+  rx: number;
+  rz: number;
+  sminK: number;
+}
+
+const DEFAULT_SDF_LOBES: readonly [IslandSdfLobe, IslandSdfLobe, IslandSdfLobe] = [
+  { cx: 0.0, cz: 0.0, rx: 13.0, rz: 11.0, sminK: 2.2 },
+  { cx: -10.2, cz: -2.4, rx: 4.4, rz: 4.4, sminK: 2.2 },
+  { cx: 0.0, cz: 9.6, rx: 2.6, rz: 1.6, sminK: 1.8 },
+];
+
+const EAST_COVE = { cx: 2.95, cz: 10.05, rx: 2.25, rz: 2.05 } as const;
+const WEST_COVE = { cx: -2.95, cz: 10.05, rx: 2.05, rz: 1.9 } as const;
+const JETTY_CORE = { cx: 0.0, cz: 9.85, rx: 1.5, rz: 1.6, sminK: 0.25 } as const;
+const SEA_LEVEL_ISO_OFFSET = 0.18;
+
+let activeSdfLobes: [IslandSdfLobe, IslandSdfLobe, IslandSdfLobe] = [
+  DEFAULT_SDF_LOBES[0],
+  DEFAULT_SDF_LOBES[1],
+  DEFAULT_SDF_LOBES[2],
+];
+
+function smin2D(a: number, b: number, k: number): number {
+  const raw = 0.5 + (0.5 * (b - a)) / Math.max(k, 0.001);
+  const h = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
+  return b + (a - b) * h - k * h * (1.0 - h);
+}
+
+function sdEllipse2D(
+  px: number,
+  pz: number,
+  cx: number,
+  cz: number,
+  rx: number,
+  rz: number,
+): number {
+  const erx = Math.max(rx, 0.01);
+  const erz = Math.max(rz, 0.01);
+  const qx = (px - cx) / erx;
+  const qz = (pz - cz) / erz;
+  const k0 = Math.hypot(qx, qz);
+  if (k0 < 1e-4) return -Math.min(erx, erz);
+  const k1 = Math.hypot(qx / erx, qz / erz);
+  return (k0 * (k0 - 1.0)) / Math.max(k1, 1e-4);
+}
+
+/**
+ * Exact 2D CPU mirror of GLSL `sdIsland(vec2 p)`.
+ * Returns signed distance in meters outside the sea-level basalt shoreline (> 0 = open water).
+ */
+export function evalIslandSdf2D(wx: number, wz: number): number {
+  const [l0, l1, l2] = activeSdfLobes;
+  const d0 = sdEllipse2D(wx, wz, l0.cx, l0.cz, l0.rx, l0.rz);
+  const d1 = sdEllipse2D(wx, wz, l1.cx, l1.cz, l1.rx, l1.rz);
+  const d2 = sdEllipse2D(wx, wz, l2.cx, l2.cz, l2.rx, l2.rz);
+  let d = smin2D(d0, d1, l1.sminK);
+  d = smin2D(d, d2, l2.sminK);
+
+  // Synced with build_terrain.py octagonal basalt faceting (Blender y = -Three.z)
+  const ang = Math.atan2(-wz, wx);
+  d += 0.14 * Math.cos(8.0 * ang + 0.35) + 0.06 * Math.cos(16.0 * ang - 0.5);
+
+  const eastCove = sdEllipse2D(wx, wz, EAST_COVE.cx, EAST_COVE.cz, EAST_COVE.rx, EAST_COVE.rz);
+  const westCove = sdEllipse2D(wx, wz, WEST_COVE.cx, WEST_COVE.cz, WEST_COVE.rx, WEST_COVE.rz);
+  d = Math.max(d, -eastCove);
+  d = Math.max(d, -westCove);
+  const jettyCore = sdEllipse2D(
+    wx,
+    wz,
+    JETTY_CORE.cx,
+    JETTY_CORE.cz,
+    JETTY_CORE.rx,
+    JETTY_CORE.rz,
+  );
+  d = smin2D(d, jettyCore, JETTY_CORE.sminK);
+
+  return d + SEA_LEVEL_ISO_OFFSET;
+}
+
 const SDF_COMMON_GLSL = /* glsl */ `
 uniform vec4 uSdfLobe0;
 uniform vec4 uSdfLobe1;
@@ -33,21 +115,22 @@ float sdIsland(vec2 p) {
   d += 0.14 * cos(8.0 * ang + 0.35) + 0.06 * cos(16.0 * ang - 0.5);
 
   // Synced East & West harbor coves flanking South Tidal Jetty + pier core
-  float eastCove = sdEllipse(p, vec2(2.95, 10.05), vec2(2.25, 2.05));
-  float westCove = sdEllipse(p, vec2(-2.95, 10.05), vec2(2.05, 1.90));
+  float eastCove = sdEllipse(p, vec2(${EAST_COVE.cx.toFixed(2)}, ${EAST_COVE.cz.toFixed(2)}), vec2(${EAST_COVE.rx.toFixed(2)}, ${EAST_COVE.rz.toFixed(2)}));
+  float westCove = sdEllipse(p, vec2(${WEST_COVE.cx.toFixed(2)}, ${WEST_COVE.cz.toFixed(2)}), vec2(${WEST_COVE.rx.toFixed(2)}, ${WEST_COVE.rz.toFixed(2)}));
   d = max(d, -eastCove);
   d = max(d, -westCove);
-  float jettyCore = sdEllipse(p, vec2(0.0, 9.85), vec2(1.50, 1.60));
-  d = smin(d, jettyCore, 0.25);
+  float jettyCore = sdEllipse(p, vec2(${JETTY_CORE.cx.toFixed(2)}, ${JETTY_CORE.cz.toFixed(2)}), vec2(${JETTY_CORE.rx.toFixed(2)}, ${JETTY_CORE.rz.toFixed(2)}));
+  d = smin(d, jettyCore, ${JETTY_CORE.sminK.toFixed(2)});
 
   // Sea-level y=0.0 contour sits at iso=-0.18m on the volcanic strata plinth
-  return d + 0.18;
+  return d + ${SEA_LEVEL_ISO_OFFSET.toFixed(2)};
 }
 `;
 
 const WATER_VERTEX_SHADER = /* glsl */ `
 uniform float uTime;
 uniform vec4 uWeather;
+uniform float uBlueprintMix;
 ${SDF_COMMON_GLSL}
 
 varying vec3 vWorldPos;
@@ -57,11 +140,14 @@ void main() {
   float d = sdIsland(wp.xz);
   float shoreDamp = smoothstep(0.0, 3.6, max(d, 0.0));
   float farDamp = 1.0 - smoothstep(55.0, 195.0, length(wp.xz));
-  float swellAmp = (0.036 + 0.022 * clamp(uWeather.w, 0.0, 2.0)) * shoreDamp * farDamp;
+  float rainW = clamp(uWeather.z, 0.0, 1.0);
+  float windW = clamp(uWeather.w, 0.0, 2.0);
+  float swellAmp = (0.036 + 0.022 * windW + rainW * 0.032) * shoreDamp * farDamp * (1.0 - uBlueprintMix * 0.75);
 
   float w1 = sin(wp.x * 0.24 + wp.z * 0.19 + uTime * 1.05);
   float w2 = cos(wp.x * 0.17 - wp.z * 0.29 + uTime * 0.82);
-  wp.y += (w1 * 0.62 + w2 * 0.38) * swellAmp;
+  float w3 = sin(wp.x * 0.51 - wp.z * 0.44 + uTime * 1.95) * rainW * 0.35;
+  wp.y += (w1 * 0.58 + w2 * 0.36 + w3) * swellAmp;
 
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -78,88 +164,210 @@ uniform vec3 uHorizonColor;
 uniform vec3 uSunGlowColor;
 uniform vec3 uNightWarmTint;
 uniform vec4 uEnvWeights;
+uniform vec4 uWeather;
 uniform float uWaterIrradiance;
 uniform float uNormalStrength;
 uniform vec3 uShallowWaterColor;
 uniform vec3 uDeepWaterColor;
+uniform float uBlueprintMix;
+uniform float uNightWeight;
+uniform float uCloudCover;
+uniform vec4 uRipples[4];
 uniform sampler2D uWaterNormalMap;
 ${SDF_COMMON_GLSL}
 
 varying vec3 vWorldPos;
 
-vec3 evalSkyReflection(vec3 reflDir) {
+vec3 evalSkyReflection(vec3 reflDir, float cloudW) {
   float h = clamp(reflDir.y, 0.0, 1.0);
   vec3 sky = mix(uHorizonColor, uSkyMid, smoothstep(0.0, 0.30, h));
   sky = mix(sky, uSkyZenith, pow(smoothstep(0.16, 0.90, h), 0.78));
   float sunDot = max(dot(reflDir, normalize(uSunDir)), 0.0);
   float sunVis = smoothstep(-0.12, 0.08, uSunDir.y);
-  sky += uSunGlowColor * pow(sunDot, 12.0) * 0.45 * sunVis;
+  sky += uSunGlowColor * pow(sunDot, 12.0) * 0.45 * sunVis * (1.0 - cloudW * 0.45);
   return sky;
+}
+
+// Trowbridge-Reitz GGX NDF + Schlick-GGX Smith G1 micro-facet specular shimmer
+float evalGGX(vec3 N, vec3 V, vec3 L, float rough) {
+  float NoL = max(dot(N, L), 0.0);
+  if (NoL <= 0.0001) return 0.0;
+  vec3 Hsum = L + V;
+  float hLen = length(Hsum);
+  if (hLen <= 1e-4) return 0.0;
+  vec3 H = Hsum / hLen;
+  float NoH = max(dot(N, H), 0.0);
+  float NoV = max(dot(N, V), 0.001);
+  float r2 = rough * rough;
+  float a2 = r2 * r2;
+  float dn = NoH * NoH * (a2 - 1.0) + 1.0;
+  float k = (rough + 1.0) * (rough + 1.0) * 0.125;
+  float D = a2 / (3.14159265 * dn * dn + 1e-5);
+  float G = (NoV / (NoV * (1.0 - k) + k)) * (NoL / (NoL * (1.0 - k) + k));
+  return min(D * G / (4.0 * NoV * max(NoL, 0.05) + 1e-4), 3.8);
 }
 
 void main() {
   vec2 p = vWorldPos.xz;
   float distXZ = length(p);
   float d = sdIsland(p);
+  float openDist = max(d, 0.0);
+  float rainW = clamp(uWeather.z, 0.0, 1.0);
+  float windW = clamp(uWeather.w, 0.0, 2.0);
+  float nightW = clamp(uNightWeight, 0.0, 1.0);
+  float cloudW = clamp(uCloudCover, 0.0, 1.0);
 
-  // Dual scrolling tangent-space normal maps at prime-ratio scales & speeds
+  // Dual scrolling tangent-space normal maps at prime-ratio scales & speeds (2 fetches total)
   vec2 uv1 = p * 0.095 + uTime * vec2(0.022, 0.015);
   vec2 uv2 = p * 0.165 - uTime * vec2(0.017, 0.026);
   vec3 n1 = texture(uWaterNormalMap, uv1).xyz * 2.0 - 1.0;
   vec3 n2 = texture(uWaterNormalMap, uv2).xyz * 2.0 - 1.0;
 
+  // 4-slot interactive click ripple rings (speed ~3.8 m/s, wavelength ~1.15m, Gaussian front)
+  vec2 rGrad = vec2(0.0);
+  float rFoam = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec4 rip = uRipples[i];
+    float strength = rip.w;
+    float age = uTime - rip.z;
+    if (age < 0.0 || age > 3.2 || strength <= 0.01) continue;
+    vec2 diff = p - rip.xy;
+    float rDist = length(diff);
+    float delta = rDist - age * 3.8;
+    if (abs(delta) < 2.2) {
+      float centerDamp = smoothstep(0.0, 0.18, rDist);
+      float lifeFade = smoothstep(0.0, 0.10, age) * smoothstep(3.2, 2.50, age) * exp(-age * 0.92);
+      float env = exp(-delta * delta * 1.35) * lifeFade * strength * centerDamp;
+      float phase = delta * 5.4636;
+      vec2 radial = diff / max(rDist, 0.001);
+      rGrad += radial * (-cos(phase) * 0.44 * env);
+      rFoam += smoothstep(0.28, 0.96, sin(phase)) * env * 0.58;
+    }
+  }
+  float openWaterMask = smoothstep(-0.18, 0.08, d);
+  rGrad *= openWaterMask;
+  rFoam *= openWaterMask;
+
   float farMask = smoothstep(28.0, 145.0, distXZ);
-  float nStrength = uNormalStrength * mix(1.0, 0.22, farMask);
-  vec3 N = normalize(vec3((n1.x + n2.x) * nStrength, 1.0, (n1.y + n2.y) * nStrength));
+  float nStrength = uNormalStrength * (1.0 + rainW * 0.24) * mix(1.0, 0.22, farMask);
+  vec2 baseGrad = (n1.xy + n2.xy) * nStrength;
+  vec3 N = normalize(vec3(baseGrad.x + rGrad.x, 1.0, baseGrad.y + rGrad.y));
+  vec3 nGlint = normalize(vec3(baseGrad.x * 1.45 + rGrad.x, 1.0, baseGrad.y * 1.45 + rGrad.y));
 
   // Beer-Lambert coastal jade/teal -> pelagic Prussian navy absorption
-  float openDist = max(d, 0.0);
   float depth = openDist * 0.42 + smoothstep(0.0, 12.0, openDist) * 3.5;
   vec3 absorb = exp(-vec3(0.42, 0.13, 0.07) * depth);
-  vec3 bodyCol = mix(uDeepWaterColor, uShallowWaterColor, absorb) * uWaterIrradiance;
-
-  // Subtle sunlit shallow caustic shimmer hugging volcanic coves
-  float caustic = smoothstep(0.32, 0.92, 0.5 + 0.5 * sin(n1.x * 7.5 + n2.y * 6.5 - uTime * 1.4));
-  bodyCol += uShallowWaterColor * (caustic * smoothstep(4.2, 0.2, openDist) * 0.14 * uWaterIrradiance);
+  float stormShade = mix(1.0, 0.80, rainW * 0.65);
+  vec3 bodyCol = mix(uDeepWaterColor, uShallowWaterColor, absorb) * (uWaterIrradiance * stormShade);
 
   // Warm 2450K coastal bounce shimmer at twilight & midnight near island harbor
   float islandGlow = smoothstep(11.0, 0.2, openDist) * clamp(uEnvWeights.y, 0.0, 1.5);
+
+  // Dual-layer animated underwater caustics along submerged basalt shelf (0 < sdf < 3.4m)
+  if (d > -0.18 && openDist < 3.45 && uBlueprintMix < 0.95) {
+    float tC = mod(uTime, 3600.0);
+    vec2 q = p - N.xz * (0.28 + openDist * 0.12);
+    vec2 p1 = q * 1.85 + vec2(tC * 0.42, -tC * 0.31);
+    vec2 p2 = mat2(0.8, 0.6, -0.6, 0.8) * q * 2.45 + vec2(-tC * 0.35, tC * 0.48);
+    float c1 = abs(sin(p1.x + sin(p1.y * 1.3 + tC)) + cos(p1.y + cos(p1.x * 1.2 - tC)));
+    float c2 = abs(sin(p2.x + sin(p2.y * 1.25 - tC * 0.9)) + cos(p2.y + cos(p2.x * 1.15 + tC * 0.85)));
+    float caus = pow(clamp(1.0 - min(c1, c2) * 0.58, 0.0, 1.0), 4.0);
+    float reefMask = smoothstep(3.4, 0.35, openDist) * openWaterMask;
+    float causLight = 0.26 * uWaterIrradiance * (1.0 - nightW * 0.55) * (1.0 - cloudW * 0.30) + 0.07 * islandGlow;
+    vec3 causTint = mix(uShallowWaterColor * 1.45, vec3(0.45, 0.92, 0.88), 0.35);
+    bodyCol += causTint * (caus * reefMask * causLight);
+  }
+
   float shimmer = 0.55 + 0.45 * abs(n1.x + n2.y);
   bodyCol += uNightWarmTint * (islandGlow * shimmer * 0.045);
 
-  // Schlick Fresnel sky reflection + crisp sun/moon specular glitter
+  // Schlick Fresnel sky reflection + GGX micro-facet sun & moon glitter trails
   vec3 V = normalize(cameraPosition - vWorldPos);
   float NoV = max(dot(N, V), 0.0);
   float F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
-  vec3 reflCol = evalSkyReflection(reflect(-V, N));
+  vec3 reflCol = evalSkyReflection(reflect(-V, N), cloudW);
 
+  float cloudAtten = 1.0 - cloudW * 0.28;
   vec3 Lsun = normalize(uSunDir);
   float sunSpecVis = smoothstep(-0.08, 0.12, Lsun.y);
-  vec3 Hsun = normalize(Lsun + V);
-  float sunGlitter = pow(max(dot(N, Hsun), 0.0), 220.0) * 2.1 + pow(max(dot(N, Hsun), 0.0), 36.0) * 0.14;
+  float sunGlitter = 0.0;
+  if (sunSpecVis > 0.002) {
+    sunGlitter = (evalGGX(nGlint, V, Lsun, 0.044) * 0.85 + evalGGX(N, V, Lsun, 0.15) * 0.24)
+               * sunSpecVis * (1.0 - rainW * 0.52) * cloudAtten;
+  }
 
   vec3 Lmoon = normalize(uMoonDir);
-  float moonSpecVis = smoothstep(0.02, 0.22, Lmoon.y) * smoothstep(0.08, 0.55, uEnvWeights.z);
-  vec3 Hmoon = normalize(Lmoon + V);
-  float moonGlitter = pow(max(dot(N, Hmoon), 0.0), 170.0) * 0.72;
+  float moonSpecVis = smoothstep(0.02, 0.22, Lmoon.y) * smoothstep(0.08, 0.55, nightW);
+  float moonGlitter = 0.0;
+  if (moonSpecVis > 0.002) {
+    moonGlitter = (evalGGX(nGlint, V, Lmoon, 0.052) * 0.42 + evalGGX(N, V, Lmoon, 0.16) * 0.14)
+                * moonSpecVis * (1.0 - rainW * 0.48) * cloudAtten;
+  }
 
   vec3 col = mix(bodyCol, reflCol, clamp(F * 0.92, 0.0, 0.94));
-  col += uSunGlowColor * (sunGlitter * sunSpecVis) + vec3(0.68, 0.82, 1.0) * (moonGlitter * moonSpecVis);
+  col += uSunGlowColor * sunGlitter + vec3(0.68, 0.82, 1.0) * moonGlitter;
 
-  // Organic lacy shoreline foam (normal-warped breakup, zero cartoon concentric rings)
+  // Organic lacy shoreline foam + rain/wind whitecap flecks + click-ripple crest highlights
   float warp = (n1.x - n2.y) * 0.42 + (n1.y + n2.x) * 0.24;
   float warpedDist = max(openDist + warp, 0.0);
   float lacyNoise = smoothstep(0.28, 0.78, 0.5 + 0.5 * (n1.y - n2.x) + 0.32 * sin(vWorldPos.x * 1.9 - vWorldPos.z * 1.7 + uTime * 0.55));
   float contactFoam = smoothstep(0.46, 0.0, warpedDist) * (0.42 + 0.58 * lacyNoise);
   float whisperWave = smoothstep(0.76, 0.97, sin(warpedDist * 4.4 - uTime * 1.65 + warp * 4.2))
                     * smoothstep(1.95, 0.12, openDist) * lacyNoise * 0.38;
-  float foam = clamp(contactFoam + whisperWave, 0.0, 1.0) * smoothstep(-0.32, 0.04, d);
+  float shoreFoam = clamp(contactFoam + whisperWave, 0.0, 1.0) * smoothstep(-0.32, 0.04, d);
+
+  float whitecap = 0.0;
+  if (rainW > 0.01 && uBlueprintMix < 0.95) {
+    float chopCrest = 0.5 + 0.5 * (n1.x - n2.y);
+    float windBoost = mix(0.78, 1.22, clamp((windW - 0.35) / 1.45, 0.0, 1.0));
+    whitecap = smoothstep(0.76 - rainW * 0.14, 0.94, chopCrest)
+             * smoothstep(2.0, 12.0, openDist) * (1.0 - farMask) * rainW * windBoost * 0.42;
+  }
+
+  float foam = clamp(shoreFoam + whitecap + rFoam, 0.0, 1.0);
   vec3 foamTint = uHorizonColor * 0.42 + vec3(0.58) * uWaterIrradiance;
   col = mix(col, foamTint, foam * 0.44);
+  col += mix(uHorizonColor + vec3(0.28), vec3(0.75, 0.88, 0.98), 0.45) * (rFoam * 0.22 * (1.0 - uBlueprintMix));
 
-  // Zero-seam radial fade into uHorizonColor before AgX tone mapping & sRGB encode
+  // Architectural Blueprint bathymetry (fwidth-AA 3-lobe SDF contours + Cartesian drafting grid)
+  vec3 bpHorizon = vec3(0.0070, 0.0356, 0.1070);
+  if (uBlueprintMix > 0.004) {
+    vec3 bpNear = vec3(0.0034, 0.0137, 0.0423); // #0B1F3A Linear-sRGB
+    vec3 bpMid = vec3(0.0052, 0.0242, 0.0762);  // #102B4E Linear-sRGB
+    vec3 bpSea = mix(bpNear, bpMid, smoothstep(0.0, 48.0, openDist));
+
+    float fwD = max(fwidth(d), 0.025);
+    float bpFade = (1.0 - smoothstep(38.0, 120.0, distXZ)) * smoothstep(-0.35, -0.05, d);
+
+    float cShore = (1.0 - smoothstep(0.0, fwD * 1.85, abs(d))) * 0.85;
+    float c2 = (1.0 - smoothstep(0.0, fwD * 1.35, abs(d - 2.0))) * 0.56;
+    float c45 = (1.0 - smoothstep(0.0, fwD * 1.25, abs(d - 4.5))) * 0.48;
+    float c8 = (1.0 - smoothstep(0.0, fwD * 1.25, abs(d - 8.0))) * 0.44;
+    float c14 = (1.0 - smoothstep(0.0, fwD * 1.30, abs(d - 14.0))) * 0.42;
+    float outerStep = abs(fract((openDist - 14.0) / 6.0 + 0.5) - 0.5) * 6.0;
+    float cOuter = (1.0 - smoothstep(0.0, fwD * 1.15, outerStep)) * smoothstep(16.5, 19.0, openDist) * 0.22;
+    float contours = max(max(max(c2, c45), max(c8, c14)), cOuter) * bpFade;
+
+    vec2 gridCoord = p / 8.0;
+    vec2 gDist = abs(fract(gridCoord + 0.5) - 0.5);
+    vec2 gFw = max(fwidth(gridCoord), vec2(0.002));
+    vec2 gLine = 1.0 - smoothstep(vec2(0.0), gFw * 1.25, gDist);
+    float cartGrid = max(gLine.x, gLine.y) * exp(-distXZ * 0.020) * 0.14;
+    float crossX = (1.0 - smoothstep(0.0, gFw.y * 1.35, gDist.y)) * smoothstep(0.060, 0.042, gDist.x);
+    float crossZ = (1.0 - smoothstep(0.0, gFw.x * 1.35, gDist.x)) * smoothstep(0.060, 0.042, gDist.y);
+    float crossTicks = max(crossX, crossZ) * exp(-distXZ * 0.022) * 0.26;
+    float gridLayer = (cartGrid + crossTicks) * bpFade;
+
+    vec3 chalkInk = vec3(0.42, 0.72, 0.98);
+    vec3 shoreInk = vec3(0.70, 0.90, 1.00);
+    bpSea += chalkInk * (clamp(contours + gridLayer, 0.0, 0.85) + rFoam * 0.65);
+    bpSea += shoreInk * (cShore * bpFade);
+    col = mix(col, bpSea, uBlueprintMix);
+  }
+
+  // Zero-seam radial fade into horizon (diurnal or Blueprint) before AgX & sRGB encode
   float horizonFade = smoothstep(54.0, 228.0, distXZ);
-  col = mix(col, uHorizonColor, horizonFade);
+  col = mix(col, mix(uHorizonColor, bpHorizon, uBlueprintMix), horizonFade);
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -249,9 +457,10 @@ export function createOceanWater(
   waterNormalTex.colorSpace = THREE.NoColorSpace;
 
   const lobes = contract.island.sdfLobes;
-  const l0 = lobes[0] ?? { cx: 0, cz: 0, rx: 13, rz: 11, sminK: 2.2 };
-  const l1 = lobes[1] ?? { cx: -10.2, cz: -2.4, rx: 4.4, rz: 4.4, sminK: 2.2 };
-  const l2 = lobes[2] ?? { cx: 0, cz: 9.6, rx: 2.6, rz: 1.6, sminK: 1.8 };
+  const l0 = lobes[0] ?? DEFAULT_SDF_LOBES[0];
+  const l1 = lobes[1] ?? DEFAULT_SDF_LOBES[1];
+  const l2 = lobes[2] ?? DEFAULT_SDF_LOBES[2];
+  activeSdfLobes = [l0, l1, l2];
 
   const geometry = buildOceanDiscGeometry(72);
   const material = new THREE.ShaderMaterial({
@@ -274,6 +483,10 @@ export function createOceanWater(
       uNormalStrength: uniforms.uNormalStrength,
       uShallowWaterColor: uniforms.uShallowWaterColor,
       uDeepWaterColor: uniforms.uDeepWaterColor,
+      uBlueprintMix: uniforms.uBlueprintMix,
+      uNightWeight: uniforms.uNightWeight,
+      uCloudCover: uniforms.uCloudCover,
+      uRipples: uniforms.uRipples,
       uWaterNormalMap: { value: waterNormalTex },
       uSdfLobe0: { value: new THREE.Vector4(l0.cx, l0.cz, l0.rx, l0.rz) },
       uSdfLobe1: { value: new THREE.Vector4(l1.cx, l1.cz, l1.rx, l1.rz) },
@@ -283,7 +496,7 @@ export function createOceanWater(
     vertexShader: WATER_VERTEX_SHADER,
     fragmentShader: WATER_FRAGMENT_SHADER,
   });
-  material.customProgramCacheKey = () => 'cp-water-v1';
+  material.customProgramCacheKey = () => 'cp-water-v3';
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'Ocean_Water';
