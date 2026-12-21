@@ -12,6 +12,10 @@ export interface CameraRig {
   ): void;
   applyExternalPose(pos: THREE.Vector3, target: THREE.Vector3): void;
   returnFromFocus(immediate?: boolean): void;
+  prepareOpeningGlide(): boolean;
+  startOpeningGlide(): void;
+  cancelOpeningGlide(): void;
+  isOpeningGliding(): boolean;
   handleResize(width: number, height: number, isMobile: boolean, cardOpen: boolean): void;
   update(dt: number, elapsed: number, isIdle: boolean): boolean;
   isFlying(): boolean;
@@ -40,6 +44,22 @@ const OMEGA = 2 / SMOOTH_TIME; // ~6.67 rad/s
 const POS_SNAP_EPS_SQ = 0.015 * 0.015;
 const TARGET_SNAP_EPS_SQ = 0.01 * 0.01;
 const PARALLAX_DAMP = 5.5;
+
+const OPENING_GLIDE_SEC = 2.2;
+const OPENING_GLIDE_RADIUS_OFFSET = 5.5;
+const OPENING_GLIDE_AZIMUTH_OFFSET_RAD = THREE.MathUtils.degToRad(16);
+const OPENING_GLIDE_HEIGHT_OFFSET = 4.5;
+const OPENING_GLIDE_TARGET_Y_OFFSET = 0.45;
+const OPENING_CANCEL_EVENTS: readonly (keyof WindowEventMap)[] = [
+  'pointerdown',
+  'wheel',
+  'touchstart',
+  'keydown',
+];
+const OPENING_CANCEL_LISTENER_OPTIONS: AddEventListenerOptions = {
+  capture: true,
+  passive: true,
+};
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
@@ -157,6 +177,21 @@ export function createCameraRig(
   const scratchUp = new THREE.Vector3();
   const scratchOffset = new THREE.Vector3();
 
+  // Pre-allocated 2.2s opening crane glide state (strictly 0 B/frame allocs)
+  const glideStartTarget = new THREE.Vector3();
+  const glideEndPos = new THREE.Vector3();
+  const glideEndTarget = new THREE.Vector3();
+  let openingGlidePrepared = false;
+  let openingGlideActive = false;
+  let openingGlideElapsed = 0;
+  let glideStartR = 0;
+  let glideEndR = 0;
+  let glideStartAz = 0;
+  let glideEndAz = 0;
+  let glideStartY = 0;
+  let glideEndY = 0;
+  let glideListenersAttached = false;
+
   let hasPreFocusPose = false;
   let flying = false;
   let userInteracting = false;
@@ -188,6 +223,143 @@ export function createCameraRig(
     controls.target.copy(scratchFlushTarget);
     controls.update(0);
     controls.enableDamping = true;
+  }
+
+  function applyOpeningGlidePose(e: number): void {
+    const r = glideStartR + (glideEndR - glideStartR) * e;
+    let dAz = glideEndAz - glideStartAz;
+    while (dAz > Math.PI) dAz -= Math.PI * 2;
+    while (dAz < -Math.PI) dAz += Math.PI * 2;
+    const az = glideStartAz + dAz * e;
+    const y = glideStartY + (glideEndY - glideStartY) * e;
+
+    controls.target.lerpVectors(glideStartTarget, glideEndTarget, e);
+    camera.position.set(
+      controls.target.x + r * Math.sin(az),
+      y,
+      controls.target.z + r * Math.cos(az),
+    );
+    camera.lookAt(controls.target);
+  }
+
+  function onOpeningGlideCancelEvent(): void {
+    cancelOpeningGlide();
+  }
+
+  function attachOpeningCancelListeners(): void {
+    if (glideListenersAttached || typeof window === 'undefined') return;
+    glideListenersAttached = true;
+    for (let i = 0; i < OPENING_CANCEL_EVENTS.length; i += 1) {
+      window.addEventListener(
+        OPENING_CANCEL_EVENTS[i],
+        onOpeningGlideCancelEvent,
+        OPENING_CANCEL_LISTENER_OPTIONS,
+      );
+    }
+  }
+
+  function detachOpeningCancelListeners(): void {
+    if (!glideListenersAttached || typeof window === 'undefined') return;
+    glideListenersAttached = false;
+    for (let i = 0; i < OPENING_CANCEL_EVENTS.length; i += 1) {
+      window.removeEventListener(
+        OPENING_CANCEL_EVENTS[i],
+        onOpeningGlideCancelEvent,
+        OPENING_CANCEL_LISTENER_OPTIONS,
+      );
+    }
+  }
+
+  function cancelOpeningGlide(): void {
+    const wasRunning = openingGlideActive || openingGlidePrepared;
+    openingGlideActive = false;
+    openingGlidePrepared = false;
+    openingGlideElapsed = 0;
+    detachOpeningCancelListeners();
+    if (!wasRunning || disposed) return;
+    stripParallax();
+    posVel.set(0, 0, 0);
+    targetVel.set(0, 0, 0);
+    flushControls();
+  }
+
+  function prepareOpeningGlide(): boolean {
+    if (disposed) return false;
+    detachOpeningCancelListeners();
+    openingGlideActive = false;
+    openingGlideElapsed = 0;
+
+    if (reducedMotion) {
+      openingGlidePrepared = false;
+      stripParallax();
+      computeStationPose(0, 'overview', false, goalPos, goalTarget);
+      camera.position.copy(goalPos);
+      controls.target.copy(goalTarget);
+      flushControls();
+      return false;
+    }
+
+    computeStationPose(0, 'overview', false, glideEndPos, glideEndTarget);
+    const dx = glideEndPos.x - glideEndTarget.x;
+    const dz = glideEndPos.z - glideEndTarget.z;
+    glideEndR = Math.hypot(dx, dz);
+    glideEndAz = Math.atan2(dx, dz);
+    glideEndY = glideEndPos.y;
+
+    glideStartR = glideEndR + OPENING_GLIDE_RADIUS_OFFSET;
+    glideStartAz = glideEndAz + OPENING_GLIDE_AZIMUTH_OFFSET_RAD;
+    glideStartY = glideEndY + OPENING_GLIDE_HEIGHT_OFFSET;
+    glideStartTarget.set(
+      glideEndTarget.x,
+      glideEndTarget.y + OPENING_GLIDE_TARGET_Y_OFFSET,
+      glideEndTarget.z,
+    );
+
+    stripParallax();
+    parallaxCurrX = 0;
+    parallaxCurrY = 0;
+    posVel.set(0, 0, 0);
+    targetVel.set(0, 0, 0);
+    flying = false;
+    customPoseFlight = false;
+    returningToPreFocus = false;
+    externalPoseThisFrame = false;
+    needsExternalFlush = false;
+    userHasOrbited = false;
+    currentStation = 0;
+    targetStation = 0;
+    logicalMode = 'overview';
+    targetModeState = 'overview';
+    controls.minDistance = DEFAULT_MIN_DISTANCE;
+
+    goalPos.copy(glideEndPos);
+    goalTarget.copy(glideEndTarget);
+    applyOpeningGlidePose(0);
+    flushControls();
+
+    openingGlidePrepared = true;
+    return true;
+  }
+
+  function startOpeningGlide(): void {
+    if (disposed) return;
+    if (reducedMotion) {
+      openingGlideActive = false;
+      openingGlidePrepared = false;
+      openingGlideElapsed = 0;
+      detachOpeningCancelListeners();
+      stripParallax();
+      computeStationPose(0, 'overview', false, goalPos, goalTarget);
+      camera.position.copy(goalPos);
+      controls.target.copy(goalTarget);
+      flushControls();
+      return;
+    }
+    if (!openingGlidePrepared && !prepareOpeningGlide()) return;
+    openingGlidePrepared = false;
+    openingGlideElapsed = 0;
+    openingGlideActive = true;
+    attachOpeningCancelListeners();
   }
 
   function computeStationPose(
@@ -313,6 +485,7 @@ export function createCameraRig(
     immediate = false,
   ): void {
     if (disposed) return;
+    cancelOpeningGlide();
     const clampedStation = clamp(Math.round(station), 0, contract.landmarks.length);
 
     if (targetMode === 'focus' && logicalMode === 'overview') {
@@ -340,6 +513,7 @@ export function createCameraRig(
     immediate = false,
   ): void {
     if (disposed) return;
+    cancelOpeningGlide();
 
     if (!hasPreFocusPose && logicalMode === 'overview') {
       preFocusPos.copy(camera.position).sub(appliedParallax);
@@ -383,6 +557,7 @@ export function createCameraRig(
 
   function applyExternalPose(pos: THREE.Vector3, target: THREE.Vector3): void {
     if (disposed) return;
+    cancelOpeningGlide();
     if (!needsExternalFlush) {
       stripParallax();
       flushControls();
@@ -408,6 +583,7 @@ export function createCameraRig(
 
   function returnFromFocus(immediate = false): void {
     if (disposed) return;
+    cancelOpeningGlide();
     isCardOpen = false;
     userHasOrbited = false;
     customPoseFlight = false;
@@ -449,6 +625,26 @@ export function createCameraRig(
     camera.aspect = viewportW / viewportH;
     camera.fov = computeResponsiveFov(viewportW, viewportH);
     camera.updateProjectionMatrix();
+
+    if (openingGlideActive) {
+      computeStationPose(0, 'overview', false, glideEndPos, glideEndTarget);
+      goalPos.copy(glideEndPos);
+      goalTarget.copy(glideEndTarget);
+      const dx = glideEndPos.x - glideEndTarget.x;
+      const dz = glideEndPos.z - glideEndTarget.z;
+      glideEndR = Math.hypot(dx, dz);
+      glideEndAz = Math.atan2(dx, dz);
+      glideEndY = glideEndPos.y;
+      const u = clamp(openingGlideElapsed / OPENING_GLIDE_SEC, 0, 1);
+      const e = 1 - (1 - u) * (1 - u) * (1 - u);
+      applyOpeningGlidePose(e);
+      return;
+    }
+
+    if (openingGlidePrepared) {
+      prepareOpeningGlide();
+      return;
+    }
 
     if (flying) {
       if (!returningToPreFocus && !customPoseFlight) {
@@ -499,7 +695,25 @@ export function createCameraRig(
 
     let completedThisFrame = false;
 
-    if (flying) {
+    if (openingGlideActive) {
+      openingGlideElapsed += safeDt;
+      const u = clamp(openingGlideElapsed / OPENING_GLIDE_SEC, 0, 1);
+      const invU = 1 - u;
+      const e = 1 - invU * invU * invU; // cubicOut
+      applyOpeningGlidePose(e);
+
+      if (u >= 1) {
+        camera.position.copy(glideEndPos);
+        controls.target.copy(glideEndTarget);
+        posVel.set(0, 0, 0);
+        targetVel.set(0, 0, 0);
+        openingGlideActive = false;
+        openingGlideElapsed = 0;
+        detachOpeningCancelListeners();
+        flushControls();
+        completedThisFrame = true;
+      }
+    } else if (flying) {
       smoothDampVec3(camera.position, goalPos, posVel, OMEGA, safeDt);
       smoothDampVec3(controls.target, goalTarget, targetVel, OMEGA, safeDt);
 
@@ -534,8 +748,8 @@ export function createCameraRig(
       parallaxCurrX = 0;
       parallaxCurrY = 0;
     } else if (!isIdle) {
-      const tx = flying || userInteracting ? 0 : parallaxTargetX;
-      const ty = flying || userInteracting ? 0 : parallaxTargetY;
+      const tx = flying || openingGlideActive || userInteracting ? 0 : parallaxTargetX;
+      const ty = flying || openingGlideActive || userInteracting ? 0 : parallaxTargetY;
       const alpha = 1 - Math.exp(-PARALLAX_DAMP * safeDt);
       parallaxCurrX += (tx - parallaxCurrX) * alpha;
       parallaxCurrY += (ty - parallaxCurrY) * alpha;
@@ -568,6 +782,7 @@ export function createCameraRig(
 
     return (
       flying ||
+      openingGlideActive ||
       completedThisFrame ||
       scratchPrevPos.distanceToSquared(camera.position) > 1e-10 ||
       scratchPrevTarget.distanceToSquared(controls.target) > 1e-10
@@ -576,6 +791,7 @@ export function createCameraRig(
 
   function onControlStart(): void {
     if (disposed) return;
+    cancelOpeningGlide();
     if (needsExternalFlush) {
       needsExternalFlush = false;
       externalPoseThisFrame = false;
@@ -598,6 +814,9 @@ export function createCameraRig(
   function onReducedMotionChange(e: MediaQueryListEvent): void {
     reducedMotion = e.matches;
     if (reducedMotion) {
+      if (openingGlideActive || openingGlidePrepared) {
+        cancelOpeningGlide();
+      }
       stripParallax();
       parallaxCurrX = 0;
       parallaxCurrY = 0;
@@ -623,6 +842,10 @@ export function createCameraRig(
     if (disposed) return;
     disposed = true;
     flying = false;
+    openingGlideActive = false;
+    openingGlidePrepared = false;
+    openingGlideElapsed = 0;
+    detachOpeningCancelListeners();
     stripParallax();
     controls.removeEventListener('start', onControlStart);
     controls.removeEventListener('end', onControlEnd);
@@ -638,9 +861,13 @@ export function createCameraRig(
     flyToPose,
     applyExternalPose,
     returnFromFocus,
+    prepareOpeningGlide,
+    startOpeningGlide,
+    cancelOpeningGlide,
+    isOpeningGliding: () => openingGlideActive,
     handleResize,
     update,
-    isFlying: () => flying,
+    isFlying: () => flying || openingGlideActive,
     setPointerParallax,
     dispose,
   };
