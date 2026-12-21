@@ -183,8 +183,11 @@ vec3 evalSkyReflection(vec3 reflDir, float cloudW) {
   vec3 sky = mix(uHorizonColor, uSkyMid, smoothstep(0.0, 0.30, h));
   sky = mix(sky, uSkyZenith, pow(smoothstep(0.16, 0.90, h), 0.78));
   float sunDot = max(dot(reflDir, normalize(uSunDir)), 0.0);
-  float sunVis = smoothstep(-0.12, 0.08, uSunDir.y);
-  sky += uSunGlowColor * pow(sunDot, 12.0) * 0.45 * sunVis * (1.0 - cloudW * 0.45);
+  float sunVis = smoothstep(-0.08, 0.06, uSunDir.y);
+  sky += uSunGlowColor * pow(sunDot, 12.0) * 0.56 * sunVis * mix(1.0, 0.62, cloudW);
+  float moonDot = max(dot(reflDir, normalize(uMoonDir)), 0.0);
+  float moonVis = smoothstep(0.0, 0.075, uMoonDir.y) * smoothstep(0.08, 0.55, uNightWeight);
+  sky += vec3(0.62, 0.78, 0.98) * pow(moonDot, 16.0) * 0.28 * moonVis * mix(1.0, 0.62, cloudW);
   return sky;
 }
 
@@ -204,7 +207,7 @@ float evalGGX(vec3 N, vec3 V, vec3 L, float rough) {
   float k = (rough + 1.0) * (rough + 1.0) * 0.125;
   float D = a2 / (3.14159265 * dn * dn + 1e-5);
   float G = (NoV / (NoV * (1.0 - k) + k)) * (NoL / (NoL * (1.0 - k) + k));
-  return min(D * G / (4.0 * NoV * max(NoL, 0.05) + 1e-4), 3.8);
+  return min(D * G / (4.0 * NoV * max(NoL, 0.05) + 1e-4), 7.5);
 }
 
 void main() {
@@ -287,25 +290,32 @@ void main() {
   float F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
   vec3 reflCol = evalSkyReflection(reflect(-V, N), cloudW);
 
-  float cloudAtten = 1.0 - cloudW * 0.28;
+  float cloudAtten = mix(1.0, 0.62, cloudW);
+  float crestSparkle = smoothstep(0.18, 0.72, abs(n1.x - n2.y) + abs(n1.y + n2.x));
   vec3 Lsun = normalize(uSunDir);
-  float sunSpecVis = smoothstep(-0.08, 0.12, Lsun.y);
+  float sunSpecVis = smoothstep(-0.04, 0.065, Lsun.y);
+  float sunTight = 0.0;
   float sunGlitter = 0.0;
   if (sunSpecVis > 0.002) {
-    sunGlitter = (evalGGX(nGlint, V, Lsun, 0.044) * 0.85 + evalGGX(N, V, Lsun, 0.15) * 0.24)
-               * sunSpecVis * (1.0 - rainW * 0.52) * cloudAtten;
+    sunTight = evalGGX(nGlint, V, Lsun, 0.028);
+    sunGlitter = (sunTight * (0.95 + 1.15 * crestSparkle) + evalGGX(nGlint, V, Lsun, 0.068) * 0.72 + evalGGX(N, V, Lsun, 0.18) * 0.24)
+               * sunSpecVis * (1.0 - rainW * 0.45) * cloudAtten;
   }
 
   vec3 Lmoon = normalize(uMoonDir);
-  float moonSpecVis = smoothstep(0.02, 0.22, Lmoon.y) * smoothstep(0.08, 0.55, nightW);
+  float moonSpecVis = smoothstep(0.005, 0.075, Lmoon.y) * smoothstep(0.08, 0.55, nightW);
+  float moonTight = 0.0;
   float moonGlitter = 0.0;
   if (moonSpecVis > 0.002) {
-    moonGlitter = (evalGGX(nGlint, V, Lmoon, 0.052) * 0.42 + evalGGX(N, V, Lmoon, 0.16) * 0.14)
-                * moonSpecVis * (1.0 - rainW * 0.48) * cloudAtten;
+    moonTight = evalGGX(nGlint, V, Lmoon, 0.032);
+    moonGlitter = (moonTight * (0.68 + 0.85 * crestSparkle) + evalGGX(nGlint, V, Lmoon, 0.078) * 0.48 + evalGGX(N, V, Lmoon, 0.19) * 0.16)
+                * moonSpecVis * (1.0 - rainW * 0.42) * cloudAtten;
   }
 
   vec3 col = mix(bodyCol, reflCol, clamp(F * 0.92, 0.0, 0.94));
-  col += uSunGlowColor * sunGlitter + vec3(0.68, 0.82, 1.0) * moonGlitter;
+  vec3 sunGlintCol = mix(uSunGlowColor, vec3(1.55, 1.38, 1.05), clamp(sunTight * 0.35, 0.0, 0.65));
+  vec3 moonGlintCol = mix(vec3(0.68, 0.82, 1.0), vec3(1.18, 1.28, 1.42), clamp(moonTight * 0.35, 0.0, 0.60));
+  col += sunGlintCol * sunGlitter + moonGlintCol * moonGlitter;
 
   // Organic lacy shoreline foam + rain/wind whitecap flecks + click-ripple crest highlights
   float warp = (n1.x - n2.y) * 0.42 + (n1.y + n2.x) * 0.24;

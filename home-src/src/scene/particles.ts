@@ -130,6 +130,7 @@ uniform vec4 uEnvWeights;
 uniform vec3 uHorizonColor;
 uniform vec3 uSkyMid;
 uniform vec3 uNightWarmTint;
+uniform float uBlueprintMix;
 
 varying vec2 vUv;
 varying vec4 vSeed;
@@ -184,12 +185,13 @@ void main() {
   float shapeMask = mSakura * wSp + mMaple * wAu + mSnow * wWi;
   float rainAtten = 1.0 - uWeather.z * 0.45;
   float diurnalDim = mix(0.42, 0.86, clamp(uEnvWeights.x * 1.2 + 0.1, 0.0, 1.0));
-  float alpha = shapeMask * smoothstep(0.02, 0.22, vSeasonActive) * rainAtten * mix(diurnalDim, 0.78, wWi);
+  float alpha = shapeMask * smoothstep(0.02, 0.22, vSeasonActive) * rainAtten * mix(diurnalDim, 0.78, wWi) * (1.0 - uBlueprintMix * 0.65);
   if (alpha < 0.02) discard;
 
   vec3 baseCol = cSakura * wSp + cMaple * wAu + cSnow * wWi;
   vec3 ambientLit = mix(uSkyMid * 0.48 + uNightWarmTint * 0.18, vec3(0.96), clamp(uEnvWeights.x * 1.1 + 0.12, 0.0, 1.0));
-  gl_FragColor = vec4(baseCol * ambientLit, alpha);
+  vec3 driftCol = mix(baseCol * ambientLit, vec3(0.55, 0.84, 1.0), uBlueprintMix);
+  gl_FragColor = vec4(driftCol, alpha);
 
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -378,6 +380,7 @@ uniform vec3 uHorizonColor;
 uniform vec3 uSkyMid;
 uniform vec3 uNightWarmTint;
 uniform vec4 uEnvWeights;
+uniform float uBlueprintMix;
 
 varying vec2 vUv;
 varying float vAlpha;
@@ -404,15 +407,28 @@ void main() {
     vec3 dayVapor = mix(uHorizonColor, vec3(0.95, 0.97, 1.0), 0.52);
     vec3 nightSteam = mix(uSkyMid * 0.55 + vec3(0.16, 0.20, 0.26), uNightWarmTint * 0.65, 0.48);
     col = mix(nightSteam, dayVapor, dayMix);
+    if (uBlueprintMix > 0.001) {
+      col = mix(col, vec3(0.42, 0.74, 0.98), uBlueprintMix * 0.85);
+      alpha *= (1.0 - uBlueprintMix * 0.55);
+    }
   } else if (vKind < 1.5) {
     vec3 daySmoke = mix(vec3(0.56, 0.55, 0.53), uHorizonColor * 0.90, 0.30);
     vec3 twilightSmoke = mix(uSkyMid * 0.48 + vec3(0.16, 0.17, 0.20), uNightWarmTint * 0.62, 0.42);
     vec3 smokeCol = mix(twilightSmoke, daySmoke, dayMix);
     float flueEmber = (1.0 - smoothstep(0.0, 0.30, vLife)) * clamp(uEnvWeights.y * 0.45 + 0.12, 0.0, 0.85);
     col = smokeCol + uNightWarmTint * (flueEmber * 0.36);
+    if (uBlueprintMix > 0.001) {
+      col = mix(col, vec3(0.45, 0.76, 0.98), uBlueprintMix);
+      alpha *= (1.0 - uBlueprintMix * 0.85);
+    }
   } else {
     col = mix(uHorizonColor * 0.92, uSkyMid * 0.85 + vec3(0.12), 0.35);
+    if (uBlueprintMix > 0.001) {
+      col = mix(col, vec3(0.38, 0.70, 0.96), uBlueprintMix * 0.85);
+      alpha *= (1.0 - uBlueprintMix * 0.65);
+    }
   }
+  if (alpha < 0.006) discard;
 
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
@@ -493,6 +509,7 @@ export function createParticleSystem(
       uHorizonColor: uniforms.uHorizonColor,
       uSkyMid: uniforms.uSkyMid,
       uNightWarmTint: uniforms.uNightWarmTint,
+      uBlueprintMix: uniforms.uBlueprintMix,
     },
     transparent: true,
     depthWrite: false,
@@ -614,6 +631,7 @@ export function createParticleSystem(
       uSkyMid: uniforms.uSkyMid,
       uNightWarmTint: uniforms.uNightWarmTint,
       uEnvWeights: uniforms.uEnvWeights,
+      uBlueprintMix: uniforms.uBlueprintMix,
       uVaporWeights,
     },
     transparent: true,

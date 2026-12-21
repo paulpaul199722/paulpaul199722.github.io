@@ -139,7 +139,7 @@ export function createCameraRig(
   controls.zoomSpeed = 0.85;
   controls.enablePan = false;
   controls.minPolarAngle = 0.28;
-  controls.maxPolarAngle = 1.38;
+  controls.maxPolarAngle = 1.46;
   controls.minDistance = DEFAULT_MIN_DISTANCE;
   controls.maxDistance = 68.0;
 
@@ -742,6 +742,10 @@ export function createCameraRig(
       }
     } else {
       controls.update(safeDt);
+      if (camera.position.y < 1.2) {
+        camera.position.y = 1.2;
+        camera.lookAt(controls.target);
+      }
     }
 
     if (reducedMotion) {

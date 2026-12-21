@@ -446,6 +446,7 @@ uniform vec3 uHorizonColor;
 uniform vec3 uSunGlowColor;
 uniform vec3 uNightWarmTint;
 uniform vec4 uEnvWeights;
+uniform float uBlueprintMix;
 
 varying vec3 vColor;
 varying vec3 vWorldNormal;
@@ -469,6 +470,10 @@ void main() {
   vec3 rimLight = mix(uSkyMid, uSunGlowColor, sunVis) * rim * 0.24;
 
   vec3 col = vColor * (skyFill * (0.45 + 0.55 * dayMask) + sunLight + nightBounce) + rimLight;
+  if (uBlueprintMix > 0.001) {
+    vec3 bpGull = vec3(0.014, 0.048, 0.135) + vec3(0.56, 0.86, 0.98) * (0.28 + 0.72 * clamp(rim * 2.2 + max(N.y, 0.0) * 0.35, 0.0, 1.0));
+    col = mix(col, bpGull, uBlueprintMix);
+  }
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -521,6 +526,7 @@ uniform vec3 uHorizonColor;
 uniform vec3 uSunGlowColor;
 uniform vec3 uNightWarmTint;
 uniform vec4 uEnvWeights;
+uniform float uBlueprintMix;
 
 varying vec3 vColor;
 varying vec3 vWorldNormal;
@@ -571,6 +577,11 @@ void main() {
   vec3 ambient = mix(uHorizonColor * 0.45, uSkyMid * 0.75 + vec3(0.18), clamp(uEnvWeights.x, 0.0, 1.0));
   vec3 lantern = uNightWarmTint * clamp(uEnvWeights.y, 0.0, 1.8) * 0.42;
   vec3 col = albedo * (ambient + uSunGlowColor * ndl * 0.95 * sunVis + lantern) + vec3(spec);
+  if (uBlueprintMix > 0.001) {
+    float kRim = pow(1.0 - max(dot(N, V), 0.0), 2.2);
+    vec3 bpKoi = vec3(0.012, 0.044, 0.125) + vec3(0.56, 0.86, 0.98) * (0.26 + 0.64 * kRim) + vec3(0.92, 0.62, 0.20) * 0.24;
+    col = mix(col, bpKoi, uBlueprintMix);
+  }
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -608,6 +619,7 @@ uniform vec3 uHorizonColor;
 uniform vec3 uNightWarmTint;
 uniform vec4 uEnvWeights;
 uniform float uWaterIrradiance;
+uniform float uBlueprintMix;
 
 varying vec2 vUv;
 
@@ -639,6 +651,10 @@ void main() {
   // Match shoreline foam palette from waterShader.ts + subtle twilight lantern glint
   vec3 foamTint = uHorizonColor * 0.42 + vec3(0.58) * max(uWaterIrradiance, 0.22);
   foamTint += uNightWarmTint * clamp(uEnvWeights.y, 0.0, 1.5) * 0.04;
+  if (uBlueprintMix > 0.001) {
+    foamTint = mix(foamTint, vec3(0.52, 0.82, 1.0), uBlueprintMix);
+    alpha *= mix(1.0, 0.72, uBlueprintMix);
+  }
 
   gl_FragColor = vec4(foamTint, alpha);
   #include <tonemapping_fragment>
@@ -681,6 +697,11 @@ export function createEcologySystem(
   const uWaterIrradiance = { value: 0.34 };
   const uWindStrength = { value: 0.45 };
   const uFlapRateScale = { value: 1.0 };
+  const skyDomeObj = scene.getObjectByName('Sky_Dome') as THREE.Mesh | undefined;
+  const skyBpUniform = (
+    skyDomeObj?.material as THREE.ShaderMaterial | undefined
+  )?.uniforms?.uBlueprintMix as { value: number } | undefined;
+  const uBlueprintMix = skyBpUniform ?? { value: 0.0 };
 
   // 1. CP_Seagull_Flock (10 Desktop / 6 Mobile, 1 draw call, customProgramCacheKey 'cp-seagull-v2')
   const gullGeom = buildSeagullGeometry();
@@ -707,6 +728,7 @@ export function createEcologySystem(
       uSunGlowColor,
       uNightWarmTint,
       uEnvWeights,
+      uBlueprintMix,
     },
     transparent: false,
     depthWrite: true,
@@ -745,6 +767,7 @@ export function createEcologySystem(
       uSunGlowColor,
       uNightWarmTint,
       uEnvWeights,
+      uBlueprintMix,
     },
     transparent: false,
     depthWrite: true,
@@ -773,6 +796,7 @@ export function createEcologySystem(
       uNightWarmTint,
       uEnvWeights,
       uWaterIrradiance,
+      uBlueprintMix,
     },
     transparent: true,
     depthWrite: false,

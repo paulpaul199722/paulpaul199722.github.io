@@ -327,7 +327,7 @@ interface FireworkShellSpec {
 const FIREWORKS_SHELLS: readonly FireworkShellSpec[] = [
   // 0: South Bay opener (warm gold + champagne)
   {
-    origin: [0.8, 8.8, 10.4],
+    origin: [0.8, 7.5, 10.4],
     burstTime: 0.55,
     lifeDur: 3.3,
     speed: 6.4,

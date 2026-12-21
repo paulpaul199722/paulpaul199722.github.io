@@ -105,8 +105,8 @@ void main() {
   vec3 moonD = normalize(uMoonDir);
   float sunDot = max(dot(dir, sunD), 0.0);
   float moonDot = max(dot(dir, moonD), 0.0);
-  float sunVis = smoothstep(-0.14, 0.08, sunD.y);
-  float moonVis = smoothstep(-0.04, 0.14, moonD.y) * smoothstep(0.08, 0.55, nightW);
+  float sunVis = smoothstep(-0.14, 0.06, sunD.y);
+  float moonVis = smoothstep(-0.02, 0.075, moonD.y) * smoothstep(0.08, 0.55, nightW);
 
   if (bpMix < 0.998) {
     // 3-stop architectural diurnal atmospheric gradient + horizon scattering veil
@@ -120,31 +120,31 @@ void main() {
 
     // Physical limb-darkened solar core + warm atmospheric Mie aureole (auto-masked below horizon)
     if (sunVis > 0.002 && aboveH > 0.001) {
-      float sunCorona = pow(sunDot, 220.0) * 1.10 + pow(sunDot, 36.0) * 0.40 + pow(sunDot, 6.0) * 0.16;
-      float sunDiscMask = smoothstep(0.99915, 0.99952, sunDot) * smoothstep(-0.02, 0.05, sunD.y);
-      float sunMu = sqrt(clamp((sunDot - 0.99915) / 0.00085, 0.0, 1.0));
-      vec3 solarCore = mix(uSunGlowColor * 1.25, vec3(1.60, 1.52, 1.38), pow(sunMu, 0.48)) * (0.72 + 0.28 * sunMu);
+      float sunCorona = pow(sunDot, 220.0) * 1.25 + pow(sunDot, 36.0) * 0.48 + pow(sunDot, 6.0) * 0.20;
+      float sunDiscMask = smoothstep(0.99942, 0.99972, sunDot) * smoothstep(-0.015, 0.04, sunD.y);
+      float sunMu = sqrt(clamp((sunDot - 0.99942) / 0.00058, 0.0, 1.0));
+      vec3 solarCore = mix(uSunGlowColor * 1.32, vec3(1.68, 1.56, 1.40), pow(sunMu, 0.46)) * (0.74 + 0.26 * sunMu);
       vec3 sunCol = uSunGlowColor * (sunCorona * sunVis * (1.0 - rainW * 0.48))
-                  + solarCore * (sunDiscMask * 1.45 * (1.0 - rainW * 0.72));
+                  + solarCore * (sunDiscMask * 1.55 * (1.0 - rainW * 0.72));
       sky += sunCol * aboveH;
     }
 
     // Tangent-projected lunar crescent disc + maria tint + delicate silver-blue Mie corona
     if (moonVis > 0.002 && aboveH > 0.001) {
-      float moonHalo = pow(moonDot, 14.0) * 0.14 + pow(moonDot, 96.0) * 0.34;
-      vec3 moonCol = vec3(0.60, 0.76, 0.96) * (moonHalo * (1.0 - rainW * 0.55));
-      if (moonDot > 0.998) {
+      float moonHalo = pow(moonDot, 12.0) * 0.19 + pow(moonDot, 84.0) * 0.46;
+      vec3 moonCol = vec3(0.62, 0.78, 0.98) * (moonHalo * (1.0 - rainW * 0.55));
+      if (moonDot > 0.9985) {
         vec3 mUpRef = abs(moonD.y) > 0.98 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
         vec3 mR = normalize(cross(mUpRef, moonD));
         vec3 mU = cross(moonD, mR);
-        vec2 mP = vec2(dot(dir, mR), dot(dir, mU)) / 0.023;
+        vec2 mP = vec2(dot(dir, mR), dot(dir, mU)) / 0.0165;
         float r2 = dot(mP, mP);
-        float discEdge = smoothstep(1.0, 0.84, r2);
+        float discEdge = 1.0 - smoothstep(0.82, 1.0, r2);
         vec3 mN = vec3(mP, sqrt(max(1.0 - r2, 0.0)));
-        float crescent = smoothstep(-0.08, 0.28, dot(mN, normalize(vec3(0.72, 0.28, 0.63))));
+        float crescent = smoothstep(-0.10, 0.26, dot(mN, normalize(vec3(0.72, 0.28, 0.63))));
         float mare = 0.86 + 0.14 * sin(mP.x * 5.2 + mP.y * 3.7) * cos(mP.y * 4.4 - mP.x * 2.8);
-        vec3 lunarTint = mix(vec3(0.74, 0.83, 0.95), vec3(0.92, 0.95, 1.0), mare);
-        moonCol += lunarTint * (discEdge * (0.09 + 1.12 * crescent) * mare * (1.0 - rainW * 0.72));
+        vec3 lunarTint = mix(vec3(0.78, 0.86, 0.98), vec3(0.98, 0.99, 1.04), mare);
+        moonCol += lunarTint * (discEdge * (0.11 + 1.32 * crescent) * mare * (1.0 - rainW * 0.72));
       }
       sky += moonCol * (moonVis * aboveH);
     }
@@ -187,57 +187,68 @@ void main() {
       }
     }
 
-    // Winter-night northern Aurora Borealis curtain (strict uniform + hemisphere guard)
-    if (uWeather.x > 0.35 && uNightWeight > 0.45 && dir.z < -0.10 && dir.y > 0.06 && bpMix < 0.95) {
+    // Winter-night northern Aurora Borealis curtain (framed cleanly in visible northern horizon-to-mid sky)
+    float auroraBand = 0.0;
+    if (uWeather.x > 0.35 && uNightWeight > 0.45 && dir.z < -0.05 && dir.y > 0.022 && dir.y < 0.34 && bpMix < 0.95) {
       float aGate = smoothstep(0.35, 0.78, snowW)
-                  * smoothstep(0.45, 0.85, nightW)
-                  * smoothstep(-0.12, -0.45, dir.z)
-                  * smoothstep(0.06, 0.14, dir.y);
+                  * smoothstep(0.45, 0.82, nightW)
+                  * smoothstep(0.05, 0.35, -dir.z)
+                  * smoothstep(0.025, 0.058, dir.y)
+                  * (1.0 - smoothstep(0.20, 0.32, dir.y));
+      auroraBand = aGate;
       float aX = dir.x / max(-dir.z, 0.25);
-      float w1 = 0.24 + 0.075 * sin(aX * 2.3 + t * 0.18) + 0.035 * sin(aX * 5.1 - t * 0.27);
-      float w2 = 0.34 + 0.065 * cos(aX * 1.9 - t * 0.14) + 0.025 * sin(aX * 4.3 + t * 0.21);
-      float r1 = 0.55 + 0.45 * sin(aX * 19.0 + 2.2 * sin(aX * 6.0 + t * 0.35) - t * 0.42);
-      float r2 = 0.55 + 0.45 * cos(aX * 15.0 - 1.8 * cos(aX * 4.8 - t * 0.28) + t * 0.33);
+      float w1 = 0.080 + 0.018 * sin(aX * 2.2 + t * 0.18) + 0.009 * sin(aX * 5.0 - t * 0.27);
+      float w2 = 0.138 + 0.016 * cos(aX * 1.9 - t * 0.14) + 0.008 * sin(aX * 4.2 + t * 0.21);
+      float r1 = 0.45 + 0.55 * sin(aX * 22.0 + 2.4 * sin(aX * 5.8 + t * 0.35) - t * 0.42);
+      float r2 = 0.45 + 0.55 * cos(aX * 17.0 - 1.9 * cos(aX * 4.6 - t * 0.28) + t * 0.33);
       float d1 = dir.y - w1;
       float d2 = dir.y - w2;
-      float s1 = smoothstep(-0.02, 0.025, d1) * exp(-max(d1, 0.0) * 6.2) * r1;
-      float s2 = smoothstep(-0.02, 0.025, d2) * exp(-max(d2, 0.0) * 5.5) * r2;
+      float s1 = smoothstep(-0.016, 0.012, d1) * exp(-max(d1, 0.0) * 14.5) * r1;
+      float s2 = smoothstep(-0.016, 0.012, d2) * exp(-max(d2, 0.0) * 13.5) * r2;
       vec3 colEmerald = vec3(0.034, 0.651, 0.319);
       vec3 colCyan = vec3(0.026, 0.658, 0.521);
       vec3 colViolet = vec3(0.219, 0.262, 0.939);
-      vec3 aCol1 = mix(mix(colEmerald, colCyan, smoothstep(0.03, 0.13, d1)), colViolet, smoothstep(0.14, 0.30, d1));
-      vec3 aCol2 = mix(mix(colEmerald, colCyan, smoothstep(0.03, 0.13, d2)), colViolet, smoothstep(0.14, 0.30, d2));
-      float latFade = exp(-aX * aX * 0.06);
-      sky += (aCol1 * s1 + aCol2 * (s2 * 0.65)) * (0.55 * aGate * latFade * (1.0 - rainW * 0.55));
+      vec3 aCol1 = mix(mix(colEmerald, colCyan, smoothstep(0.012, 0.048, d1)), colViolet, smoothstep(0.048, 0.105, d1));
+      vec3 aCol2 = mix(mix(colCyan, colViolet, smoothstep(0.010, 0.055, d2)), colViolet * 1.15, smoothstep(0.055, 0.105, d2));
+      float latFade = exp(-aX * aX * 0.055);
+      sky += (aCol1 * s1 + aCol2 * (s2 * 0.80)) * (0.78 * aGate * latFade * (1.0 - rainW * 0.55));
     }
 
-    // Drifting volumetric-look 3-octave FBM cloud deck (elev > 0.04)
-    if (dir.y > 0.035) {
+    // Drifting sculpted 3-octave FBM cloud deck (visible down to horizon ridge dir.y > 0.012)
+    if (dir.y > 0.012) {
       vec2 cUv = dir.xz / (dir.y + 0.18);
       vec2 drift = uWindDir * (t * (0.011 + 0.013 * windW));
-      float cover = clamp(uCloudCover + rainW * 0.20, 0.18, 0.88);
-      float n0 = fbm3(cUv * 0.42 + drift);
-      float nWisp = vnoise(cUv * 1.48 - drift * 1.55);
-      float thresh = mix(0.60, 0.26, clamp((cover - 0.18) / 0.70, 0.0, 1.0));
-      float dens = smoothstep(thresh, thresh + mix(0.20, 0.30, rainW), n0 * 0.82 + nWisp * 0.18);
+      float cover = clamp(uCloudCover + rainW * 0.22, 0.18, 0.90);
+      float n0 = fbm3(cUv * 0.58 + drift);
+      float nWisp = vnoise(cUv * 1.85 - drift * 1.55);
+      float thresh = mix(0.50, 0.22, clamp((cover - 0.18) / 0.72, 0.0, 1.0));
+      float dens = smoothstep(thresh, thresh + mix(0.14, 0.22, rainW), n0 * 0.80 + nWisp * 0.20);
       if (dens > 0.002) {
-        vec2 lOff = (nightW > 0.5 ? moonD.xz : sunD.xz) * 0.16;
-        float edgeLit = clamp((n0 - fbm2((cUv + lOff) * 0.42 + drift)) * 2.8 + 0.55, 0.0, 1.0);
-        float lowSun = smoothstep(-0.08, 0.12, sunD.y) * (1.0 - smoothstep(0.22, 0.55, sunD.y));
-        float mie = pow(sunDot, 5.0) * 0.60 + pow(sunDot, 18.0) * 0.85;
+        vec2 lOff = (nightW > 0.5 ? moonD.xz : sunD.xz) * 0.18;
+        float edgeLit = clamp((n0 - fbm2((cUv + lOff) * 0.58 + drift)) * 3.6 + 0.50, 0.0, 1.0);
+        float lowSun = smoothstep(-0.08, 0.10, sunD.y) * (1.0 - smoothstep(0.22, 0.55, sunD.y));
+        float twilightW = smoothstep(0.18, 0.50, nightW) * (1.0 - smoothstep(0.72, 0.90, nightW));
+        float mie = pow(sunDot, 5.0) * 0.72 + pow(sunDot, 18.0) * 1.05;
 
-        vec3 dayTop = mix(vec3(0.94, 0.95, 0.97), uSunGlowColor * 1.05, lowSun * 0.75);
-        vec3 dayCloud = mix(uSkyMid * 0.68, dayTop, edgeLit) * mix(1.0, 0.54, rainW);
-        vec3 mieTint = mix(uSunGlowColor, vec3(1.0, 0.36, 0.18), lowSun * 0.48);
-        dayCloud += mieTint * (lowSun * 0.24 * edgeLit + mie * (0.28 + 0.42 * lowSun) * (0.45 + 0.55 * edgeLit))
-                  * sunVis * (1.0 - rainW * 0.60);
+        // Crisp sunlit ivory cumulus by noon; luminous amber-peach Mie clouds at Golden Hour; dark slate strata in Storm
+        vec3 dayBase = mix(uSkyMid * 0.62, vec3(0.36, 0.22, 0.28), lowSun * 0.58);
+        vec3 dayTop = mix(vec3(1.06, 1.05, 1.03), uSunGlowColor * 1.24, lowSun * 0.82);
+        vec3 dayCloud = mix(dayBase, dayTop, edgeLit);
+        vec3 stormStrata = mix(vec3(0.06, 0.08, 0.13), uHorizonColor * 0.78 + vec3(0.14, 0.16, 0.22), edgeLit * (0.45 + 0.55 * nWisp));
+        dayCloud = mix(dayCloud, stormStrata, rainW * 0.82);
+        vec3 mieTint = mix(uSunGlowColor, vec3(1.08, 0.42, 0.20), lowSun * 0.50);
+        dayCloud += mieTint * (lowSun * 0.32 * edgeLit + mie * (0.34 + 0.52 * lowSun) * (0.45 + 0.55 * edgeLit))
+                  * sunVis * (1.0 - rainW * 0.65);
 
-        vec3 nightCloud = uSkyZenith * 0.88 + uSkyMid * (0.22 * edgeLit);
-        nightCloud += vec3(0.36, 0.50, 0.78) * (0.22 + 0.78 * edgeLit)
-                    * (0.28 + pow(moonDot, 8.0) * 0.95) * moonVis * (1.0 - rainW * 0.55);
+        // Twilight warm coral-gold underlit rims against deep indigo; Night silver-indigo moonlit edges
+        vec3 nightBody = mix(uSkyZenith * 0.44, uSkyMid * 0.82, edgeLit * 0.65);
+        vec3 twiRim = mix(vec3(0.86, 0.38, 0.24), uNightWarmTint * 0.95, edgeLit) * (0.28 + 0.72 * edgeLit) * (1.0 - rainW * 0.58);
+        vec3 moonRim = vec3(0.52, 0.72, 1.0) * (0.24 + 0.88 * edgeLit) * (0.42 + pow(moonDot, 6.0) * 1.15) * moonVis * (1.0 - rainW * 0.52);
+        vec3 nightCloud = nightBody + twiRim * (twilightW * 0.44) + moonRim * 0.48;
+        nightCloud = mix(nightCloud, mix(vec3(0.05, 0.07, 0.12), uSkyMid * 0.68 + vec3(0.12, 0.14, 0.18), edgeLit * (0.40 + 0.60 * nWisp)), rainW * 0.78);
 
-        vec3 cloudCol = mix(dayCloud, nightCloud, smoothstep(0.10, 0.72, nightW));
-        float cloudAlpha = dens * smoothstep(0.04, 0.22, dir.y) * mix(0.76, 0.90, rainW);
+        vec3 cloudCol = mix(dayCloud, nightCloud, smoothstep(0.12, 0.68, nightW));
+        float cloudAlpha = dens * smoothstep(0.014, 0.068, dir.y) * mix(0.80, 0.92, rainW) * (1.0 - auroraBand * 0.34);
         sky = mix(sky, cloudCol, cloudAlpha);
       }
     }
@@ -279,30 +290,38 @@ void main() {
       sky = mix(sky, farTint, farMask);
       sky = mix(sky, nearTint, nearMask);
 
-      if (nightW > 0.35 && dir.y > 0.001 && dir.y < 0.020) {
-        float cityBand = smoothstep(0.001, 0.006, dir.y) * smoothstep(0.019, 0.006, dir.y);
-        float citySparkle = 0.55 + 0.45 * sin(az * 29.0 + 1.3) * cos(az * 53.0 - 0.7);
-        float cityGlow = clamp(uEnvWeights.y * 0.075, 0.0, 0.13) * smoothstep(0.35, 0.80, nightW);
-        sky += uNightWarmTint * (max(farMask, nearMask) * cityBand * citySparkle * cityGlow);
+      if (nightW > 0.35 && dir.y > 0.001 && dir.y < 0.018) {
+        // Discrete twinkling HK harbour shoreline pinpoint clusters (zero continuous peach stripe)
+        vec2 cityGrid = vec2(az * 135.0, dir.y * 420.0);
+        vec2 cCell = floor(cityGrid);
+        vec2 cF = fract(cityGrid) - 0.5;
+        float cRnd = hash21(cCell);
+        float cCluster = pow(0.5 + 0.5 * sin(az * 7.0 + 1.1) * cos(az * 13.0 - 0.6), 2.5);
+        float cDot = (1.0 - smoothstep(0.06, 0.36, length(cF))) * pow(cRnd, 4.5) * step(0.62, cRnd);
+        float cTwinkle = 0.72 + 0.28 * sin(t * (1.8 + cRnd * 3.0) + cRnd * 62.83);
+        float cityBand = smoothstep(0.001, 0.004, dir.y) * (1.0 - smoothstep(0.004, 0.016, dir.y));
+        float cityGlow = clamp(uEnvWeights.y * 0.28, 0.0, 0.45) * smoothstep(0.35, 0.80, nightW);
+        vec3 cityTint = mix(uNightWarmTint, vec3(0.95, 0.96, 1.0), step(0.86, cRnd) * 0.45);
+        sky += cityTint * (max(farMask, nearMask) * cityBand * cCluster * cDot * cTwinkle * cityGlow);
       }
     }
 
     if (bpMix > 0.004) {
-      float crestFW = max(dirYFW * 1.25, 0.0016);
+      float crestFW = max(dirYFW * 1.15, 0.0008);
       bpRidgeLine = (1.0 - smoothstep(0.0, crestFW, abs(dir.y - farH))) * smoothstep(0.004, 0.012, dir.y);
     }
   }
 
-  // Smooth Architectural Blueprint drafting sky with branch-cut-free fwidth celestial arcs
+  // Smooth Architectural Blueprint drafting sky with razor-thin branch-cut-free fwidth celestial hairlines
   if (bpMix > 0.004) {
     vec3 bpSky = mix(BP_HORIZON, BP_ZENITH, pow(elev, 0.75));
     float latWave = sin(12.0 * asin(clamp(dir.y, -0.9999, 0.9999)));
-    float latLine = (1.0 - smoothstep(0.0, max(fwidth(latWave) * 1.15, 0.018), abs(latWave)))
-                  * smoothstep(0.008, 0.03, dir.y) * smoothstep(0.995, 0.96, dir.y);
+    float latLine = (1.0 - smoothstep(0.0, max(fwidth(latWave) * 1.15, 0.0025), abs(latWave)))
+                  * smoothstep(0.008, 0.03, dir.y) * (1.0 - smoothstep(0.96, 0.995, dir.y));
     float lonWave = sin(6.0 * az);
-    float lonLine = (1.0 - smoothstep(0.0, max(fwidth(lonWave) * 1.15, 0.015), abs(lonWave)))
-                  * smoothstep(0.96, 0.78, dir.y) * smoothstep(0.006, 0.025, dir.y);
-    float bpArc = max(max(latLine, lonLine) * 0.16, bpRidgeLine * 0.28);
+    float lonLine = (1.0 - smoothstep(0.0, max(fwidth(lonWave) * 1.15, 0.0022), abs(lonWave)))
+                  * (1.0 - smoothstep(0.78, 0.96, dir.y)) * smoothstep(0.006, 0.025, dir.y);
+    float bpArc = max(max(latLine, lonLine) * 0.13, bpRidgeLine * 0.14);
     bpSky += vec3(0.42, 0.68, 0.96) * bpArc;
     sky = mix(sky, bpSky, bpMix);
   }

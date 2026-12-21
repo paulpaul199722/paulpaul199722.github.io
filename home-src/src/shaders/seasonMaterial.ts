@@ -30,6 +30,8 @@ const LIGHTMAPPED_FRAG_PARS = /* glsl */ `
 uniform float uTime;
 uniform vec3 uDaySkyTint;
 uniform vec3 uNightWarmTint;
+uniform vec3 uHorizonColor;
+uniform vec3 uSkyMid;
 uniform vec4 uEnvWeights;
 uniform vec4 uWeather;
 uniform vec4 uMeltZones[ 6 ];
@@ -64,6 +66,7 @@ float cpPuddleFbm( vec2 p ) {
 
 function buildSeasonColorFragment(isTerrain: boolean): string {
   const wallDamp = isTerrain ? '0.90' : '0.93';
+  const puddleGain = isTerrain ? '1.0' : '0.72';
   return /* glsl */ `
 #include <color_fragment>
 float cpSnowMask = 0.0;
@@ -88,9 +91,10 @@ if ( uRainWetness > 0.004 ) {
   float cpNoSnow = 1.0 - smoothstep( 0.12, 0.30, cpSnowMask );
   float cpFlat = smoothstep( 0.65, 0.88, vCpWorldNormal.y );
   float cpFbm = cpPuddleFbm( vCpWorldPos.xz );
-  cpPuddleMask = clamp( cpFlat * ( 0.35 + 0.65 * smoothstep( 0.44, 0.72, cpFbm ) ) * cpNoSnow, 0.0, 1.0 );
+  float cpPool = smoothstep( 0.44, 0.66, cpFbm );
+  cpPuddleMask = clamp( cpFlat * ( 0.18 + 0.82 * cpPool ) * cpNoSnow * ${puddleGain}, 0.0, 1.0 );
   float cpWallDamp = smoothstep( 0.20, 0.65, vCpWorldNormal.y ) * ( 1.0 - cpFlat ) * cpNoSnow;
-  diffuseColor.rgb *= mix( 1.0, 0.78, cpPuddleMask * uRainWetness );
+  diffuseColor.rgb *= mix( 1.0, 0.62, cpPuddleMask * uRainWetness );
   diffuseColor.rgb *= mix( 1.0, ${wallDamp}, cpWallDamp * uRainWetness );
 }
 `;
@@ -103,7 +107,7 @@ if ( uWeather.x > 0.004 ) {
   roughnessFactor = mix( roughnessFactor, 0.84, cpSnowMask );
 }
 if ( uRainWetness > 0.004 ) {
-  roughnessFactor = mix( roughnessFactor, 0.16, cpPuddleMask * uRainWetness );
+  roughnessFactor = mix( roughnessFactor, 0.08, cpPuddleMask * uRainWetness );
 }
 `;
 }
@@ -146,6 +150,16 @@ const CYCLES_AOMAP_MODULATION = /* glsl */ `
 `;
 
 const LIGHTMAPPED_BLUEPRINT_OPAQUE = /* glsl */ `
+if ( uRainWetness > 0.004 && cpPuddleMask > 0.004 && uBlueprintMix < 0.995 ) {
+  vec3 cpWetN = normalize( vCpWorldNormal );
+  if ( !gl_FrontFacing ) cpWetN = -cpWetN;
+  vec3 cpWetV = normalize( cameraPosition - vCpWorldPos );
+  float cpWetF = pow( 1.0 - max( dot( cpWetN, cpWetV ), 0.0 ), 3.2 );
+  float cpRainRip = 0.90 + 0.10 * sin( vCpWorldPos.x * 11.0 + uTime * 5.2 ) * cos( vCpWorldPos.z * 11.0 - uTime * 4.6 );
+  vec3 wetSkyRefl = mix( uHorizonColor, uSkyMid, 0.35 ) * ( 0.55 + 0.65 * cpWetF );
+  vec3 wetWarmRefl = uNightWarmTint * cpWarmLm * ( 0.85 + 0.90 * cpWetF ) * clamp( uEnvWeights.y, 0.25, 1.8 );
+  outgoingLight += ( wetSkyRefl * 0.42 + wetWarmRefl * 0.52 ) * cpRainRip * cpPuddleMask * uRainWetness * ( 1.0 - uBlueprintMix );
+}
 if ( uBlueprintMix > 0.001 ) {
   vec3 bpN = normalize( vCpWorldNormal );
   if ( !gl_FrontFacing ) bpN = -bpN;
@@ -184,7 +198,7 @@ if ( uBlueprintMix > 0.001 ) {
   float yLine = ( 1.0 - smoothstep( 0.0, max( fwidth( yS ), 1e-4 ) * 1.35, abs( fract( yS - 0.5 ) - 0.5 ) ) )
               * ( 1.0 - smoothstep( 0.92, 0.99, abs( bpN.y ) ) );
   float fresnelChalk = smoothstep( 0.22, 0.78, pow( 1.0 - clamp( abs( dot( bpN, bpV ) ), 0.0, 1.0 ), 2.6 ) ) * 0.80;
-  float lmGold = clamp( uBpAccent * 0.55, 0.0, 1.0 );
+  float lmGold = clamp( uBpAccent * 0.30, 0.0, 1.0 );
   vec3 bpCol = bpPaper
              + vec3( 0.56, 0.86, 0.98 ) * clamp( yLine * 0.58 + fresnelChalk, 0.0, 1.0 )
              + vec3( 0.92, 0.58, 0.16 ) * ( lmGold * ( 0.35 + 0.45 * fresnelChalk ) );
@@ -249,6 +263,8 @@ function patchLightmappedMaterial(
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uDaySkyTint = uniforms.uDaySkyTint;
     shader.uniforms.uNightWarmTint = uniforms.uNightWarmTint;
+    shader.uniforms.uHorizonColor = uniforms.uHorizonColor;
+    shader.uniforms.uSkyMid = uniforms.uSkyMid;
     shader.uniforms.uEnvWeights = uniforms.uEnvWeights;
     shader.uniforms.uWeather = uniforms.uWeather;
     shader.uniforms.uMeltZones = uniforms.uMeltZones;
