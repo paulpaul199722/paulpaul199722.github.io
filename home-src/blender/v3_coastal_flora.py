@@ -1,9 +1,12 @@
-"""V3 Wave 2 Worker #8 (`v3-bld-coastal-flora`) — Onsen Cliff Waterfall, 2 Offshore Sea Stacks & Coastal Flora.
+"""V3/V4 Coastal Flora & Continuous Onsen Thermal Stream (`v3_coastal_flora.py`).
 
 Exposes `build_coastal_flora(contract=None) -> list[bpy.types.Object]` strictly matching
-`home-src/research/v3-02-blender-v3.md` §3 (`<= 3,500` tris total, `+1` net GLB draw call):
-  1. JP Onsen Thermal Cliff Waterfall: `Cliff_V3_Waterfall_Chute` (`Mat_Basalt_Plinth`) &
-     `Mesh_Onsen_Waterfall` (`Mat_Water_Onsen`, `Col_Glass`, `8x12` = 192 tris, exact `[0..1]^2` UV0).
+`home-src/research/v3-02-blender-v3.md` §3 and `home-src/research/v4-04-blender-v4.md` §1
+(`<= 3,500` tris total, `+0` V4 draw calls):
+  1. Continuous Rotenburo-to-Waterfall Thermal Stream: `Cliff_V3_Waterfall_Chute`
+     (`Mat_Basalt_Plinth`: stepped basalt spillway bed, cliff corbel & 10 staggered kerbs),
+     6 mossy kerb cushions + Carved Granite Water-Frog (`Props_V3_Coastal_Enamel`), and
+     `Mesh_Onsen_Waterfall` (`Mat_Water_Onsen`, `Col_Glass`, `8x20` = 320 tris, exact UV0).
   2. Two Offshore Coastal Sea-Stack Islets (`R > 24.5m`, `d_junk > 4.7m`, dipping to `bz = -1.60m`):
      - NW Sea Stack `B(-24.50, +12.50, 0.0)` with miniature vermilion torii & gnarled coastal pine.
      - NE Sea Stack `B(+6.80, +23.60, 0.0)` with stacked stone cairn & warm amber solar seamark.
@@ -49,6 +52,8 @@ HEX_LICHEN_SHADE = "#566547"
 HEX_CAMELLIA_LEAF = "#3F5C3D"
 HEX_BLOSSOM_PINK = "#E8C4C0"
 HEX_BLOSSOM_IVORY = "#F2E9DB"
+HEX_GRANITE_DORSAL = "#8F918D"
+HEX_GRANITE_BELLY = "#6E726C"
 
 # Audited 8 coastal moss terrace sites from v3-02-blender-v3.md §3.3:
 # (id, label, x, y, tier_z, yaw, rx_fit, ry_fit, seed)
@@ -248,28 +253,145 @@ def _ridge_wall_x(y: float, z: float) -> float:
     return -12.668 - 0.694444 * (y - 0.35) - 0.258 * max(0.0, 1.65 - z)
 
 
+def _paver_xmin(y: float) -> float:
+    """Western boundary X of Plinth_Tier_Pavers (z = 1.650m) along the West Onsen cliff."""
+    return -12.6451 - 0.694444 * (y - 0.35)
+
+
+def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _stream_half_width(bx: float) -> float:
+    """Smooth half-width widening 0.21m (at x=-10.16) -> 0.31m (at x=-13.12)."""
+    t = max(0.0, min(1.0, (-10.16 - bx) / 2.96))
+    return 0.21 + 0.10 * _smoothstep(0.0, 1.0, t)
+
+
+def _kerb_inner_y(bx: float, side: float) -> float:
+    """Inner kerb clear edge flaring from y in [0.13, 0.57] (0.44m) to [0.04, 0.66] (0.62m)."""
+    t = max(0.0, min(1.0, (-10.14 - bx) / 2.36))
+    hw_clear = 0.22 + 0.09 * _smoothstep(0.0, 1.0, t)
+    return 0.35 + side * hw_clear
+
+
+# 10 staggered faceted volcanic basalt kerb blocks (5 south, 5 north):
+# (side, x0_west, x1_east, y_out_west, y_out_east, z_top, seed)
+STREAM_KERB_SPECS: tuple[tuple[float, float, float, float, float, float, int], ...] = (
+    # South flank (side = -1.0; narrows to y >= +0.02 at east end to clear Yukimi-doro W)
+    (-1.0, -10.560, -10.138, +0.022, +0.028, 1.852, 201),
+    (-1.0, -11.055, -10.570, -0.020, +0.014, 1.822, 203),
+    (-1.0, -11.535, -11.065, -0.038, -0.024, 1.805, 205),
+    (-1.0, -11.975, -11.545, -0.038, -0.038, 1.830, 207),
+    (-1.0, -12.368, -11.985, -0.034, -0.038, 1.792, 209),
+    # North flank (side = +1.0; N3 widens to y=+0.835 at z_top=1.783 for Water-Frog seat)
+    (+1.0, -10.655, -10.138, +0.678, +0.674, 1.855, 211),
+    (+1.0, -11.175, -10.665, +0.732, +0.688, 1.818, 213),
+    (+1.0, -11.735, -11.185, +0.835, +0.835, 1.783, 215),
+    (+1.0, -12.155, -11.745, +0.740, +0.740, 1.826, 217),
+    (+1.0, -12.555, -12.165, +0.740, +0.740, 1.788, 219),
+)
+
+
+def _add_kerb_block(
+    bm: bmesh.types.BMesh,
+    side: float,
+    x0: float,
+    x1: float,
+    y_out0: float,
+    y_out1: float,
+    z_top: float,
+    seed: int,
+) -> None:
+    """Build a closed-manifold 6-sided hand-hewn volcanic basalt kerb block at z_bot=1.6525m."""
+    z_bot = 1.6525
+    yi0, yi1 = _kerb_inner_y(x0, side), _kerb_inner_y(x1, side)
+    y_mid0 = 0.52 * y_out0 + 0.48 * yi0
+    y_mid1 = 0.52 * y_out1 + 0.48 * yi1
+    ch = min(0.040, (0.12 + 0.04 * abs(math.sin(seed * 1.37))) * (x1 - x0))
+    # Strictly convex CCW 6-gon with chamfered quarry-hewn outer ends (zero collinear edges)
+    if side < 0.0:
+        bot_xy = [
+            (x0, yi0),
+            (x0, y_mid0),
+            (x0 + ch, y_out0),
+            (x1 - ch, y_out1),
+            (x1, y_mid1),
+            (x1, yi1),
+        ]
+    else:
+        bot_xy = [
+            (x0, yi0),
+            (x1, yi1),
+            (x1, y_mid1),
+            (x1 - ch, y_out1),
+            (x0 + ch, y_out0),
+            (x0, y_mid0),
+        ]
+    cx = sum(p[0] for p in bot_xy) / len(bot_xy)
+    cy = sum(p[1] for p in bot_xy) / len(bot_xy)
+    r_bot = [bm.verts.new((px, py, z_bot)) for px, py in bot_xy]
+    r_top: list[bmesh.types.BMVert] = []
+    for px, py in bot_xy:
+        dx, dy = px - cx, py - cy
+        dlen = math.hypot(dx, dy)
+        inset = min(0.009, 0.18 * dlen) if dlen > 1e-5 else 0.0
+        scale = (dlen - inset) / dlen if dlen > 1e-5 else 1.0
+        r_top.append(bm.verts.new((cx + dx * scale, cy + dy * scale, z_top)))
+
+    n = len(r_bot)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((r_bot[i], r_bot[j], r_top[j], r_top[i]))
+    f_bot = bm.faces.new(list(reversed(r_bot)))
+    f_top = bm.faces.new(r_top)
+    bm.normal_update()
+    bmesh.ops.triangulate(bm, faces=[f_bot, f_top], quad_method="BEAUTY", ngon_method="EAR_CLIP")
+
+
 def _add_cliff_spill_corbel(bm: bmesh.types.BMesh) -> None:
-    """Sculpt cantilevered volcanic basalt spill trough & cliff corbel for Mesh_Onsen_Waterfall."""
-    ys = (0.030, 0.14, 0.35, 0.56, 0.670)
+    """Unified closed-manifold stepped basalt spillway bed (x=-10.135..-13.155) & cliff corbel."""
+    u_slices = (0.0, 0.20, 0.50, 0.80, 1.0)
     prof_rings: list[list[bmesh.types.BMVert]] = []
-    for yi, y in enumerate(ys):
-        xr_top = _ridge_wall_x(y, 1.58) - 0.024
-        xr_mid = _ridge_wall_x(y, 1.18) - 0.024
-        xr_bot = _ridge_wall_x(y, 0.72) - 0.024
+    for yi, us in enumerate(u_slices):
+        s_u = 2.0 * us - 1.0
         is_edge = yi in (0, 4)
-        z_top = 1.560 if not is_edge else 1.570
+
+        def _y_at(bx: float) -> float:
+            hw = _stream_half_width(bx)
+            if bx >= -12.50:
+                hw_k = abs(_kerb_inner_y(bx, 1.0) - 0.35) - 0.004
+                return 0.35 + s_u * min(hw + 0.005, hw_k)
+            pad = 0.008 if bx < -12.95 else 0.006
+            return 0.35 + s_u * (hw + pad)
+
+        y_lip = 0.35 + s_u * 0.320  # Matches exact V3 outer corbel y in [0.030, 0.670]
+        xr_rim = _ridge_wall_x(y_lip, 1.65) - 0.024
+        x_rim = min(-12.46, xr_rim)  # Strictly outside retaining wall & directly above xr_rim
+        xr_mid = _ridge_wall_x(y_lip, 1.18) - 0.024
+        xr_bot = _ridge_wall_x(y_lip, 0.72) - 0.024
+        z_lip = 1.552 if not is_edge else 1.556
         x_lip = -13.155 if not is_edge else -13.135
         x_nose = -13.095 if not is_edge else -13.055
-        x_foot = min(xr_bot - 0.08, -13.02 if y > 0.24 else -12.88)
+        x_foot = min(xr_bot - 0.08, -13.02 if y_lip > 0.24 else -12.88)
+        z_rim_top = 1.662 if y_lip > 0.45 else 1.668
         pts = (
-            (xr_bot, y, 0.715),
-            (x_foot, y, 0.715),
-            (x_foot - 0.07, y, 1.14),
-            (x_nose, y, 1.44),
-            (x_lip, y, z_top - 0.03),
-            (x_lip + 0.04, y, z_top),
-            (xr_top, y, 1.615 if is_edge else 1.602),
-            (xr_mid, y, 1.18),
+            (xr_bot, y_lip, 0.715),
+            (x_foot, y_lip, 0.715),
+            (x_foot - 0.07, y_lip, 1.14),
+            (x_nose, y_lip, 1.44),
+            (x_lip, y_lip, z_lip - 0.03),
+            (x_lip + 0.04, y_lip, z_lip),
+            (x_rim, _y_at(x_rim), z_rim_top),
+            (-11.500, _y_at(-11.500), 1.685),
+            (-10.550, _y_at(-10.550), 1.698),
+            (-10.135, _y_at(-10.135), 1.765),
+            (-10.135, _y_at(-10.135), 1.6525),
+            (-10.550, _y_at(-10.550), 1.6525),
+            (-11.500, _y_at(-11.500), 1.6525),
+            (x_rim, _y_at(x_rim), 1.6525),
+            (xr_mid, y_lip, 1.18),
         )
         prof_rings.append([bm.verts.new(p) for p in pts])
 
@@ -286,16 +408,14 @@ def _add_cliff_spill_corbel(bm: bmesh.types.BMesh) -> None:
 
 
 def _build_waterfall_chute(col_props: bpy.types.Collection) -> bpy.types.Object:
-    """Build Cliff_V3_Waterfall_Chute (Mat_Basalt_Plinth, Col_Props, ~340 tris)."""
+    """Build Cliff_V3_Waterfall_Chute (Mat_Basalt_Plinth, Col_Props, stepped bed + 10 kerbs + corbel)."""
     bm = bmesh.new()
     _add_cliff_spill_corbel(bm)
 
-    # Upper basalt overflow notch apron seated cleanly +3mm atop Plinth_Tier_Pavers (z = 1.650m)
-    _add_faceted_column(
-        bm, (-12.50, 0.35), 0.16, 0.28,
-        ((1.653, 1.0, 0.0, 0.0), (1.696, 0.88, -0.02, 0.0)),
-        sides=6, yaw=-0.58, seed=7, jitter_amp=0.08,
-    )
+    # 10 staggered faceted volcanic basalt kerb blocks (5 south, 5 north) flanking the runoff trough
+    for side, x0, x1, y_out0, y_out1, z_top, sd in STREAM_KERB_SPECS:
+        _add_kerb_block(bm, side, x0, x1, y_out0, y_out1, z_top, sd)
+
     # South wet flanking cliff cheek boulders (y <= +0.02, cleanly clearing water y >= +0.04 & retaining wall)
     _add_faceted_column(
         bm, (-12.88, -0.06), 0.13, 0.075,
@@ -303,25 +423,25 @@ def _build_waterfall_chute(col_props: bpy.types.Collection) -> bpy.types.Object:
         sides=6, yaw=-0.52, seed=13, jitter_amp=0.08,
     )
     _add_faceted_column(
-        bm, (-12.46, 0.06), 0.12, 0.095,
-        ((1.653, 1.0, 0.0, 0.0), (1.742, 0.74, 0.0, 0.0)),
-        sides=6, yaw=0.25, seed=19, jitter_amp=0.09,
+        bm, (-12.60, -0.07), 0.10, 0.070,
+        ((1.22, 0.92, 0.0, 0.0), (1.66, 0.96, 0.0, 0.0), (1.745, 0.72, 0.0, 0.0)),
+        sides=5, yaw=0.18, seed=19, jitter_amp=0.08,
     )
     _add_faceted_column(
         bm, (-12.94, -0.11), 0.11, 0.075,
         ((0.704, 0.96, 0.0, 0.0), (0.98, 0.90, 0.0, 0.0), (1.18, 0.66, 0.0, 0.0)),
         sides=5, yaw=-0.30, seed=21, jitter_amp=0.08,
     )
-    # North wet flanking cliff cheek boulders (y >= +0.69, cleanly clearing water y <= +0.66 & retaining wall)
+    # North wet flanking cliff cheek boulders (y >= +0.71, cleanly clearing water y <= +0.66 & retaining wall)
     _add_faceted_column(
         bm, (-13.34, 0.79), 0.11, 0.075,
         ((0.704, 0.94, 0.0, 0.0), (1.18, 1.02, 0.0, 0.0), (1.58, 0.98, 0.01, 0.0), (1.74, 0.72, 0.02, 0.0)),
         sides=6, yaw=-0.55, seed=29, jitter_amp=0.08,
     )
     _add_faceted_column(
-        bm, (-12.82, 0.75), 0.13, 0.095,
-        ((1.653, 1.0, 0.0, 0.0), (1.738, 0.72, 0.0, 0.0)),
-        sides=6, yaw=-0.30, seed=31, jitter_amp=0.09,
+        bm, (-12.78, 0.81), 0.10, 0.078,
+        ((1.6525, 1.0, 0.0, 0.0), (1.748, 0.72, 0.0, 0.0)),
+        sides=6, yaw=-0.30, seed=31, jitter_amp=0.08,
     )
     _add_faceted_column(
         bm, (-13.40, 0.80), 0.11, 0.075,
@@ -331,22 +451,112 @@ def _build_waterfall_chute(col_props: bpy.types.Collection) -> bpy.types.Object:
     return ck.bmesh_to_object(bm, "Cliff_V3_Waterfall_Chute", "Mat_Basalt_Plinth", col_props, uv_scale=0.55)
 
 
+def _add_water_frog(bm_enamel: bmesh.types.BMesh) -> None:
+    """Sculpt Carved Granite Water-Frog (Kaeru, 52 tris) at B(-11.45, +0.76, 1.785), yaw=-2.10 rad."""
+    origin = Vector((-11.45, +0.76, 1.785))
+    yaw = -2.10
+    ca, sa = math.cos(yaw), math.sin(yaw)
+
+    def _to_world(lx: float, ly: float, lz: float) -> Vector:
+        return Vector((origin.x + lx * ca - ly * sa, origin.y + lx * sa + ly * ca, origin.z + lz))
+
+    # 4 longitudinal cross-sections x 7 CCW verts (0.11 x 0.09 x 0.075m):
+    # [bot_R, flank_R, brow_R, dorsal_mid, brow_L, flank_L, bot_L]
+    rings_local = (
+        # Ring 0: rounded crouched rump (x = -0.055)
+        ((-0.055, -0.018, 0.000), (-0.055, -0.025, 0.016), (-0.055, -0.014, 0.030),
+         (-0.055,  0.000, 0.034), (-0.055, +0.014, 0.030), (-0.055, +0.025, 0.016), (-0.055, +0.018, 0.000)),
+        # Ring 1: twin folded hind haunches (y=+-0.045) + arched mossy back (x = -0.016)
+        ((-0.016, -0.030, 0.000), (-0.016, -0.045, 0.036), (-0.016, -0.024, 0.058),
+         (-0.016,  0.000, 0.068), (-0.016, +0.024, 0.058), (-0.016, +0.045, 0.036), (-0.016, +0.030, 0.000)),
+        # Ring 2: twin raised brow ridges (z=0.075, valley z=0.062) + tucked forefeet (x = +0.026)
+        ((+0.026, -0.022, 0.000), (+0.026, -0.034, 0.038), (+0.026, -0.021, 0.075),
+         (+0.026,  0.000, 0.062), (+0.026, +0.021, 0.075), (+0.026, +0.034, 0.038), (+0.026, +0.022, 0.000)),
+        # Ring 3: blunt carved granite snout (x = +0.055)
+        ((+0.055, -0.012, 0.014), (+0.055, -0.017, 0.028), (+0.055, -0.010, 0.042),
+         (+0.055,  0.000, 0.044), (+0.055, +0.010, 0.042), (+0.055, +0.017, 0.028), (+0.055, +0.012, 0.014)),
+    )
+    bm_rings = [[bm_enamel.verts.new(_to_world(*p)) for p in ring] for ring in rings_local]
+    n_v = len(bm_rings[0])
+    dorsal_f, belly_f, moss_f = [], [], []
+    for k in range(len(bm_rings) - 1):
+        r0, r1 = bm_rings[k], bm_rings[k + 1]
+        for i in range(n_v):
+            j = (i + 1) % n_v
+            f = bm_enamel.faces.new((r0[i], r0[j], r1[j], r1[i]))
+            if i in (0, 5, 6):
+                belly_f.append(f)
+            elif k in (0, 1) and i in (2, 3):
+                moss_f.append(f)
+            else:
+                dorsal_f.append(f)
+    f_rump = bm_enamel.faces.new(list(reversed(bm_rings[0])))
+    f_snout = bm_enamel.faces.new(bm_rings[-1])
+    bm_enamel.normal_update()
+    res_caps = bmesh.ops.triangulate(bm_enamel, faces=[f_rump, f_snout], quad_method="BEAUTY", ngon_method="EAR_CLIP")
+    _paint_faces(bm_enamel, dorsal_f + res_caps["faces"], HEX_GRANITE_DORSAL)
+    _paint_faces(bm_enamel, belly_f, HEX_GRANITE_BELLY)
+    _paint_faces(bm_enamel, moss_f, HEX_MOSS_MAIN)
+
+
+def _add_stream_moss_and_frog(bm_enamel: bmesh.types.BMesh) -> None:
+    """Append 6 organic moss cushions (+2mm atop kerb shoulders) & Carved Granite Water-Frog."""
+    # (cx, cy, z_base = kerb_z_top + 0.002, rx, ry, hz, yaw, seed)
+    stream_moss_specs = (
+        (-10.35, +0.078, 1.854, 0.078, 0.032, 0.034, +0.10, 231),  # S1 shoulder (z_top=1.852)
+        (-11.30, +0.022, 1.807, 0.084, 0.036, 0.032, -0.14, 233),  # S3 shoulder (z_top=1.805)
+        (-12.18, +0.004, 1.794, 0.072, 0.030, 0.030, +0.22, 235),  # S5 shoulder (z_top=1.792)
+        (-10.40, +0.625, 1.857, 0.082, 0.032, 0.034, -0.12, 237),  # N1 shoulder (z_top=1.855)
+        (-11.95, +0.688, 1.828, 0.076, 0.034, 0.032, +0.18, 239),  # N4 shoulder (z_top=1.826)
+        (-12.36, +0.698, 1.790, 0.074, 0.032, 0.028, -0.20, 241),  # N5 shoulder (z_top=1.788)
+    )
+    for mx, my, mz, rx, ry, hz, yaw, sd in stream_moss_specs:
+        _add_organic_dome(
+            bm_enamel, (mx, my, mz), rx, ry, hz,
+            sides=5, yaw=yaw, seed=sd, hex_top=HEX_MOSS_MAIN, hex_base=HEX_MOSS_DARK,
+        )
+    _add_water_frog(bm_enamel)
+
+
 def _build_waterfall_sheet(col_glass: bpy.types.Collection) -> bpy.types.Object:
-    """Build Mesh_Onsen_Waterfall (Mat_Water_Onsen, Col_Glass, 8x12 = 192 tris, exact UV0)."""
-    nu, nv = 8, 12
+    """Build unified continuous Mesh_Onsen_Waterfall (Mat_Water_Onsen, Col_Glass, 8x20 = 320 tris)."""
+    nu, nv = 8, 20
+    # Zone A (iv = 0..9, v = 1.00 -> 0.55): rotenburo overflow (-10.16, 1.805) -> (-10.55, 1.728) -> crest (-13.12, 1.580)
+    zone_a_profile: tuple[tuple[float, float], ...] = (
+        (-10.160, 1.8050),  # iv=0, v=1.00 rotenburo overflow weir
+        (-10.550, 1.7280),  # iv=1, v=0.95 step transition
+        (-10.890, 1.7230),  # iv=2, v=0.90
+        (-11.225, 1.7180),  # iv=3, v=0.85
+        (-11.560, 1.7130),  # iv=4, v=0.80
+        (-11.895, 1.7080),  # iv=5, v=0.75
+        (-12.230, 1.7030),  # iv=6, v=0.70
+        (-12.565, 1.6980),  # iv=7, v=0.65
+        (-12.915, 1.6880),  # iv=8, v=0.60 clears diagonal north paver/rim by >= 26mm
+        (-13.120, 1.5800),  # iv=9, v=0.55 exact crest lip matching Zone B s=0
+    )
     verts: list[tuple[float, float, float]] = []
     uv_grid: list[tuple[float, float]] = []
     for iv in range(nv + 1):
-        s = iv / nv
-        v = 1.0 - s  # MANDATORY: v=1.0 at crest lip (z=1.58) -> v=0.0 at sea splash (z=-0.04)
-        bz = 1.58 - 0.14 * s - 1.48 * (s * s)
-        bx_base = -13.12 - 1.20 * s
-        for iu in range(nu + 1):
-            u = iu / nu
-            by = 0.04 + 0.62 * u  # Exact 0.62m width across by in [+0.04, +0.66]
-            camber_x = -0.018 * math.sin(math.pi * u) * math.sin(math.pi * s)
-            verts.append((bx_base + camber_x, by, bz))
-            uv_grid.append((u, v))
+        v = 1.0 - iv / nv  # MANDATORY: v=1.0 pool -> v=0.55 crest (iv=9) -> v=0.0 sea splash
+        if iv <= 9:
+            bx_base, bz = zone_a_profile[iv]
+            t = iv / 9.0
+            hw = 0.21 + 0.10 * _smoothstep(0.0, 1.0, t)
+            for iu in range(nu + 1):
+                u = iu / nu
+                by = 0.35 + (2.0 * u - 1.0) * hw
+                verts.append((bx_base, by, bz))
+                uv_grid.append((u, v))
+        else:
+            s = (iv - 9) / 11.0
+            bz = 1.58 - 0.14 * s - 1.48 * (s * s)
+            bx_base = -13.12 - 1.20 * s
+            for iu in range(nu + 1):
+                u = iu / nu
+                by = 0.04 + 0.62 * u  # Exact 0.62m width across by in [+0.04, +0.66]
+                camber_x = -0.018 * math.sin(math.pi * u) * math.sin(math.pi * s)
+                verts.append((bx_base + camber_x, by, bz))
+                uv_grid.append((u, v))
 
     faces: list[tuple[int, int, int, int]] = []
     for iv in range(nv):
@@ -585,6 +795,7 @@ def build_coastal_flora(contract: dict | None = None) -> list[bpy.types.Object]:
     _build_nw_sea_stack(bm_cliff, bm_terracotta, bm_oak, bm_enamel)
     _build_ne_sea_stack(bm_cliff, bm_emissive)
     _build_moss_terraces(bm_cliff, bm_enamel)
+    _add_stream_moss_and_frog(bm_enamel)
 
     obj_chute = _build_waterfall_chute(col_props)
     obj_water = _build_waterfall_sheet(col_glass)
@@ -619,7 +830,7 @@ def _verify_coastal_flora() -> None:
     """Full Blender 5.3 self-test against terrain, landmarks, foliage, figures & Codex props."""
     from mathutils.bvhtree import BVHTree
     import build_east_wing, build_foliage_props, build_hq_hub, build_terrain, build_west_wing
-    import v2_codex_props, v2_creatures, v2_figures
+    import v2_codex_props, v2_creatures, v2_figures, v3_arch_jewels, v3_harbor_story
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     contract = ck.load_contract()
@@ -628,6 +839,8 @@ def _verify_coastal_flora() -> None:
     v2_creatures.build_shoreline_wildlife_props(contract)
     v2_figures.build_figures(contract)
     v2_codex_props.build_codex_props(contract)
+    v3_harbor_story.build_harbor_story(contract)
+    v3_arch_jewels.build_arch_jewels(contract)
     existing = [o for o in bpy.data.objects if o.type == "MESH" and o.data and len(o.data.polygons) > 0]
 
     created = build_coastal_flora(contract)
@@ -658,23 +871,60 @@ def _verify_coastal_flora() -> None:
                     unpainted += 1
         print(f"  [mesh] {obj.name:<28} tris={tris:4d}  nm={nm:2d}  dg={dg}  mat={mat_name}")
 
-    # 1. Waterfall UV0 [0..1]^2 (v=1 top z=1.58 -> v=0 bottom z=-0.04) & outward normals
+    # 1. Waterfall UV0 [0..1]^2 (v=1.0 pool z>1.79 -> v=0.55 crest iv=9 z~=1.58 -> v=0.0 splash z=-0.04) & bed clearance >= 22mm
+    def _bvh(o: bpy.types.Object) -> BVHTree:
+        verts = [o.matrix_world @ v.co for v in o.data.vertices]
+        polys = [tuple(p.vertices) for p in o.data.polygons]
+        return BVHTree.FromPolygons(verts, polys, all_triangles=False)
+
     wf = bpy.data.objects["Mesh_Onsen_Waterfall"]
     wf_me = wf.data
     wf_me.calc_loop_triangles()
-    assert len(wf_me.loop_triangles) == 192, f"Waterfall tris {len(wf_me.loop_triangles)} != 192"
+    assert len(wf_me.loop_triangles) == 320, f"Waterfall tris {len(wf_me.loop_triangles)} != 320"
     assert any(c.name == "Col_Glass" for c in wf.users_collection), "Waterfall must be in Col_Glass"
     uv0 = wf_me.uv_layers["UVMap"].data
     us = [d.uv.x for d in uv0]
     vs = [d.uv.y for d in uv0]
-    top_vs = [uv0[li].uv.y for p in wf_me.polygons for li in p.loop_indices if wf_me.vertices[wf_me.loops[li].vertex_index].co.z > 1.57]
+    top_vs = [uv0[li].uv.y for p in wf_me.polygons for li in p.loop_indices if wf_me.vertices[wf_me.loops[li].vertex_index].co.z > 1.79]
     bot_vs = [uv0[li].uv.y for p in wf_me.polygons for li in p.loop_indices if wf_me.vertices[wf_me.loops[li].vertex_index].co.z < -0.03]
+    crest_row = [wf_me.vertices[9 * 9 + iu].co for iu in range(9)]
+    crest_vs = [uv0[li].uv.y for p in wf_me.polygons for li in p.loop_indices if wf_me.loops[li].vertex_index in range(9 * 9, 10 * 9)]
     avg_nx = sum(p.normal.x for p in wf_me.polygons) / len(wf_me.polygons)
     avg_nz = sum(p.normal.z for p in wf_me.polygons) / len(wf_me.polygons)
-    print(f"  [waterfall] u=[{min(us):.3f},{max(us):.3f}] v=[{min(vs):.3f},{max(vs):.3f}] top_v={min(top_vs):.3f} bot_v={max(bot_vs):.3f} avgN=({avg_nx:.2f},{avg_nz:.2f})")
+
+    chute_bvh = _bvh(bpy.data.objects["Cliff_V3_Waterfall_Chute"])
+    paver_bvh = _bvh(bpy.data.objects["Plinth_Tier_Pavers"])
+    min_bed_gap = 99.0
+    for iv in range(10):
+        for iu in range(9):
+            p = wf_me.vertices[iv * 9 + iu].co
+            samples = [p]
+            if iv < 9:
+                p_next = wf_me.vertices[(iv + 1) * 9 + iu].co
+                for frac in (0.25, 0.50, 0.75):
+                    samples.append(p.lerp(p_next, frac))
+            for sp in samples:
+                hc = chute_bvh.ray_cast(sp, Vector((0.0, 0.0, -1.0)))
+                assert hc[0] is not None, f"Missing basalt bed below water point {sp}"
+                min_bed_gap = min(min_bed_gap, sp.z - hc[0].z)
+                hp = paver_bvh.ray_cast(sp, Vector((0.0, 0.0, -1.0)))
+                if hp[0] is not None:
+                    min_bed_gap = min(min_bed_gap, sp.z - hp[0].z)
+
+    frog_hit = chute_bvh.ray_cast(Vector((-11.45, +0.76, 1.785)), Vector((0.0, 0.0, -1.0)))
+    assert frog_hit[0] is not None and abs((1.785 - frog_hit[0].z) - 0.002) < 1e-4, f"Water-Frog seat mismatch: {frog_hit[0]}"
+    print(
+        f"  [waterfall] u=[{min(us):.3f},{max(us):.3f}] v=[{min(vs):.3f},{max(vs):.3f}] "
+        f"top_v={min(top_vs):.3f} crest_v={min(crest_vs):.3f} crest_z={crest_row[4].z:.3f} "
+        f"bot_v={max(bot_vs):.3f} bed_gap={min_bed_gap*1000:.1f}mm avgN=({avg_nx:.2f},{avg_nz:.2f})"
+    )
     assert abs(min(us)) < 1e-5 and abs(max(us) - 1.0) < 1e-5
     assert abs(min(vs)) < 1e-5 and abs(max(vs) - 1.0) < 1e-5
-    assert min(top_vs) > 0.999 and max(bot_vs) < 0.001 and avg_nx < -0.3 and avg_nz > 0.3
+    assert top_vs and min(top_vs) > 0.999 and bot_vs and max(bot_vs) < 0.001
+    assert all(abs(cv - 0.55) < 1e-5 for cv in crest_vs)
+    assert all(abs(c.x - (-13.12)) < 1e-4 and abs(c.z - 1.58) < 1e-4 for c in crest_row)
+    assert min_bed_gap >= 0.022, f"Stream bed clearance {min_bed_gap*1000:.1f}mm < 22.0mm"
+    assert avg_nx < -0.3 and avg_nz > 0.3
 
     # 2. Sea stacks clearance (R > 24.5m, d_junk > 4.7m, seafloor == -1.60m, tour waypoints >= 9.7m)
     min_stack_z = min(v.co.z for v in bpy.data.objects["Cliff_V3_SeaStacks"].data.vertices)
@@ -708,11 +958,6 @@ def _verify_coastal_flora() -> None:
             assert d >= 0.45, f"Moss #{tid} ({lbl}) too close to codex {cid}: {d:.3f}m"
 
     # 4. Strict 0 BVH overlaps against ALL existing scene meshes & pairwise among created meshes
-    def _bvh(o: bpy.types.Object) -> BVHTree:
-        verts = [o.matrix_world @ v.co for v in o.data.vertices]
-        polys = [tuple(p.vertices) for p in o.data.polygons]
-        return BVHTree.FromPolygons(verts, polys, all_triangles=False)
-
     new_bvhs = [(o.name, _bvh(o)) for o in created]
     ex_bvhs = [(o.name, _bvh(o)) for o in existing]
     overlaps: list[tuple[str, str, int]] = []
