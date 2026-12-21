@@ -25,10 +25,15 @@ import { createLiveScreens, type LiveScreensController } from './scene/liveScree
 import { createParticleSystem, type ParticleSystemController } from './scene/particles';
 import type { PostcardResult } from './scene/postcard';
 import { createQualityGovernor } from './scene/qualityGovernor';
+import {
+  createV3AtmosphereVfx,
+  type V3AtmosphereVfxController,
+} from './scene/v3AtmosphereVfx';
 import { createWeatherSync } from './scene/weatherSync';
-import { loadIslandWorld } from './scene/worldLoader';
+import { loadIslandWorld, type LoadedWorld } from './scene/worldLoader';
 import {
   createSharedEnvUniforms,
+  spawnOceanRipple,
   updateDiurnalUniforms,
   updateSeasonUniforms,
 } from './shaders/envUniforms';
@@ -38,9 +43,11 @@ import { createOceanWater } from './shaders/waterShader';
 import { createWorldStore, type CodexDiscoveryResult } from './state/worldStore';
 import type {
   CodexPropSpec,
+  HarborVesselId,
+  HoverTarget,
   LandmarkId,
+  LandmarkSpec,
   LangCode,
-  LoadedIslandWorld,
   QualityTier,
   SeasonIndex,
   VinylMood,
@@ -49,7 +56,7 @@ import type {
   WorldState,
 } from './types/world';
 import type { CodexDrawerController } from './ui/codexDrawer';
-import { mountIslandHud } from './ui/hud';
+import { mountIslandHud, type HoverBeaconPayload } from './ui/hud';
 import type { MicroWidgetHost } from './ui/microWidgets';
 
 export interface ChillParkDebugTelemetry extends EngineTelemetry {
@@ -64,6 +71,21 @@ export interface ChillParkV2Stats {
   activeCodexId: string | null;
   musicMood: VinylMood | null;
   fireworksActive: boolean;
+  drawCalls: number;
+  programs: number;
+  triangles: number;
+  isIdle: boolean;
+}
+
+export interface ChillParkV3Stats {
+  blueprintMode: boolean;
+  blueprintMix: number;
+  rainWetness: number;
+  cloudCover: number;
+  nightWeight: number;
+  zenMode: boolean;
+  openingGliding: boolean;
+  vesselCount: number;
   drawCalls: number;
   programs: number;
   triangles: number;
@@ -89,6 +111,12 @@ export interface ChillParkDebugHandle {
   capturePostcard(): Promise<PostcardResult | null>;
   setVinylMood(mood: VinylMood | null): void;
   getV2Stats(): ChillParkV2Stats;
+  setBlueprintMode(v: boolean, immediate?: boolean): void;
+  setZenMode(v: boolean): void;
+  spawnOceanRipple(x: number, z: number, strength?: number): void;
+  triggerVesselTap(id: HarborVesselId): void;
+  cancelOpeningGlide(): void;
+  getV3Stats(): ChillParkV3Stats;
 }
 
 declare global {
@@ -101,7 +129,19 @@ const CONTRACT = worldContractJson as unknown as WorldContract;
 const ULTRA_DPR_CAP = 2.0;
 const ECO_DPR_CAP = 1.5;
 const MECHANIC_ACTIVE_MS = 5200;
+const BLUEPRINT_MORPH_SEC = 0.75;
+const RAIN_WET_TAU_SEC = 1.6;
+const RAIN_DRY_TAU_SEC = 4.2;
+const SPATIAL_AUDIO_INTERVAL_MS = 100; // <= 10 Hz
+const SPATIAL_AUDIO_DELTA_EPS = 0.15;
+const WATERFALL_ANCHOR: readonly [number, number, number] =
+  CONTRACT.waterfallAnchor ?? [-13.85, 0.78, -0.35];
 const TOTAL_CODEX = CONTRACT.codexProps?.length ?? 16;
+
+const LANDMARK_MAP = new Map<LandmarkId, LandmarkSpec>();
+for (const lm of CONTRACT.landmarks) {
+  LANDMARK_MAP.set(lm.id, lm);
+}
 
 const CODEX_PROP_MAP = new Map<string, CodexPropSpec>();
 for (const prop of CONTRACT.codexProps ?? []) {
@@ -111,10 +151,16 @@ for (const prop of CONTRACT.codexProps ?? []) {
 const VALID_SFX = new Set<string>([
   'tap', 'rail', 'fly', 'dismiss', 'mechanic', 'bell', 'omikuji',
   'correct', 'wrong', 'shutter', 'glass_chime', 'chime', 'page', 'chime_done',
+  'ferry_horn', 'water_plink', 'gull_call', 'blueprint_toggle',
 ]);
 
 function toMicroSfx(sfx: string): MicroSfxKind {
   return (VALID_SFX.has(sfx) ? sfx : 'tap') as MicroSfxKind;
+}
+
+function cubicInOut01(p: number): number {
+  const c = p <= 0 ? 0 : p >= 1 ? 1 : p;
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
 }
 
 const MANUAL_CLEAR_WEATHER: WeatherSnapshot = {
@@ -182,7 +228,7 @@ function bootstrap(): void {
   }
 
   const envUniforms = createSharedEnvUniforms(CONTRACT);
-  const lighting = createIslandLighting(engine.scene, resolvedBootTier);
+  const lighting = createIslandLighting(engine.scene, resolvedBootTier, envUniforms);
   const skyDome = createSkyDome(envUniforms);
   engine.scene.add(skyDome);
 
@@ -193,13 +239,14 @@ function bootstrap(): void {
     },
   );
 
-  let loadedWorld: LoadedIslandWorld | null = null;
+  let loadedWorld: LoadedWorld | null = null;
   let particles: ParticleSystemController | null = null;
   let landmarkAnimator: LandmarkAnimator | null = null;
   let ecology: EcologyController | null = null;
   let trafficAndCutaway: TrafficAndCutawayController | null = null;
   let liveScreens: LiveScreensController | null = null;
   let codexSystem: CodexSystemController | null = null;
+  let v3Vfx: V3AtmosphereVfxController | null = null;
 
   let codexDrawer: CodexDrawerController | null = null;
   let codexDrawerPromise: Promise<CodexDrawerController> | null = null;
@@ -212,6 +259,7 @@ function bootstrap(): void {
   const cinemaTour = createCinemaTour(CONTRACT);
   const tourPos = new THREE.Vector3();
   const tourTarget = new THREE.Vector3();
+  const vesselPosScratch = new THREE.Vector3();
   const effectiveWeatherScratch = { rain: 0, mist: 0.08, wind: 0.25 };
 
   let isCanvasDragging = false;
@@ -221,6 +269,10 @@ function bootstrap(): void {
   let lastCutawayShadowAt = -Infinity;
   let cutawayShadowPending = false;
   let lastTourCancelByEscAt = -Infinity;
+  let blueprintProg = store.getState().blueprintMode ? 1 : 0;
+  let lastSpatialSentAt = -Infinity;
+  let lastSpatialDist = Number.NaN;
+  let lastSpatialY = Number.NaN;
 
   // Dirty-tracked scene uniform cache (avoids redundant trig/shadow work when idle)
   let lastDiurnalPhase = -1;
@@ -233,15 +285,22 @@ function bootstrap(): void {
   function syncSceneFromState(state: WorldState, force = false): void {
     const isEco = state.quality === 'eco';
     const { rain, mist, wind } = resolveEffectiveWeather(state);
+    const mistChanged = Math.abs(mist - lastMistVal) > 1e-4;
 
     if (
       force ||
       Math.abs(state.timePhase - lastDiurnalPhase) > 1e-5 ||
       state.quality !== lastDiurnalTier ||
-      Math.abs(mist - lastMistVal) > 1e-4
+      mistChanged
     ) {
       updateDiurnalUniforms(envUniforms, state.timePhase, isEco);
-      lighting.update(state.timePhase, mist, state.quality, engine.markShadowDirty);
+      lighting.update(
+        state.timePhase,
+        mist,
+        state.quality,
+        engine.markShadowDirty,
+        envUniforms.uBlueprintMix.value,
+      );
       lastDiurnalPhase = state.timePhase;
       lastDiurnalTier = state.quality;
       lastMistVal = mist;
@@ -251,9 +310,10 @@ function bootstrap(): void {
       force ||
       Math.abs(state.season - lastSeasonVal) > 1e-5 ||
       Math.abs(rain - lastRainVal) > 1e-4 ||
-      Math.abs(wind - lastWindVal) > 1e-4
+      Math.abs(wind - lastWindVal) > 1e-4 ||
+      mistChanged
     ) {
-      updateSeasonUniforms(envUniforms, state.season, rain, wind);
+      updateSeasonUniforms(envUniforms, state.season, rain, wind, mist);
       lastSeasonVal = state.season;
       lastRainVal = rain;
       lastWindVal = wind;
@@ -313,6 +373,114 @@ function bootstrap(): void {
     hud.showToast(getStrings(store.getState().lang).codexAllUnlockedToast);
   }
 
+  function applyBlueprintImmediate(enabled: boolean): void {
+    blueprintProg = enabled ? 1 : 0;
+    envUniforms.uBlueprintMix.value = blueprintProg;
+    lighting.setBlueprintMix(blueprintProg);
+  }
+
+  function setBlueprintState(enabled: boolean, immediate = false): void {
+    engine.markActive();
+    store.setBlueprintMode(enabled);
+    if (immediate || store.getState().reducedMotion) {
+      applyBlueprintImmediate(enabled);
+    }
+  }
+
+  function clearOverlaysForZen(): void {
+    hud.setHoverBeacon(null, 0, 0);
+    hud.closeToolsPopover();
+    codexDrawer?.close();
+    if (store.getState().activeCodexId !== null) {
+      store.setActiveCodex(null);
+    }
+  }
+
+  function setZenState(enabled: boolean): void {
+    engine.markActive();
+    if (enabled) clearOverlaysForZen();
+    store.setZenMode(enabled);
+  }
+
+  function toggleZenState(): void {
+    const next = store.toggleZenMode();
+    engine.markActive();
+    audioBridge.playSfx(next ? 'tap' : 'dismiss');
+    if (next) clearOverlaysForZen();
+  }
+
+  function formatHoverBeacon(target: HoverTarget | null, lang: LangCode): HoverBeaconPayload {
+    if (target === null) return null;
+    const strings = getStrings(lang);
+    if (target.kind === 'landmark') {
+      const lm = LANDMARK_MAP.get(target.id);
+      if (!lm) return null;
+      return {
+        key: `lm:${target.id}:${lang}`,
+        title: lm.copy[lang].shortLabel || lm.copy[lang].title,
+        hint: strings.hoverLandmarkHint,
+      };
+    }
+    if (target.kind === 'codex') {
+      const prop = CODEX_PROP_MAP.get(target.id);
+      if (!prop) return null;
+      return {
+        key: `codex:${target.id}:${lang}`,
+        title: lang === 'zh' ? prop.titleZh : prop.titleEn,
+        hint: strings.hoverCodexHint,
+      };
+    }
+    if (target.id === 'star_ferry') {
+      return {
+        key: `vessel:star_ferry:${lang}`,
+        title: strings.vesselFerryName,
+        hint: strings.vesselFerryHint,
+      };
+    }
+    if (target.id === 'hk_junk') {
+      return {
+        key: `vessel:hk_junk:${lang}`,
+        title: strings.vesselJunkName,
+        hint: strings.vesselJunkHint,
+      };
+    }
+    return {
+      key: `vessel:harbor_sailboat:${lang}`,
+      title: strings.vesselSailName,
+      hint: strings.vesselSailHint,
+    };
+  }
+
+  function handlePickVessel(id: HarborVesselId, worldX?: number, worldZ?: number): void {
+    engine.markActive();
+    let wx = worldX;
+    let wz = worldZ;
+    if ((wx === undefined || wz === undefined) && ecology) {
+      const targets = ecology.getVesselTargets();
+      for (let i = 0; i < targets.length; i += 1) {
+        if (targets[i].id === id) {
+          targets[i].object.updateWorldMatrix(true, false);
+          targets[i].object.getWorldPosition(vesselPosScratch);
+          wx = vesselPosScratch.x;
+          wz = vesselPosScratch.z;
+          break;
+        }
+      }
+    }
+    if (wx !== undefined && wz !== undefined && Number.isFinite(wx) && Number.isFinite(wz)) {
+      spawnOceanRipple(envUniforms, wx, wz, 0.65);
+    }
+    audioBridge.playSfx(id === 'star_ferry' ? 'ferry_horn' : 'bell');
+    const strings = getStrings(store.getState().lang);
+    const toast =
+      id === 'star_ferry'
+        ? strings.vesselFerryToast
+        : id === 'hk_junk'
+          ? strings.vesselJunkToast
+          : strings.vesselSailToast;
+    hud.showToast(toast);
+  }
+
   async function applyQualityTier(nextTier: QualityTier): Promise<QualityTier> {
     engine.markActive();
     store.setQuality(nextTier);
@@ -323,6 +491,9 @@ function bootstrap(): void {
     const isEco = actualTier === 'eco';
     particles?.setTier(isEco);
     ecology?.setTier(isEco);
+    if (ecology) {
+      poiRaycast.registerVessels(ecology.getVesselTargets());
+    }
     if (loadedWorld) {
       for (let i = 0; i < loadedWorld.foliageMeshes.length; i += 1) {
         const mesh = loadedWorld.foliageMeshes[i];
@@ -565,18 +736,22 @@ function bootstrap(): void {
   }
 
   function handleEscape(): void {
+    const st = store.getState();
+    if (st.zenMode) {
+      setZenState(false);
+      audioBridge.playSfx('dismiss');
+      return;
+    }
     if (codexDrawer?.isOpen()) {
       codexDrawer.close();
       audioBridge.playSfx('dismiss');
       return;
     }
-    const toolsEl = document.getElementById('hud-tools-popover');
-    if (toolsEl?.classList.contains('is-open')) {
+    if (hud.isToolsPopoverOpen()) {
       hud.closeToolsPopover();
       audioBridge.playSfx('dismiss');
       return;
     }
-    const st = store.getState();
     if (st.activeCodexId !== null) {
       store.setActiveCodex(null);
       audioBridge.playSfx('dismiss');
@@ -647,6 +822,14 @@ function bootstrap(): void {
     onCapturePostcard() {
       void runCapturePostcard();
     },
+    onToggleBlueprint() {
+      store.toggleBlueprintMode();
+      audioBridge.playSfx('blueprint_toggle');
+      engine.markActive();
+    },
+    onToggleZen() {
+      toggleZenState();
+    },
     onCloseCodexStory() {
       engine.markActive();
       audioBridge.playSfx('dismiss');
@@ -674,6 +857,9 @@ function bootstrap(): void {
       engine.markActive();
       void audioBridge.toggle();
     },
+    {
+      onToggleZen: toggleZenState,
+    },
   );
 
   const poiRaycast = createPoiRaycast(
@@ -697,6 +883,27 @@ function bootstrap(): void {
     {
       isCutawayOpen: () => Boolean(store.getState().cutaway),
       onPickCodexProp: (propId) => inspectCodexProp(propId),
+      isHoverSuppressed: () => {
+        const s = store.getState();
+        return Boolean(
+          codexDrawer?.isOpen() ||
+            s.mode === 'focus' ||
+            s.focusedLandmark !== null ||
+            hud.isToolsPopoverOpen() ||
+            s.activeCodexId !== null ||
+            s.zenMode,
+        );
+      },
+      onHoverTarget: (target, clientX, clientY) => {
+        hud.setHoverBeacon(formatHoverBeacon(target, store.getState().lang), clientX, clientY);
+      },
+      onPickVessel: (id, wx, wz) => handlePickVessel(id, wx, wz),
+      onPickOcean: (wx, wz) => {
+        if (codexDrawer?.isOpen() || hud.isToolsPopoverOpen()) return;
+        spawnOceanRipple(envUniforms, wx, wz, 1.0);
+        audioBridge.playSfx('water_plink');
+        engine.markActive();
+      },
     },
   );
 
@@ -709,9 +916,12 @@ function bootstrap(): void {
     (ev) => {
       if (ev.type === 'keydown' && (ev as KeyboardEvent).key === 'Escape') {
         const st = store.getState();
-        const toolsOpen =
-          document.getElementById('hud-tools-popover')?.classList.contains('is-open') ?? false;
-        if (codexDrawer?.isOpen() || toolsOpen || st.activeCodexId !== null) {
+        if (
+          st.zenMode ||
+          codexDrawer?.isOpen() ||
+          hud.isToolsPopoverOpen() ||
+          st.activeCodexId !== null
+        ) {
           return true;
         }
         lastTourCancelByEscAt = performance.now();
@@ -747,6 +957,15 @@ function bootstrap(): void {
     if (Boolean(next.cinemaTour) !== Boolean(prev.cinemaTour)) {
       syncCinemaTourFromState(next);
     }
+    if (Boolean(next.zenMode) && !Boolean(prev.zenMode)) {
+      clearOverlaysForZen();
+    }
+    if (
+      next.reducedMotion &&
+      (Boolean(next.blueprintMode) !== Boolean(prev.blueprintMode) || !prev.reducedMotion)
+    ) {
+      applyBlueprintImmediate(Boolean(next.blueprintMode));
+    }
     if (next.musicMood !== prev.musicMood) {
       microHost?.setMusicMood(next.musicMood ?? null);
     }
@@ -761,6 +980,8 @@ function bootstrap(): void {
 
   // Initial HUD, audio & uniform sync before first frame
   const initialState = store.getState();
+  applyBlueprintImmediate(Boolean(initialState.blueprintMode));
+  envUniforms.uRainWetness.value = resolveEffectiveWeather(initialState).rain;
   hud.sync(initialState);
   syncAudioFromState(initialState);
   syncSceneFromState(initialState, true);
@@ -891,6 +1112,32 @@ function bootstrap(): void {
         isIdle: telem.isIdle,
       };
     },
+    setBlueprintMode: (v, immediate = false) => setBlueprintState(v, immediate),
+    setZenMode: (v) => setZenState(v),
+    spawnOceanRipple: (x, z, strength = 1.0) => {
+      spawnOceanRipple(envUniforms, x, z, strength);
+      engine.markActive();
+    },
+    triggerVesselTap: (id) => handlePickVessel(id),
+    cancelOpeningGlide: () => cameraRig.cancelOpeningGlide(),
+    getV3Stats: () => {
+      const s = store.getState();
+      const telem = engine.getTelemetry();
+      return {
+        blueprintMode: Boolean(s.blueprintMode),
+        blueprintMix: envUniforms.uBlueprintMix.value,
+        rainWetness: envUniforms.uRainWetness.value,
+        cloudCover: envUniforms.uCloudCover.value,
+        nightWeight: envUniforms.uNightWeight.value,
+        zenMode: Boolean(s.zenMode),
+        openingGliding: cameraRig.isOpeningGliding(),
+        vesselCount: ecology?.getVesselTargets().length ?? 0,
+        drawCalls: telem.calls,
+        programs: telem.programs,
+        triangles: telem.triangles,
+        isIdle: telem.isIdle,
+      };
+    },
   };
 
   function fillEffectiveWeather(
@@ -914,6 +1161,7 @@ function bootstrap(): void {
       CONTRACT,
       bootTier,
       (p) => hud.setPreloaderProgress(8 + p * 80),
+      envUniforms,
     );
     loadedWorld = world;
     engine.scene.add(world.root);
@@ -930,12 +1178,15 @@ function bootstrap(): void {
 
     landmarkAnimator = createLandmarkAnimator(CONTRACT, world);
     ecology = createEcologySystem(engine.scene, world, isEco);
+    poiRaycast.registerVessels(ecology.getVesselTargets());
     trafficAndCutaway = createTrafficAndCutaway(world, CONTRACT);
     liveScreens = createLiveScreens(engine.scene, world);
-    // Attach Codex rings + fireworks BEFORE prewarm() so all V2 shaders compile at boot (delta_progs == 0)
+    // Attach Codex rings + fireworks & V3 VFX BEFORE prewarm() so all shaders compile at boot (delta_progs == 0)
     codexSystem = createCodexSystem(engine.scene, world, CONTRACT, isEco);
+    v3Vfx?.dispose();
+    v3Vfx = createV3AtmosphereVfx(engine.scene, world, envUniforms);
 
-    // Apply initial ?station= and ?cutaway= framing behind preloader before shader pre-warm
+    // Apply initial ?station=, ?cutaway=, ?blueprint=, ?zen= framing behind preloader before shader pre-warm
     const bootState = store.getState();
     trafficAndCutaway.setCutaway(Boolean(bootState.cutaway));
     if (bootState.cutaway) {
@@ -944,31 +1195,49 @@ function bootstrap(): void {
       }
       lastCutawayProgress = trafficAndCutaway.getCutawayProgress();
     }
+    applyBlueprintImmediate(Boolean(bootState.blueprintMode));
+    fillEffectiveWeather(bootState, effectiveWeatherScratch);
+    envUniforms.uRainWetness.value = effectiveWeatherScratch.rain;
     if (bootState.station > 0) {
       cameraRig.flyToStation(bootState.station, 'focus', true);
     }
     syncSceneFromState(bootState, true);
-    fillEffectiveWeather(bootState, effectiveWeatherScratch);
     particles.update(0.016, 0, bootState.focusedLandmark);
     landmarkAnimator.update(0.016, 0, bootState.timePhase);
     trafficAndCutaway.update(0.016, 0, landmarkAnimator.isSignalGreen());
     ecology.update(0.016, 0, bootState.timePhase, effectiveWeatherScratch, bootState.season);
     liveScreens.update(0.016, 0, bootState, false);
+    const bootCutP = trafficAndCutaway.getCutawayProgress();
     codexSystem.update(
       0.016,
       0,
       discoveredSet,
       bootState.activeCodexId ?? null,
-      trafficAndCutaway.getCutawayProgress(),
+      bootCutP,
     );
+    v3Vfx.update(0.016, 0, bootCutP);
 
     hud.setPreloaderProgress(94);
     await engine.prewarm(engine.scene, engine.camera);
-    // Warmup frame before dismissing preloader
+
+    const revealState = store.getState();
+    const shouldOpeningGlide =
+      !revealState.cutaway &&
+      !revealState.cinemaTour &&
+      revealState.station === 0 &&
+      !revealState.zenMode &&
+      !revealState.reducedMotion;
+    const openingGlideReady = shouldOpeningGlide ? cameraRig.prepareOpeningGlide() : false;
+
+    // Warmup frame before dismissing preloader (already positioned at crane start anchor if gliding)
     engine.renderOnce(0);
 
     hud.hidePreloader();
     store.setReady(true);
+    if (openingGlideReady) {
+      cameraRig.startOpeningGlide();
+      engine.markActive();
+    }
     weatherSync.start();
     if (store.getState().cinemaTour) {
       syncCinemaTourFromState(store.getState());
@@ -994,6 +1263,47 @@ function bootstrap(): void {
       }
 
       const nowMs = performance.now();
+      fillEffectiveWeather(state, effectiveWeatherScratch);
+
+      // Smooth uRainWetness (tau = 1.6s wetting / 4.2s drying; instant on reducedMotion)
+      const targetRainWet = effectiveWeatherScratch.rain;
+      const curRainWet = envUniforms.uRainWetness.value;
+      if (Math.abs(targetRainWet - curRainWet) > 0.0005) {
+        if (state.reducedMotion) {
+          envUniforms.uRainWetness.value = targetRainWet;
+        } else {
+          const tau = targetRainWet > curRainWet ? RAIN_WET_TAU_SEC : RAIN_DRY_TAU_SEC;
+          const nextWet =
+            curRainWet + (targetRainWet - curRainWet) * (1 - Math.exp(-frame.dt / tau));
+          envUniforms.uRainWetness.value =
+            Math.abs(targetRainWet - nextWet) <= 0.0005 ? targetRainWet : nextWet;
+        }
+      } else if (curRainWet !== targetRainWet) {
+        envUniforms.uRainWetness.value = targetRainWet;
+      }
+      const rainWetMoving =
+        !state.reducedMotion && Math.abs(envUniforms.uRainWetness.value - targetRainWet) > 0.002;
+
+      // Smooth uBlueprintMix (0.75s cubic ease-in-out; instant on reducedMotion) + FogExp2 sync
+      const wantBp = Boolean(state.blueprintMode);
+      const targetBpProg = wantBp ? 1 : 0;
+      if (state.reducedMotion) {
+        blueprintProg = targetBpProg;
+      } else if (blueprintProg !== targetBpProg) {
+        const dir = wantBp ? 1 : -1;
+        blueprintProg = Math.max(
+          0,
+          Math.min(1, blueprintProg + (dir * frame.dt) / BLUEPRINT_MORPH_SEC),
+        );
+      }
+      const nextBpMix = cubicInOut01(blueprintProg);
+      if (Math.abs(nextBpMix - envUniforms.uBlueprintMix.value) > 1e-5) {
+        envUniforms.uBlueprintMix.value = nextBpMix;
+        lighting.setBlueprintMix(nextBpMix);
+      }
+      const blueprintMoving =
+        !state.reducedMotion && Math.abs(blueprintProg - targetBpProg) > 0.0005;
+
       const seasonMorphing = Math.abs(state.season - state.targetSeason) > 0.001;
       const curCutP = trafficAndCutaway?.getCutawayProgress() ?? 0;
       const cutawayMoving = Math.abs(curCutP - (state.cutaway ? 1 : 0)) > 0.001;
@@ -1007,6 +1317,8 @@ function bootstrap(): void {
         tourRunning ||
         seasonMorphing ||
         cutawayMoving ||
+        blueprintMoving ||
+        rainWetMoving ||
         fwActive ||
         nowMs < mechanicBusyUntil;
       if (nextBusy !== lastBusy) {
@@ -1015,6 +1327,25 @@ function bootstrap(): void {
       }
 
       cameraRig.update(frame.dt, frame.elapsed, frame.isIdle);
+
+      const camPos = engine.camera.position;
+      const wfDist = Math.hypot(
+        camPos.x - WATERFALL_ANCHOR[0],
+        camPos.y - WATERFALL_ANCHOR[1],
+        camPos.z - WATERFALL_ANCHOR[2],
+      );
+      const camY = camPos.y;
+      const spatialChanged =
+        !Number.isFinite(lastSpatialDist) ||
+        Math.abs(wfDist - lastSpatialDist) > SPATIAL_AUDIO_DELTA_EPS ||
+        Math.abs(camY - lastSpatialY) > SPATIAL_AUDIO_DELTA_EPS;
+      if (spatialChanged && nowMs - lastSpatialSentAt >= SPATIAL_AUDIO_INTERVAL_MS) {
+        lastSpatialSentAt = nowMs;
+        lastSpatialDist = wfDist;
+        lastSpatialY = camY;
+        audioBridge.updateSpatial(wfDist, camY);
+      }
+
       poiRaycast.updateHover();
       syncSceneFromState(state);
       particles?.update(animDt, frame.elapsed, state.focusedLandmark);
@@ -1036,7 +1367,6 @@ function bootstrap(): void {
         engine.markShadowDirty();
       }
 
-      fillEffectiveWeather(state, effectiveWeatherScratch);
       ecology?.update(animDt, animElapsed, state.timePhase, effectiveWeatherScratch, state.season);
       liveScreens?.update(frame.dt, frame.elapsed, state, frame.isIdle);
       codexSystem?.update(
@@ -1046,9 +1376,16 @@ function bootstrap(): void {
         state.activeCodexId ?? null,
         nextCutP,
       );
+      v3Vfx?.update(animDt, animElapsed, nextCutP);
       qualityGovernor.sample(frame.frameMs, frame.isIdle);
     });
   }
+
+  window.addEventListener('pagehide', (ev) => {
+    if (ev.persisted) return;
+    v3Vfx?.dispose();
+    v3Vfx = null;
+  });
 
   void initWorld().catch(() => {
     hud.hidePreloader();
