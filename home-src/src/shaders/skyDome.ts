@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { SharedEnvUniforms } from '../types/world.ts';
+import { FILM_GRADE_GLSL } from './envUniforms.ts';
 
 const SKY_VERTEX_SHADER = /* glsl */ `
 varying vec3 vLocalDir;
@@ -25,8 +26,11 @@ uniform vec2 uWindDir;
 uniform float uBlueprintMix;
 uniform float uCloudCover;
 uniform float uNightWeight;
+uniform float uLightningFlash;
 
 varying vec3 vLocalDir;
+
+${FILM_GRADE_GLSL}
 
 const mat2 CLOUD_ROT = mat2(0.8, 0.6, -0.6, 0.8);
 const vec3 BP_HORIZON = vec3(0.0070, 0.0356, 0.1070);
@@ -79,7 +83,7 @@ vec3 evalStarLayer(vec3 dir, float scale, float density, float brightness, float
   float present = step(density, rnd.x);
   vec3 starPos = 0.2 + 0.6 * rnd;
   float dist = length(f - starPos);
-  float core = smoothstep(0.26, 0.02, dist) * present;
+  float core = (1.0 - smoothstep(0.02, 0.26, dist)) * present;
   float twinkle = 0.72 + 0.28 * sin(t * (1.7 + rnd.y * 2.2) + rnd.z * 62.8318);
   vec3 kelvin = mix(
     vec3(0.72, 0.85, 1.0),
@@ -127,6 +131,28 @@ void main() {
       vec3 sunCol = uSunGlowColor * (sunCorona * sunVis * (1.0 - rainW * 0.48))
                   + solarCore * (sunDiscMask * 1.55 * (1.0 - rainW * 0.72));
       sky += sunCol * aboveH;
+    }
+
+    // Subtle dawn / golden-hour crepuscular horizon warmth hugging low solar azimuth (dir.y in [0, 0.16])
+    float crepGate = smoothstep(-0.04, 0.06, sunD.y)
+                   * (1.0 - smoothstep(0.24, 0.48, sunD.y))
+                   * (1.0 - smoothstep(0.35, 0.65, nightW))
+                   * (1.0 - smoothstep(0.0, 0.20, bpMix))
+                   * (1.0 - rainW * 0.72);
+    if (crepGate > 0.002 && dir.y > 0.0 && dir.y < 0.16) {
+      vec2 sFwd = sunD.xz / max(length(sunD.xz), 1e-4);
+      vec2 dHoriz = dir.xz / max(length(dir.xz), 1e-4);
+      float azDot = max(dot(dHoriz, sFwd), 0.0);
+      if (azDot > 0.001) {
+        vec2 sRight = vec2(-sFwd.y, sFwd.x);
+        float azLat = dot(dHoriz, sRight);
+        float crepElev = smoothstep(0.0, 0.045, dir.y) * (1.0 - smoothstep(0.055, 0.16, dir.y));
+        float fanAngle = atan(azLat, dir.y + 0.025);
+        float rays = 0.84 + 0.16 * (0.5 + 0.5 * sin(fanAngle * 7.0 + 0.6) * cos(fanAngle * 13.0 - 0.9));
+        vec3 crepTint = mix(uSunGlowColor, vec3(1.0, 0.58, 0.28), 0.35);
+        float crepStrength = crepGate * crepElev * (pow(azDot, 2.8) * 0.13 + pow(azDot, 9.0) * 0.09) * rays;
+        sky += crepTint * crepStrength;
+      }
     }
 
     // Tangent-projected lunar crescent disc + maria tint + delicate silver-blue Mie corona
@@ -181,7 +207,7 @@ void main() {
         float proj = clamp(dot(toDir, -velD), 0.0, 0.085);
         float perp = length(toDir + velD * proj);
         float tailT = 1.0 - proj / 0.085;
-        float streak = smoothstep(0.0024, 0.0003, perp) * tailT * tailT * sin(u * 3.14159265) * smoothstep(0.18, 0.25, dir.y);
+        float streak = (1.0 - smoothstep(0.0003, 0.0024, perp)) * tailT * tailT * sin(u * 3.14159265) * smoothstep(0.18, 0.25, dir.y);
         vec3 meteorTint = mix(vec3(0.62, 0.86, 1.0), vec3(1.55, 1.48, 1.32), tailT);
         sky += meteorTint * (streak * smoothstep(0.55, 0.82, nightW) * (1.0 - rainW * 0.85));
       }
@@ -248,6 +274,20 @@ void main() {
         nightCloud = mix(nightCloud, mix(vec3(0.05, 0.07, 0.12), uSkyMid * 0.68 + vec3(0.12, 0.14, 0.18), edgeLit * (0.40 + 0.60 * nWisp)), rainW * 0.78);
 
         vec3 cloudCol = mix(dayCloud, nightCloud, smoothstep(0.12, 0.68, nightW));
+        if (uLightningFlash > 0.002 && rainW > 0.05 && bpMix < 0.20) {
+          float lSlot = floor(t * 0.22);
+          vec3 lDir = normalize(vec3(
+            sin(lSlot * 4.71 + 0.8),
+            0.38 + 0.22 * fract(sin(lSlot * 12.989) * 43758.5),
+            cos(lSlot * 3.17 - 0.4)
+          ));
+          float lGate = clamp(uLightningFlash, 0.0, 1.0)
+                      * (1.0 - smoothstep(0.0, 0.20, bpMix))
+                      * smoothstep(0.15, 0.45, rainW);
+          float lAlign = max(dot(dir, lDir), 0.0);
+          float lCore = (lAlign * lAlign) * (lAlign * lAlign);
+          cloudCol += vec3(0.66, 0.76, 1.0) * min(lGate * (0.14 + 0.31 * lCore) * (0.55 + 0.45 * edgeLit), 0.45);
+        }
         float cloudAlpha = dens * smoothstep(0.014, 0.068, dir.y) * mix(0.80, 0.92, rainW) * (1.0 - auroraBand * 0.34);
         sky = mix(sky, cloudCol, cloudAlpha);
       }
@@ -329,6 +369,7 @@ void main() {
   // Exact zero-seam horizon clamp matching Ocean outer skirt in natural & Blueprint modes
   vec3 horizonBase = mix(uHorizonColor, BP_HORIZON, bpMix);
   sky = mix(horizonBase, sky, smoothstep(-0.006, 0.008, dir.y));
+  sky = applyFilmGrade(sky, uFilmGrade, bpMix);
 
   gl_FragColor = vec4(sky, 1.0);
   #include <tonemapping_fragment>
@@ -358,11 +399,13 @@ export function createSkyDome(uniforms: SharedEnvUniforms): THREE.Mesh {
       uBlueprintMix: uniforms.uBlueprintMix,
       uCloudCover: uniforms.uCloudCover,
       uNightWeight: uniforms.uNightWeight,
+      uLightningFlash: uniforms.uLightningFlash,
+      uFilmGrade: uniforms.uFilmGrade,
     },
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER,
   });
-  material.customProgramCacheKey = () => 'cp-sky-v3';
+  material.customProgramCacheKey = () => 'cp-sky-v4';
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'Sky_Dome';

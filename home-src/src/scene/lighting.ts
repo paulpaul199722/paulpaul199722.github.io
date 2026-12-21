@@ -13,6 +13,7 @@ export interface IslandLighting {
       | Iterable<THREE.MeshStandardMaterial>,
   ) => void;
   setBlueprintMix: (mix: number) => void;
+  setLightningFlash: (flash: number) => void;
   getEmissiveScale: () => number;
   update: (
     timePhase: number,
@@ -23,6 +24,8 @@ export interface IslandLighting {
   ) => void;
   dispose: () => void;
 }
+
+export type LightingRig = IslandLighting;
 
 interface DiurnalStop {
   phase: number;
@@ -167,6 +170,7 @@ const SHADOW_RADIUS_ORBIT = 34;
 const SHADOW_DIRTY_INTERVAL_MS = 1000 / 15; // <= 15Hz throttle
 const DEG2RAD = Math.PI / 180;
 const BLUEPRINT_FOG_COLOR = new THREE.Color('#0C2340');
+const LIGHTNING_SILVER_VIOLET = new THREE.Color('#a8c0ff');
 
 function createRadialHaloTexture(): THREE.Texture {
   if (typeof document !== 'undefined') {
@@ -269,8 +273,12 @@ function lerpAngleDeg(a: number, b: number, t: number): number {
   return a + diff * t;
 }
 
+function clamp01(v: number): number {
+  return !(v > 0) ? 0 : v >= 1 ? 1 : v;
+}
+
 function smoothStep01(t: number): number {
-  const c = t < 0 ? 0 : t > 1 ? 1 : t;
+  const c = clamp01(t);
   return c * c * (3 - 2 * c);
 }
 
@@ -329,17 +337,51 @@ export function createIslandLighting(
   const lastShadowDir = new THREE.Vector3(0, 1, 0);
   const nextDir = new THREE.Vector3();
   const baseFogColor = new THREE.Color('#233a59');
+  const baseKeyColor = new THREE.Color('#7ca3d4');
+  let baseKeyIntensity = 0.68;
+  let baseHemiIntensity = 0.14;
   let baseFogDensity = 0.008;
   let baseHaloOpacity = 0.46;
-  let currentBlueprintMix = envUniforms ? envUniforms.uBlueprintMix.value : 0;
+  let currentBlueprintMix = envUniforms ? clamp01(envUniforms.uBlueprintMix.value) : 0;
+  let lastEnvBlueprintMix = envUniforms ? envUniforms.uBlueprintMix.value : 0;
+  let currentLightningFlash = 0;
+  let appliedLightningBoost = -1;
   let activeTier: QualityTier = tier;
   let currentEmissiveScale = 1.88;
   let lastAppliedEmissiveScale = -1;
   let lastShadowMarkAt = -Infinity;
 
+  function getEffectiveBlueprintMix(): number {
+    if (envUniforms && envUniforms.uBlueprintMix.value !== lastEnvBlueprintMix) {
+      return clamp01(envUniforms.uBlueprintMix.value);
+    }
+    return currentBlueprintMix;
+  }
+
+  function applyLightningFlash(force = false): void {
+    const bpMix = getEffectiveBlueprintMix();
+    const flash = clamp01(currentLightningFlash);
+    const boost =
+      flash <= 0.002 || bpMix >= 0.2 ? 0 : flash * clamp01(1 - bpMix / 0.2);
+    if (!force && Math.abs(boost - appliedLightningBoost) < 1e-5) return;
+    appliedLightningBoost = boost;
+    if (boost <= 0) {
+      sunLight.intensity = baseKeyIntensity;
+      sunLight.color.copy(baseKeyColor);
+      hemiLight.intensity = baseHemiIntensity;
+      return;
+    }
+    sunLight.intensity = baseKeyIntensity + Math.min(boost * 0.42, 0.45);
+    sunLight.color.copy(baseKeyColor).lerp(LIGHTNING_SILVER_VIOLET, boost * 0.55);
+    hemiLight.intensity = baseHemiIntensity + boost * 0.1;
+  }
+
   function applyBlueprintFog(rawMix: number): void {
-    const bpMix = rawMix < 0 ? 0 : rawMix > 1 ? 1 : rawMix;
+    const bpMix = clamp01(rawMix);
     currentBlueprintMix = bpMix;
+    if (envUniforms) {
+      lastEnvBlueprintMix = envUniforms.uBlueprintMix.value;
+    }
     fog.color.copy(baseFogColor);
     if (bpMix > 1e-4) {
       fog.color.lerp(BLUEPRINT_FOG_COLOR, bpMix);
@@ -351,9 +393,15 @@ export function createIslandLighting(
   }
 
   function setBlueprintMix(mix: number): void {
-    const clamped = mix < 0 ? 0 : mix > 1 ? 1 : mix;
+    const clamped = clamp01(mix);
     if (Math.abs(clamped - currentBlueprintMix) < 1e-4) return;
     applyBlueprintFog(clamped);
+    applyLightningFlash(false);
+  }
+
+  function setLightningFlash(flash: number): void {
+    currentLightningFlash = clamp01(flash);
+    applyLightningFlash(false);
   }
 
   function setEmissiveMaterials(
@@ -443,13 +491,13 @@ export function createIslandLighting(
       nextDir.y * SHADOW_RADIUS_ORBIT + 1.5,
       nextDir.z * SHADOW_RADIUS_ORBIT,
     );
-    sunLight.color.lerpColors(stopA.keyColor, stopB.keyColor, t);
-    sunLight.intensity =
+    baseKeyColor.lerpColors(stopA.keyColor, stopB.keyColor, t);
+    baseKeyIntensity =
       stopA.keyIntensity + (stopB.keyIntensity - stopA.keyIntensity) * t;
 
     hemiLight.color.lerpColors(stopA.hemiSky, stopB.hemiSky, t);
     hemiLight.groundColor.lerpColors(stopA.hemiGround, stopB.hemiGround, t);
-    hemiLight.intensity =
+    baseHemiIntensity =
       stopA.hemiIntensity + (stopB.hemiIntensity - stopA.hemiIntensity) * t;
 
     hearthLight.intensity =
@@ -479,6 +527,7 @@ export function createIslandLighting(
           ? envUniforms.uBlueprintMix.value
           : currentBlueprintMix;
     applyBlueprintFog(bpMix);
+    applyLightningFlash(true);
 
     // Throttle shadow dirty updates to <= 15Hz while sun direction moves (snaps cleanly once interval elapses)
     const dot = lastShadowDir.dot(nextDir);
@@ -519,6 +568,7 @@ export function createIslandLighting(
     glowHalos,
     setEmissiveMaterials,
     setBlueprintMix,
+    setLightningFlash,
     getEmissiveScale: () => currentEmissiveScale,
     update,
     dispose,
