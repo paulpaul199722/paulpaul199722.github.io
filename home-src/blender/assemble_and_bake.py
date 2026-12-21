@@ -1,4 +1,4 @@
-"""V2 Living Island Blender 5.3.0 Master Assembler, Cycles Metal GPU Baker, OIDN Denoiser & GLB Exporter.
+"""V3 Masterpiece Island Blender 5.3.0 Master Assembler, Cycles Metal GPU Baker, OIDN Denoiser & GLB Exporter.
 
 Usage:
   blender --background --python home-src/blender/assemble_and_bake.py -- [--smoke-test] [--skip-optimize] [--skip-renders]
@@ -244,6 +244,22 @@ def build_smoke_scene(contract: dict) -> None:
         col_attr.data[li].color = (1.0, 1.0, 0.42, 0.75)
     me_fol.color_attributes.active_color = col_attr
 
+    # Representative V3 Onsen cliff waterfall ribbon in Col_Glass with exact [0..1]^2 UVMap (v:1 crest -> v:0 splash)
+    bm_wf = bmesh.new()
+    wf_v0 = bm_wf.verts.new((-14.32, 0.04, -0.04))
+    wf_v1 = bm_wf.verts.new((-14.32, 0.66, -0.04))
+    wf_v2 = bm_wf.verts.new((-13.12, 0.66, 1.58))
+    wf_v3 = bm_wf.verts.new((-13.12, 0.04, 1.58))
+    bm_wf.faces.new((wf_v0, wf_v1, wf_v2, wf_v3))
+    wf_obj = common_kit.bmesh_to_object(
+        bm_wf, "Mesh_Onsen_Waterfall", "Mat_Water_Onsen", cols["Col_Glass"], auto_uv=False
+    )
+    me_wf = wf_obj.data
+    wf_uv0 = me_wf.uv_layers.new(name="UVMap")
+    for li, uv_co in enumerate([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]):
+        wf_uv0.data[li].uv = uv_co
+    wf_uv0.active_render = True
+
 
 def run_builders(contract: dict, smoke_test: bool = False) -> None:
     ensure_base_collections()
@@ -265,6 +281,9 @@ def run_builders(contract: dict, smoke_test: bool = False) -> None:
         import v2_maritime
         import v2_traffic
         import v2_west_interior
+        import v3_arch_jewels
+        import v3_coastal_flora
+        import v3_harbor_story
 
         builders = (
             ("build_terrain.build", build_terrain.build),
@@ -281,6 +300,9 @@ def run_builders(contract: dict, smoke_test: bool = False) -> None:
             ("v2_creatures.build_shoreline_wildlife_props", v2_creatures.build_shoreline_wildlife_props),
             ("v2_figures.build_figures", v2_figures.build_figures),
             ("v2_codex_props.build_codex_props", v2_codex_props.build_codex_props),
+            ("v3_harbor_story.build_harbor_story", v3_harbor_story.build_harbor_story),
+            ("v3_arch_jewels.build_arch_jewels", v3_arch_jewels.build_arch_jewels),
+            ("v3_coastal_flora.build_coastal_flora", v3_coastal_flora.build_coastal_flora),
         )
         for label, fn in builders:
             print(f"[assemble] Running {label}(contract)...")
@@ -305,7 +327,7 @@ def run_builders(contract: dict, smoke_test: bool = False) -> None:
 
 
 def build_all(contract: dict | None = None, smoke_test: bool = False) -> dict:
-    """Clear scene, load world_contract.json if omitted, and assemble all 14 V2 modules."""
+    """Clear scene, load world_contract.json if omitted, and assemble all 17 V3 modules."""
     clear_scene()
     c = contract if contract is not None else common_kit.load_contract()
     run_builders(c, smoke_test=smoke_test)
@@ -325,7 +347,7 @@ def is_solid_audit_mesh(obj: bpy.types.Object, contract: dict) -> bool:
 
 
 def run_gate_a_audit(contract: dict) -> dict:
-    """Audit all 32 Pivot_* nodes (<=0.015m), all 16 codexProps nodes, enamel COLOR_0, and solid meshes."""
+    """Audit all 33 Pivot_* nodes (<=0.015m), all 16 codexProps nodes, Mesh_Onsen_Waterfall UV0, enamel COLOR_0, and solid meshes."""
     RENDERS_TMP.mkdir(parents=True, exist_ok=True)
     required_pivots = (
         [p for lm in contract["landmarks"] for p in lm["pivots"]]
@@ -447,7 +469,91 @@ def run_gate_a_audit(contract: dict) -> dict:
             if "Color" not in ca or ca.active_color is None or ca.render_color_index < 0:
                 enamel_errors.append(f"Enamel mesh missing active/render Color attribute: {obj.name}")
 
-    all_errors = pivot_errors + codex_errors + enamel_errors
+    # Verify V3 Mesh_Onsen_Waterfall in Col_Glass with [0..1]^2 UVMap, excluded from bake & solid audit
+    waterfall_errors: list[str] = []
+    waterfall_info: dict = {"name": "Mesh_Onsen_Waterfall", "exists": False, "passed": False}
+    wf_obj = bpy.data.objects.get("Mesh_Onsen_Waterfall")
+    if wf_obj is None or wf_obj.type != "MESH" or wf_obj.data is None or len(wf_obj.data.polygons) == 0:
+        waterfall_errors.append("Missing or empty Mesh_Onsen_Waterfall mesh object")
+    else:
+        wf_cols = get_obj_collection_names(wf_obj)
+        in_col_glass = "Col_Glass" in wf_cols
+        excluded_from_bake = bool(wf_cols & EXCLUDED_BAKE_COLLECTIONS)
+        excluded_from_solid = not is_solid_audit_mesh(wf_obj, contract)
+        if not in_col_glass:
+            waterfall_errors.append(f"Mesh_Onsen_Waterfall must be in Col_Glass (found: {sorted(wf_cols)})")
+        if not excluded_from_bake:
+            waterfall_errors.append("Mesh_Onsen_Waterfall is not excluded from static lightmap baking")
+        if not excluded_from_solid:
+            waterfall_errors.append("Mesh_Onsen_Waterfall is not excluded from solid-manifold audit")
+
+        wf_me = wf_obj.data
+        uv_layer = wf_me.uv_layers.get("UVMap")
+        uv_bounds = None
+        v_flows_downward = False
+        if uv_layer is None or len(uv_layer.data) == 0:
+            waterfall_errors.append("Mesh_Onsen_Waterfall missing UVMap (TEXCOORD_0)")
+        else:
+            u_min, u_max, v_min, v_max = 1e9, -1e9, 1e9, -1e9
+            out_of_range = 0
+            high_v_z: list[float] = []
+            low_v_z: list[float] = []
+            mw = wf_obj.matrix_world
+            for poly in wf_me.polygons:
+                for li in poly.loop_indices:
+                    u = float(uv_layer.data[li].uv.x)
+                    v = float(uv_layer.data[li].uv.y)
+                    if (
+                        not math.isfinite(u)
+                        or not math.isfinite(v)
+                        or u < -1e-4
+                        or u > 1.0 + 1e-4
+                        or v < -1e-4
+                        or v > 1.0 + 1e-4
+                    ):
+                        out_of_range += 1
+                    else:
+                        u_min, u_max = min(u_min, u), max(u_max, u)
+                        v_min, v_max = min(v_min, v), max(v_max, v)
+                        vz = float((mw @ wf_me.vertices[wf_me.loops[li].vertex_index].co).z)
+                        if v >= 0.9:
+                            high_v_z.append(vz)
+                        elif v <= 0.1:
+                            low_v_z.append(vz)
+            if out_of_range > 0:
+                waterfall_errors.append(f"Mesh_Onsen_Waterfall UVMap has {out_of_range} loops outside [0, 1]^2")
+            elif u_min > 0.05 or u_max < 0.95 or v_min > 0.05 or v_max < 0.95:
+                waterfall_errors.append(
+                    f"Mesh_Onsen_Waterfall UVMap does not span [0, 1]^2 "
+                    f"(u=[{u_min:.4f}, {u_max:.4f}], v=[{v_min:.4f}, {v_max:.4f}])"
+                )
+            if high_v_z and low_v_z:
+                v_flows_downward = (sum(high_v_z) / len(high_v_z)) > (sum(low_v_z) / len(low_v_z))
+                if not v_flows_downward:
+                    waterfall_errors.append(
+                        "Mesh_Onsen_Waterfall UVMap v orientation inverted (expected v=1 crest -> v=0 splash)"
+                    )
+            uv_bounds = {
+                "uMin": round(u_min, 5) if u_min < 1e8 else None,
+                "uMax": round(u_max, 5) if u_max > -1e8 else None,
+                "vMin": round(v_min, 5) if v_min < 1e8 else None,
+                "vMax": round(v_max, 5) if v_max > -1e8 else None,
+            }
+
+        wf_tris = sum(max(0, len(p.vertices) - 2) for p in wf_me.polygons)
+        waterfall_info = {
+            "name": "Mesh_Onsen_Waterfall",
+            "exists": True,
+            "inColGlass": in_col_glass,
+            "excludedFromBake": excluded_from_bake,
+            "excludedFromSolidAudit": excluded_from_solid,
+            "triangles": wf_tris,
+            "uvBounds": uv_bounds,
+            "vFlowsDownward": v_flows_downward,
+            "passed": len(waterfall_errors) == 0,
+        }
+
+    all_errors = pivot_errors + codex_errors + enamel_errors + waterfall_errors
     report = {
         "passed": len(all_errors) == 0 and len(degenerate_meshes) == 0,
         "objectCount": len(bpy.data.objects),
@@ -463,6 +569,8 @@ def run_gate_a_audit(contract: dict) -> dict:
         "codexErrors": codex_errors,
         "enamelMeshesVerified": enamel_checked - len(enamel_errors),
         "enamelErrors": enamel_errors,
+        "waterfall": waterfall_info,
+        "waterfallErrors": waterfall_errors,
         "nonManifoldTotalEdges": sum(x["nonManifoldEdges"] for x in non_manifold_meshes),
         "nonManifoldMeshes": non_manifold_meshes,
         "degenerateMeshes": degenerate_meshes,
@@ -472,14 +580,15 @@ def run_gate_a_audit(contract: dict) -> dict:
     report_path = RENDERS_TMP / "gate_a_report.json"
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(
-        f"[Gate A] Pivots: {report['pivotsVerified']}/{report['pivotsRequired']} | "
+        f"[Gate A V3] Pivots: {report['pivotsVerified']}/{report['pivotsRequired']} | "
         f"Codex: {report['codexPropsVerified']}/{report['codexPropsRequired']} | "
+        f"Waterfall: {'PASS' if waterfall_info.get('passed') else 'FAIL'} | "
         f"Enamel COLOR_0: {report['enamelMeshesVerified']}/{enamel_checked} | "
         f"Tris: {total_tris:,} | Non-manifold edges: {report['nonManifoldTotalEdges']} | "
         f"Degenerate meshes: {len(degenerate_meshes)} -> {report_path}"
     )
     if all_errors:
-        raise RuntimeError("Gate A V2 Audit FAILED:\n  " + "\n  ".join(all_errors))
+        raise RuntimeError("Gate A V3 Audit FAILED:\n  " + "\n  ".join(all_errors))
     return report
 
 
@@ -489,7 +598,7 @@ def classify_uv_weight(obj: bpy.types.Object) -> float:
         return 1.4
     nl = obj.name.lower()
     mats = [s.material.name for s in obj.material_slots if s.material is not None]
-    if any(k in nl for k in ("plinth", "cliff", "boulder", "rock", "seawall", "strata", "underside")):
+    if any(k in nl for k in ("plinth", "cliff", "boulder", "rock", "seawall", "strata", "underside", "seastack", "islet")):
         return 0.5
     if "Col_Terrain" in cols and mats == ["Mat_Basalt_Plinth"]:
         return 0.5
@@ -1070,7 +1179,7 @@ def _look_at_quat(cam_pos: Vector, target: Vector):
 
 
 def render_beauty_shots(contract: dict, smoke_test: bool = False) -> None:
-    """Render 6 Gate A2 Cycles AgX inspection shots (1024x576, 36 samples + OIDN) into renders_tmp/."""
+    """Render 6 Gate A3 Cycles AgX inspection shots (1024x576, 36 samples + OIDN) into renders_tmp/."""
     RENDERS_TMP.mkdir(parents=True, exist_ok=True)
     scene = bpy.context.scene
     res_x, res_y = (512, 288) if smoke_test else (1024, 576)
@@ -1120,33 +1229,32 @@ def render_beauty_shots(contract: dict, smoke_test: bool = False) -> None:
     # (filename, three_pos, three_target, mode, lens, cutaway_offset_blender)
     # mode: "dusk" | "day_fill" | "day"
     shots = [
-        ("v2_01_overview_dusk.png", [19.5, 13.8, 29.5], [0.2, 2.4, 2.0], "dusk", 30.0, None),
+        # 1. Full island + HK Junk + NW/NE Sea Stacks + Jetty Arch + Star Ferry + Buoy
+        ("v3_01_overview_dusk.png", [20.5, 16.2, 36.5], [-0.8, 1.9, 1.0], "dusk", 24.0, None),
+        # 2. HQ cutaway interior + East terrace café pergola + Twin potted bonsai planters
         (
-            "v2_02_cutaway_hq_interior.png",
-            [-3.4, 7.3, 6.6],
-            [0.9, 3.3, -0.1],
+            "v3_02_cutaway_hq_pergola.png",
+            [5.8, 6.6, 6.6],
+            [1.0, 3.45, 0.45],
             "day_fill",
-            36.0,
+            33.0,
             ("Pivot_Roof_HQ_Cutaway", (0.0, 0.0, 3.6)),
         ),
+        # 3. JP Onsen waterfall cascade + Chōzuya + Yukimi-dōrō ×2 + Torii Chōchin
+        ("v3_03_onsen_waterfall_courtyard.png", [-18.4, 5.6, 9.6], [-9.6, 1.85, -0.65], "day_fill", 28.0, None),
+        # 4. Crimson-sail HK Junk + Star Ferry + Jetty Arch + Skiff mooring rope + relocated buoy
+        ("v3_04_harbor_junk_jetty.png", [-3.0, 10.5, 39.5], [-1.8, 1.0, 8.5], "day", 22.0, None),
+        # 5. 1TakePass east/west viaduct tunnel portals + IELTS corner ties/bench/pendant
+        ("v3_05_1tp_portals_ielts.png", [15.4, 9.6, 11.6], [2.2, 5.0, -4.0], "day_fill", 29.0, None),
+        # 6. Apothecary 36 jars + hanging ferns + Workout cutaway & east terrace plyo/kettlebells
         (
-            "v2_03_cutaway_jp_onsen.png",
-            [-12.6, 6.9, 3.8],
-            [-7.35, 2.75, -2.35],
-            "day_fill",
-            35.0,
-            ("Pivot_Roof_JP_Cutaway", (0.0, -1.15, 3.6)),
-        ),
-        (
-            "v2_04_cutaway_workout_apothecary.png",
-            [0.2, 8.4, 19.6],
-            [0.2, 1.8, 4.7],
+            "v3_06_workout_apothecary_v3.png",
+            [10.8, 8.8, 18.2],
+            [1.0, 2.1, 4.3],
             "dusk",
-            28.0,
+            24.0,
             ("Pivot_Roof_Workout_Cutaway", (0.0, 0.0, 3.6)),
         ),
-        ("v2_05_harbor_vessels_jetty.png", [0.8, 6.2, 35.0], [0.8, 1.1, 10.5], "day", 24.0, None),
-        ("v2_06_1tp_traffic_ielts.png", [14.8, 9.8, 11.2], [2.4, 4.9, -4.2], "day_fill", 30.0, None),
     ]
 
     try:
@@ -1189,7 +1297,7 @@ def render_beauty_shots(contract: dict, smoke_test: bool = False) -> None:
                 out_path = RENDERS_TMP / filename
                 scene.render.filepath = str(out_path)
                 bpy.ops.render.render(write_still=True)
-                print(f"[Render Gate A2] Saved {out_path}")
+                print(f"[Render Gate A3] Saved {out_path}")
             finally:
                 for lobj in accent_lights:
                     ld = lobj.data

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Dual-Tier GLB Optimizer, Zero-Bleed WebP Lightmap Encoder & V2 Gate A5/A6/A7 Validator
+ * Dual-Tier GLB Optimizer, Zero-Bleed WebP Lightmap Encoder & V3 Gate A5/A6/A7 Validator
  *
  * Produces (budgets read directly from home-src/world_contract.json):
  *  - home-src/public/textures/island_lightmap.webp        (2048x2048 VP8L nearLossless)
@@ -60,8 +60,9 @@ const PHYSICAL_EXT_NAMES = [
 ];
 
 const PROTECTED_NODE_RE =
-  /^(Pivot_|Screen_HQ_|Prop_JP_OmikujiBox|Prop_Pills_Sundial|Prop_HQ_EspressoCarafe|Emissive_1TP_Signal|Landmark_1TP_Signal)/;
-const ORGANIC_SIMPLIFY_RE = /^(Boulder|Cliff|Rock|Trunk|Bark|Tree_.*Trunk|Branch|Strata|Crag)/i;
+  /^(Pivot_|Mesh_Onsen_Waterfall|Screen_HQ_|Prop_JP_OmikujiBox|Prop_Pills_Sundial|Prop_HQ_EspressoCarafe|Emissive_1TP_Signal|Landmark_1TP_Signal)/;
+const ORGANIC_SIMPLIFY_RE =
+  /^(Boulder|Cliff|SeaStack|Islet|Moss|Shrub|Rock|Trunk|Bark|Tree_.*Trunk|Branch|Strata|Crag)/i;
 const PLANAR_SKIP_RE =
   /^(Pivot_|Screen_HQ_|Prop_|Props_|Int_|HQ_Int_|JP_Int_|IELTS_Int_|Landmark_|Arch_|Plinth_|Terrain_Plaza|Terrain_Plinth|Bridge_|Stair_|Wall_|Deck_|Paver_|Pad_|Emissive_|Glass_|Water_|Foliage_)/i;
 
@@ -89,7 +90,7 @@ function readContractBudgets(contract) {
 }
 
 function getProtectedNodeNames(contract) {
-  const names = new Set();
+  const names = new Set(['Mesh_Onsen_Waterfall']);
   for (const lm of contract.landmarks || []) {
     for (const p of lm.pivots || []) names.add(p.name);
   }
@@ -641,6 +642,61 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes, smokeTest 
     codexOk++;
   }
 
+  // Verify V3 protected Mesh_Onsen_Waterfall ribbon & [0..1]^2 TEXCOORD_0 intact
+  const waterfallNode = nodeByName.get('Mesh_Onsen_Waterfall');
+  let waterfallOk = false;
+  if (!waterfallNode) {
+    errors.push(`[${tier}] Missing protected V3 node: Mesh_Onsen_Waterfall`);
+  } else {
+    const wfMesh = waterfallNode.getMesh();
+    const wfVerts = countSubtreeVertices(waterfallNode, true);
+    if (!wfMesh || wfMesh.listPrimitives().length === 0 || wfVerts === 0) {
+      errors.push(`[${tier}] Mesh_Onsen_Waterfall has empty mesh/vertices`);
+    } else {
+      let uvBad = false;
+      let uMin = Infinity;
+      let uMax = -Infinity;
+      let vMin = Infinity;
+      let vMax = -Infinity;
+      const tmp = [0, 0];
+      for (const prim of wfMesh.listPrimitives()) {
+        const uv0 = prim.getAttribute('TEXCOORD_0');
+        if (!uv0 || uv0.getCount() === 0) {
+          uvBad = true;
+          break;
+        }
+        for (let i = 0; i < uv0.getCount(); i++) {
+          uv0.getElement(i, tmp);
+          if (
+            !Number.isFinite(tmp[0]) ||
+            !Number.isFinite(tmp[1]) ||
+            tmp[0] < -0.005 ||
+            tmp[0] > 1.005 ||
+            tmp[1] < -0.005 ||
+            tmp[1] > 1.005
+          ) {
+            uvBad = true;
+            break;
+          }
+          uMin = Math.min(uMin, tmp[0]);
+          uMax = Math.max(uMax, tmp[0]);
+          vMin = Math.min(vMin, tmp[1]);
+          vMax = Math.max(vMax, tmp[1]);
+        }
+        if (uvBad) break;
+      }
+      if (uvBad) {
+        errors.push(`[${tier}] Mesh_Onsen_Waterfall missing or out-of-range TEXCOORD_0 ([0..1]^2)`);
+      } else if (uMin > 0.05 || uMax < 0.95 || vMin > 0.05 || vMax < 0.95) {
+        errors.push(
+          `[${tier}] Mesh_Onsen_Waterfall TEXCOORD_0 does not span [0..1]^2 (u=[${uMin.toFixed(3)},${uMax.toFixed(3)}], v=[${vMin.toFixed(3)},${vMax.toFixed(3)}])`,
+        );
+      } else {
+        waterfallOk = true;
+      }
+    }
+  }
+
   let totalPrims = 0;
   let totalTris = 0;
   let lightmappedPrims = 0;
@@ -739,7 +795,7 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes, smokeTest 
     errors.push(`[${tier}] Zero lightmapped architectural primitives found`);
   }
   if (!smokeTest && enamelPrims === 0) {
-    errors.push(`[${tier}] Zero Mat_Miniature_Enamel primitives found in V2 GLB`);
+    errors.push(`[${tier}] Zero Mat_Miniature_Enamel primitives found in V3 GLB`);
   }
 
   let opaquePhysicalExts = 0;
@@ -785,6 +841,7 @@ async function validateGlbTier(io, contract, glbPath, tier, maxBytes, smokeTest 
     maxPivotDrift,
     codexOk,
     codexRequired: requiredCodexProps.length,
+    waterfallOk,
     enamelPrims,
     enamelColor0Prims,
     emissiveWarmPrims,
@@ -837,7 +894,7 @@ async function main() {
   const mobLmAudit = await inspectLightmapWebP(MOBILE_LM_OUT, 1024, budgets.mobileLightmapMaxBytes);
   const waterStat = await fs.stat(WATER_NORMAL_OUT);
 
-  console.log(`\n=== ChillPark 3D Island V2 Asset Audit (${smokeTest ? 'SMOKE-TEST' : 'FULL'}) ===`);
+  console.log(`\n=== ChillPark 3D Island V3 Asset Audit (${smokeTest ? 'SMOKE-TEST' : 'FULL'}) ===`);
   console.table([
     {
       Tier: deskAudit.tier,
@@ -848,6 +905,7 @@ async function main() {
       Mats: deskAudit.materials,
       Pivots: `${deskAudit.pivotsOk}/${deskAudit.pivotsRequired} (max ${(deskAudit.maxPivotDrift * 1000).toFixed(3)}mm)`,
       Codex: `${deskAudit.codexOk}/${deskAudit.codexRequired}`,
+      Waterfall: deskAudit.waterfallOk ? 'OK' : 'FAIL',
       Enamel_COLOR_0: `${deskAudit.enamelColor0Prims}/${deskAudit.enamelPrims}`,
       EmWarm_Prims: deskAudit.emissiveWarmPrims,
       UV2_Baked: `${deskAudit.uv2ValidPrims}/${deskAudit.lightmappedPrims}`,
@@ -862,6 +920,7 @@ async function main() {
       Mats: mobAudit.materials,
       Pivots: `${mobAudit.pivotsOk}/${mobAudit.pivotsRequired} (max ${(mobAudit.maxPivotDrift * 1000).toFixed(3)}mm)`,
       Codex: `${mobAudit.codexOk}/${mobAudit.codexRequired}`,
+      Waterfall: mobAudit.waterfallOk ? 'OK' : 'FAIL',
       Enamel_COLOR_0: `${mobAudit.enamelColor0Prims}/${mobAudit.enamelPrims}`,
       EmWarm_Prims: mobAudit.emissiveWarmPrims,
       UV2_Baked: `${mobAudit.uv2ValidPrims}/${mobAudit.lightmappedPrims}`,
@@ -898,7 +957,7 @@ async function main() {
     console.error('\n[Gate A5/A6/A7] VALIDATION FAILED:\n  - ' + allErrors.join('\n  - '));
     process.exit(1);
   }
-  console.log('[Gate A5/A6/A7] ALL V2 CHECKS PASSED.');
+  console.log('[Gate A5/A6/A7] ALL V3 CHECKS PASSED.');
 }
 
 main().catch((err) => {
