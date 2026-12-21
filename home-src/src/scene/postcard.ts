@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { LangCode, SeasonIndex, WorldState } from '../types/world';
+import type { FilmGrade, LangCode, SeasonIndex, WorldState } from '../types/world';
 
 export interface PostcardOptions {
   renderer: THREE.WebGLRenderer;
@@ -7,6 +7,8 @@ export interface PostcardOptions {
   state: WorldState;
   discoveredCount: number;
   totalCodex: number;
+  filmGrade?: FilmGrade;
+  blueprintMode?: boolean;
 }
 
 export interface PostcardResult {
@@ -39,6 +41,30 @@ const SEASON_LABELS: Record<LangCode, Record<SeasonIndex, string>> = {
   zh: { 0: '春', 1: '夏', 2: '秋', 3: '冬' },
   en: { 0: 'SPRING', 1: 'SUMMER', 2: 'AUTUMN', 3: 'WINTER' },
 };
+
+type NonClassicFilmGrade = Exclude<FilmGrade, 'classic'>;
+
+interface FilmGradeStyle {
+  readonly zh: string;
+  readonly en: string;
+  readonly accent: string;
+}
+
+const FILM_GRADE_STYLES: Record<NonClassicFilmGrade, FilmGradeStyle> = {
+  noir: { zh: '青金夜港', en: 'NOIR', accent: '#68B6D6' },
+  fuji: { zh: '富士日系', en: 'FUJI', accent: '#7CC4A6' },
+  kodak: { zh: '暖陽膠卷', en: 'KODAK', accent: '#E8A85B' },
+};
+
+function resolveActiveFilmGrade(opts: PostcardOptions): NonClassicFilmGrade | null {
+  const blueprintActive = opts.blueprintMode ?? Boolean(opts.state.blueprintMode);
+  if (blueprintActive) return null;
+  const grade = opts.filmGrade ?? opts.state.filmGrade;
+  if (grade === 'noir' || grade === 'fuji' || grade === 'kodak') {
+    return grade;
+  }
+  return null;
+}
 
 function pad2(n: number): string {
   const v = Math.trunc(Math.abs(n));
@@ -118,13 +144,14 @@ function drawCornerTicks(
   w: number,
   h: number,
   tick: number,
+  strokeStyle: string = AMBER_CORNER,
 ): void {
   const x0 = x + 0.5;
   const y0 = y + 0.5;
   const x1 = x + w - 0.5;
   const y1 = y + h - 0.5;
 
-  ctx.strokeStyle = AMBER_CORNER;
+  ctx.strokeStyle = strokeStyle;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(x0, y0 + tick);
@@ -265,11 +292,24 @@ export async function capturePostcard(opts: PostcardOptions): Promise<PostcardRe
     ctx.restore();
   }
 
-  // 1px warm antique-amber inner hairline + subtle corner ticks
-  ctx.strokeStyle = AMBER_HAIRLINE;
+  const activeFilmGrade = resolveActiveFilmGrade(opts);
+  const filmStyle = activeFilmGrade ? FILM_GRADE_STYLES[activeFilmGrade] : null;
+
+  // 1px editorial inner hairline + subtle corner ticks (tinted by active Film Look)
+  ctx.save();
   ctx.lineWidth = 1;
-  ctx.strokeRect(frameX + 0.5, frameY + 0.5, frameW - 1, frameH - 1);
-  drawCornerTicks(ctx, frameX, frameY, frameW, frameH, Math.round(10 * scale));
+  if (filmStyle) {
+    ctx.globalAlpha = 0.52;
+    ctx.strokeStyle = filmStyle.accent;
+    ctx.strokeRect(frameX + 0.5, frameY + 0.5, frameW - 1, frameH - 1);
+    ctx.globalAlpha = 0.84;
+    drawCornerTicks(ctx, frameX, frameY, frameW, frameH, Math.round(10 * scale), filmStyle.accent);
+  } else {
+    ctx.strokeStyle = AMBER_HAIRLINE;
+    ctx.strokeRect(frameX + 0.5, frameY + 0.5, frameW - 1, frameH - 1);
+    drawCornerTicks(ctx, frameX, frameY, frameW, frameH, Math.round(10 * scale), AMBER_CORNER);
+  }
+  ctx.restore();
 
   // Editorial footer typography & metadata
   const now = new Date();
@@ -279,7 +319,8 @@ export async function capturePostcard(opts: PostcardOptions): Promise<PostcardRe
   const hh = pad2(now.getHours());
   const mi = pad2(now.getMinutes());
   const dateStamp = `${yyyy}.${mo}.${dd}`;
-  const filename = `chillpark-island-${yyyy}${mo}${dd}-${hh}${mi}.png`;
+  const filmSlug = activeFilmGrade ? `-${activeFilmGrade}` : '';
+  const filename = `chillpark-island-${yyyy}${mo}${dd}-${hh}${mi}${filmSlug}.png`;
 
   const footerTop = frameY + frameH;
   const topRowY = footerTop + Math.round(50 * scale);
@@ -330,10 +371,22 @@ export async function capturePostcard(opts: PostcardOptions): Promise<PostcardRe
 
   ctx.textAlign = 'right';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = IVORY_TEXT;
   ctx.font = `500 ${Math.round(17 * scale)}px ${WORDMARK_FONT_FAMILY}`;
   const metaGap = Math.round(18 * scale);
-  ctx.fillText(`${seasonText}  ·  ${clockText}`, badgeX - metaGap, topRowY);
+  const metaRightX = badgeX - metaGap;
+  if (filmStyle) {
+    const filmLabel = filmStyle[lang];
+    const suffixText = `· ${seasonText} · ${clockText}`;
+    const fullW = ctx.measureText(`${filmLabel} ${suffixText}`).width;
+    const labelW = ctx.measureText(filmLabel).width;
+    ctx.fillStyle = IVORY_TEXT;
+    ctx.fillText(suffixText, metaRightX, topRowY);
+    ctx.fillStyle = filmStyle.accent;
+    ctx.fillText(filmLabel, metaRightX - (fullW - labelW), topRowY);
+  } else {
+    ctx.fillStyle = IVORY_TEXT;
+    ctx.fillText(`${seasonText}  ·  ${clockText}`, metaRightX, topRowY);
+  }
 
   const tempC = opts.state.weather.tempC;
   const hasTemp = tempC !== null && Number.isFinite(tempC);
