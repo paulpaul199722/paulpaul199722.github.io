@@ -664,16 +664,18 @@ export function mountIslandHud(
       const hideHint = payload.hint.length === 0;
       if (hoverBeaconSep.hidden !== hideHint) hoverBeaconSep.hidden = hideHint;
       if (hoverBeaconHint.hidden !== hideHint) hoverBeaconHint.hidden = hideHint;
-      hoverCachedW = hoverBeaconEl.offsetWidth || 168;
-      hoverCachedH = hoverBeaconEl.offsetHeight || 30;
+      const rect = hoverBeaconEl.getBoundingClientRect();
+      hoverCachedW = Math.ceil(rect.width) || hoverBeaconEl.offsetWidth || 168;
+      hoverCachedH = Math.ceil(rect.height) || hoverBeaconEl.offsetHeight || 30;
     }
 
     if (!hoverVisible) {
       hoverVisible = true;
       hoverBeaconEl.classList.add('is-visible');
       if (hoverCachedW <= 0 || hoverCachedH <= 0) {
-        hoverCachedW = hoverBeaconEl.offsetWidth || 168;
-        hoverCachedH = hoverBeaconEl.offsetHeight || 30;
+        const rect = hoverBeaconEl.getBoundingClientRect();
+        hoverCachedW = Math.ceil(rect.width) || hoverBeaconEl.offsetWidth || 168;
+        hoverCachedH = Math.ceil(rect.height) || hoverBeaconEl.offsetHeight || 30;
       }
     }
 
@@ -681,12 +683,13 @@ export function mountIslandHud(
     const vh = window.innerHeight;
     const bw = hoverCachedW > 0 ? hoverCachedW : 168;
     const bh = hoverCachedH > 0 ? hoverCachedH : 30;
+    const minY = 72;
     const maxX = Math.max(12, vw - bw - 12);
-    const maxY = Math.max(12, vh - bh - 12);
+    const maxY = Math.max(minY, vh - bh - 76);
     const rawX = Math.round(clientX + 16);
     const rawY = Math.round(clientY - 22);
     const nextX = rawX < 12 ? 12 : rawX > maxX ? maxX : rawX;
-    const nextY = rawY < 12 ? 12 : rawY > maxY ? maxY : rawY;
+    const nextY = rawY < minY ? minY : rawY > maxY ? maxY : rawY;
     if (nextX !== hoverLastX || nextY !== hoverLastY) {
       hoverLastX = nextX;
       hoverLastY = nextY;

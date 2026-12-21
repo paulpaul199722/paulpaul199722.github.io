@@ -2201,7 +2201,7 @@ body.is-zen-mode .hud-atmosphere {
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 34;
+  z-index: 24;
   align-items: center;
   gap: 6px;
   max-width: min(320px, calc(100vw - 24px));
@@ -2385,9 +2385,13 @@ body.is-zen-mode .hud-atmosphere {
   }
 }
 
-/* --- Strict Modality & Mobile Guard for Desktop-Only Hover Plaque --- */
+/* --- Strict Modality & Mobile Guard for Desktop-Only Hover Plaque & Keycaps --- */
 @media (hover: none), (pointer: coarse) {
   #hover-beacon {
+    display: none !important;
+  }
+
+  .hud-tool-kbd {
     display: none !important;
   }
 }

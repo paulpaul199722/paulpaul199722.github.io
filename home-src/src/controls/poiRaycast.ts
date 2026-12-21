@@ -82,6 +82,7 @@ const TOUCH_ASSIST_RADIUS_SQ = TOUCH_ASSIST_RADIUS_PX * TOUCH_ASSIST_RADIUS_PX;
 const CODEX_OVER_LANDMARK_RADIUS_SQ = 16 * 16;
 const CLOSEUP_CAMERA_DIST_SQ = 18 * 18;
 const HOVER_MIN_INTERVAL_MS = 50; // <= 20 Hz
+const HOVER_TOPBAR_SUPPRESS_Y_PX = 64;
 const OCEAN_MAX_RADIUS = 135.0;
 const OCEAN_MIN_SDF = 0.25;
 const SEA_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -702,10 +703,33 @@ export function createPoiRaycast(
     if (e.pointerType !== 'mouse') return;
     if (!hoverMedia || !hoverMedia.matches) return;
 
+    if (e.clientY < HOVER_TOPBAR_SUPPRESS_Y_PX || e.target !== canvas) {
+      pointerInside = false;
+      hoverDirty = false;
+      if (hasActiveHover()) {
+        clearHoverState();
+      }
+      return;
+    }
+
     lastClientX = e.clientX;
     lastClientY = e.clientY;
     pointerInside = true;
     hoverDirty = true;
+  }
+
+  function onWindowPointerMove(e: PointerEvent): void {
+    if (disposed) return;
+    if (e.pointerType !== 'mouse') return;
+    if (!hoverMedia || !hoverMedia.matches) return;
+
+    if (e.clientY < HOVER_TOPBAR_SUPPRESS_Y_PX || e.target !== canvas) {
+      pointerInside = false;
+      hoverDirty = false;
+      if (hasActiveHover()) {
+        clearHoverState();
+      }
+    }
   }
 
   function onPointerLeave(): void {
@@ -751,6 +775,7 @@ export function createPoiRaycast(
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerleave', onPointerLeave);
   if (typeof window !== 'undefined') {
+    window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
     window.addEventListener('pointerup', onPointerReleaseCleanup);
     window.addEventListener('pointercancel', onPointerReleaseCleanup);
     window.addEventListener('blur', onWindowBlur);
@@ -766,6 +791,7 @@ export function createPoiRaycast(
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerleave', onPointerLeave);
     if (typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', onPointerReleaseCleanup);
       window.removeEventListener('pointercancel', onPointerReleaseCleanup);
       window.removeEventListener('blur', onWindowBlur);
