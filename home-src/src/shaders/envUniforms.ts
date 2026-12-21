@@ -1,5 +1,60 @@
 import * as THREE from 'three';
-import type { SharedEnvUniforms, WorldContract } from '../types/world.ts';
+import type { FilmGrade, SharedEnvUniforms, WorldContract } from '../types/world.ts';
+
+export const FILM_GRADE_ORDER: readonly FilmGrade[] = ['classic', 'noir', 'fuji', 'kodak'] as const;
+
+export const FILM_GRADE_INDEX: Record<FilmGrade, number> = {
+  classic: 0,
+  noir: 1,
+  fuji: 2,
+  kodak: 3,
+};
+
+/**
+ * Shared pre-AgX Linear-sRGB editorial film grading snippet (`+0` extra shader programs).
+ * Note: Every GLSL ES 3.00 smoothstep uses strictly ascending `edge0 < edge1`.
+ */
+export const FILM_GRADE_GLSL = /* glsl */ `
+uniform float uFilmGrade;
+vec3 applyFilmGrade(vec3 c, float grade, float bpMix) {
+  if (grade < 0.5 || bpMix > 0.5) return c;
+  float gW = 1.0 - smoothstep(0.15, 0.50, bpMix);
+  float lum = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+  float t = lum / (lum + 0.35);
+  float shW = (1.0 - t) * (1.0 - t);
+  float midW = 2.0 * t * (1.0 - t);
+  float hiW = t * t;
+  vec3 shT; vec3 midT; vec3 hiT; vec3 shLift; float sat; float con;
+  if (grade < 1.5) {
+    shT = vec3(0.76, 0.96, 1.14); midT = vec3(0.95, 0.98, 1.03); hiT = vec3(1.10, 1.04, 0.92);
+    shLift = vec3(0.001, 0.005, 0.009); sat = 0.88; con = 1.12;
+  } else if (grade < 2.5) {
+    shT = vec3(0.84, 1.04, 1.02); midT = vec3(0.97, 1.02, 0.99); hiT = vec3(1.04, 1.03, 0.98);
+    shLift = vec3(0.003, 0.007, 0.006); sat = 0.84; con = 0.94;
+  } else {
+    shT = vec3(0.96, 0.91, 0.90); midT = vec3(1.10, 1.01, 0.88); hiT = vec3(1.09, 1.02, 0.90);
+    shLift = vec3(0.006, 0.003, 0.001); sat = 1.08; con = 1.04;
+  }
+  vec3 g = mix(vec3(lum), c, sat) * (shT * shW + midT * midW + hiT * hiW) + shLift * shW;
+  float cExp = mix(1.0, pow(max(lum, 1e-4) / 0.18, con - 1.0), 1.0 - smoothstep(0.85, 1.80, lum));
+  return mix(c, max(g * clamp(cExp, 0.72, 1.32), vec3(0.0)), gW);
+}
+`;
+
+/**
+ * Shared storm sheet lightning surface lift (`<= 0.44` linear cap, zero strobing).
+ * Strictly ascending `edge0 < edge1` smoothstep for WebGL2 / Metal ANGLE safety.
+ */
+export const SURFACE_LIGHTNING_GLSL = /* glsl */ `
+uniform float uLightningFlash;
+vec3 applySurfaceLightning(vec3 col, vec3 worldN, float ao, float wetMask, float bpMix) {
+  if (uLightningFlash <= 0.002 || bpMix >= 0.20) return col;
+  float up = 0.30 + 0.70 * clamp(worldN.y * 0.5 + 0.5, 0.0, 1.0);
+  float gate = 1.0 - smoothstep(0.0, 0.20, bpMix);
+  float gain = min(min(uLightningFlash, 1.0) * gate * up * (0.22 + 0.22 * wetMask) * (0.35 + 0.65 * ao), 0.44);
+  return col + mix(col * 0.60, vec3(0.66, 0.76, 1.0), 0.58) * gain;
+}
+`;
 
 export interface DiurnalState {
   timePhase: number;
@@ -302,6 +357,9 @@ export function createSharedEnvUniforms(contract: WorldContract): SharedEnvUnifo
         new THREE.Vector4(0, 0, -999, 0),
       ],
     },
+    uTideOffset: { value: 0.0 },
+    uLightningFlash: { value: 0.0 },
+    uFilmGrade: { value: 0.0 },
   };
 
   updateDiurnalUniforms(uniforms, 0.86, false);
@@ -383,4 +441,89 @@ export function spawnOceanRipple(
   const idx = _rippleCursor % slots.length;
   _rippleCursor = (idx + 1) % slots.length;
   slots[idx].set(worldX, worldZ, uniforms.uTime.value, Math.max(0.1, Math.min(1.5, strength)));
+}
+
+const TIDE_OMEGA = (Math.PI * 2) / 14.0;
+
+/** Slow, breathing ±0.045m coastal tide swell (zero when reducedMotion is active). */
+export function computeTideOffset(elapsed: number, reducedMotion: boolean): number {
+  return reducedMotion ? 0.0 : Math.sin(elapsed * TIDE_OMEGA) * 0.045;
+}
+
+export interface LightningStepResult {
+  flash: number;
+  strikeStarted: boolean;
+}
+
+const _lightningResult: LightningStepResult = { flash: 0, strikeStarted: false };
+let _lightningFlash = 0;
+let _lightningAge = -1;
+let _lightningCooldown = 8.5;
+let _lightningScale = 0.88;
+let _lightningSeed = 1337;
+
+function nextLightningRand(): number {
+  _lightningSeed = (_lightningSeed * 1664525 + 1013904223) >>> 0;
+  return _lightningSeed / 4294967296;
+}
+
+/**
+ * Zero-allocation twin-pulse 180ms storm sheet lightning state machine.
+ * Returns a reused scratch object `{ flash, strikeStarted }`.
+ */
+export function stepLightningFlash(
+  dt: number,
+  active: boolean,
+  forceStrike = false,
+): LightningStepResult {
+  const safeDt = Math.min(Math.max(dt, 0), 0.1);
+  let strikeStarted = false;
+
+  if (forceStrike) {
+    _lightningAge = 0.105;
+    _lightningScale = 0.96;
+    _lightningCooldown = 7.5 + nextLightningRand() * 9.0;
+    strikeStarted = true;
+  } else if (!active && _lightningAge < 0) {
+    _lightningFlash = Math.max(0, _lightningFlash - safeDt * 8.0);
+    _lightningResult.flash = _lightningFlash;
+    _lightningResult.strikeStarted = false;
+    return _lightningResult;
+  }
+
+  if (_lightningAge >= 0) {
+    if (!forceStrike) {
+      _lightningAge += safeDt;
+    }
+    if (_lightningAge > 0.28) {
+      _lightningAge = -1;
+      _lightningFlash = 0;
+    } else {
+      const a1 = (_lightningAge - 0.025) / 0.028;
+      const p1 = Math.exp(-(a1 * a1)) * 0.72;
+      let p2: number;
+      if (_lightningAge < 0.115) {
+        const a2 = (_lightningAge - 0.115) / 0.024;
+        p2 = Math.exp(-(a2 * a2));
+      } else {
+        p2 = Math.exp(-(_lightningAge - 0.115) / 0.055);
+      }
+      _lightningFlash = Math.min(1.0, Math.max(p1, p2) * _lightningScale);
+    }
+  } else if (active) {
+    _lightningCooldown -= safeDt;
+    if (_lightningCooldown <= 0) {
+      _lightningAge = 0;
+      _lightningScale = 0.68 + nextLightningRand() * 0.32;
+      _lightningCooldown = 7.5 + nextLightningRand() * 9.0;
+      _lightningFlash = 0.38 * _lightningScale;
+      strikeStarted = true;
+    } else {
+      _lightningFlash = Math.max(0, _lightningFlash - safeDt * 8.0);
+    }
+  }
+
+  _lightningResult.flash = _lightningFlash;
+  _lightningResult.strikeStarted = strikeStarted;
+  return _lightningResult;
 }

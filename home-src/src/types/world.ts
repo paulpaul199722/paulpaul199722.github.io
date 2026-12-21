@@ -5,6 +5,7 @@ export type Vec4Tuple = [number, number, number, number];
 
 export type LangCode = 'zh' | 'en';
 export type QualityTier = 'eco' | 'ultra';
+export type FilmGrade = 'classic' | 'noir' | 'fuji' | 'kodak';
 export type SeasonIndex = 0 | 1 | 2 | 3; // 0=Spring, 1=Summer, 2=Autumn, 3=Winter
 export type InteractionMode = 'boot' | 'overview' | 'rail_scrub' | 'flying' | 'focus';
 export type AudioState = 'idle' | 'on' | 'muted' | 'interrupted';
@@ -209,6 +210,8 @@ export interface WorldState {
   // V3 Masterpiece state
   blueprintMode?: boolean;
   zenMode?: boolean;
+  // V4 Museum Masterpiece state
+  filmGrade?: FilmGrade;
 }
 
 export interface SharedEnvUniforms {
@@ -244,6 +247,13 @@ export interface SharedEnvUniforms {
   uNightWeight: { value: number };
   /** 4-slot ring buffer: (worldX, worldZ, startTime, strength) */
   uRipples: { value: THREE.Vector4[] };
+  // V4 Museum Masterpiece shared atmosphere & film grade uniforms
+  /** Slow ±0.045m coastal tidal swell offset in meters */
+  uTideOffset: { value: number };
+  /** 0..1 twin-pulse storm sheet lightning illumination */
+  uLightningFlash: { value: number };
+  /** 0=classic, 1=noir, 2=fuji, 3=kodak */
+  uFilmGrade: { value: number };
 }
 
 export interface LoadedIslandWorld {
