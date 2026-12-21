@@ -272,7 +272,7 @@ export function createLandmarkAnimator(
       const pitch = 0.028 * Math.sin(elapsed * 1.07 + 0.4) + 0.012 * Math.cos(elapsed * 1.85);
       const roll = 0.045 * Math.sin(elapsed * 0.89 + 1.7) + 0.016 * Math.sin(elapsed * 1.62);
       const yaw = 0.032 * Math.sin(elapsed * 0.41 + 0.8);
-      dockBoat.obj.position.set(dockBoat.px, dockBoat.py + liveTide + dy, dockBoat.pz);
+      dockBoat.obj.position.set(dockBoat.px, dockBoat.py + 0.10 + liveTide + dy, dockBoat.pz);
       dockBoat.obj.rotation.set(dockBoat.rx + pitch, dockBoat.ry + yaw, dockBoat.rz + roll);
     }
 

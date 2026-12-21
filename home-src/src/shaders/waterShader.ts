@@ -226,14 +226,14 @@ float evalHarborStreak(vec2 p, vec2 camXZ, vec2 vDir2, vec2 nG, float chop, vec4
   float u = dot(q, r);
   float nLat = dot(nG, r);
   float nLon = dot(nG, f);
-  float halfW = src.w + 0.055 * max(s, 0.0);
+  float halfW = src.w + 0.042 * max(s, 0.0);
   float uWarp = u + nLat * (1.85 + 0.24 * max(s, 0.0));
   float lat = exp(-(uWarp * uWarp) / (2.0 * halfW * halfW));
-  float halo = exp(-(uWarp * uWarp) / (10.0 * halfW * halfW)) * 0.20;
+  float halo = exp(-(uWarp * uWarp) / (10.0 * halfW * halfW)) * 0.06;
   vec2 lDir2 = normalize(vec2(max(s, 0.6), src.z));
   float dS = nLon - clamp((vDir2.x - lDir2.x) / max(vDir2.y + lDir2.y, 0.16), -0.45, 0.45);
-  float vert = exp(-dS * dS * 8.5) * (0.42 + 0.58 * smoothstep(-0.20, 0.34, nLon * 1.55 + chop));
-  return (lat * vert + halo * (0.35 + 0.65 * vert)) * smoothstep(-0.6, 1.6, s) * (1.0 / (1.0 + dot(q, q) * kW.x)) * kW.y;
+  float vert = exp(-dS * dS * 8.5) * (0.06 + 0.94 * smoothstep(0.02, 0.42, nLon * 1.8 + chop));
+  return (lat * vert + halo * (0.15 + 0.85 * vert)) * smoothstep(-0.6, 1.6, s) * (1.0 / (1.0 + dot(q, q) * kW.x)) * kW.y;
 }
 
 void main() {
@@ -343,22 +343,32 @@ void main() {
   vec3 moonGlintCol = mix(vec3(0.68, 0.82, 1.0), vec3(1.18, 1.28, 1.42), clamp(moonTight * 0.35, 0.0, 0.60));
   col += sunGlintCol * sunGlitter + moonGlintCol * moonGlitter;
 
-  // V4 Analytic wave-distorted warm harbour reflections across 6 architectural light anchors (0 ALU at Noon & Blueprint)
-  if (uEnvWeights.y > 0.15 && uBlueprintMix < 0.95 && openWaterMask > 0.002 && distXZ < 62.0) {
-    float harborGate = smoothstep(0.15, 0.65, uEnvWeights.y) * (1.0 - uBlueprintMix);
+  // Organic lacy shoreline foam (tide-coupled wash) — evaluated before harbour reflections so foam suppresses glare
+  float warp = (n1.x - n2.y) * 0.42 + (n1.y + n2.x) * 0.24;
+  float tideN = clamp(uTideOffset / 0.045, -1.0, 1.0) * (1.0 - uBlueprintMix);
+  float warpedDist = max(max(openDist - tideN * 0.12, 0.0) + warp, 0.0);
+  float lacyNoise = smoothstep(0.28, 0.78, 0.5 + 0.5 * (n1.y - n2.x) + 0.32 * sin(vWorldPos.x * 1.9 - vWorldPos.z * 1.7 + uTime * 0.55));
+  float contactFoam = (1.0 - smoothstep(0.0, 0.46 + 0.14 * max(tideN, 0.0), warpedDist)) * (0.42 + 0.58 * lacyNoise);
+  float whisperWave = smoothstep(0.76, 0.97, sin(warpedDist * 4.4 - uTime * 1.65 + warp * 4.2))
+                    * (1.0 - smoothstep(0.12, 1.95, openDist)) * lacyNoise * 0.38;
+  float shoreFoam = clamp(contactFoam + whisperWave, 0.0, 1.0) * smoothstep(-0.32, 0.04, d);
+
+  // V4 Analytic wave-distorted warm harbour reflections across 6 architectural light anchors (0 ALU at Noon/Golden & Blueprint)
+  if (uEnvWeights.y > 0.15 && nightW > 0.28 && uBlueprintMix < 0.95 && openWaterMask > 0.002 && distXZ < 62.0) {
+    float harborGate = smoothstep(0.15, 0.65, uEnvWeights.y) * smoothstep(0.28, 0.85, nightW) * (1.0 - uBlueprintMix);
     if (harborGate > 0.002) {
       vec2 vDir2 = normalize(vec2(max(length(cameraPosition.xz - p), 0.5), max(cameraPosition.y - vWorldPos.y, 0.5)));
       float chop = (n1.x - n2.y) * 0.55;
       float hSum = 0.0;
-      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-6.4,  4.8, 2.4, 1.05), vec2(0.0085, 1.00)); // Apothecary
-      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 0.0,  8.2, 1.6, 1.35), vec2(0.0080, 1.15)); // South Quay/Stairs
-      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 6.8,  4.4, 2.2, 1.05), vec2(0.0085, 1.00)); // Workout
-      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 0.4,  0.2, 4.2, 1.55), vec2(0.0050, 1.10)); // HQ Crown
-      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-7.6, -2.2, 2.7, 1.15), vec2(0.0075, 0.95)); // JP Onsen
-      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-3.8, -6.4, 6.4, 1.00), vec2(0.0045, 1.20)); // IELTS Tower
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-6.4,  4.8, 2.4, 0.58), vec2(0.0085, 1.00)); // Apothecary
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 0.0,  8.2, 1.6, 0.74), vec2(0.0080, 1.15)); // South Quay/Stairs
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 6.8,  4.4, 2.2, 0.58), vec2(0.0085, 1.00)); // Workout
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 0.4,  0.2, 4.2, 0.85), vec2(0.0050, 1.10)); // HQ Crown
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-7.6, -2.2, 2.7, 0.63), vec2(0.0075, 0.95)); // JP Onsen
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-3.8, -6.4, 6.4, 0.55), vec2(0.0045, 1.20)); // IELTS Tower
       float harborDistFade = 1.0 - smoothstep(48.0, 62.0, distXZ);
-      vec3 hTint = mix(uNightWarmTint * 1.12, vec3(1.52, 1.06, 0.50), clamp(hSum * 0.65, 0.0, 1.0));
-      col += hTint * (min(hSum, 1.65) * harborGate * openWaterMask * harborDistFade * mix(0.42, 1.05, F) * mix(1.0, 0.72, rainW) * 0.58);
+      vec3 hTint = mix(uNightWarmTint * 1.05, vec3(1.0, 0.68, 0.28), clamp(hSum * 0.65, 0.0, 1.0));
+      col += hTint * (min(hSum, 1.45) * harborGate * openWaterMask * (1.0 - shoreFoam * 0.65) * harborDistFade * mix(0.42, 1.05, F) * mix(1.0, 0.72, rainW) * 0.36);
     }
   }
 
@@ -368,15 +378,7 @@ void main() {
     col += vec3(0.66, 0.76, 1.0) * min(lMask * (0.08 + 0.24 * F + 0.16 * smoothstep(0.06, 0.40, length(N.xz))), 0.42);
   }
 
-  // Organic lacy shoreline foam (tide-coupled wash) + rain/wind whitecap flecks + click-ripple crest highlights
-  float warp = (n1.x - n2.y) * 0.42 + (n1.y + n2.x) * 0.24;
-  float tideN = clamp(uTideOffset / 0.045, -1.0, 1.0) * (1.0 - uBlueprintMix);
-  float warpedDist = max(max(openDist - tideN * 0.12, 0.0) + warp, 0.0);
-  float lacyNoise = smoothstep(0.28, 0.78, 0.5 + 0.5 * (n1.y - n2.x) + 0.32 * sin(vWorldPos.x * 1.9 - vWorldPos.z * 1.7 + uTime * 0.55));
-  float contactFoam = (1.0 - smoothstep(0.0, 0.46 + 0.14 * max(tideN, 0.0), warpedDist)) * (0.42 + 0.58 * lacyNoise);
-  float whisperWave = smoothstep(0.76, 0.97, sin(warpedDist * 4.4 - uTime * 1.65 + warp * 4.2))
-                    * (1.0 - smoothstep(0.12, 1.95, openDist)) * lacyNoise * 0.38;
-  float shoreFoam = clamp(contactFoam + whisperWave, 0.0, 1.0) * smoothstep(-0.32, 0.04, d);
+  // Rain/wind whitecap flecks + click-ripple crest highlights
 
   float whitecap = 0.0;
   if (rainW > 0.01 && uBlueprintMix < 0.95) {

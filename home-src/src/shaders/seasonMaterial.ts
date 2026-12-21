@@ -33,6 +33,7 @@ uniform vec3 uDaySkyTint;
 uniform vec3 uNightWarmTint;
 uniform vec3 uHorizonColor;
 uniform vec3 uSkyMid;
+uniform vec3 uSunGlowColor;
 uniform vec4 uEnvWeights;
 uniform vec4 uWeather;
 uniform vec4 uMeltZones[ 6 ];
@@ -75,7 +76,6 @@ uniform float uWaterIrradiance;
 
 const ARCH_EXTRA_FRAG_PARS = /* glsl */ `
 uniform vec3 uSunDir;
-uniform vec3 uSunGlowColor;
 uniform float uNightWeight;
 uniform vec2 uArchMicro;
 `;
@@ -93,25 +93,25 @@ vec2 cpColUv = vec2( vCpWorldPos.x * 0.85 + vCpWorldPos.z * 0.48, vCpWorldPos.z 
 float cpColTone = mix( cpNoise2( cpColUv * 1.15 ), cpHash21( floor( cpColUv ) ), 0.45 ) - 0.5;
 float cpColSeam = ( 1.0 - smoothstep( 0.0, 0.085, min( fract( cpColUv.x ), 1.0 - fract( cpColUv.x ) ) ) ) * cpSlope;
 float cpBasaltLuma = clamp(
-  1.0 + ( cpBand * 0.055 + cpColTone * 0.070 - cpColSeam * 0.045 ) * ( 0.35 + 0.65 * cpSlope )
-  + ( cpNoise2( vCpWorldPos.xz * 3.1 ) - 0.5 ) * 0.04,
-  0.91,
-  1.09
+  1.0 + ( cpBand * 0.095 + cpColTone * 0.105 - cpColSeam * 0.075 ) * ( 0.35 + 0.65 * cpSlope )
+  + ( cpNoise2( vCpWorldPos.xz * 3.1 ) - 0.5 ) * 0.055,
+  0.85,
+  1.16
 );
 diffuseColor.rgb *= cpBasaltLuma * mix(
   vec3( 0.96, 0.99, 1.05 ),
   vec3( 1.04, 1.00, 0.96 ),
   clamp( 0.5 + cpColTone * 0.8 + cpBand * 0.35, 0.0, 1.0 )
 );
-cpBasaltRough = -cpBand * 0.035 + cpColSeam * 0.04;
-float cpCrev = ( 1.0 - smoothstep( 0.26, 0.62, cpLm.r ) )
+cpBasaltRough = -cpBand * 0.045 + cpColSeam * 0.055;
+float cpCrev = ( 1.0 - smoothstep( 0.32, 0.78, cpLm.r ) )
              * smoothstep( 0.35, 0.68, vCpWorldNormal.y )
              * smoothstep( 0.38 + uTideOffset, 0.72 + uTideOffset, vCpWorldPos.y );
 cpMossMask = cpCrev
            * ( 0.45 + 0.55 * smoothstep( 0.34, 0.74, cpNoise2( vCpWorldPos.xz * 1.45 + vec2( vCpWorldPos.y * 0.9 ) ) ) )
            * ( 1.0 - uWeather.x * 0.65 )
            * ( 1.0 - uBlueprintMix );
-diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.028, 0.055, 0.026 ), cpMossMask * 0.52 );
+diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.055, 0.115, 0.042 ), cpMossMask * 0.58 );
 float cpTideWave = ( cpNoise2( vCpWorldPos.xz * 1.85 ) - 0.5 ) * 0.05;
 float cpTideDry = smoothstep( 0.02 + uTideOffset, 0.56 + uTideOffset, vCpWorldPos.y + cpTideWave );
 cpTideWet = ( 1.0 - cpTideDry ) * smoothstep( -0.35, -0.02, vCpWorldPos.y ) * ( 1.0 - uBlueprintMix );
@@ -262,9 +262,10 @@ if ( cpTideWet > 0.01 && uBlueprintMix < 0.995 ) {
   float cpTOm = max( 1.0 - max( dot( cpTn, normalize( cameraPosition - vCpWorldPos ) ), 0.0 ), 0.0 );
   outgoingLight += uHorizonColor * ( cpTOm * cpTOm * cpTOm * sqrt( cpTOm ) * cpTideWet * 0.14 );
 }
-if ( vCpWorldPos.y > -0.05 + uTideOffset && vCpWorldPos.y < 0.87 + uTideOffset && vCpWorldNormal.y < 0.56 && uWaterIrradiance > 0.25 && uBlueprintMix < 0.995 ) {
+if ( vCpWorldPos.y > -0.05 + uTideOffset && vCpWorldPos.y < 0.52 + uTideOffset && cpTideWet > 0.01 && vCpWorldNormal.y < 0.56 && uWaterIrradiance > 0.25 && uBlueprintMix < 0.995 ) {
   float cpCH = smoothstep( -0.04 + uTideOffset, 0.08 + uTideOffset, vCpWorldPos.y )
-             * ( 1.0 - smoothstep( 0.16 + uTideOffset, 0.85 + uTideOffset, vCpWorldPos.y ) );
+             * ( 1.0 - smoothstep( 0.14 + uTideOffset, 0.50 + uTideOffset, vCpWorldPos.y ) )
+             * ( 0.25 + 0.75 * cpTideWet );
   float cpCDay = smoothstep( 0.25, 0.85, uWaterIrradiance ) * ( 1.0 - uWeather.z * 0.65 ) * ( 1.0 - uBlueprintMix );
   vec2 cpCUv = vec2( vCpWorldPos.x * 1.35 + vCpWorldPos.z * 1.15, vCpWorldPos.y * 2.6 - uTime * 0.62 );
   float cpC1 = sin( cpCUv.x * 3.1 + sin( cpCUv.y * 2.4 + uTime * 0.85 ) * 1.4 );
@@ -272,7 +273,8 @@ if ( vCpWorldPos.y > -0.05 + uTideOffset && vCpWorldPos.y < 0.87 + uTideOffset &
   float cpCBase = clamp( 1.0 - abs( cpC1 + cpC2 ) * 0.58, 0.0, 1.0 );
   float cpCBase2 = cpCBase * cpCBase;
   float cpShim = ( cpCBase2 * cpCBase2 ) * ( 0.65 + 0.35 * cpNoise2( cpCUv * 1.4 + vec2( uTime * 0.25, 0.0 ) ) );
-  outgoingLight += uShallowWaterColor * ( cpShim * cpCH * ( 1.0 - smoothstep( 0.25, 0.55, vCpWorldNormal.y ) ) * cpCDay * ( 0.45 + 0.55 * cpBakedAo ) * 0.42 );
+  vec3 cpCausTint = mix( uShallowWaterColor, mix( uHorizonColor, uSunGlowColor, 0.55 ), 0.25 );
+  outgoingLight += cpCausTint * ( cpShim * cpCH * ( 1.0 - smoothstep( 0.25, 0.55, vCpWorldNormal.y ) ) * cpCDay * ( 0.45 + 0.55 * cpBakedAo ) * 0.24 );
 }
 outgoingLight = applyFilmGrade(
   applySurfaceLightning( outgoingLight, vCpWorldNormal, cpBakedAo, clamp( cpPuddleMask * uRainWetness + cpTideWet * 0.5, 0.0, 1.0 ), uBlueprintMix ),
@@ -311,7 +313,10 @@ if ( uRainWetness > 0.004 && cpPuddleMask > 0.004 && uBlueprintMix < 0.995 ) {
   float cpRainRip = 0.90 + 0.10 * sin( vCpWorldPos.x * 11.0 + uTime * 5.2 ) * cos( vCpWorldPos.z * 11.0 - uTime * 4.6 );
   vec3 wetSkyRefl = mix( uHorizonColor, uSkyMid, 0.35 ) * ( 0.55 + 0.65 * cpWetF );
   vec3 wetWarmRefl = uNightWarmTint * cpWarmLm * ( 0.85 + 0.90 * cpWetF ) * clamp( uEnvWeights.y, 0.25, 1.8 );
-  outgoingLight += ( wetSkyRefl * 0.42 + wetWarmRefl * 0.52 ) * cpRainRip * cpPuddleMask * uRainWetness * ( 1.0 - uBlueprintMix );
+  float cpWetLum = max( dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.0 );
+  float cpWetKnee = 1.0 / ( 1.0 + cpWetLum * 1.5 );
+  vec3 cpPuddleBoost = ( wetSkyRefl * 0.42 + wetWarmRefl * 0.52 ) * ( cpRainRip * cpPuddleMask * uRainWetness * ( 1.0 - uBlueprintMix ) * cpWetKnee );
+  outgoingLight += min( cpPuddleBoost, vec3( 0.24 ) );
 }
 ${extraChunk}
 if ( uBlueprintMix > 0.001 ) {
@@ -445,6 +450,7 @@ function patchLightmappedMaterial(
     shader.uniforms.uNightWarmTint = uniforms.uNightWarmTint;
     shader.uniforms.uHorizonColor = uniforms.uHorizonColor;
     shader.uniforms.uSkyMid = uniforms.uSkyMid;
+    shader.uniforms.uSunGlowColor = uniforms.uSunGlowColor;
     shader.uniforms.uEnvWeights = uniforms.uEnvWeights;
     shader.uniforms.uWeather = uniforms.uWeather;
     shader.uniforms.uMeltZones = uniforms.uMeltZones;
@@ -461,7 +467,6 @@ function patchLightmappedMaterial(
       shader.uniforms.uWaterIrradiance = uniforms.uWaterIrradiance;
     } else {
       shader.uniforms.uSunDir = uniforms.uSunDir;
-      shader.uniforms.uSunGlowColor = uniforms.uSunGlowColor;
       shader.uniforms.uNightWeight = uniforms.uNightWeight;
       shader.uniforms.uArchMicro = archMicroUniform;
     }

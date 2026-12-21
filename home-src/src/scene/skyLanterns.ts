@@ -204,7 +204,7 @@ void main() {
   vec3 paperBase = mix(vec3(0.62, 0.14, 0.04), vec3(0.95, 0.44, 0.11), bodyMid);
   vec3 paperCol = mix(paperBase, vec3(1.16, 0.78, 0.30), clamp(flameCore * (0.72 + 0.28 * ndv), 0.0, 1.0)) * rib;
 
-  float hdrGain = mix(0.95, 1.58, smoothstep(0.15, 0.75, uNightWeight)) * vFlicker;
+  float hdrGain = mix(0.95, 1.85, smoothstep(0.15, 0.75, uNightWeight)) * vFlicker;
   vec3 liveCol = paperCol * mix(0.75, hdrGain, 0.35 + 0.65 * flameCore);
   float liveAlpha = vAlpha * mix(0.76, 0.95, 0.55 * (1.0 - ndv) + 0.45 * flameCore);
 

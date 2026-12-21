@@ -361,7 +361,7 @@ void main() {
     float lonWave = sin(6.0 * az);
     float lonLine = (1.0 - smoothstep(0.0, max(fwidth(lonWave) * 1.15, 0.0022), abs(lonWave)))
                   * (1.0 - smoothstep(0.78, 0.96, dir.y)) * smoothstep(0.006, 0.025, dir.y);
-    float bpArc = max(max(latLine, lonLine) * 0.13, bpRidgeLine * 0.14);
+    float bpArc = max(max(latLine * 0.13, lonLine * 0.08), bpRidgeLine * 0.14);
     bpSky += vec3(0.42, 0.68, 0.96) * bpArc;
     sky = mix(sky, bpSky, bpMix);
   }

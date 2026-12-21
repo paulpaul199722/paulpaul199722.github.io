@@ -275,8 +275,11 @@ void main() {
   float baseFoam = (1.0 - smoothstep(0.0, 0.14, vUv.y)) * splashRipple * 0.96;
   float foamMask = clamp(mix(brook + poolLip, cascadeStreaks, cascadeMask) + crestFoam + baseFoam, 0.0, 1.0);
 
-  // Soft horizontal edge feathering (strictly ascending edge0 < edge1)
-  float sideFeather = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+  // Soft horizontal edge feathering + Zone B outer-10% plunge edge mist feather (strictly ascending edge0 < edge1)
+  float zoneBFeather = 1.0 - smoothstep(0.48, 0.56, vUv.y);
+  float plungeEdge = smoothstep(0.0, 0.10, vUv.x) * (1.0 - smoothstep(0.90, 1.0, vUv.x));
+  float sideFeather = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x))
+    * mix(1.0, plungeEdge * plungeEdge, zoneBFeather);
 
   vec3 N = normalize(vWorldNormal);
   if (!gl_FrontFacing) N = -N;

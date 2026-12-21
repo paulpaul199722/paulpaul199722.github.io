@@ -306,6 +306,7 @@ varying float vAlpha;
 varying float vPhase;
 varying float vKind;
 varying float vLife;
+varying vec3 vWorldPos;
 
 void main() {
   vUv = uv;
@@ -394,7 +395,9 @@ void main() {
   }
 
   vec3 offset = camRight * (position.x * sizeXY.x) + camUp * (position.y * sizeXY.y);
-  gl_Position = projectionMatrix * viewMatrix * vec4(worldCenter + offset, 1.0);
+  vec4 wp = modelMatrix * vec4(worldCenter + offset, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 
@@ -410,6 +413,7 @@ varying float vAlpha;
 varying float vPhase;
 varying float vKind;
 varying float vLife;
+varying vec3 vWorldPos;
 
 void main() {
   if (vAlpha < 0.004) discard;
@@ -446,13 +450,17 @@ void main() {
     }
   } else if (vKind < 2.5) {
     col = mix(uHorizonColor * 0.92, uSkyMid * 0.85 + vec3(0.12), 0.35);
+    alpha *= smoothstep(2.8, 6.2, length(cameraPosition - vWorldPos));
     if (uBlueprintMix > 0.001) {
       col = mix(col, vec3(0.38, 0.70, 0.96), uBlueprintMix * 0.85);
       alpha *= (1.0 - uBlueprintMix * 0.65);
     }
   } else {
+    float splashSoft = pow(max(1.0 - smoothstep(0.0, wisp * 0.96, r), 1e-5), 2.6) * (1.0 - 0.25 * r);
+    alpha = splashSoft * vAlpha * 0.82;
     vec3 nightSplash = mix(uSkyMid * 0.62 + vec3(0.22, 0.30, 0.36), uNightWarmTint * 0.55, 0.22);
-    col = mix(nightSplash, vec3(0.94, 0.97, 0.99), dayMix);
+    vec3 baseSplash = mix(nightSplash, vec3(0.94, 0.97, 0.99), dayMix);
+    col = mix(baseSplash, uHorizonColor * 1.08, 0.35);
     if (uBlueprintMix > 0.001) {
       col = mix(col, vec3(0.42, 0.84, 1.0), uBlueprintMix);
       alpha *= mix(1.0, 0.60, uBlueprintMix);
