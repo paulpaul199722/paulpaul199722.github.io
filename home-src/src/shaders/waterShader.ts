@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FILM_GRADE_GLSL } from './envUniforms.ts';
 import type { SharedEnvUniforms, WorldContract } from '../types/world.ts';
 
 export interface IslandSdfLobe {
@@ -131,6 +132,7 @@ const WATER_VERTEX_SHADER = /* glsl */ `
 uniform float uTime;
 uniform vec4 uWeather;
 uniform float uBlueprintMix;
+uniform float uTideOffset;
 ${SDF_COMMON_GLSL}
 
 varying vec3 vWorldPos;
@@ -147,7 +149,7 @@ void main() {
   float w1 = sin(wp.x * 0.24 + wp.z * 0.19 + uTime * 1.05);
   float w2 = cos(wp.x * 0.17 - wp.z * 0.29 + uTime * 0.82);
   float w3 = sin(wp.x * 0.51 - wp.z * 0.44 + uTime * 1.95) * rainW * 0.35;
-  wp.y += (w1 * 0.58 + w2 * 0.36 + w3) * swellAmp;
+  wp.y += uTideOffset * farDamp * (1.0 - uBlueprintMix) + (w1 * 0.58 + w2 * 0.36 + w3) * swellAmp;
 
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -172,9 +174,12 @@ uniform vec3 uDeepWaterColor;
 uniform float uBlueprintMix;
 uniform float uNightWeight;
 uniform float uCloudCover;
+uniform float uTideOffset;
+uniform float uLightningFlash;
 uniform vec4 uRipples[4];
 uniform sampler2D uWaterNormalMap;
 ${SDF_COMMON_GLSL}
+${FILM_GRADE_GLSL}
 
 varying vec3 vWorldPos;
 
@@ -210,6 +215,27 @@ float evalGGX(vec3 N, vec3 V, vec3 L, float rough) {
   return min(D * G / (4.0 * NoV * max(NoL, 0.05) + 1e-4), 7.5);
 }
 
+// Analytic wave-distorted warm harbour reflection streak (src = vec4(wx, wz, lightY, baseHalfW); kW = vec2(distFalloffK, weight))
+float evalHarborStreak(vec2 p, vec2 camXZ, vec2 vDir2, vec2 nG, float chop, vec4 src, vec2 kW) {
+  vec2 toCam = camXZ - src.xy;
+  vec2 f = toCam / max(length(toCam), 0.001);
+  vec2 r = vec2(-f.y, f.x);
+  vec2 q = p - src.xy;
+  float s = dot(q, f);
+  if (s < -0.6) return 0.0;
+  float u = dot(q, r);
+  float nLat = dot(nG, r);
+  float nLon = dot(nG, f);
+  float halfW = src.w + 0.055 * max(s, 0.0);
+  float uWarp = u + nLat * (1.85 + 0.24 * max(s, 0.0));
+  float lat = exp(-(uWarp * uWarp) / (2.0 * halfW * halfW));
+  float halo = exp(-(uWarp * uWarp) / (10.0 * halfW * halfW)) * 0.20;
+  vec2 lDir2 = normalize(vec2(max(s, 0.6), src.z));
+  float dS = nLon - clamp((vDir2.x - lDir2.x) / max(vDir2.y + lDir2.y, 0.16), -0.45, 0.45);
+  float vert = exp(-dS * dS * 8.5) * (0.42 + 0.58 * smoothstep(-0.20, 0.34, nLon * 1.55 + chop));
+  return (lat * vert + halo * (0.35 + 0.65 * vert)) * smoothstep(-0.6, 1.6, s) * (1.0 / (1.0 + dot(q, q) * kW.x)) * kW.y;
+}
+
 void main() {
   vec2 p = vWorldPos.xz;
   float distXZ = length(p);
@@ -239,7 +265,7 @@ void main() {
     float delta = rDist - age * 3.8;
     if (abs(delta) < 2.2) {
       float centerDamp = smoothstep(0.0, 0.18, rDist);
-      float lifeFade = smoothstep(0.0, 0.10, age) * smoothstep(3.2, 2.50, age) * exp(-age * 0.92);
+      float lifeFade = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(2.50, 3.2, age)) * exp(-age * 0.92);
       float env = exp(-delta * delta * 1.35) * lifeFade * strength * centerDamp;
       float phase = delta * 5.4636;
       vec2 radial = diff / max(rDist, 0.001);
@@ -264,7 +290,7 @@ void main() {
   vec3 bodyCol = mix(uDeepWaterColor, uShallowWaterColor, absorb) * (uWaterIrradiance * stormShade);
 
   // Warm 2450K coastal bounce shimmer at twilight & midnight near island harbor
-  float islandGlow = smoothstep(11.0, 0.2, openDist) * clamp(uEnvWeights.y, 0.0, 1.5);
+  float islandGlow = (1.0 - smoothstep(0.2, 11.0, openDist)) * clamp(uEnvWeights.y, 0.0, 1.5);
 
   // Dual-layer animated underwater caustics along submerged basalt shelf (0 < sdf < 3.4m)
   if (d > -0.18 && openDist < 3.45 && uBlueprintMix < 0.95) {
@@ -275,7 +301,7 @@ void main() {
     float c1 = abs(sin(p1.x + sin(p1.y * 1.3 + tC)) + cos(p1.y + cos(p1.x * 1.2 - tC)));
     float c2 = abs(sin(p2.x + sin(p2.y * 1.25 - tC * 0.9)) + cos(p2.y + cos(p2.x * 1.15 + tC * 0.85)));
     float caus = pow(clamp(1.0 - min(c1, c2) * 0.58, 0.0, 1.0), 4.0);
-    float reefMask = smoothstep(3.4, 0.35, openDist) * openWaterMask;
+    float reefMask = (1.0 - smoothstep(0.35, 3.4, openDist)) * openWaterMask;
     float causLight = 0.26 * uWaterIrradiance * (1.0 - nightW * 0.55) * (1.0 - cloudW * 0.30) + 0.07 * islandGlow;
     vec3 causTint = mix(uShallowWaterColor * 1.45, vec3(0.45, 0.92, 0.88), 0.35);
     bodyCol += causTint * (caus * reefMask * causLight);
@@ -317,13 +343,39 @@ void main() {
   vec3 moonGlintCol = mix(vec3(0.68, 0.82, 1.0), vec3(1.18, 1.28, 1.42), clamp(moonTight * 0.35, 0.0, 0.60));
   col += sunGlintCol * sunGlitter + moonGlintCol * moonGlitter;
 
-  // Organic lacy shoreline foam + rain/wind whitecap flecks + click-ripple crest highlights
+  // V4 Analytic wave-distorted warm harbour reflections across 6 architectural light anchors (0 ALU at Noon & Blueprint)
+  if (uEnvWeights.y > 0.15 && uBlueprintMix < 0.95 && openWaterMask > 0.002 && distXZ < 62.0) {
+    float harborGate = smoothstep(0.15, 0.65, uEnvWeights.y) * (1.0 - uBlueprintMix);
+    if (harborGate > 0.002) {
+      vec2 vDir2 = normalize(vec2(max(length(cameraPosition.xz - p), 0.5), max(cameraPosition.y - vWorldPos.y, 0.5)));
+      float chop = (n1.x - n2.y) * 0.55;
+      float hSum = 0.0;
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-6.4,  4.8, 2.4, 1.05), vec2(0.0085, 1.00)); // Apothecary
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 0.0,  8.2, 1.6, 1.35), vec2(0.0080, 1.15)); // South Quay/Stairs
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 6.8,  4.4, 2.2, 1.05), vec2(0.0085, 1.00)); // Workout
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4( 0.4,  0.2, 4.2, 1.55), vec2(0.0050, 1.10)); // HQ Crown
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-7.6, -2.2, 2.7, 1.15), vec2(0.0075, 0.95)); // JP Onsen
+      hSum += evalHarborStreak(p, cameraPosition.xz, vDir2, nGlint.xz, chop, vec4(-3.8, -6.4, 6.4, 1.00), vec2(0.0045, 1.20)); // IELTS Tower
+      float harborDistFade = 1.0 - smoothstep(48.0, 62.0, distXZ);
+      vec3 hTint = mix(uNightWarmTint * 1.12, vec3(1.52, 1.06, 0.50), clamp(hSum * 0.65, 0.0, 1.0));
+      col += hTint * (min(hSum, 1.65) * harborGate * openWaterMask * harborDistFade * mix(0.42, 1.05, F) * mix(1.0, 0.72, rainW) * 0.58);
+    }
+  }
+
+  // V4 Storm sheet lightning wave-crest & Fresnel illumination (strictly <= 0.42 linear cap)
+  if (uLightningFlash > 0.002 && rainW > 0.05 && uBlueprintMix < 0.20) {
+    float lMask = uLightningFlash * (1.0 - smoothstep(0.0, 0.20, uBlueprintMix)) * smoothstep(0.15, 0.45, rainW);
+    col += vec3(0.66, 0.76, 1.0) * min(lMask * (0.08 + 0.24 * F + 0.16 * smoothstep(0.06, 0.40, length(N.xz))), 0.42);
+  }
+
+  // Organic lacy shoreline foam (tide-coupled wash) + rain/wind whitecap flecks + click-ripple crest highlights
   float warp = (n1.x - n2.y) * 0.42 + (n1.y + n2.x) * 0.24;
-  float warpedDist = max(openDist + warp, 0.0);
+  float tideN = clamp(uTideOffset / 0.045, -1.0, 1.0) * (1.0 - uBlueprintMix);
+  float warpedDist = max(max(openDist - tideN * 0.12, 0.0) + warp, 0.0);
   float lacyNoise = smoothstep(0.28, 0.78, 0.5 + 0.5 * (n1.y - n2.x) + 0.32 * sin(vWorldPos.x * 1.9 - vWorldPos.z * 1.7 + uTime * 0.55));
-  float contactFoam = smoothstep(0.46, 0.0, warpedDist) * (0.42 + 0.58 * lacyNoise);
+  float contactFoam = (1.0 - smoothstep(0.0, 0.46 + 0.14 * max(tideN, 0.0), warpedDist)) * (0.42 + 0.58 * lacyNoise);
   float whisperWave = smoothstep(0.76, 0.97, sin(warpedDist * 4.4 - uTime * 1.65 + warp * 4.2))
-                    * smoothstep(1.95, 0.12, openDist) * lacyNoise * 0.38;
+                    * (1.0 - smoothstep(0.12, 1.95, openDist)) * lacyNoise * 0.38;
   float shoreFoam = clamp(contactFoam + whisperWave, 0.0, 1.0) * smoothstep(-0.32, 0.04, d);
 
   float whitecap = 0.0;
@@ -363,8 +415,8 @@ void main() {
     vec2 gFw = max(fwidth(gridCoord), vec2(0.002));
     vec2 gLine = 1.0 - smoothstep(vec2(0.0), gFw * 1.25, gDist);
     float cartGrid = max(gLine.x, gLine.y) * exp(-distXZ * 0.020) * 0.14;
-    float crossX = (1.0 - smoothstep(0.0, gFw.y * 1.35, gDist.y)) * smoothstep(0.060, 0.042, gDist.x);
-    float crossZ = (1.0 - smoothstep(0.0, gFw.x * 1.35, gDist.x)) * smoothstep(0.060, 0.042, gDist.y);
+    float crossX = (1.0 - smoothstep(0.0, gFw.y * 1.35, gDist.y)) * (1.0 - smoothstep(0.042, 0.060, gDist.x));
+    float crossZ = (1.0 - smoothstep(0.0, gFw.x * 1.35, gDist.x)) * (1.0 - smoothstep(0.042, 0.060, gDist.y));
     float crossTicks = max(crossX, crossZ) * exp(-distXZ * 0.022) * 0.26;
     float gridLayer = (cartGrid + crossTicks) * bpFade;
 
@@ -375,9 +427,10 @@ void main() {
     col = mix(col, bpSea, uBlueprintMix);
   }
 
-  // Zero-seam radial fade into horizon (diurnal or Blueprint) before AgX & sRGB encode
+  // Zero-seam radial fade into horizon (diurnal or Blueprint), then pre-AgX Film Grade matching skyDome.ts
   float horizonFade = smoothstep(54.0, 228.0, distXZ);
   col = mix(col, mix(uHorizonColor, bpHorizon, uBlueprintMix), horizonFade);
+  col = applyFilmGrade(col, uFilmGrade, uBlueprintMix);
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -496,6 +549,9 @@ export function createOceanWater(
       uBlueprintMix: uniforms.uBlueprintMix,
       uNightWeight: uniforms.uNightWeight,
       uCloudCover: uniforms.uCloudCover,
+      uTideOffset: uniforms.uTideOffset,
+      uLightningFlash: uniforms.uLightningFlash,
+      uFilmGrade: uniforms.uFilmGrade,
       uRipples: uniforms.uRipples,
       uWaterNormalMap: { value: waterNormalTex },
       uSdfLobe0: { value: new THREE.Vector4(l0.cx, l0.cz, l0.rx, l0.rz) },
@@ -506,7 +562,7 @@ export function createOceanWater(
     vertexShader: WATER_VERTEX_SHADER,
     fragmentShader: WATER_FRAGMENT_SHADER,
   });
-  material.customProgramCacheKey = () => 'cp-water-v3';
+  material.customProgramCacheKey = () => 'cp-water-v4';
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'Ocean_Water';
