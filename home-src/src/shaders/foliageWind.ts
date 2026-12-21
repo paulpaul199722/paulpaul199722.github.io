@@ -50,9 +50,11 @@ transformed.y -= abs( cpGust ) * cpAmp * 0.22;
 const OKLAB_FRAGMENT_PARS = /* glsl */ `
 uniform vec4 uSeasonWeights;
 uniform vec4 uWeather;
+uniform float uBlueprintMix;
 varying float vDeciduousMask;
 varying float vSakuraMask;
 varying float vCardSeed;
+varying vec3 vFoliageWorldPos;
 varying vec3 vFoliageWorldNormal;
 
 vec3 linearToOklab( vec3 c ) {
@@ -123,6 +125,20 @@ if ( uWeather.y > 0.004 && vDeciduousMask > 0.45 && vCardSeed < uWeather.y * 0.7
 #include <alphatest_fragment>
 `;
 
+const FOLIAGE_BLUEPRINT_OPAQUE = /* glsl */ `
+if ( uBlueprintMix > 0.001 ) {
+  vec3 bpFolN = normalize( vFoliageWorldNormal );
+  if ( !gl_FrontFacing ) bpFolN = -bpFolN;
+  vec3 bpFolV = normalize( cameraPosition - vFoliageWorldPos );
+  float bpFolRim = smoothstep( 0.18, 0.82, pow( 1.0 - clamp( abs( dot( bpFolN, bpFolV ) ), 0.0, 1.0 ), 2.2 ) );
+  float bpFolCrown = 0.78 + 0.22 * clamp( bpFolN.y * 0.5 + 0.5, 0.0, 1.0 ) + ( vCardSeed - 0.5 ) * 0.10;
+  vec3 bpFolBase = vec3( 0.015, 0.056, 0.165 ) * bpFolCrown;
+  vec3 bpFolEdge = vec3( 0.52, 0.84, 0.99 ) * ( bpFolRim * 0.72 );
+  outgoingLight = mix( outgoingLight, bpFolBase + bpFolEdge, uBlueprintMix );
+}
+#include <opaque_fragment>
+`;
+
 function createSynchronizedFoliageDepthMaterial(
   map: THREE.Texture | null,
   uniforms: SharedEnvUniforms,
@@ -181,14 +197,19 @@ function patchFoliageStandardMaterial(
     shader.uniforms.uSeasonWeights = uniforms.uSeasonWeights;
     shader.uniforms.uWeather = uniforms.uWeather;
     shader.uniforms.uWindDir = uniforms.uWindDir;
+    shader.uniforms.uBlueprintMix = uniforms.uBlueprintMix;
 
-    const stdVertPars = `${WIND_VERTEX_PARS}\nvarying vec3 vFoliageWorldNormal;\n`;
+    const stdVertPars = `${WIND_VERTEX_PARS}\nvarying vec3 vFoliageWorldPos;\nvarying vec3 vFoliageWorldNormal;\n`;
     const worldNormalChunk = /* glsl */ `
 #include <worldpos_vertex>
+vec4 cpFolPosW = vec4( transformed, 1.0 );
 vec3 cpFolWn = objectNormal;
 #ifdef USE_INSTANCING
+  cpFolPosW = instanceMatrix * cpFolPosW;
   cpFolWn = mat3( instanceMatrix ) * cpFolWn;
 #endif
+cpFolPosW = modelMatrix * cpFolPosW;
+vFoliageWorldPos = cpFolPosW.xyz;
 vFoliageWorldNormal = normalize( mat3( modelMatrix ) * cpFolWn );
 `;
     shader.vertexShader = `${stdVertPars}${shader.vertexShader}`
@@ -197,7 +218,8 @@ vFoliageWorldNormal = normalize( mat3( modelMatrix ) * cpFolWn );
 
     shader.fragmentShader = `${OKLAB_FRAGMENT_PARS}\n${shader.fragmentShader}`
       .replace('#include <color_fragment>', OKLAB_COLOR_FRAGMENT)
-      .replace('#include <alphatest_fragment>', WINTER_THINNING_DISCARD);
+      .replace('#include <alphatest_fragment>', WINTER_THINNING_DISCARD)
+      .replace('#include <opaque_fragment>', FOLIAGE_BLUEPRINT_OPAQUE);
   };
   mat.needsUpdate = true;
 }

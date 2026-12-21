@@ -4,11 +4,14 @@ import { MeshoptDecoder } from 'meshoptimizer/decoder';
 import type {
   LoadedIslandWorld,
   QualityTier,
+  SharedEnvUniforms,
   WorldContract,
 } from '../types/world';
+import { patchAccentBlueprintMaterial } from '../shaders/seasonMaterial';
 
 export interface LoadedWorld extends LoadedIslandWorld {
   namedNodes: Map<string, THREE.Object3D>;
+  accentMaterials: THREE.MeshStandardMaterial[];
 }
 
 export interface LoadIslandWorldResult {
@@ -30,6 +33,7 @@ const NAMED_INTERACTIVE_NODES = new Set<string>([
   'Prop_HQ_EspressoCarafe',
   'Prop_Pills_Sundial',
   'Emissive_1TP_Signal',
+  'Mesh_Onsen_Waterfall',
 ]);
 
 function isPivotSubtree(
@@ -114,6 +118,7 @@ function createWorldDisposer(
   foliageMeshes: THREE.Mesh[],
   lightmappedMaterials: THREE.MeshStandardMaterial[],
   glassMaterials: THREE.MeshStandardMaterial[],
+  accentMaterials: THREE.MeshStandardMaterial[],
 ): () => void {
   let disposed = false;
   return () => {
@@ -150,6 +155,7 @@ function createWorldDisposer(
     foliageMeshes.length = 0;
     lightmappedMaterials.length = 0;
     glassMaterials.length = 0;
+    accentMaterials.length = 0;
   };
 }
 
@@ -157,6 +163,7 @@ export async function loadIslandWorld(
   contract: WorldContract,
   tier: QualityTier,
   onProgress?: (p: number) => void,
+  envUniforms?: SharedEnvUniforms,
 ): Promise<LoadIslandWorldResult> {
   const report = (p: number): void => {
     if (!onProgress) return;
@@ -252,6 +259,7 @@ export async function loadIslandWorld(
   const foliageMeshes: THREE.Mesh[] = [];
   const lightmappedSet = new Set<THREE.MeshStandardMaterial>();
   const glassSet = new Set<THREE.MeshStandardMaterial>();
+  const accentSet = new Set<THREE.MeshStandardMaterial>();
 
   root.traverse((obj) => {
     if (contractPivotNames.has(obj.name)) {
@@ -271,6 +279,11 @@ export async function loadIslandWorld(
     }
 
     if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.name === 'Mesh_Onsen_Waterfall') {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      return;
+    }
     const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
     const hasUv1 = Boolean(obj.geometry?.getAttribute('uv1'));
     const hasVertexColor = Boolean(obj.geometry?.attributes?.color);
@@ -311,6 +324,7 @@ export async function loadIslandWorld(
           rawMat.vertexColors = true;
         }
         rawMat.needsUpdate = true;
+        accentSet.add(rawMat);
         obj.castShadow = true;
         obj.receiveShadow = true;
       } else {
@@ -322,16 +336,31 @@ export async function loadIslandWorld(
         if (isNonLightmapped) {
           rawMat.lightMap = null;
           rawMat.aoMap = null;
+          accentSet.add(rawMat);
         } else if (hasUv1) {
           rawMat.aoMap = null;
           lightmappedSet.add(rawMat);
+        } else {
+          rawMat.lightMap = null;
+          rawMat.aoMap = null;
+          accentSet.add(rawMat);
         }
       }
     }
   });
 
+  for (const lm of lightmappedSet) {
+    accentSet.delete(lm);
+  }
   const lightmappedMaterials = Array.from(lightmappedSet);
   const glassMaterials = Array.from(glassSet);
+  const accentMaterials = Array.from(accentSet);
+
+  if (envUniforms) {
+    for (let i = 0; i < accentMaterials.length; i += 1) {
+      patchAccentBlueprintMaterial(accentMaterials[i], envUniforms);
+    }
+  }
 
   const world: LoadedWorld = {
     root,
@@ -341,6 +370,7 @@ export async function loadIslandWorld(
     foliageMeshes,
     lightmappedMaterials,
     glassMaterials,
+    accentMaterials,
     tierLoaded: tier,
     dispose: createWorldDisposer(
       root,
@@ -352,6 +382,7 @@ export async function loadIslandWorld(
       foliageMeshes,
       lightmappedMaterials,
       glassMaterials,
+      accentMaterials,
     ),
   };
 

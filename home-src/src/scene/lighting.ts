@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { QualityTier } from '../types/world';
+import type { QualityTier, SharedEnvUniforms } from '../types/world';
 
 export interface IslandLighting {
   readonly sunLight: THREE.DirectionalLight;
@@ -12,12 +12,14 @@ export interface IslandLighting {
       | Map<string, THREE.MeshStandardMaterial>
       | Iterable<THREE.MeshStandardMaterial>,
   ) => void;
+  setBlueprintMix: (mix: number) => void;
   getEmissiveScale: () => number;
   update: (
     timePhase: number,
     mistWeight: number,
     tier: QualityTier,
     markShadowDirty: () => void,
+    blueprintMix?: number,
   ) => void;
   dispose: () => void;
 }
@@ -164,6 +166,7 @@ const HALO_ANCHORS: readonly HaloAnchor[] = [
 const SHADOW_RADIUS_ORBIT = 34;
 const SHADOW_DIRTY_INTERVAL_MS = 1000 / 15; // <= 15Hz throttle
 const DEG2RAD = Math.PI / 180;
+const BLUEPRINT_FOG_COLOR = new THREE.Color('#0C2340');
 
 function createRadialHaloTexture(): THREE.Texture {
   if (typeof document !== 'undefined') {
@@ -274,6 +277,7 @@ function smoothStep01(t: number): number {
 export function createIslandLighting(
   scene: THREE.Scene,
   tier: QualityTier,
+  envUniforms?: SharedEnvUniforms,
 ): IslandLighting {
   // 1. Fixed Sun/Moon DirectionalLight (never removed or toggled castShadow)
   const sunLight = new THREE.DirectionalLight('#84a9d9', 0.85);
@@ -324,10 +328,33 @@ export function createIslandLighting(
   const emissiveTargets: THREE.MeshStandardMaterial[] = [];
   const lastShadowDir = new THREE.Vector3(0, 1, 0);
   const nextDir = new THREE.Vector3();
+  const baseFogColor = new THREE.Color('#233a59');
+  let baseFogDensity = 0.008;
+  let baseHaloOpacity = 0.46;
+  let currentBlueprintMix = envUniforms ? envUniforms.uBlueprintMix.value : 0;
   let activeTier: QualityTier = tier;
   let currentEmissiveScale = 1.88;
   let lastAppliedEmissiveScale = -1;
   let lastShadowMarkAt = -Infinity;
+
+  function applyBlueprintFog(rawMix: number): void {
+    const bpMix = rawMix < 0 ? 0 : rawMix > 1 ? 1 : rawMix;
+    currentBlueprintMix = bpMix;
+    fog.color.copy(baseFogColor);
+    if (bpMix > 1e-4) {
+      fog.color.lerp(BLUEPRINT_FOG_COLOR, bpMix);
+    }
+    fog.density = baseFogDensity * (1 - 0.45 * bpMix);
+    const haloOp = baseHaloOpacity * (1 - 0.75 * bpMix);
+    haloMaterial.opacity = haloOp;
+    glowHalos.visible = activeTier === 'eco' && haloOp > 0.02;
+  }
+
+  function setBlueprintMix(mix: number): void {
+    const clamped = mix < 0 ? 0 : mix > 1 ? 1 : mix;
+    if (Math.abs(clamped - currentBlueprintMix) < 1e-4) return;
+    applyBlueprintFog(clamped);
+  }
 
   function setEmissiveMaterials(
     materials:
@@ -365,6 +392,7 @@ export function createIslandLighting(
     mistWeight: number,
     nextTier: QualityTier,
     markShadowDirty: () => void,
+    blueprintMix?: number,
   ): void {
     const wrapped = ((timePhase % 1) + 1) % 1;
     const count = DIURNAL_STOPS.length;
@@ -429,10 +457,10 @@ export function createIslandLighting(
       (stopB.hearthIntensity - stopA.hearthIntensity) * t;
 
     const clampedMist = mistWeight < 0 ? 0 : mistWeight > 1 ? 1 : mistWeight;
-    fog.color.lerpColors(stopA.fogColor, stopB.fogColor, t);
+    baseFogColor.lerpColors(stopA.fogColor, stopB.fogColor, t);
     const baseFog =
       stopA.fogDensity + (stopB.fogDensity - stopA.fogDensity) * t;
-    fog.density = baseFog + clampedMist * 0.0085;
+    baseFogDensity = baseFog + clampedMist * 0.0085;
 
     // Modulate PMREM RoomEnvironment IBL per diurnal stop so Twilight/Midnight keep crisp chiaroscuro
     scene.environmentIntensity =
@@ -442,10 +470,15 @@ export function createIslandLighting(
       stopA.emissiveScale + (stopB.emissiveScale - stopA.emissiveScale) * t;
     applyEmissiveScale(currentEmissiveScale);
 
-    const haloOp =
+    baseHaloOpacity =
       stopA.haloOpacity + (stopB.haloOpacity - stopA.haloOpacity) * t;
-    haloMaterial.opacity = haloOp;
-    glowHalos.visible = nextTier === 'eco' && haloOp > 0.02;
+    const bpMix =
+      blueprintMix !== undefined
+        ? blueprintMix
+        : envUniforms
+          ? envUniforms.uBlueprintMix.value
+          : currentBlueprintMix;
+    applyBlueprintFog(bpMix);
 
     // Throttle shadow dirty updates to <= 15Hz while sun direction moves (snaps cleanly once interval elapses)
     const dot = lastShadowDir.dot(nextDir);
@@ -485,6 +518,7 @@ export function createIslandLighting(
     fog,
     glowHalos,
     setEmissiveMaterials,
+    setBlueprintMix,
     getEmissiveScale: () => currentEmissiveScale,
     update,
     dispose,
