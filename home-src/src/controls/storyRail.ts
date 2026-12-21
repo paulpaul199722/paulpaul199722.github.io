@@ -4,7 +4,14 @@ export interface StoryRailController {
 }
 
 export interface StoryRailOptions {
+  onToggleCutaway?: () => void;
+  onToggleBlueprint?: () => void;
+  onToggleCinemaTour?: () => void;
+  onReleaseLanterns?: () => void;
+  onCycleFilmGrade?: () => void;
   onToggleZen?: () => void;
+  onCapturePostcard?: () => void;
+  onToggleShortcutsModal?: () => void;
 }
 
 export type StoryRailCallbacks = StoryRailOptions;
@@ -26,7 +33,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
     return true;
   }
-  return Boolean(el.isContentEditable);
+  if (el.isContentEditable) {
+    return true;
+  }
+  return (
+    typeof el.closest === 'function' &&
+    Boolean(el.closest('[contenteditable]:not([contenteditable="false"])'))
+  );
 }
 
 function normalizeWheelDelta(delta: number, mode: number): number {
@@ -43,7 +56,8 @@ export function createStoryRail(
   onToggleAudio: () => void,
   options?: StoryRailOptions | (() => void),
 ): StoryRailController {
-  const onToggleZen = typeof options === 'function' ? options : options?.onToggleZen;
+  const opts: StoryRailOptions =
+    typeof options === 'function' ? { onToggleZen: options } : (options ?? {});
   let disposed = false;
   let wheelAccum = 0;
   let lastStepAt = -Infinity;
@@ -98,29 +112,31 @@ export function createStoryRail(
 
   function onKeyDown(e: KeyboardEvent): void {
     if (disposed) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     if (isEditableTarget(e.target)) return;
 
     const key = e.key;
     if (key === '0') {
+      if (e.repeat) return;
       e.preventDefault();
       onSelectStation(0);
       return;
     }
 
-    if (key.length === 1 && key >= '1' && key <= '7') {
+    if (key.length === 1 && key >= '1' && key <= '6') {
+      if (e.repeat) return;
       e.preventDefault();
-      onSelectStation(Number(key) - 1);
+      onSelectStation(Number(key));
       return;
     }
 
-    if (key === 'ArrowUp') {
+    if (key === 'ArrowUp' || key === 'ArrowLeft') {
       e.preventDefault();
       step(-1);
       return;
     }
 
-    if (key === 'ArrowDown') {
+    if (key === 'ArrowDown' || key === 'ArrowRight') {
       e.preventDefault();
       step(1);
       return;
@@ -133,17 +149,73 @@ export function createStoryRail(
       return;
     }
 
-    if (key === 'm' || key === 'M') {
+    if (key === '?' || (key === '/' && e.shiftKey)) {
       if (e.repeat) return;
-      e.preventDefault();
-      onToggleAudio();
+      if (opts.onToggleShortcutsModal) {
+        e.preventDefault();
+        opts.onToggleShortcutsModal();
+      }
       return;
     }
 
-    if ((key === 'h' || key === 'H') && onToggleZen) {
-      if (e.repeat) return;
-      e.preventDefault();
-      onToggleZen();
+    const lower = key.toLowerCase();
+    switch (lower) {
+      case 'c':
+        if (e.repeat) return;
+        if (opts.onToggleCutaway) {
+          e.preventDefault();
+          opts.onToggleCutaway();
+        }
+        return;
+      case 'b':
+        if (e.repeat) return;
+        if (opts.onToggleBlueprint) {
+          e.preventDefault();
+          opts.onToggleBlueprint();
+        }
+        return;
+      case 't':
+        if (e.repeat) return;
+        if (opts.onToggleCinemaTour) {
+          e.preventDefault();
+          opts.onToggleCinemaTour();
+        }
+        return;
+      case 'l':
+        if (e.repeat) return;
+        if (opts.onReleaseLanterns) {
+          e.preventDefault();
+          opts.onReleaseLanterns();
+        }
+        return;
+      case 'f':
+        if (e.repeat) return;
+        if (opts.onCycleFilmGrade) {
+          e.preventDefault();
+          opts.onCycleFilmGrade();
+        }
+        return;
+      case 'h':
+        if (e.repeat) return;
+        if (opts.onToggleZen) {
+          e.preventDefault();
+          opts.onToggleZen();
+        }
+        return;
+      case 'p':
+        if (e.repeat) return;
+        if (opts.onCapturePostcard) {
+          e.preventDefault();
+          opts.onCapturePostcard();
+        }
+        return;
+      case 'm':
+        if (e.repeat) return;
+        e.preventDefault();
+        onToggleAudio();
+        return;
+      default:
+        return;
     }
   }
 

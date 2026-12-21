@@ -1,6 +1,8 @@
 import worldContractJson from '../../world_contract.json';
+import { FILM_GRADE_ORDER } from '../shaders/envUniforms';
 import type {
   AudioState,
+  FilmGrade,
   InteractionMode,
   LandmarkId,
   LangCode,
@@ -49,12 +51,15 @@ export interface WorldStore {
   toggleBlueprintMode(): boolean;
   setZenMode(enabled: boolean): void;
   toggleZenMode(): boolean;
+  setFilmGrade(grade: FilmGrade): void;
+  cycleFilmGrade(): FilmGrade;
 }
 
 interface StoredPrefs {
   lang?: LangCode;
   quality?: QualityTier;
   targetSeason?: SeasonIndex;
+  filmGrade?: FilmGrade;
 }
 
 const PREFS_KEY = 'chillpark_home_prefs_v1';
@@ -123,6 +128,22 @@ function parseCodexCount(raw: string | null): number | null {
 
 function isVinylMood(v: unknown): v is VinylMood {
   return v === 'hearth' || v === 'rain' || v === 'lofi';
+}
+
+function isFilmGrade(v: unknown): v is FilmGrade {
+  return v === 'classic' || v === 'noir' || v === 'fuji' || v === 'kodak';
+}
+
+function parseFilmGrade(raw: string | null): FilmGrade | null {
+  if (raw === null) return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === '') return null;
+  if (isFilmGrade(normalized)) return normalized;
+  if (normalized === '0') return FILM_GRADE_ORDER[0];
+  if (normalized === '1') return FILM_GRADE_ORDER[1];
+  if (normalized === '2') return FILM_GRADE_ORDER[2];
+  if (normalized === '3') return FILM_GRADE_ORDER[3];
+  return null;
 }
 
 function sanitizeCodexIds(raw: unknown): string[] {
@@ -194,6 +215,7 @@ function readStoredPrefs(): StoredPrefs {
     if (parsed.lang === 'zh' || parsed.lang === 'en') prefs.lang = parsed.lang;
     if (parsed.quality === 'eco' || parsed.quality === 'ultra') prefs.quality = parsed.quality;
     if (isSeasonIndex(parsed.targetSeason)) prefs.targetSeason = parsed.targetSeason;
+    if (isFilmGrade(parsed.filmGrade)) prefs.filmGrade = parsed.filmGrade;
     return prefs;
   } catch {
     return {};
@@ -220,6 +242,7 @@ function readQueryOverrides(): {
   codexCount: number | null;
   blueprintMode: boolean | null;
   zenMode: boolean | null;
+  filmGrade: FilmGrade | null;
 } {
   if (typeof window === 'undefined' || !window.location) {
     return {
@@ -233,6 +256,7 @@ function readQueryOverrides(): {
       codexCount: null,
       blueprintMode: null,
       zenMode: null,
+      filmGrade: null,
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -252,6 +276,7 @@ function readQueryOverrides(): {
     codexCount: parseCodexCount(params.get('codex')),
     blueprintMode: parseBoolFlag(params.get('blueprint')),
     zenMode: parseBoolFlag(params.get('zen')),
+    filmGrade: parseFilmGrade(params.get('film')),
   };
 }
 
@@ -323,6 +348,7 @@ export function createWorldStore(
     fireworksActive: false,
     blueprintMode: query.blueprintMode ?? false,
     zenMode: query.zenMode ?? false,
+    filmGrade: query.filmGrade ?? stored.filmGrade ?? 'classic',
   };
 
   const listeners = new Set<StateListener>();
@@ -587,6 +613,27 @@ export function createWorldStore(
     toggleZenMode(): boolean {
       const next = !state.zenMode;
       commit({ ...state, zenMode: next });
+      return next;
+    },
+
+    setFilmGrade(grade: FilmGrade): void {
+      if (!isFilmGrade(grade)) return;
+      const current: FilmGrade = state.filmGrade ?? 'classic';
+      if (current === grade) return;
+      persisted.filmGrade = grade;
+      writeStoredPrefs(persisted);
+      commit({ ...state, filmGrade: grade });
+    },
+
+    cycleFilmGrade(): FilmGrade {
+      const current: FilmGrade = state.filmGrade ?? 'classic';
+      const idx = FILM_GRADE_ORDER.indexOf(current);
+      const next: FilmGrade = FILM_GRADE_ORDER[(idx + 1) % FILM_GRADE_ORDER.length];
+      if (next !== current) {
+        persisted.filmGrade = next;
+        writeStoredPrefs(persisted);
+        commit({ ...state, filmGrade: next });
+      }
       return next;
     },
   };
