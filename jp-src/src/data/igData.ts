@@ -57,7 +57,7 @@ const ALL_COORDS: Record<string, GeoCoord> = {
 
 /**
  * Fallback coordinate (JR Sendai Station) used only if a lookup were ever missing;
- * validate-data.mjs enforces that all 49 places resolve to real Tohoku coordinates.
+ * validate-data.mjs enforces that all 52 places resolve to real Tohoku coordinates.
  */
 const DEFAULT_COORD: GeoCoord = {
   lat: 38.260278,
@@ -69,6 +69,65 @@ const DEFAULT_COORD: GeoCoord = {
 const PLACE_ALIASES: Record<string, string> = {
   'place-sendai-east-bus76': 'place-zao-bus-terminal',
 };
+
+function normalizeIgUrlKey(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+function isHkTwRegion(region?: IgLink['region']): region is 'HK' | 'TW' {
+  return region === 'HK' || region === 'TW';
+}
+
+function getLinkSortPriority(link: IgLink): number {
+  const isHkTw = isHkTwRegion(link.region);
+  if (link.type === 'reel' && isHkTw) return 0;
+  if (link.type === 'reel') return 1;
+  if (isHkTw) return 2;
+  return 3;
+}
+
+function cloneIgLink(link: IgLink): IgLink {
+  return {
+    id: link.id,
+    url: link.url,
+    handle: link.handle,
+    shortTag: link.shortTag,
+    type: link.type,
+    ...(link.region ? { region: link.region } : {}),
+  };
+}
+
+/**
+ * Deduplicates Instagram links by normalized URL (preserving `region` metadata
+ * and upgrading priority if a duplicate carries a verified HK/TW tag), then
+ * stably sorts verified HK/TW reels first.
+ */
+function mergeAndSortIgLinks(lists: ReadonlyArray<ReadonlyArray<IgLink> | undefined>): IgLink[] {
+  const deduped: IgLink[] = [];
+  const indexByKey = new Map<string, number>();
+
+  for (const links of lists) {
+    if (!links || links.length === 0) continue;
+    for (const raw of links) {
+      const link = cloneIgLink(raw);
+      const key = normalizeIgUrlKey(link.url);
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx === undefined) {
+        indexByKey.set(key, deduped.length);
+        deduped.push(link);
+      } else {
+        const existing = deduped[existingIdx];
+        if (getLinkSortPriority(link) < getLinkSortPriority(existing)) {
+          deduped[existingIdx] = link;
+        } else if (!existing.region && link.region) {
+          deduped[existingIdx] = { ...existing, region: link.region };
+        }
+      }
+    }
+  }
+
+  return deduped.sort((a, b) => getLinkSortPriority(a) - getLinkSortPriority(b));
+}
 
 export const IG_PLACES: IgPlaceItem[] = igVault.places.map((place) => {
   const coord = ALL_COORDS[place.id] ?? DEFAULT_COORD;
@@ -83,7 +142,7 @@ export const IG_PLACES: IgPlaceItem[] = igVault.places.map((place) => {
     lon: coord.lon,
     addressJp: coord.addressJp,
     ...(place.note ? { note: place.note } : {}),
-    links: place.links,
+    links: mergeAndSortIgLinks([place.links]),
   };
 });
 
@@ -95,7 +154,7 @@ export const IG_FOODS: IgFoodItem[] = igVault.foods.map((food) => ({
   dayId: food.dayId,
   ...(food.placeId ? { placeId: food.placeId } : {}),
   ...(food.cue ? { cue: food.cue } : {}),
-  links: food.links,
+  links: mergeAndSortIgLinks([food.links]),
 }));
 
 export const IG_SHARED_PICKS: IgSharedPickGroup[] = igVault.sharedPicks.map((group) => ({
@@ -103,7 +162,7 @@ export const IG_SHARED_PICKS: IgSharedPickGroup[] = igVault.sharedPicks.map((gro
   category: group.category,
   title: group.title,
   cue: group.cue,
-  links: group.links,
+  links: mergeAndSortIgLinks([group.links]),
 }));
 
 export const IG_PLACE_BY_ID: Record<string, IgPlaceItem> = (() => {
@@ -128,38 +187,24 @@ export const IG_FOOD_BY_ID: Record<string, IgFoodItem> = (() => {
   return map;
 })();
 
-function normalizeIgUrlKey(url: string): string {
-  return url.trim().replace(/\/+$/, '').toLowerCase();
-}
-
 /**
  * Merges curated Instagram links for a TripStop from its `placeId` and optional `foodIds`,
- * deduplicating shared URLs while preserving curated order.
+ * deduplicating shared URLs (ignoring trailing slash differences), preserving `region`,
+ * and sorting verified HK/TW reels first.
  */
 export function getStopIgLinks(stop: TripStop): IgLink[] {
-  const merged: IgLink[] = [];
-  const seen = new Set<string>();
-
-  const appendLinks = (links?: IgLink[]) => {
-    if (!links) return;
-    for (const link of links) {
-      const key = normalizeIgUrlKey(link.url);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(link);
-    }
-  };
+  const sources: Array<ReadonlyArray<IgLink> | undefined> = [];
 
   if (stop.placeId) {
     const canonicalId = PLACE_ALIASES[stop.placeId] ?? stop.placeId;
-    appendLinks(IG_PLACE_BY_ID[canonicalId]?.links);
+    sources.push(IG_PLACE_BY_ID[canonicalId]?.links);
   }
 
   if (stop.foodIds && stop.foodIds.length > 0) {
     for (const foodId of stop.foodIds) {
-      appendLinks(IG_FOOD_BY_ID[foodId]?.links);
+      sources.push(IG_FOOD_BY_ID[foodId]?.links);
     }
   }
 
-  return merged;
+  return mergeAndSortIgLinks(sources);
 }

@@ -2,7 +2,8 @@ import type { GeoCoord } from '../types/trip';
 
 /**
  * Verified WGS84 GPS coordinates and official Japanese addresses for all
- * Sendai / Akiu / Sendai Airport / Backup-Sendai places in the 2027 itinerary.
+ * Sendai / Akiu / Shiroishi Castle / Sendai Airport / Backup-Sendai places
+ * in the 2027 itinerary.
  */
 export const COORDS_SENDAI: Record<string, GeoCoord> = {
   'place-dormy-ekimae': {
@@ -184,6 +185,12 @@ export const COORDS_SENDAI: Record<string, GeoCoord> = {
     lon: 140.893243,
     addressJp: '宮城県仙台市宮城野区榴ケ岡105-3',
     area: 'sendai',
+  },
+  'place-shiroishi-castle': {
+    lat: 38.002647,
+    lon: 140.617147,
+    addressJp: '宮城県白石市益岡町1-16',
+    area: 'shiroishi',
   },
 };
 

@@ -2,8 +2,8 @@ import type { GeoCoord } from '../types/trip';
 
 /**
  * Verified real-world WGS84 GPS coordinates and official Japanese addresses
- * for all 21 Yamagata, Zao, Yamadera, Oishida, Ginzan, Matsushima,
- * Sendai East Exit Bus 76, and Shiroishi (Miyagi Zao) places.
+ * for all Yamagata, Zao, Kaminoyama Onsen, Yamadera, Oishida, Ginzan,
+ * Taisho Romankan P&R, Matsushima, Sendai East Exit Bus 76, and Shiroishi places.
  */
 export const COORDS_YAMAGATA: Record<string, GeoCoord> = {
   // Zao Onsen Stays
@@ -56,6 +56,18 @@ export const COORDS_YAMAGATA: Record<string, GeoCoord> = {
     lon: 140.5311,
     addressJp: '山形県尾花沢市大字銀山新畑',
     area: 'ginzan',
+  },
+  'place-taisho-romankan': {
+    lat: 38.575919,
+    lon: 140.515134,
+    addressJp: '山形県尾花沢市上柳渡戸364',
+    area: 'ginzan',
+  },
+  'place-kaminoyama-onsen': {
+    lat: 38.152236,
+    lon: 140.278653,
+    addressJp: '山形県上山市矢来1-1-1',
+    area: 'kaminoyama',
   },
 
   // Day 3: Direct Bus, Zao Ropeway, Night Cruiser & Onsen Street

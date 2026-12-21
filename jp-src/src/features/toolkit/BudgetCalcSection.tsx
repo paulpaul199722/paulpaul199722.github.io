@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTripStore } from '../../context/TripStore';
-import { BUDGET_ROWS } from '../../data/toolkitData';
+import { BUDGET_ROWS, PLAN_COST_COMPARISON } from '../../data/toolkitData';
 
 const DEFAULT_RATE = 4.9;
 const INITIAL_JPY = 10000;
-const JPY_PRESETS = [500, 1100, 1420, 2800, 5500, 8000] as const;
+const JPY_PRESETS = [500, 1000, 1420, 2800, 5500, 7700] as const;
 
 function parseNumericInput(raw: string): number | null {
   const cleaned = raw.replace(/[^\d.]/g, '');
@@ -25,20 +25,18 @@ function formatJpyInput(value: number): string {
 
 function formatJpyDisplay(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '¥0';
-  return `¥${Math.round(value).toLocaleString('en-US')}`;
+  return `¥${Math.round(value)}`;
 }
 
 function formatHkdDisplay(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return 'HK$0';
   const rounded = Math.round(value * 10) / 10;
-  return `HK$${rounded.toLocaleString('en-US', {
-    minimumFractionDigits: Number.isInteger(rounded) ? 0 : 1,
-    maximumFractionDigits: 1,
-  })}`;
+  return `HK$${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)}`;
 }
 
 export function BudgetCalcSection() {
   const { state, setJpyRate } = useTripStore();
+  const activePlanMode = state.planMode ?? 'transit';
   const effectiveRate =
     Number.isFinite(state.jpyPer100Hkd) && state.jpyPer100Hkd > 0
       ? state.jpyPer100Hkd
@@ -133,6 +131,16 @@ export function BudgetCalcSection() {
   const splitJpy = numericJpy / 2;
   const splitHkd = numericHkd / 2;
 
+  const { planRows, jrPassTrapRow, maxPlanCost } = useMemo(() => {
+    const plans = PLAN_COST_COMPARISON.filter((row) => row.id !== 'jr-pass-trap');
+    const trap = PLAN_COST_COMPARISON.find((row) => row.id === 'jr-pass-trap') ?? null;
+    const maxCost = PLAN_COST_COMPARISON.reduce(
+      (highest, row) => Math.max(highest, row.maxTwoAdultsHkd),
+      1
+    );
+    return { planRows: plans, jrPassTrapRow: trap, maxPlanCost: maxCost };
+  }, []);
+
   const budgetTotals = useMemo(() => {
     return BUDGET_ROWS.reduce(
       (acc, row) => ({
@@ -143,6 +151,8 @@ export function BudgetCalcSection() {
     );
   }, []);
 
+  const midpointPerPerson = Math.round((budgetTotals.min + budgetTotals.max) / 2);
+  const midpointTwoAdults = midpointPerPerson * 2;
   const rateChanged = Math.abs(effectiveRate - DEFAULT_RATE) > 0.005;
 
   return (
@@ -212,7 +222,7 @@ export function BudgetCalcSection() {
                   type="text"
                   inputMode="decimal"
                   enterKeyHint="done"
-                  placeholder="86900"
+                  placeholder="10000"
                   aria-label="日圓金額 JPY"
                   value={jpyText}
                   onChange={(e) => handleJpyChange(e.target.value)}
@@ -255,7 +265,7 @@ export function BudgetCalcSection() {
                   type="text"
                   inputMode="decimal"
                   enterKeyHint="done"
-                  placeholder="4258.1"
+                  placeholder="490"
                   aria-label="港幣金額 HKD"
                   value={hkdText}
                   onChange={(e) => handleHkdChange(e.target.value)}
@@ -290,7 +300,7 @@ export function BudgetCalcSection() {
                         }
                   }
                 >
-                  ¥{amount.toLocaleString('en-US')}
+                  ¥{amount}
                 </button>
               );
             })}
@@ -311,7 +321,169 @@ export function BudgetCalcSection() {
         </div>
       </div>
 
-      {/* V3 Public Budget Reference Table */}
+      {/* 3-Plan Transport Cost Comparison + JR East Pass Trap */}
+      <div
+        aria-labelledby="plan-comparison-heading"
+        data-testid="plan-cost-comparison"
+        className="space-y-3"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <div className="min-w-0">
+            <h3
+              id="plan-comparison-heading"
+              className="font-serif text-base font-semibold tracking-tight text-[var(--w-ink)]"
+            >
+              3 套交通方案對照（2 人 · 港幣）
+            </h3>
+            <p className="mt-0.5 text-xs text-[var(--w-sub)]">
+              6 日仙台直飛進出交通總開支 · 附 JR East Pass 必蝕避雷
+            </p>
+          </div>
+          <span className="font-mono text-[11px] tabular-nums text-[var(--w-faint)] shrink-0">
+            2 位成人 · 純港幣
+          </span>
+        </div>
+
+        <div
+          role="list"
+          aria-label="3 套交通方案費用對照"
+          className="rounded-xl border border-[var(--w-line)] bg-[var(--w-paper)] divide-y divide-[var(--w-line)] overflow-hidden"
+        >
+          {planRows.map((row) => {
+            const isActivePlan = row.id === activePlanMode;
+            const barWidthPct = Math.max(
+              14,
+              Math.min(100, Math.round((row.maxTwoAdultsHkd / maxPlanCost) * 100))
+            );
+            return (
+              <div
+                key={row.id}
+                role="listitem"
+                data-plan-cost-row={row.id}
+                className="px-4 py-4 sm:px-5 space-y-2.5"
+                style={
+                  isActivePlan
+                    ? { boxShadow: 'inset 2px 0 0 var(--w-accent)' }
+                    : undefined
+                }
+              >
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+                  <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                    <span className="font-serif text-[15px] font-semibold leading-snug text-[var(--w-ink)]">
+                      {row.planLabel}
+                    </span>
+                    <span
+                      className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight"
+                      style={
+                        row.recommended
+                          ? {
+                              backgroundColor: 'var(--w-accent-soft)',
+                              borderColor: 'var(--w-accent)',
+                              color: 'var(--w-accent)',
+                            }
+                          : {
+                              backgroundColor: 'var(--w-bg)',
+                              borderColor: 'var(--w-line)',
+                              color: 'var(--w-sub)',
+                            }
+                      }
+                    >
+                      {row.badge}
+                    </span>
+                    {isActivePlan ? (
+                      <span className="inline-flex items-center rounded-full border border-[var(--w-line)] bg-[var(--w-bg)] px-2 py-0.5 font-mono text-[10px] font-medium leading-tight text-[var(--w-ink)]">
+                        行程檢視中
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 sm:block sm:shrink-0 sm:text-right font-mono tabular-nums">
+                    <div
+                      className="text-sm sm:text-[15px] font-semibold"
+                      style={{
+                        color: row.recommended ? 'var(--w-accent)' : 'var(--w-ink)',
+                      }}
+                    >
+                      {row.totalTwoAdultsHkd}
+                    </div>
+                    <div className="text-[11px] text-[var(--w-sub)]">
+                      每人 {row.perPersonHkd}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Proportional Cost Bar */}
+                <div
+                  aria-hidden="true"
+                  className="h-[3px] w-full overflow-hidden rounded-full bg-[var(--w-line)]"
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${barWidthPct}%`,
+                      backgroundColor: row.recommended ? 'var(--w-accent)' : 'var(--w-faint)',
+                    }}
+                  />
+                </div>
+
+                <div className="space-y-1 text-xs leading-relaxed break-words">
+                  <p className="text-[var(--w-ink)]">{row.highlights}</p>
+                  <p className="text-[var(--w-sub)]">
+                    <span className="font-medium text-[var(--w-ink)]">留意：</span>
+                    {row.caution}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* JR East Pass Trap Warning Card */}
+        {jrPassTrapRow ? (
+          <div
+            role="note"
+            data-plan-cost-row={jrPassTrapRow.id}
+            className="rounded-xl border px-4 py-3.5 sm:px-5 sm:py-4 space-y-2"
+            style={{
+              backgroundColor: 'var(--w-accent-soft)',
+              borderColor: 'var(--w-accent)',
+            }}
+          >
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+              <div className="min-w-0 flex flex-wrap items-center gap-2">
+                <span
+                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-tight"
+                  style={{
+                    backgroundColor: 'var(--w-accent)',
+                    color: 'var(--w-accent-ink)',
+                  }}
+                >
+                  {jrPassTrapRow.badge}
+                </span>
+                <span className="font-serif text-sm font-semibold text-[var(--w-ink)]">
+                  {jrPassTrapRow.planLabel}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 sm:block sm:shrink-0 sm:text-right font-mono tabular-nums">
+                <div className="text-sm font-semibold text-[var(--w-accent)] line-through decoration-[var(--w-accent)]">
+                  {jrPassTrapRow.totalTwoAdultsHkd}
+                </div>
+                <div className="text-[11px] text-[var(--w-sub)]">
+                  每人 {jrPassTrapRow.perPersonHkd}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1 text-xs leading-relaxed break-words">
+              <p className="text-[var(--w-ink)]">{jrPassTrapRow.highlights}</p>
+              <p className="font-medium text-[var(--w-accent)]">{jrPassTrapRow.caution}</p>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Public Budget Reference Table */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
@@ -329,23 +501,20 @@ export function BudgetCalcSection() {
 
         <div className="divide-y divide-[var(--w-line)] border-t border-[var(--w-line)]">
           {BUDGET_ROWS.map((row) => (
-            <div
-              key={row.id}
-              className="flex items-baseline justify-between gap-4 py-3"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="font-serif text-sm font-semibold text-[var(--w-ink)]">
+            <div key={row.id} className="py-3 space-y-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <div className="font-serif text-sm font-semibold text-[var(--w-ink)] break-words">
                   {row.category}
                 </div>
-                {row.detail ? (
-                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--w-sub)]">
-                    {row.detail}
-                  </p>
-                ) : null}
+                <div className="shrink-0 text-right font-mono text-sm tabular-nums text-[var(--w-ink)]">
+                  {row.perPersonHkd}
+                </div>
               </div>
-              <div className="shrink-0 text-right font-mono text-sm tabular-nums text-[var(--w-ink)]">
-                {row.perPersonHkd}
-              </div>
+              {row.detail ? (
+                <p className="text-xs leading-relaxed text-[var(--w-sub)] break-words">
+                  {row.detail}
+                </p>
+              ) : null}
             </div>
           ))}
         </div>
@@ -357,18 +526,16 @@ export function BudgetCalcSection() {
               六日總計參考
             </span>
             <span className="font-mono text-sm font-semibold tabular-nums text-[var(--w-accent)]">
-              約 HK$13,700 / 人 · 兩人約 HK$27,400
+              約 HK${midpointPerPerson} / 人 · 兩人約 HK${midpointTwoAdults}
             </span>
           </div>
           {budgetTotals.min > 0 && budgetTotals.max > 0 ? (
             <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono text-[11px] tabular-nums text-[var(--w-sub)]">
               <span>
-                每位區間 HK${budgetTotals.min.toLocaleString('en-US')} – $
-                {budgetTotals.max.toLocaleString('en-US')}
+                每位區間 HK${budgetTotals.min} – HK${budgetTotals.max}
               </span>
               <span>
-                兩人區間 HK${(budgetTotals.min * 2).toLocaleString('en-US')} – $
-                {(budgetTotals.max * 2).toLocaleString('en-US')}
+                兩人區間 HK${budgetTotals.min * 2} – HK${budgetTotals.max * 2}
               </span>
             </div>
           ) : null}

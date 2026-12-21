@@ -50,7 +50,7 @@ export function GearChecklistSection() {
               冬日防寒與隨行清單
             </h2>
             <p className="mt-0.5 text-xs text-[var(--w-sub)]">
-              藏王山頂約 −15°C · 勾選進度自動儲存在本機
+              藏王山頂體感低至 -20°C · 含狐狸村穿搭與自駕證件 · 勾選自動儲存在本機
             </p>
           </div>
           <div className="font-mono text-xs tabular-nums text-[var(--w-sub)] shrink-0">
@@ -121,7 +121,7 @@ export function GearChecklistSection() {
                         ✓
                       </span>
 
-                      <span className="min-w-0 flex-1">
+                      <span className="min-w-0 flex-1 break-words">
                         <span
                           className={`block text-sm font-medium leading-snug text-[var(--w-ink)] ${
                             checked ? 'line-through decoration-[var(--w-faint)]' : ''

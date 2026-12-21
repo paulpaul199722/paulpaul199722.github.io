@@ -82,7 +82,7 @@ export function CountdownSection() {
             搶票與預訂倒數
           </h2>
           <p className="mt-0.5 text-xs text-[var(--w-sub)]">
-            以香港時間（HKT）每分鐘自動更新 · 7 日內以朱紅標示
+            以香港時間（HKT）每分鐘自動更新 · 7 日內重點標示
           </p>
         </div>
         <div className="font-mono text-xs tabular-nums text-[var(--w-sub)] shrink-0">
@@ -101,6 +101,7 @@ export function CountdownSection() {
           const hasOfficialLink = Boolean(
             deadline.officialUrl && /^https?:\/\//i.test(deadline.officialUrl)
           );
+          const isImmediate = deadline.phaseLabel.startsWith('即訂');
           const linkLabel = formatLinkLabel(deadline.officialLabel);
 
           return (
@@ -140,10 +141,10 @@ export function CountdownSection() {
                           ? 'var(--w-accent)'
                           : done
                             ? 'var(--w-faint)'
-                            : deadline.phaseLabel === '即訂'
+                            : isImmediate
                               ? 'var(--w-ink)'
                               : 'var(--w-sub)',
-                        fontWeight: highlightUrgent || (!done && deadline.phaseLabel === '即訂') ? 600 : 500,
+                        fontWeight: highlightUrgent || (!done && isImmediate) ? 600 : 500,
                       }}
                     >
                       {deadline.phaseLabel}
@@ -181,7 +182,7 @@ export function CountdownSection() {
                           href={deadline.officialUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-[28px] items-center gap-1 border-b border-[var(--w-ink)] pb-0.5 text-xs font-medium text-[var(--w-ink)] no-underline touch-manipulation select-none transition-opacity duration-150 hover:opacity-70 active:opacity-55"
+                          className="washi-link inline-flex min-h-[32px] items-center gap-1 border-b border-[var(--w-ink)] pb-0.5 text-xs font-medium text-[var(--w-ink)] no-underline touch-manipulation select-none transition-opacity duration-150 active:opacity-55"
                         >
                           <span>{linkLabel}</span>
                           <span aria-hidden="true" className="text-[var(--w-accent)]">
@@ -198,14 +199,14 @@ export function CountdownSection() {
                     className="block w-full cursor-pointer text-left touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
                   >
                     <div
-                      className={`font-serif text-[15px] font-semibold leading-snug text-[var(--w-ink)] ${
+                      className={`font-serif text-[15px] font-semibold leading-snug text-[var(--w-ink)] break-words ${
                         done ? 'line-through decoration-[var(--w-faint)]' : ''
                       }`}
                     >
                       {deadline.title}
                     </div>
                     {deadline.cue ? (
-                      <p className="mt-1 text-xs leading-relaxed text-[var(--w-sub)]">
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--w-sub)] break-words">
                         {deadline.cue}
                       </p>
                     ) : null}

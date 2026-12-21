@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type TouchEvent } from 'react';
-import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
+import {
+  AnimatePresence,
+  LayoutGroup,
+  animate,
+  motion,
+  useMotionValue,
+} from 'motion/react';
 import { useTripStore } from '../../context/TripStore';
-import { TRIP_DAYS } from '../../data/tripDays';
+import { PLAN_MODES } from '../../data/tripDays';
 import { getStopIgLinks } from '../../data/igData';
+import { getPlacePhotos } from '../../data/placeMediaData';
 import { buildGoogleMapsUrl, formatPlaceName } from '../../lib/formatters';
 import { TripMapView } from '../../components/map/TripMapView';
 import { IgPillRow } from '../../components/ui/IgPillRow';
-import { EASE_OUT_EXPO } from '../../lib/motion';
+import { PlaceMediaStrip } from '../../components/ui/PlaceMediaStrip';
+import { EASE_OUT_EXPO, SPRING_PILL } from '../../lib/motion';
+import type { PlanModeMeta } from '../../types/trip';
 
 const SWIPE_THRESHOLD_PX = 44;
 
@@ -14,9 +23,17 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+function formatPlanTabLabel(plan: PlanModeMeta): string {
+  const primary = plan.label.split(' · ')[0]?.trim();
+  return primary || plan.shortLabel;
+}
+
 export function MobileMapFirstView() {
   const {
     state,
+    planMode,
+    setPlanMode,
+    activeTripDays,
     selectedDayId,
     selectedStopIdx,
     selectDay,
@@ -32,7 +49,10 @@ export function MobileMapFirstView() {
   const isHorizontalSwipeRef = useRef(false);
   const swipeX = useMotionValue(0);
 
-  const day = TRIP_DAYS.find((d) => d.id === selectedDayId) ?? TRIP_DAYS[0];
+  const day =
+    activeTripDays.find((d) => d.id === selectedDayId) ?? activeTripDays[0];
+  const activePlan =
+    PLAN_MODES.find((item) => item.id === planMode) ?? PLAN_MODES[0];
   const stopCount = day?.stops.length ?? 0;
   const safeStopIdx =
     stopCount > 0 ? Math.min(Math.max(0, selectedStopIdx), stopCount - 1) : 0;
@@ -96,7 +116,11 @@ export function MobileMapFirstView() {
 
   const handleTouchStart = useCallback(
     (e: TouchEvent<HTMLDivElement>) => {
-      if (e.touches.length !== 1) {
+      if (
+        e.touches.length !== 1 ||
+        (e.target instanceof Element &&
+          e.target.closest('[data-place-media-strip]'))
+      ) {
         touchStartRef.current = null;
         return;
       }
@@ -183,6 +207,8 @@ export function MobileMapFirstView() {
   );
   const isChecked = Boolean(state.checkedStops[activeStop.id]);
   const igLinks = getStopIgLinks(activeStop);
+  const placePhotos = getPlacePhotos(activeStop.placeId);
+  const hasMediaOrIg = placePhotos.length > 0 || igLinks.length > 0;
 
   const dayOverlayHeading =
     day.id === 'BACKUP'
@@ -201,17 +227,78 @@ export function MobileMapFirstView() {
           activeStopIdx={safeStopIdx}
           onSelectStop={handleMapSelectStop}
           className="h-full w-full"
-          controlsOffsetTop="top-16"
+          controlsOffsetTop="146px"
         />
       </div>
 
-      {/* Floating Frosted-Washi Top Bar (z-[500] strictly above Leaflet z-400) */}
-      <div className="pointer-events-none absolute top-3 left-3 right-3 z-[500] flex items-center justify-between gap-2">
+      {/* Floating Frosted-Washi Top Chrome: Day Bar + Compact 3-Plan Switcher (z-[500] strictly above Leaflet z-400) */}
+      <div className="pointer-events-none absolute top-2.5 left-3 right-3 z-[500] flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div
+            ref={dayStripRef}
+            role="tablist"
+            aria-label="行程日期"
+            className="pointer-events-auto flex min-w-0 max-w-[calc(100%-64px)] items-center gap-0.5 overflow-x-auto overscroll-x-contain rounded-full border px-1 py-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            style={{
+              background: 'var(--w-glass)',
+              borderColor: 'var(--w-line)',
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
+              boxShadow: 'var(--w-shadow-sm)',
+            }}
+          >
+            {activeTripDays.map((d) => {
+              const active = d.id === day.id;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  role="tab"
+                  data-day-id={d.id}
+                  aria-selected={active}
+                  aria-label={`${d.dateLabel} ${d.area}`}
+                  onClick={() => selectDay(d.id)}
+                  className="font-mono flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer select-none items-center justify-center px-0.5 text-xs transition-transform duration-100 active:scale-[0.96] touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--w-accent)]"
+                >
+                  <span
+                    className="inline-flex h-8 items-center justify-center rounded-full px-2.5 transition-colors duration-150"
+                    style={{
+                      background: active ? 'var(--w-ink)' : 'transparent',
+                      color: active ? 'var(--w-paper)' : 'var(--w-sub)',
+                      fontWeight: active ? 600 : 400,
+                    }}
+                  >
+                    {d.dateLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setListOpen((prev) => !prev)}
+            aria-expanded={listOpen}
+            aria-controls="mobile-day-list-overlay"
+            aria-label={listOpen ? '返回地圖' : '展開全日清單'}
+            className="pointer-events-auto flex h-[44px] min-h-[44px] min-w-[54px] shrink-0 cursor-pointer select-none items-center justify-center rounded-full border px-3.5 text-xs font-medium transition-transform duration-100 active:scale-[0.96] touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+            style={{
+              background: listOpen ? 'var(--w-ink)' : 'var(--w-glass)',
+              borderColor: listOpen ? 'var(--w-ink)' : 'var(--w-line)',
+              color: listOpen ? 'var(--w-paper)' : 'var(--w-ink)',
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
+              boxShadow: 'var(--w-shadow-sm)',
+            }}
+          >
+            {listOpen ? '地圖' : '清單'}
+          </button>
+        </div>
+
+        {/* Compact Frosted-Washi 3-Plan Switcher Pill Row + Concise Cost/Risk Line */}
         <div
-          ref={dayStripRef}
-          role="tablist"
-          aria-label="行程日期"
-          className="pointer-events-auto flex min-w-0 max-w-[calc(100%-64px)] items-center gap-0.5 overflow-x-auto overscroll-x-contain rounded-full border p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          data-plan-switcher=""
+          className="pointer-events-auto w-full overflow-hidden rounded-2xl border"
           style={{
             background: 'var(--w-glass)',
             borderColor: 'var(--w-line)',
@@ -220,48 +307,69 @@ export function MobileMapFirstView() {
             boxShadow: 'var(--w-shadow-sm)',
           }}
         >
-          {TRIP_DAYS.map((d) => {
-            const active = d.id === day.id;
-            return (
-              <button
-                key={d.id}
-                type="button"
-                role="tab"
-                data-day-id={d.id}
-                aria-selected={active}
-                aria-label={`${d.dateLabel} ${d.area}`}
-                onClick={() => selectDay(d.id)}
-                className="font-mono min-h-[32px] shrink-0 cursor-pointer select-none rounded-full px-2.5 py-1 text-xs transition-transform duration-100 active:scale-[0.96] touch-manipulation"
-                style={{
-                  background: active ? 'var(--w-ink)' : 'transparent',
-                  color: active ? 'var(--w-paper)' : 'var(--w-sub)',
-                  fontWeight: active ? 600 : 400,
-                }}
-              >
-                {d.dateLabel}
-              </button>
-            );
-          })}
-        </div>
+          <LayoutGroup id="mobile-plan-switcher">
+            <div
+              role="group"
+              aria-label="交通方案切換"
+              className="grid grid-cols-3 px-1"
+            >
+              {PLAN_MODES.map((plan) => {
+                const isCurrent = plan.id === activePlan.id;
+                return (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    aria-pressed={isCurrent}
+                    data-plan-mode={plan.id}
+                    onClick={() => setPlanMode(plan.id)}
+                    className={[
+                      'relative flex min-h-[44px] min-w-0 cursor-pointer select-none items-center justify-center px-1 text-xs whitespace-nowrap transition-colors duration-150 active:scale-[0.97] touch-manipulation',
+                      'focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--w-accent)]',
+                      isCurrent
+                        ? 'font-semibold text-[var(--w-accent)]'
+                        : 'font-normal text-[var(--w-sub)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--w-ink)]',
+                    ].join(' ')}
+                  >
+                    {isCurrent && (
+                      <motion.span
+                        layoutId="mobile-plan-pill"
+                        aria-hidden="true"
+                        transition={SPRING_PILL}
+                        className="pointer-events-none absolute inset-x-0.5 inset-y-1.5 rounded-xl border"
+                        style={{
+                          backgroundColor: 'var(--w-accent-soft)',
+                          borderColor: 'var(--w-accent)',
+                        }}
+                      />
+                    )}
+                    <span className="relative z-10">
+                      {formatPlanTabLabel(plan)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
 
-        <button
-          type="button"
-          onClick={() => setListOpen((prev) => !prev)}
-          aria-expanded={listOpen}
-          aria-controls="mobile-day-list-overlay"
-          aria-label={listOpen ? '返回地圖' : '展開全日清單'}
-          className="pointer-events-auto min-h-[36px] h-[42px] shrink-0 cursor-pointer select-none rounded-full border px-3.5 text-xs font-medium transition-transform duration-100 active:scale-[0.96] touch-manipulation"
-          style={{
-            background: listOpen ? 'var(--w-ink)' : 'var(--w-glass)',
-            borderColor: listOpen ? 'var(--w-ink)' : 'var(--w-line)',
-            color: listOpen ? 'var(--w-paper)' : 'var(--w-ink)',
-            backdropFilter: 'blur(12px)',
-            WebkitBackdropFilter: 'blur(12px)',
-            boxShadow: 'var(--w-shadow-sm)',
-          }}
-        >
-          {listOpen ? '地圖' : '清單'}
-        </button>
+          <div
+            data-plan-summary=""
+            className="flex items-center justify-between gap-2 border-t px-3 py-1"
+            style={{ borderColor: 'var(--w-line)' }}
+          >
+            <span
+              className="shrink-0 font-mono text-[11px] font-medium tabular-nums"
+              style={{ color: 'var(--w-accent)' }}
+            >
+              {activePlan.costHkd}
+            </span>
+            <span
+              className="min-w-0 truncate text-[11px]"
+              style={{ color: 'var(--w-sub)' }}
+            >
+              {activePlan.riskLabel}
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Serene Full-Day Overlay (z-[520]) OR Floating Bottom Single Focus Card (z-[500]) */}
@@ -275,7 +383,7 @@ export function MobileMapFirstView() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
             transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-            className="absolute inset-x-3 top-16 z-[520] overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border p-3.5 sm:p-5"
+            className="absolute inset-x-3 top-[146px] z-[520] overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border p-3.5 sm:p-5"
             style={{
               bottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))',
               background: 'var(--w-glass)',
@@ -361,6 +469,14 @@ export function MobileMapFirstView() {
                         {st.cue}
                         {st.nextLabel ? ` · → ${st.nextLabel}` : ''}
                       </div>
+                      {st.driveNote ? (
+                        <div
+                          className="mt-1 text-[11px] leading-snug"
+                          style={{ color: 'var(--w-accent)' }}
+                        >
+                          自駕 · {st.driveNote}
+                        </div>
+                      ) : null}
                     </div>
 
                     <div className="font-mono flex shrink-0 items-center gap-1.5 text-xs">
@@ -405,7 +521,7 @@ export function MobileMapFirstView() {
               onTouchMove={handleTouchMove}
               onTouchEnd={handleTouchEnd}
               onTouchCancel={handleTouchCancel}
-              className="pointer-events-auto w-full max-w-xl rounded-2xl border p-4 sm:p-5"
+              className="pointer-events-auto max-h-[min(58dvh,440px)] w-full max-w-xl overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border px-3.5 pt-2.5 pb-3.5 sm:p-5"
               style={{
                 x: swipeX,
                 touchAction: 'pan-y',
@@ -416,8 +532,8 @@ export function MobileMapFirstView() {
                 boxShadow: 'var(--w-shadow)',
               }}
             >
-              {/* Top Row: Vermilion mono time + crisp ← 02 / 05 → stepper */}
-              <div className="flex items-center justify-between gap-3">
+              {/* Top Row: Vermilion mono time + crisp ← 02 / 05 → stepper (44px touch targets) */}
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-baseline gap-2">
                   <span
                     className="font-mono shrink-0 text-xs font-semibold tracking-wide"
@@ -426,30 +542,35 @@ export function MobileMapFirstView() {
                     {activeStop.time}
                   </span>
                   <span
-                    className="text-xs"
+                    className="truncate text-xs"
                     style={{ color: 'var(--w-faint)' }}
                   >
                     · {day.area}
                   </span>
                 </div>
 
-                <div className="font-mono flex shrink-0 items-center gap-2 text-xs">
+                <div className="font-mono flex shrink-0 items-center gap-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => stepStop(-1)}
                     disabled={stopCount <= 1}
                     aria-label="上一站"
-                    className="relative flex h-8 w-8 cursor-pointer select-none items-center justify-center rounded-full border text-xs transition-transform duration-100 active:scale-95 disabled:opacity-40 touch-manipulation before:absolute before:-inset-1.5 before:content-['']"
-                    style={{
-                      borderColor: 'var(--w-line)',
-                      color: 'var(--w-ink)',
-                      background: 'var(--w-paper)',
-                    }}
+                    className="flex h-11 w-11 cursor-pointer select-none items-center justify-center rounded-full transition-transform duration-100 active:scale-95 disabled:opacity-40 touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--w-accent)]"
                   >
-                    ←
+                    <span
+                      aria-hidden="true"
+                      className="flex h-8 w-8 items-center justify-center rounded-full border text-xs"
+                      style={{
+                        borderColor: 'var(--w-line)',
+                        color: 'var(--w-ink)',
+                        background: 'var(--w-paper)',
+                      }}
+                    >
+                      ←
+                    </span>
                   </button>
                   <span
-                    className="min-w-[48px] select-none text-center tabular-nums"
+                    className="min-w-[44px] select-none text-center tabular-nums"
                     style={{ color: 'var(--w-sub)' }}
                   >
                     {pad2(safeStopIdx + 1)} / {pad2(stopCount)}
@@ -459,14 +580,19 @@ export function MobileMapFirstView() {
                     onClick={() => stepStop(1)}
                     disabled={stopCount <= 1}
                     aria-label="下一站"
-                    className="relative flex h-8 w-8 cursor-pointer select-none items-center justify-center rounded-full border text-xs transition-transform duration-100 active:scale-95 disabled:opacity-40 touch-manipulation before:absolute before:-inset-1.5 before:content-['']"
-                    style={{
-                      borderColor: 'var(--w-line)',
-                      color: 'var(--w-ink)',
-                      background: 'var(--w-paper)',
-                    }}
+                    className="flex h-11 w-11 cursor-pointer select-none items-center justify-center rounded-full transition-transform duration-100 active:scale-95 disabled:opacity-40 touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--w-accent)]"
                   >
-                    →
+                    <span
+                      aria-hidden="true"
+                      className="flex h-8 w-8 items-center justify-center rounded-full border text-xs"
+                      style={{
+                        borderColor: 'var(--w-line)',
+                        color: 'var(--w-ink)',
+                        background: 'var(--w-paper)',
+                      }}
+                    >
+                      →
+                    </span>
                   </button>
                 </div>
               </div>
@@ -477,57 +603,63 @@ export function MobileMapFirstView() {
                 initial={{ opacity: 0, x: slideDir * 12 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-                className="mt-2.5 space-y-2.5"
+                className="mt-1 space-y-2"
               >
                 <div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <h2
-                      className="font-serif text-[17px] font-semibold leading-snug sm:text-lg"
+                      className="min-w-0 font-serif text-[17px] font-semibold leading-snug sm:text-lg"
                       style={{ color: 'var(--w-ink)' }}
                     >
                       {displayName}
                     </h2>
 
-                    <div className="flex shrink-0 items-center gap-3">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => toggleStopChecked(activeStop.id)}
                         aria-pressed={isChecked}
                         aria-label={isChecked ? '取消已到標記' : '標記已到'}
-                        className="relative cursor-pointer select-none rounded-full border px-2.5 py-0.5 text-xs transition-transform duration-100 active:scale-95 touch-manipulation before:absolute before:-inset-1.5 before:content-['']"
-                        style={{
-                          background: isChecked
-                            ? 'var(--w-accent-soft)'
-                            : 'transparent',
-                          borderColor: isChecked
-                            ? 'var(--w-accent)'
-                            : 'var(--w-line)',
-                          color: isChecked
-                            ? 'var(--w-accent)'
-                            : 'var(--w-sub)',
-                          fontWeight: isChecked ? 600 : 400,
-                        }}
+                        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer select-none items-center justify-center text-xs transition-transform duration-100 active:scale-95 touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--w-accent)]"
                       >
-                        {isChecked ? '已到 ✓' : '已到'}
+                        <span
+                          className="inline-flex items-center rounded-full border px-2.5 py-1"
+                          style={{
+                            background: isChecked
+                              ? 'var(--w-accent-soft)'
+                              : 'transparent',
+                            borderColor: isChecked
+                              ? 'var(--w-accent)'
+                              : 'var(--w-line)',
+                            color: isChecked
+                              ? 'var(--w-accent)'
+                              : 'var(--w-sub)',
+                            fontWeight: isChecked ? 600 : 400,
+                          }}
+                        >
+                          {isChecked ? '已到 ✓' : '已到'}
+                        </span>
                       </button>
 
                       <a
                         href={mapsUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="relative shrink-0 border-b pb-0.5 text-xs font-medium no-underline transition-opacity duration-100 active:opacity-65 touch-manipulation before:absolute before:-inset-1.5 before:content-['']"
-                        style={{
-                          color: 'var(--w-ink)',
-                          borderColor: 'var(--w-ink)',
-                        }}
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-xs font-medium no-underline transition-opacity duration-100 active:opacity-65 touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[var(--w-accent)]"
+                        style={{ color: 'var(--w-ink)' }}
                       >
-                        導航 ↗
+                        <span
+                          className="border-b pb-0.5"
+                          style={{ borderColor: 'var(--w-ink)' }}
+                        >
+                          導航 ↗
+                        </span>
                       </a>
                     </div>
                   </div>
 
                   <p
-                    className="mt-1 text-xs leading-relaxed"
+                    className="mt-0.5 text-xs leading-relaxed"
                     style={{ color: 'var(--w-sub)' }}
                   >
                     {activeStop.cue}
@@ -535,18 +667,55 @@ export function MobileMapFirstView() {
                       ? ` · → ${activeStop.nextLabel}`
                       : ''}
                   </p>
+
+                  {activeStop.driveNote ? (
+                    <p
+                      data-drive-note=""
+                      className="mt-1.5 flex items-baseline gap-1.5 rounded-r-md border-l-2 py-1 pr-2 pl-2 text-[11.5px] leading-snug"
+                      style={{
+                        borderColor: 'var(--w-accent)',
+                        backgroundColor: 'var(--w-accent-soft)',
+                        color: 'var(--w-ink)',
+                      }}
+                    >
+                      <span
+                        className="shrink-0 font-mono text-[10px] font-semibold tracking-[0.04em]"
+                        style={{ color: 'var(--w-accent)' }}
+                      >
+                        自駕
+                      </span>
+                      <span className="min-w-0">{activeStop.driveNote}</span>
+                    </p>
+                  ) : null}
                 </div>
 
-                {igLinks.length > 0 ? (
+                {hasMediaOrIg ? (
                   <div
-                    className="border-t pt-2.5"
+                    className="space-y-2 border-t pt-2.5"
                     style={{ borderColor: 'var(--w-line)' }}
                   >
-                    <IgPillRow
-                      key={activeStop.id}
-                      links={igLinks}
-                      maxInitial={3}
-                    />
+                    {placePhotos.length > 0 ? (
+                      <div
+                        onTouchStart={(event) => event.stopPropagation()}
+                        onTouchMove={(event) => event.stopPropagation()}
+                        onTouchEnd={(event) => event.stopPropagation()}
+                        onTouchCancel={(event) => event.stopPropagation()}
+                      >
+                        <PlaceMediaStrip
+                          placeName={displayName}
+                          photos={placePhotos}
+                          compact={true}
+                        />
+                      </div>
+                    ) : null}
+
+                    {igLinks.length > 0 ? (
+                      <IgPillRow
+                        key={activeStop.id}
+                        links={igLinks}
+                        maxInitial={3}
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </motion.div>

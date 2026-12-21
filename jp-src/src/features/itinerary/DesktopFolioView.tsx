@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { useTripStore } from '../../context/TripStore';
-import { TRIP_DAYS } from '../../data/tripDays';
+import { PLAN_MODES } from '../../data/tripDays';
 import { getStopIgLinks } from '../../data/igData';
+import { getPlacePhotos } from '../../data/placeMediaData';
 import { buildGoogleMapsUrl, formatPlaceName } from '../../lib/formatters';
 import { EASE_OUT_EXPO, SPRING_PILL } from '../../lib/motion';
 import { IgPillRow } from '../../components/ui/IgPillRow';
+import { PlaceMediaStrip } from '../../components/ui/PlaceMediaStrip';
 import { TripMapView } from '../../components/map/TripMapView';
-import type { DayId, TripDay } from '../../types/trip';
+import type { DayId, PlanModeMeta, TripDay } from '../../types/trip';
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -23,9 +25,17 @@ function formatDayBadge(day: TripDay): string {
   return `DAY ${day.num} · ${day.dateLabel} (${day.weekday})`;
 }
 
+function formatPlanTabLabel(plan: PlanModeMeta): string {
+  const primary = plan.label.split(' · ')[0]?.trim();
+  return primary || plan.shortLabel;
+}
+
 export function DesktopFolioView() {
   const {
     state,
+    planMode,
+    setPlanMode,
+    activeTripDays,
     selectedDayId,
     selectedStopIdx,
     selectDay,
@@ -34,14 +44,17 @@ export function DesktopFolioView() {
   } = useTripStore();
 
   const day =
-    TRIP_DAYS.find((item) => item.id === selectedDayId) ?? TRIP_DAYS[0];
+    activeTripDays.find((item) => item.id === selectedDayId) ??
+    activeTripDays[0];
+  const activePlan =
+    PLAN_MODES.find((item) => item.id === planMode) ?? PLAN_MODES[0];
 
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Array<HTMLLIElement | null>>([]);
   const dayBtnRefs = useRef<Partial<Record<DayId, HTMLButtonElement | null>>>(
     {}
   );
-  const prevDayIdRef = useRef<DayId | null>(null);
+  const prevViewKeyRef = useRef<string | null>(null);
   const settleTimerRef = useRef<number | null>(null);
 
   const clampedStopIdx =
@@ -112,13 +125,14 @@ export function DesktopFolioView() {
     }
   }, [day?.id]);
 
-  // Synchronize list scroll position when day or active stop changes (including map pin clicks & index jumps).
+  // Synchronize list scroll position when plan, day, or active stop changes (including map pin clicks & index jumps).
   useEffect(() => {
     if (!day) return;
-    const isDayChange = prevDayIdRef.current !== day.id;
-    prevDayIdRef.current = day.id;
+    const viewKey = `${planMode}:${day.id}`;
+    const isContextChange = prevViewKeyRef.current !== viewKey;
+    prevViewKeyRef.current = viewKey;
 
-    if (isDayChange && clampedStopIdx === 0) {
+    if (isContextChange && clampedStopIdx === 0) {
       if (
         listScrollRef.current &&
         typeof listScrollRef.current.scrollTo === 'function'
@@ -132,7 +146,7 @@ export function DesktopFolioView() {
     return () => {
       cancelRaf?.();
     };
-  }, [day?.id, clampedStopIdx, scheduleRevealStop]);
+  }, [planMode, day?.id, clampedStopIdx, scheduleRevealStop]);
 
   // Real-time bidirectional sync: clicking a map pin updates state AND guarantees row visibility
   // even if the user clicked the already-active pin after manually scrolling the list away.
@@ -169,11 +183,88 @@ export function DesktopFolioView() {
           borderColor: 'var(--w-line)',
         }}
       >
-        {/* Folio Header: Serif Area + Mono Vermilion Day Stamp + Subtitle + Clean Day Strip */}
+        {/* Folio Header: Washi 3-Plan Switcher + Serif Area + Mono Day Stamp + Subtitle + Clean Day Strip */}
         <header
-          className="shrink-0 border-b px-6 pt-5 pb-3.5"
+          className="shrink-0 border-b px-6 pt-4 pb-3.5"
           style={{ borderColor: 'var(--w-line)' }}
         >
+          {/* Sleek Washi 3-Plan Switcher */}
+          <LayoutGroup id="desktop-folio-plans">
+            <div
+              role="group"
+              aria-label="交通方案切換"
+              data-plan-switcher=""
+              className="grid grid-cols-3 rounded-full border p-0.5"
+              style={{
+                borderColor: 'var(--w-line)',
+                backgroundColor: 'var(--w-bg)',
+              }}
+            >
+              {PLAN_MODES.map((plan) => {
+                const isCurrent = plan.id === activePlan.id;
+                return (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    aria-pressed={isCurrent}
+                    data-plan-mode={plan.id}
+                    onClick={() => setPlanMode(plan.id)}
+                    className={[
+                      'relative flex min-h-[32px] min-w-0 cursor-pointer items-center justify-center rounded-full px-2 py-1 text-xs whitespace-nowrap transition-colors duration-150 select-none touch-manipulation',
+                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]',
+                      isCurrent
+                        ? 'font-semibold text-[var(--w-accent)]'
+                        : 'font-normal text-[var(--w-sub)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--w-ink)]',
+                    ].join(' ')}
+                  >
+                    {isCurrent && (
+                      <motion.span
+                        layoutId="desktop-folio-plan-pill"
+                        aria-hidden="true"
+                        transition={SPRING_PILL}
+                        className="pointer-events-none absolute inset-0 rounded-full border"
+                        style={{
+                          backgroundColor: 'var(--w-accent-soft)',
+                          borderColor: 'var(--w-accent)',
+                        }}
+                      />
+                    )}
+                    <span className="relative z-10">
+                      {formatPlanTabLabel(plan)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
+
+          <div
+            data-plan-summary=""
+            className="mt-2.5 mb-3 border-b pb-3"
+            style={{ borderColor: 'var(--w-line)' }}
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <span
+                className="font-mono text-[11px] font-semibold tracking-[0.02em] tabular-nums"
+                style={{ color: 'var(--w-accent)' }}
+              >
+                {activePlan.costHkd}
+              </span>
+              <span
+                className="text-[11px]"
+                style={{ color: 'var(--w-sub)' }}
+              >
+                {activePlan.riskLabel}
+              </span>
+            </div>
+            <p
+              className="mt-0.5 text-[11.5px] leading-relaxed"
+              style={{ color: 'var(--w-sub)' }}
+            >
+              {activePlan.summary}
+            </p>
+          </div>
+
           <div className="flex items-baseline justify-between gap-3">
             <h1
               className="font-serif text-[20px] font-semibold leading-snug tracking-[0.01em]"
@@ -202,9 +293,9 @@ export function DesktopFolioView() {
             <div
               role="tablist"
               aria-label="行程日期切換"
-              className="no-scrollbar mt-3.5 flex items-center gap-0.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="no-scrollbar mt-3 flex items-center gap-0.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              {TRIP_DAYS.map((item) => {
+              {activeTripDays.map((item) => {
                 const isCurrent = item.id === day.id;
                 return (
                   <button
@@ -261,6 +352,7 @@ export function DesktopFolioView() {
               const displayName = formatPlaceName(stop.name, stop.jpName);
               const seqLabel = String(idx + 1).padStart(2, '0');
               const igLinks = isActive ? getStopIgLinks(stop) : [];
+              const placePhotos = isActive ? getPlacePhotos(stop.placeId) : [];
               const mapsUrl = isActive
                 ? buildGoogleMapsUrl(stop.jpName || stop.name, stop.lat, stop.lon)
                 : '';
@@ -349,6 +441,26 @@ export function DesktopFolioView() {
                             </p>
                           )}
 
+                          {stop.driveNote && (
+                            <p
+                              data-drive-note=""
+                              className="flex items-baseline gap-2 rounded-r-md border-l-2 py-1.5 pr-2.5 pl-2.5 text-xs leading-relaxed"
+                              style={{
+                                borderColor: 'var(--w-accent)',
+                                backgroundColor: 'var(--w-accent-soft)',
+                                color: 'var(--w-ink)',
+                              }}
+                            >
+                              <span
+                                className="shrink-0 font-mono text-[10px] font-semibold tracking-[0.04em]"
+                                style={{ color: 'var(--w-accent)' }}
+                              >
+                                自駕
+                              </span>
+                              <span className="min-w-0">{stop.driveNote}</span>
+                            </p>
+                          )}
+
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
                             <a
                               href={mapsUrl}
@@ -387,6 +499,16 @@ export function DesktopFolioView() {
                               </span>
                             )}
                           </div>
+
+                          {placePhotos.length > 0 && (
+                            <div className="pt-0.5">
+                              <PlaceMediaStrip
+                                placeName={displayName}
+                                photos={placePhotos}
+                                compact={true}
+                              />
+                            </div>
+                          )}
 
                           {igLinks.length > 0 && (
                             <div className="pt-0.5">

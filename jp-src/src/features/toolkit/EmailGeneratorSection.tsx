@@ -12,6 +12,7 @@ interface FieldConfig {
   key: keyof EmailFormValues;
   label: string;
   placeholder: string;
+  helperHint?: string;
   type?: 'text' | 'email';
   inputMode?: 'text' | 'email' | 'numeric';
   autoComplete?: string;
@@ -20,11 +21,18 @@ interface FieldConfig {
   relevantTemplates: EmailTemplateId[];
 }
 
+const TEMPLATE_TIMING_BADGES: Record<EmailTemplateId, string> = {
+  dormy: '訂妥兩張單後傳送 · 1/28 跨日寄大喼',
+  wakamatsuya: '訂房後經 Booking 訊息傳送 · 接駁與晚餐',
+  hananoyu: '出發前 1 週預約 · 唔揸車 17:45 銀山回程',
+};
+
 const FORM_FIELDS: FieldConfig[] = [
   {
     key: 'guestName',
     label: '英文姓名',
     placeholder: '護照英文拼音',
+    helperHint: '三封範本共用 · 與訂房及護照一致',
     type: 'text',
     autoComplete: 'name',
     maxLength: 64,
@@ -32,8 +40,9 @@ const FORM_FIELDS: FieldConfig[] = [
   },
   {
     key: 'guestEmail',
-    label: '電郵地址',
+    label: '聯絡電郵',
     placeholder: 'name@example.com',
+    helperHint: '銀山當地豁免的士回覆上車位置與車資用',
     type: 'email',
     inputMode: 'email',
     autoComplete: 'email',
@@ -43,8 +52,9 @@ const FORM_FIELDS: FieldConfig[] = [
   },
   {
     key: 'stayARef',
-    label: 'Stay A 預約編號',
-    placeholder: '1/27–29 Dormy Inn',
+    label: '仙台首晚編號（1/27–28）',
+    placeholder: '1/27–28 Dormy Inn（1 晚）',
+    helperHint: '拆單第一張預約編號',
     type: 'text',
     maxLength: 48,
     mono: true,
@@ -52,8 +62,9 @@ const FORM_FIELDS: FieldConfig[] = [
   },
   {
     key: 'stayBRef',
-    label: 'Stay B 預約編號',
-    placeholder: '1/30–2/1 Dormy Inn',
+    label: '仙台回程編號（1/29–2/1）',
+    placeholder: '1/29–2/1 Dormy Inn（3 晚）',
+    helperHint: '拆單第二張預約編號',
     type: 'text',
     maxLength: 48,
     mono: true,
@@ -61,8 +72,9 @@ const FORM_FIELDS: FieldConfig[] = [
   },
   {
     key: 'wakamatsuyaRef',
-    label: '若松屋預約編號',
-    placeholder: '1/29 藏王溫泉',
+    label: '上山溫泉預約編號',
+    placeholder: '1/28 上山旅館（或 1/29 古窯）',
+    helperHint: '森之音／古窯／月之池／葉山館訂房編號',
     type: 'text',
     maxLength: 48,
     mono: true,
@@ -70,8 +82,9 @@ const FORM_FIELDS: FieldConfig[] = [
   },
   {
     key: 'bagCount',
-    label: '大喼件數',
+    label: '跨日寄放大喼件數',
     placeholder: '2',
+    helperHint: '留空預設填 2 件 · 1/28 退房寄至 1/29 回程',
     type: 'text',
     inputMode: 'numeric',
     maxLength: 4,
@@ -265,6 +278,11 @@ export function EmailGeneratorSection() {
                     field.mono ? 'font-mono tabular-nums' : 'font-sans'
                   }`}
                 />
+                {field.helperHint && isRelevant ? (
+                  <p className="text-[11px] leading-snug text-[var(--w-faint)] break-words">
+                    {field.helperHint}
+                  </p>
+                ) : null}
               </div>
             );
           })}
@@ -322,14 +340,21 @@ export function EmailGeneratorSection() {
           className="space-y-3"
         >
           {/* Recipient & Usage Cue */}
-          <div className="space-y-1 text-xs leading-relaxed">
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[var(--w-ink)]">
-              <span className="font-mono text-[10px] tracking-wider uppercase text-[var(--w-faint)]">
-                TO
+          <div className="space-y-1.5 text-xs leading-relaxed">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[var(--w-ink)] min-w-0">
+                <span className="font-mono text-[10px] tracking-wider uppercase text-[var(--w-faint)]">
+                  TO
+                </span>
+                <span className="font-serif font-medium break-words">
+                  {activeTemplate.recipient}
+                </span>
+              </div>
+              <span className="inline-flex items-center rounded-full border border-[var(--w-line)] bg-[var(--w-paper)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--w-sub)]">
+                {TEMPLATE_TIMING_BADGES[activeTemplate.id]}
               </span>
-              <span className="font-serif font-medium">{activeTemplate.recipient}</span>
             </div>
-            <p className="text-[var(--w-sub)]">{activeTemplate.usageCue}</p>
+            <p className="text-[var(--w-sub)] break-words">{activeTemplate.usageCue}</p>
           </div>
 
           {/* Crisp Letter Card: HK Summary + Direct Copy Bar + Collapsible Japanese Original */}

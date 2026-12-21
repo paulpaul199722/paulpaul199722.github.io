@@ -7,6 +7,8 @@ import {
   saveEmailForm,
   mergeTripStates,
   normalizeRoomCode,
+  sanitizePlanMode,
+  sanitizeUserState,
 } from '../storage';
 import type { EmailFormValues, TripUserState } from '../../types/trip';
 
@@ -67,6 +69,7 @@ function makeState(overrides: Partial<TripUserState> = {}): TripUserState {
     jpyPer100Hkd: 4.9,
     theme: 'washi',
     mapMode: 'street',
+    planMode: 'transit',
     roomCode: '',
     updatedAt: 0,
     ...overrides,
@@ -86,12 +89,14 @@ describe('storage & two-phone sync state management', () => {
   it('returns expected washi defaults from DEFAULT_USER_STATE and loadUserState on empty storage', () => {
     expect(DEFAULT_USER_STATE.theme).toBe('washi');
     expect(DEFAULT_USER_STATE.mapMode).toBe('street');
+    expect(DEFAULT_USER_STATE.planMode).toBe('transit');
     expect(DEFAULT_USER_STATE.jpyPer100Hkd).toBeCloseTo(4.9, 5);
     expect(DEFAULT_USER_STATE.roomCode).toBe('');
 
     const loaded = loadUserState();
     expect(loaded.theme).toBe('washi');
     expect(loaded.mapMode).toBe('street');
+    expect(loaded.planMode).toBe('transit');
     expect(loaded.jpyPer100Hkd).toBeCloseTo(4.9, 5);
     expect(loaded.roomCode).toBe('');
     expect(loaded.checkedStops).toEqual({});
@@ -113,6 +118,7 @@ describe('storage & two-phone sync state management', () => {
       jpyPer100Hkd: 5.12,
       theme: 'nocturne',
       mapMode: 'topo',
+      planMode: 'hybrid',
       roomCode: 'sendai-2027-ab',
       updatedAt: 1735000000000,
     });
@@ -123,6 +129,7 @@ describe('storage & two-phone sync state management', () => {
     const reloaded = loadUserState();
     expect(reloaded.theme).toBe('nocturne');
     expect(reloaded.mapMode).toBe('topo');
+    expect(reloaded.planMode).toBe('hybrid');
     expect(reloaded.jpyPer100Hkd).toBeCloseTo(5.12, 5);
     expect(reloaded.roomCode).toBe('sendai-2027-ab');
     expect(reloaded.checkedStops['d3-wakamatsuya']).toBe(true);
@@ -136,6 +143,7 @@ describe('storage & two-phone sync state management', () => {
     const recovered = loadUserState();
     expect(recovered.theme).toBe('washi');
     expect(recovered.mapMode).toBe('street');
+    expect(recovered.planMode).toBe('transit');
     expect(recovered.jpyPer100Hkd).toBeCloseTo(4.9, 5);
 
     // Partial stored object hydrates missing fields safely
@@ -143,8 +151,52 @@ describe('storage & two-phone sync state management', () => {
     const partial = loadUserState();
     expect(partial.theme).toBe('nocturne');
     expect(partial.mapMode).toBe('street');
+    expect(partial.planMode).toBe('transit');
     expect(partial.jpyPer100Hkd).toBeCloseTo(4.9, 5);
     expect(partial.checkedStops).toEqual({});
+  });
+
+  it('sanitizes, persists, and LWW-merges planMode across transit, hybrid, and drive modes', () => {
+    expect(sanitizePlanMode('transit')).toBe('transit');
+    expect(sanitizePlanMode('hybrid')).toBe('hybrid');
+    expect(sanitizePlanMode('drive')).toBe('drive');
+    expect(sanitizePlanMode('car')).toBe('transit');
+    expect(sanitizePlanMode('')).toBe('transit');
+    expect(sanitizePlanMode(null)).toBe('transit');
+    expect(sanitizePlanMode(undefined)).toBe('transit');
+    expect(sanitizePlanMode(42)).toBe('transit');
+
+    expect(sanitizeUserState({ planMode: 'drive' }).planMode).toBe('drive');
+    expect(sanitizeUserState({ planMode: 'invalid-mode' }).planMode).toBe('transit');
+
+    for (const mode of ['transit', 'hybrid', 'drive'] as const) {
+      saveUserState(makeState({ planMode: mode, updatedAt: 100 }));
+      expect(loadUserState().planMode).toBe(mode);
+    }
+
+    // Invalid planMode stored directly in localStorage sanitizes back to transit
+    localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify({ planMode: 'helicopter' }));
+    expect(loadUserState().planMode).toBe('transit');
+
+    // LWW merge: remote newer wins planMode
+    const localOlder = makeState({ planMode: 'transit', updatedAt: 1000 });
+    const remoteNewer = makeState({ planMode: 'hybrid', updatedAt: 2000 });
+    expect(mergeTripStates(localOlder, remoteNewer).planMode).toBe('hybrid');
+
+    // LWW merge: local newer wins planMode
+    const localNewer = makeState({ planMode: 'drive', updatedAt: 5000 });
+    expect(mergeTripStates(localNewer, remoteNewer).planMode).toBe('drive');
+
+    // LWW merge: equal timestamp tie preserves local planMode
+    const tieRemote = makeState({ planMode: 'hybrid', updatedAt: 5000 });
+    expect(mergeTripStates(localNewer, tieRemote).planMode).toBe('drive');
+
+    // LWW merge sanitizes invalid remote planMode safely
+    const corruptRemote = {
+      ...makeState({ updatedAt: 9000 }),
+      planMode: 'unknown-mode',
+    } as unknown as TripUserState;
+    expect(mergeTripStates(localNewer, corruptRemote).planMode).toBe('transit');
   });
 
   it('merges local and remote TripUserState with boolean union and LWW scalar resolution', () => {

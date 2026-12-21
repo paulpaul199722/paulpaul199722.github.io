@@ -1,6 +1,7 @@
 import type {
   EmailFormValues,
   MapMode,
+  PlanMode,
   ThemeMode,
   TripUserState,
 } from '../types/trip';
@@ -20,6 +21,7 @@ export const DEFAULT_USER_STATE: TripUserState = {
   jpyPer100Hkd: DEFAULT_JPY_PER_100_HKD,
   theme: 'washi',
   mapMode: 'street',
+  planMode: 'transit',
   roomCode: '',
   updatedAt: 0,
 };
@@ -78,6 +80,7 @@ function cloneDefaultUserState(): TripUserState {
     jpyPer100Hkd: DEFAULT_USER_STATE.jpyPer100Hkd,
     theme: DEFAULT_USER_STATE.theme,
     mapMode: DEFAULT_USER_STATE.mapMode,
+    planMode: DEFAULT_USER_STATE.planMode,
     roomCode: DEFAULT_USER_STATE.roomCode,
     updatedAt: DEFAULT_USER_STATE.updatedAt,
   };
@@ -106,6 +109,13 @@ function sanitizeTheme(raw: unknown): ThemeMode {
 
 function sanitizeMapMode(raw: unknown): MapMode {
   return raw === 'topo' ? 'topo' : 'street';
+}
+
+export function sanitizePlanMode(raw: unknown): PlanMode {
+  if (raw === 'hybrid' || raw === 'drive') {
+    return raw;
+  }
+  return 'transit';
 }
 
 function sanitizeJpyRate(raw: unknown): number {
@@ -141,6 +151,7 @@ export function sanitizeUserState(raw: unknown): TripUserState {
     jpyPer100Hkd: sanitizeJpyRate(src.jpyPer100Hkd),
     theme: sanitizeTheme(src.theme),
     mapMode: sanitizeMapMode(src.mapMode),
+    planMode: sanitizePlanMode(src.planMode),
     roomCode: normalizeRoomCode(
       typeof src.roomCode === 'string' ? src.roomCode : ''
     ),
@@ -323,6 +334,7 @@ export function mergeTripStates(
     jpyPer100Hkd: newer.jpyPer100Hkd,
     theme: newer.theme,
     mapMode: newer.mapMode,
+    planMode: newer.planMode,
     roomCode: a.roomCode || b.roomCode,
     updatedAt: Math.max(a.updatedAt, b.updatedAt),
   };

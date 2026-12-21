@@ -1,9 +1,29 @@
 export type DayId = 'D1' | 'D2' | 'D3' | 'D4' | 'D5' | 'D6' | 'BACKUP';
+export type PlanMode = 'transit' | 'hybrid' | 'drive';
 export type ActiveTab = 'itinerary' | 'hotels' | 'index' | 'toolkit';
 export type ThemeMode = 'washi' | 'nocturne';
 export type MapMode = 'street' | 'topo';
-export type TransitMode = 'jr' | 'bus' | 'walk' | 'taxi' | 'boat' | 'flight' | 'none';
+export type TransitMode = 'jr' | 'bus' | 'walk' | 'taxi' | 'car' | 'boat' | 'flight' | 'none';
 export type SyncStatus = 'local' | 'syncing' | 'synced' | 'offline' | 'missing_table';
+
+export interface PlanModeMeta {
+  id: PlanMode;
+  label: string;
+  shortLabel: string;
+  summary: string;
+  costHkd: string;
+  riskLabel: string;
+}
+
+export interface PlacePhoto {
+  src: string;
+  caption: string;
+}
+
+export interface PlaceMediaRecord {
+  placeId: string;
+  photos: PlacePhoto[];
+}
 
 export interface GeoCoord {
   lat: number;
@@ -16,6 +36,7 @@ export interface GeoCoord {
     | 'oishida'
     | 'ginzan'
     | 'zao'
+    | 'kaminoyama'
     | 'matsushima'
     | 'akiu'
     | 'shiroishi'
@@ -28,6 +49,7 @@ export interface IgLink {
   handle: string;      // e.g. "@onmywayhkxx"
   shortTag: string;    // 3-6 concise chars e.g. "雪景入住"
   type: 'reel' | 'post';
+  region?: 'HK' | 'TW' | 'JP' | 'OTHER';
 }
 
 export interface IgPlaceItem {
@@ -63,6 +85,7 @@ export interface TripStop {
   lat: number;
   lon: number;
   cue: string;         // 15-24 chars max, whisper-short essential tip
+  driveNote?: string;  // optional self-drive winter road/parking tip
   nextLabel?: string;  // e.g. "專車 3分"
   nextMode?: TransitMode;
   placeId?: string;    // links to IgPlaceItem.id
@@ -153,6 +176,7 @@ export interface TripUserState {
   jpyPer100Hkd: number;          // default 4.90
   theme: ThemeMode;              // default 'washi'
   mapMode: MapMode;              // default 'street'
+  planMode: PlanMode;            // default 'transit'
   roomCode: string;              // optional Supabase sync room code
   updatedAt: number;
 }
@@ -175,7 +199,7 @@ export interface HotelBookingLink {
 
 export interface HotelPickerItem {
   id: string;                      // slug, e.g. "zao-rurikura"
-  region: 'sendai' | 'zao';
+  region: 'sendai' | 'zao' | 'kaminoyama';
   rank?: number;                   // 1..10 for live HK-OTA Zao hotels
   badge?: string;                  // e.g. "已初選" | "纜車最近" | "有私湯"
   nameZh: string;                  // e.g. "藏王溫泉 琉璃度假酒店"
@@ -206,5 +230,6 @@ export interface HotelPickerItem {
   secondaryBooking?: HotelBookingLink; // optional secondary CTA button pointing to 2nd verified live-available HK OTA
   tripComUrl?: string;             // optional verified Trip.com detail URL (only when listed on Trip.com)
   tripComHotelId?: string;         // verified numeric Trip.com hotelId if listed
+  igReels?: IgLink[];              // optional curated HK/TW Instagram Reels
   photos: HotelPhoto[];            // 12-14 verified local photos in jp-src/public/images/hotels/<id>/01..14.jpg
 }

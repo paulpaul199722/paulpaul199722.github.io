@@ -8,9 +8,11 @@ import {
   type IgSharedPickGroup,
 } from '../../data/igData';
 import { STAY_HOTELS } from '../../data/hotelsData';
+import { getPlacePhotos } from '../../data/placeMediaData';
 import { useTripStore } from '../../context/TripStore';
 import { buildGoogleMapsUrl, formatPlaceName } from '../../lib/formatters';
 import { IgPillRow } from '../../components/ui/IgPillRow';
+import { PlaceMediaStrip } from '../../components/ui/PlaceMediaStrip';
 import type {
   DayId,
   IgFoodItem,
@@ -265,6 +267,7 @@ function PlaceRow({
   onJumpMap,
 }: PlaceRowProps) {
   const displayName = formatPlaceName(item.name, item.jpName);
+  const photos = getPlacePhotos(item.id);
   const mapsUrl = buildGoogleMapsUrl(
     item.jpName || item.name,
     item.lat,
@@ -367,6 +370,15 @@ function PlaceRow({
           </a>
         </div>
       </div>
+
+      {photos.length > 0 && (
+        <PlaceMediaStrip
+          placeName={displayName}
+          photos={photos}
+          compact={false}
+          className="mt-2.5"
+        />
+      )}
 
       {item.links.length > 0 && (
         <div className="mt-2.5">
@@ -510,6 +522,7 @@ function HotelRow({
   const displayName = formatPlaceName(hotel.name);
   const linkedPlace = hotel.placeId ? IG_PLACE_BY_ID[hotel.placeId] : undefined;
   const hotelLinks = linkedPlace?.links ?? [];
+  const hotelPhotos = getPlacePhotos(linkedPlace?.id ?? hotel.placeId);
   const mapsUrl = buildGoogleMapsUrl(
     hotel.jpName || hotel.name,
     hotel.lat,
@@ -610,10 +623,10 @@ function HotelRow({
                 href={hotel.officialUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`開啟 ${displayName} 官方網站`}
-                className="inline-flex min-h-[34px] items-center gap-0.5 text-xs no-underline select-none transition-colors duration-150 text-[var(--w-sub)] hover:text-[var(--w-ink)] active:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                aria-label={`於 Booking.com 查看 ${displayName}`}
+                className="inline-flex min-h-[34px] items-center gap-0.5 text-xs no-underline select-none transition-colors duration-150 text-[var(--w-sub)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--w-ink)] active:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
               >
-                <span>官網</span>
+                <span>訂房</span>
                 <span aria-hidden="true" style={{ color: 'var(--w-accent)' }}>
                   ↗
                 </span>
@@ -740,6 +753,15 @@ function HotelRow({
             </button>
           </div>
         </div>
+
+        {hotelPhotos.length > 0 && (
+          <PlaceMediaStrip
+            placeName={displayName}
+            photos={hotelPhotos}
+            compact={false}
+            className="mt-3"
+          />
+        )}
 
         {hotelLinks.length > 0 && (
           <div className="mt-3">

@@ -169,7 +169,7 @@ export function LeafletTripMap({
   const onTileErrorRef = useRef(onTileError);
   const latestDayRef = useRef(day);
 
-  const prevDayIdRef = useRef<TripDay['id'] | null>(null);
+  const prevDaySigRef = useRef<string | null>(null);
   const prevStopIdxRef = useRef<number>(-1);
   const lastZoomSeqRef = useRef<number>(zoomCmd?.seq ?? 0);
   const lastFitCmdRef = useRef<number>(fitCmd ?? 0);
@@ -309,11 +309,16 @@ export function LeafletTripMap({
       routeLayerRef.current = null;
       markersLayerRef.current = null;
 
+      // Stop any in-flight flyTo/pan animation and clear Leaflet 1.9's _animatingZoom flag
+      // so any pending 250ms _onZoomTransitionEnd timer becomes a safe no-op after map.remove().
+      map.stop();
+      (map as unknown as { _animatingZoom?: boolean })._animatingZoom = false;
+
       map.off();
       map.remove();
       mapRef.current = null;
 
-      prevDayIdRef.current = null;
+      prevDaySigRef.current = null;
       prevStopIdxRef.current = -1;
       needsInitialFitOnResizeRef.current = false;
     };
@@ -387,16 +392,17 @@ export function LeafletTripMap({
     });
   }, [day, safeActiveIdx]);
 
-  // 3. Camera choreography: fitBounds on day change, flyTo on same-day stop change
+  // 3. Camera choreography: fitBounds on day or plan-stops change, flyTo on same-day stop change
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const isFirstMount = prevDayIdRef.current === null;
-    const dayChanged = prevDayIdRef.current !== day.id;
+    const daySig = `${day.id}:${day.stops.map((s) => s.id).join(',')}`;
+    const isFirstMount = prevDaySigRef.current === null;
+    const dayChanged = prevDaySigRef.current !== daySig;
 
     if (dayChanged) {
-      prevDayIdRef.current = day.id;
+      prevDaySigRef.current = daySig;
       prevStopIdxRef.current = safeActiveIdx;
       fitDayBounds(map, day, !isFirstMount);
       return;

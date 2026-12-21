@@ -7,7 +7,8 @@ import type { HotelPickerItem } from '../../types/trip';
 import { HotelPickerCard, formatHkdRange } from './HotelPickerCard';
 import { HotelCompareTable } from './HotelCompareTable';
 
-type PickerSegment = 'zao' | 'compare' | 'sendai' | 'starred';
+type PickerSegment = 'kaminoyama' | 'zao' | 'compare' | 'sendai' | 'starred';
+type KaminoyamaDateFilter = 'all' | '2027-01-28' | '2027-01-29';
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -87,7 +88,12 @@ function buildShortlistText(items: HotelPickerItem[]): string {
   const lines: string[] = ['【選宿心水清單｜2 人 · 港幣】', ''];
 
   items.forEach((hotel, idx) => {
-    const regionLabel = hotel.region === 'sendai' ? '仙台 3 晚' : '藏王 2 晚';
+    const regionLabel =
+      hotel.region === 'kaminoyama'
+        ? `上山 1 晚一泊二食（${hotel.checkIn.slice(5).replace('-', '/')} 入住）`
+        : hotel.region === 'sendai'
+          ? '仙台 3 晚'
+          : '藏王 2 晚';
     const pppn = formatHkdRange(
       hotel.perPersonPerNightHkdMin,
       hotel.perPersonPerNightHkdMax,
@@ -114,9 +120,23 @@ function buildShortlistText(items: HotelPickerItem[]): string {
   return lines.join('\n').trim();
 }
 
+const KAMINOYAMA_DATE_OPTIONS: ReadonlyArray<{
+  id: KaminoyamaDateFilter;
+  label: string;
+}> = [
+  { id: 'all', label: '全部日期' },
+  { id: '2027-01-28', label: '1/28 入住' },
+  { id: '2027-01-29', label: '1/29 入住' },
+];
+
 export function HotelPickerView() {
   const { state, showToast } = useTripStore();
-  const [segment, setSegment] = useState<PickerSegment>('zao');
+  const [segment, setSegment] = useState<PickerSegment>('kaminoyama');
+  const [kaminoyamaDate, setKaminoyamaDate] =
+    useState<KaminoyamaDateFilter>('all');
+  const [kaminoyamaPrivateOnsenOnly, setKaminoyamaPrivateOnsenOnly] =
+    useState(false);
+  const [kaminoyamaSortPriceAsc, setKaminoyamaSortPriceAsc] = useState(false);
   const [halfBoardOnly, setHalfBoardOnly] = useState(false);
   const [privateOnsenOnly, setPrivateOnsenOnly] = useState(false);
   const [sortPriceAsc, setSortPriceAsc] = useState(false);
@@ -133,6 +153,14 @@ export function HotelPickerView() {
     };
   }, []);
 
+  const kaminoyamaHotels = useMemo(
+    () =>
+      HOTEL_PICKER_ITEMS.filter((item) => item.region === 'kaminoyama').sort(
+        (a, b) => (a.rank ?? 99) - (b.rank ?? 99),
+      ),
+    [],
+  );
+
   const sendaiHotels = useMemo(
     () => HOTEL_PICKER_ITEMS.filter((item) => item.region === 'sendai'),
     [],
@@ -147,13 +175,45 @@ export function HotelPickerView() {
   );
 
   const starredHotels = useMemo(() => {
-    const ordered = [...zaoHotels, ...sendaiHotels];
+    const ordered = [...kaminoyamaHotels, ...zaoHotels, ...sendaiHotels];
     return ordered.filter(
       (item) =>
         Boolean(state.starredItems[item.id]) &&
         !state.dismissedItems[item.id],
     );
-  }, [zaoHotels, sendaiHotels, state.starredItems, state.dismissedItems]);
+  }, [
+    kaminoyamaHotels,
+    zaoHotels,
+    sendaiHotels,
+    state.starredItems,
+    state.dismissedItems,
+  ]);
+
+  const visibleKaminoyamaHotels = useMemo(() => {
+    let filtered = kaminoyamaHotels;
+    if (kaminoyamaDate !== 'all') {
+      filtered = filtered.filter((item) => item.checkIn === kaminoyamaDate);
+    }
+    if (kaminoyamaPrivateOnsenOnly) {
+      filtered = filtered.filter((item) => item.hasPrivateOnsen);
+    }
+
+    if (!kaminoyamaSortPriceAsc) {
+      return filtered;
+    }
+
+    return [...filtered].sort(
+      (a, b) =>
+        a.totalHkdMin - b.totalHkdMin ||
+        a.perPersonPerNightHkdMin - b.perPersonPerNightHkdMin ||
+        (a.rank ?? 99) - (b.rank ?? 99),
+    );
+  }, [
+    kaminoyamaHotels,
+    kaminoyamaDate,
+    kaminoyamaPrivateOnsenOnly,
+    kaminoyamaSortPriceAsc,
+  ]);
 
   const visibleZaoHotels = useMemo(() => {
     let filtered = zaoHotels;
@@ -215,6 +275,7 @@ export function HotelPickerView() {
   }, [starredHotels, showToast]);
 
   const segments: ReadonlyArray<{ id: PickerSegment; label: string }> = [
+    { id: 'kaminoyama', label: `上山 (${kaminoyamaHotels.length})` },
     { id: 'zao', label: `藏王 (${zaoHotels.length})` },
     { id: 'compare', label: '對比' },
     { id: 'sendai', label: `仙台 (${sendaiHotels.length})` },
@@ -237,11 +298,11 @@ export function HotelPickerView() {
           選宿
         </h1>
         <p className="font-mono text-xs tabular-nums tracking-[0.02em] text-[var(--w-sub)]">
-          1/27–30 仙台 · 1/30–2/1 藏王（2 人 · 港幣）
+          1/28・1/29 上山 1 晚一泊二食 · 仙台 · 藏王（2 人 · 港幣）
         </p>
       </header>
 
-      {/* Single-Row Segment Switcher + 2 Minimal Zao Toggles */}
+      {/* Segment Switcher + Context Filters */}
       <div
         data-hotel-controls=""
         className="mt-4 flex flex-wrap items-center justify-between gap-3 border-y border-[var(--w-line)] py-2.5"
@@ -263,7 +324,7 @@ export function HotelPickerView() {
                 aria-controls="hotel-picker-panel"
                 data-hotel-segment={seg.id}
                 onClick={() => setSegment(seg.id)}
-                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full px-3 text-[13px] tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full px-2.5 text-[13px] tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,color,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)] sm:px-3"
                 style={
                   isActive
                     ? {
@@ -284,6 +345,95 @@ export function HotelPickerView() {
           })}
         </div>
 
+        {segment === 'kaminoyama' && (
+          <div
+            role="group"
+            aria-label="上山日期篩選與排序"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {KAMINOYAMA_DATE_OPTIONS.map((opt) => {
+              const isSelected = kaminoyamaDate === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setKaminoyamaDate(opt.id)}
+                  aria-pressed={isSelected}
+                  data-hotel-date-filter={opt.id}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)] sm:px-3.5"
+                  style={
+                    isSelected
+                      ? {
+                          borderColor: 'var(--w-accent)',
+                          backgroundColor: 'var(--w-accent-soft)',
+                          color: 'var(--w-accent)',
+                          fontWeight: 600,
+                        }
+                      : {
+                          borderColor: 'var(--w-line)',
+                          backgroundColor: 'var(--w-paper)',
+                          color: 'var(--w-sub)',
+                          fontWeight: 400,
+                        }
+                  }
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => setKaminoyamaPrivateOnsenOnly((prev) => !prev)}
+              aria-pressed={kaminoyamaPrivateOnsenOnly}
+              data-hotel-filter="private_onsen"
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)] sm:px-3.5"
+              style={
+                kaminoyamaPrivateOnsenOnly
+                  ? {
+                      borderColor: 'var(--w-accent)',
+                      backgroundColor: 'var(--w-accent-soft)',
+                      color: 'var(--w-accent)',
+                      fontWeight: 600,
+                    }
+                  : {
+                      borderColor: 'var(--w-line)',
+                      backgroundColor: 'var(--w-paper)',
+                      color: 'var(--w-sub)',
+                      fontWeight: 400,
+                    }
+              }
+            >
+              只看私湯
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setKaminoyamaSortPriceAsc((prev) => !prev)}
+              aria-pressed={kaminoyamaSortPriceAsc}
+              data-hotel-sort="price_asc"
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)] sm:px-3.5"
+              style={
+                kaminoyamaSortPriceAsc
+                  ? {
+                      borderColor: 'var(--w-accent)',
+                      backgroundColor: 'var(--w-accent-soft)',
+                      color: 'var(--w-accent)',
+                      fontWeight: 600,
+                    }
+                  : {
+                      borderColor: 'var(--w-line)',
+                      backgroundColor: 'var(--w-paper)',
+                      color: 'var(--w-sub)',
+                      fontWeight: 400,
+                    }
+              }
+            >
+              平至貴
+            </button>
+          </div>
+        )}
+
         {segment === 'zao' && (
           <div
             role="group"
@@ -295,7 +445,7 @@ export function HotelPickerView() {
               onClick={() => setHalfBoardOnly((prev) => !prev)}
               aria-pressed={halfBoardOnly}
               data-hotel-filter="half_board"
-              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
               style={
                 halfBoardOnly
                   ? {
@@ -320,7 +470,7 @@ export function HotelPickerView() {
               onClick={() => setPrivateOnsenOnly((prev) => !prev)}
               aria-pressed={privateOnsenOnly}
               data-hotel-filter="private_onsen"
-              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
               style={
                 privateOnsenOnly
                   ? {
@@ -345,7 +495,7 @@ export function HotelPickerView() {
               onClick={() => setSortPriceAsc((prev) => !prev)}
               aria-pressed={sortPriceAsc}
               data-hotel-sort="price_asc"
-              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
               style={
                 sortPriceAsc
                   ? {
@@ -378,7 +528,7 @@ export function HotelPickerView() {
               onClick={() => setSendaiSortPriceAsc((prev) => !prev)}
               aria-pressed={sendaiSortPriceAsc}
               data-hotel-sort="price_asc"
-              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3.5 text-xs tracking-[0.02em] whitespace-nowrap touch-manipulation select-none transition-[transform,background-color,border-color,color,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-85 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
               style={
                 sendaiSortPriceAsc
                   ? {
@@ -408,6 +558,38 @@ export function HotelPickerView() {
         aria-labelledby={`hotel-seg-${segment}`}
         className="mt-6"
       >
+        {segment === 'kaminoyama' &&
+          (visibleKaminoyamaHotels.length === 0 ? (
+            <div className="py-16 text-center">
+              <p className="font-serif text-base text-[var(--w-sub)]">
+                目前篩選未有相符旅館
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setKaminoyamaDate('all');
+                  setKaminoyamaPrivateOnsenOnly(false);
+                }}
+                className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-75 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+              >
+                查看全部上山住宿
+              </button>
+            </div>
+          ) : (
+            <div
+              data-hotel-kaminoyama-grid=""
+              className="grid grid-cols-1 gap-9 md:grid-cols-2 md:gap-x-7 md:gap-y-10"
+            >
+              {visibleKaminoyamaHotels.map((hotel, idx) => (
+                <HotelPickerCard
+                  key={hotel.id}
+                  item={hotel}
+                  eagerPhotos={idx < 2}
+                />
+              ))}
+            </div>
+          ))}
+
         {segment === 'zao' &&
           (visibleZaoHotels.length === 0 ? (
             <div className="py-16 text-center">
@@ -420,7 +602,7 @@ export function HotelPickerView() {
                   setHalfBoardOnly(false);
                   setPrivateOnsenOnly(false);
                 }}
-                className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-75 active:scale-[0.96]"
+                className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-75 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
               >
                 查看全部藏王住宿
               </button>
@@ -443,6 +625,7 @@ export function HotelPickerView() {
 
         {segment === 'compare' && (
           <HotelCompareTable
+            kaminoyamaHotels={kaminoyamaHotels}
             zaoHotels={zaoHotels}
             starredHotels={starredHotels}
           />
@@ -483,10 +666,10 @@ export function HotelPickerView() {
               </p>
               <button
                 type="button"
-                onClick={() => setSegment('zao')}
-                className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-75 active:scale-[0.96]"
+                onClick={() => setSegment('kaminoyama')}
+                className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[var(--w-ink)] px-5 text-xs font-medium text-[var(--w-ink)] touch-manipulation select-none transition-[transform,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-75 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
               >
-                瀏覽藏王住宿
+                瀏覽上山住宿
               </button>
             </div>
           ) : (
@@ -541,7 +724,7 @@ export function HotelPickerView() {
                 type="button"
                 onClick={handleCopyShortlist}
                 data-copy-shortlist=""
-                className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-xs font-medium tracking-[0.02em] touch-manipulation select-none transition-[transform,opacity] duration-150 hover:opacity-90 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
+                className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-xs font-medium tracking-[0.02em] touch-manipulation select-none transition-[transform,opacity] duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:opacity-90 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-accent)]"
                 style={{
                   backgroundColor: 'var(--w-accent)',
                   color: 'var(--w-accent-ink)',

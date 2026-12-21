@@ -13,16 +13,19 @@ import type {
   DayId,
   EmailFormValues,
   MapMode,
+  PlanMode,
   SyncStatus,
   ThemeMode,
+  TripDay,
   TripUserState,
 } from '../types/trip';
-import { TRIP_DAYS } from '../data/tripDays';
+import { getTripDays } from '../data/tripDays';
 import {
   loadEmailForm,
   loadUserState,
   mergeTripStates,
   normalizeRoomCode,
+  sanitizePlanMode,
   saveEmailForm,
   saveUserState,
 } from '../lib/storage';
@@ -37,6 +40,9 @@ export type { SyncStatus };
 
 export interface TripStoreContextValue {
   state: TripUserState;
+  planMode: PlanMode;
+  setPlanMode: (mode: PlanMode) => void;
+  activeTripDays: TripDay[];
   emailForm: EmailFormValues;
   syncStatus: SyncStatus;
   activeTab: ActiveTab;
@@ -121,6 +127,7 @@ function statesEqual(a: TripUserState, b: TripUserState): boolean {
     a.jpyPer100Hkd === b.jpyPer100Hkd &&
     a.theme === b.theme &&
     a.mapMode === b.mapMode &&
+    a.planMode === b.planMode &&
     a.roomCode === b.roomCode &&
     a.updatedAt === b.updatedAt &&
     recordsEqual(a.checkedStops, b.checkedStops) &&
@@ -133,11 +140,12 @@ function statesEqual(a: TripUserState, b: TripUserState): boolean {
 }
 
 function resolveDayAndStop(
+  days: TripDay[],
   dayId: DayId,
   placeId?: string,
   stopId?: string
 ): { dayId: DayId; stopIdx: number } {
-  const targetDay = TRIP_DAYS.find((d) => d.id === dayId);
+  const targetDay = days.find((d) => d.id === dayId);
 
   const matchInDay = (
     stops: { id: string; placeId?: string; foodIds?: string[] }[]
@@ -167,7 +175,7 @@ function resolveDayAndStop(
   }
 
   if (stopId || placeId) {
-    for (const day of TRIP_DAYS) {
+    for (const day of days) {
       if (day.id === dayId) continue;
       const idx = matchInDay(day.stops);
       if (idx >= 0) {
@@ -177,7 +185,7 @@ function resolveDayAndStop(
   }
 
   return {
-    dayId: targetDay ? targetDay.id : 'D1',
+    dayId: targetDay ? targetDay.id : days[0]?.id ?? 'D1',
     stopIdx: 0,
   };
 }
@@ -205,8 +213,20 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef<TripUserState>(state);
   stateRef.current = state;
 
+  const planMode = state.planMode;
+  const activeTripDays = useMemo(() => getTripDays(planMode), [planMode]);
+
+  const prevPlanModeRef = useRef<PlanMode>(planMode);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Reset selected stop cleanly when planMode changes (local switch or remote sync)
+  useEffect(() => {
+    if (prevPlanModeRef.current !== planMode) {
+      prevPlanModeRef.current = planMode;
+      setSelectedStopIdx(0);
+    }
+  }, [planMode]);
 
   // Sync activeTab with browser URL hashchange (Back/Forward & direct #hotels links)
   useEffect(() => {
@@ -434,23 +454,35 @@ export function TripProvider({ children }: { children: ReactNode }) {
 
   const selectStop = useCallback(
     (idx: number) => {
-      const day = TRIP_DAYS.find((d) => d.id === selectedDayId);
+      const day = activeTripDays.find((d) => d.id === selectedDayId);
       const maxIdx = day && day.stops.length > 0 ? day.stops.length - 1 : 0;
       const clamped = Math.max(0, Math.min(maxIdx, Math.floor(idx)));
       setSelectedStopIdx(clamped);
     },
-    [selectedDayId]
+    [activeTripDays, selectedDayId]
   );
 
   const jumpToPlace = useCallback(
     (dayId: DayId, placeId?: string, stopId?: string) => {
-      const resolved = resolveDayAndStop(dayId, placeId, stopId);
+      const resolved = resolveDayAndStop(activeTripDays, dayId, placeId, stopId);
       setActiveTabState('itinerary');
       syncTabToUrlHash('itinerary');
       setSelectedDayId(resolved.dayId);
       setSelectedStopIdx(resolved.stopIdx);
     },
-    []
+    [activeTripDays]
+  );
+
+  const setPlanMode = useCallback(
+    (mode: PlanMode) => {
+      const nextMode = sanitizePlanMode(mode);
+      if (stateRef.current.planMode === nextMode) return;
+      commitLocalMutation((prev) =>
+        prev.planMode === nextMode ? prev : { ...prev, planMode: nextMode }
+      );
+      setSelectedStopIdx(0);
+    },
+    [commitLocalMutation]
   );
 
   const toggleStopChecked = useCallback(
@@ -644,6 +676,9 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const value = useMemo<TripStoreContextValue>(
     () => ({
       state,
+      planMode,
+      setPlanMode,
+      activeTripDays,
       emailForm,
       syncStatus,
       activeTab,
@@ -670,6 +705,9 @@ export function TripProvider({ children }: { children: ReactNode }) {
     }),
     [
       state,
+      planMode,
+      setPlanMode,
+      activeTripDays,
       emailForm,
       syncStatus,
       activeTab,

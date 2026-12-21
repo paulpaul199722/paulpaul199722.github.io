@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { interpolateEmail, buildGoogleMapsUrl } from '../formatters';
-import { EMAIL_TEMPLATES, BUDGET_ROWS } from '../../data/toolkitData';
+import {
+  EMAIL_TEMPLATES,
+  BUDGET_ROWS,
+  PLAN_COST_COMPARISON,
+} from '../../data/toolkitData';
 import type { EmailFormValues } from '../../types/trip';
 
 const EMPTY_EMAIL_FORM: EmailFormValues = {
@@ -77,6 +81,7 @@ describe('email template interpolation & Google Maps URL / budget helpers', () =
     expect(dormyBody.split(FILLED_EMAIL_FORM.guestName).length - 1).toBeGreaterThanOrEqual(2);
     expect(dormyBody).toContain(FILLED_EMAIL_FORM.stayARef);
     expect(dormyBody).toContain(FILLED_EMAIL_FORM.stayBRef);
+    expect(dormyBody).toContain('かみのやま温泉');
     expect(dormyBody).toContain(`大型スーツケース${FILLED_EMAIL_FORM.bagCount}個`);
 
     const wakamatsuya = byId.get('wakamatsuya')!;
@@ -86,7 +91,10 @@ describe('email template interpolation & Google Maps URL / budget helpers', () =
     expect(wakamatsuyaBody).not.toMatch(/\{\{[^}]+\}\}/);
     expect(wakamatsuyaBody.split(FILLED_EMAIL_FORM.guestName).length - 1).toBeGreaterThanOrEqual(2);
     expect(wakamatsuyaBody).toContain(FILLED_EMAIL_FORM.wakamatsuyaRef);
-    expect(wakamatsuyaBody).toContain('和歌の宿 わかまつや');
+    expect(wakamatsuyaBody).toContain('かみのやま温泉');
+    expect(wakamatsuyaBody).toContain('おやど 森の音');
+    expect(wakamatsuyaBody).toContain('日本の宿 古窯');
+    expect(wakamatsuyaBody).toContain('JR かみのやま温泉駅');
 
     const hananoyu = byId.get('hananoyu')!;
     const hananoyuSubject = interpolateEmail(hananoyu.subjectTemplate, FILLED_EMAIL_FORM);
@@ -95,7 +103,10 @@ describe('email template interpolation & Google Maps URL / budget helpers', () =
     expect(hananoyuBody).not.toMatch(/\{\{[^}]+\}\}/);
     expect(hananoyuBody.split(FILLED_EMAIL_FORM.guestName).length - 1).toBeGreaterThanOrEqual(2);
     expect(hananoyuBody).toContain(FILLED_EMAIL_FORM.guestEmail);
-    expect(hananoyuBody).toContain('ホテル華乃湯');
+    expect(hananoyuBody).toContain('東雲観光株式会社／尾花沢タクシー株式会社');
+    expect(hananoyuBody).toContain('銀山温泉から JR 大石田駅');
+    expect(hananoyuBody).toContain('17:45');
+    expect(hananoyuBody).toContain('18:58');
   });
 
   it('handles partial forms cleanly without leaving unresolved tokens', () => {
@@ -144,7 +155,8 @@ describe('email template interpolation & Google Maps URL / budget helpers', () =
     expect(fallbackQuery).toContain('140.397');
   });
 
-  it('keeps public budget rows well-formed and consistent with default JPY-to-HKD conversion', () => {
+  it('keeps public budget rows well-formed with pure comma-free HKD and consistent JPY-to-HKD conversion', () => {
+    const commaHkdRe = /(?:HK)?\$\d{1,3},\d{3}/;
     expect(BUDGET_ROWS).toHaveLength(7);
 
     let minTotal = 0;
@@ -152,6 +164,9 @@ describe('email template interpolation & Google Maps URL / budget helpers', () =
     for (const row of BUDGET_ROWS) {
       expect(row.minHkd).toBeGreaterThan(0);
       expect(row.maxHkd).toBeGreaterThanOrEqual(row.minHkd);
+      expect(row.perPersonHkd).toBe(`HK$${row.minHkd} – HK$${row.maxHkd}`);
+      expect(commaHkdRe.test(row.perPersonHkd)).toBe(false);
+      expect(commaHkdRe.test(row.detail)).toBe(false);
       minTotal += row.minHkd;
       maxTotal += row.maxHkd;
     }
@@ -159,11 +174,45 @@ describe('email template interpolation & Google Maps URL / budget helpers', () =
     expect(minTotal).toBeGreaterThanOrEqual(12000);
     expect(maxTotal).toBeLessThanOrEqual(16000);
 
-    // Reference check: Wakamatsuya ¥86,900 at default rate 4.9 HKD per 100 JPY
+    // Reference check: ¥86900 at default rate 4.9 HKD per 100 JPY
     const ratePer100Jpy = 4.9;
     const totalHkd = (86900 / 100) * ratePer100Jpy;
     const perPersonHkd = totalHkd / 2;
     expect(totalHkd).toBeCloseTo(4258.1, 2);
     expect(perPersonHkd).toBeCloseTo(2129.05, 2);
+  });
+
+  it('validates PLAN_COST_COMPARISON rows with comma-free HKD formatting and accurate 2-adult / per-person math', () => {
+    const commaHkdRe = /(?:HK)?\$\d{1,3},\d{3}/;
+    expect(PLAN_COST_COMPARISON).toHaveLength(4);
+    expect(PLAN_COST_COMPARISON.map((row) => row.id)).toEqual([
+      'transit',
+      'hybrid',
+      'drive',
+      'jr-pass-trap',
+    ]);
+
+    for (const row of PLAN_COST_COMPARISON) {
+      expect(row.planLabel.trim().length).toBeGreaterThan(0);
+      expect(row.badge.trim().length).toBeGreaterThan(0);
+      expect(row.highlights.trim().length).toBeGreaterThan(0);
+      expect(row.caution.trim().length).toBeGreaterThan(0);
+      expect(row.minTwoAdultsHkd).toBeGreaterThan(0);
+      expect(row.maxTwoAdultsHkd).toBeGreaterThanOrEqual(row.minTwoAdultsHkd);
+      expect(row.totalTwoAdultsHkd).toBe(`HK$${row.minTwoAdultsHkd} – HK$${row.maxTwoAdultsHkd}`);
+      const expectedPpMin = Math.round(row.minTwoAdultsHkd / 2);
+      const expectedPpMax = Math.round(row.maxTwoAdultsHkd / 2);
+      expect(row.perPersonHkd).toBe(`HK$${expectedPpMin} – HK$${expectedPpMax}`);
+      expect(commaHkdRe.test(JSON.stringify(row))).toBe(false);
+    }
+
+    const byId = new Map(PLAN_COST_COMPARISON.map((row) => [row.id, row]));
+    expect(byId.get('transit')!.recommended).toBe(true);
+    expect(byId.get('hybrid')!.recommended).toBe(true);
+    expect(byId.get('drive')!.recommended).toBe(false);
+    expect(byId.get('jr-pass-trap')!.recommended).toBe(false);
+    expect(byId.get('transit')!.minTwoAdultsHkd).toBeLessThan(byId.get('drive')!.minTwoAdultsHkd);
+    expect(byId.get('hybrid')!.maxTwoAdultsHkd).toBeLessThan(byId.get('drive')!.minTwoAdultsHkd);
+    expect(byId.get('jr-pass-trap')!.minTwoAdultsHkd).toBeGreaterThan(byId.get('drive')!.maxTwoAdultsHkd);
   });
 });
