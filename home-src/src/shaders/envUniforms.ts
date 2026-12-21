@@ -290,6 +290,18 @@ export function createSharedEnvUniforms(contract: WorldContract): SharedEnvUnifo
     uShallowWaterColor: { value: SHALLOW_SPRING.clone() },
     uDeepWaterColor: { value: DEEP_OCEAN_BASE.clone() },
     uBakedAOStrength: { value: 0.85 },
+    uBlueprintMix: { value: 0.0 },
+    uRainWetness: { value: 0.0 },
+    uCloudCover: { value: 0.28 },
+    uNightWeight: { value: 0.62 },
+    uRipples: {
+      value: [
+        new THREE.Vector4(0, 0, -999, 0),
+        new THREE.Vector4(0, 0, -999, 0),
+        new THREE.Vector4(0, 0, -999, 0),
+        new THREE.Vector4(0, 0, -999, 0),
+      ],
+    },
   };
 
   updateDiurnalUniforms(uniforms, 0.86, false);
@@ -314,6 +326,7 @@ export function updateDiurnalUniforms(
   uniforms.uNightWarmTint.value.copy(s.nightWarmTint);
   const singleLightBoost = isMobileEco ? 0.35 * s.nightWarmWeight : 0.0;
   uniforms.uEnvWeights.value.set(s.daySkyWeight, s.nightWarmWeight, s.nightStarWeight, singleLightBoost);
+  uniforms.uNightWeight.value = s.nightStarWeight;
   uniforms.uWaterIrradiance.value = s.waterIrradiance;
 }
 
@@ -322,6 +335,7 @@ export function updateSeasonUniforms(
   season: number,
   rainWeight: number,
   windNorm: number,
+  mistWeight = 0.0,
 ): void {
   const s = ((season % 4) + 4) % 4;
   uniforms.uSeason.value = s;
@@ -340,7 +354,9 @@ export function updateSeasonUniforms(
   const snowAccum = smoothstep(0.08, 0.88, wWinter);
   const deciduousThin = smoothstep(0.05, 0.85, wWinter);
   const rain = clamp01(rainWeight);
+  const mist = clamp01(mistWeight);
   const windN = clamp01(windNorm);
+  uniforms.uCloudCover.value = clamp01(0.24 + mist * 0.42 + rain * 0.46);
   const windStrength = Math.min(2.0, Math.max(0.15, 0.35 + windN * 1.35 + wWinter * 0.16 + wAutumn * 0.1));
   uniforms.uWeather.value.set(snowAccum, deciduousThin, rain, windStrength);
 
@@ -352,4 +368,19 @@ export function updateSeasonUniforms(
     SHALLOW_SPRING.g * wSpring + SHALLOW_SUMMER.g * wSummer + SHALLOW_AUTUMN.g * wAutumn + SHALLOW_WINTER.g * wWinter,
     SHALLOW_SPRING.b * wSpring + SHALLOW_SUMMER.b * wSummer + SHALLOW_AUTUMN.b * wAutumn + SHALLOW_WINTER.b * wWinter,
   );
+}
+
+let _rippleCursor = 0;
+
+/** Write an interactive ocean ripple into the 4-slot ring buffer with zero allocations. */
+export function spawnOceanRipple(
+  uniforms: SharedEnvUniforms,
+  worldX: number,
+  worldZ: number,
+  strength = 1.0,
+): void {
+  const slots = uniforms.uRipples.value;
+  const idx = _rippleCursor % slots.length;
+  _rippleCursor = (idx + 1) % slots.length;
+  slots[idx].set(worldX, worldZ, uniforms.uTime.value, Math.max(0.1, Math.min(1.5, strength)));
 }

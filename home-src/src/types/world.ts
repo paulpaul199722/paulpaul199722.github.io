@@ -108,6 +108,13 @@ export interface LandmarkSpec {
   };
 }
 
+export type HarborVesselId = 'star_ferry' | 'hk_junk' | 'harbor_sailboat';
+
+export type HoverTarget =
+  | { kind: 'landmark'; id: LandmarkId }
+  | { kind: 'codex'; id: string }
+  | { kind: 'vessel'; id: HarborVesselId };
+
 export interface WorldContract {
   version: string;
   title: string;
@@ -159,6 +166,7 @@ export interface WorldContract {
   cutawayRoofs?: CutawayRoofSpec[];
   codexProps?: CodexPropSpec[];
   cinemaTourWaypoints?: CameraPose[];
+  waterfallAnchor?: Vec3Tuple;
 }
 
 export interface WeatherSnapshot {
@@ -198,6 +206,9 @@ export interface WorldState {
   activeCodexId?: string | null;
   musicMood?: VinylMood | null;
   fireworksActive?: boolean;
+  // V3 Masterpiece state
+  blueprintMode?: boolean;
+  zenMode?: boolean;
 }
 
 export interface SharedEnvUniforms {
@@ -226,6 +237,13 @@ export interface SharedEnvUniforms {
   uShallowWaterColor: { value: THREE.Color };
   uDeepWaterColor: { value: THREE.Color };
   uBakedAOStrength: { value: number };
+  // V3 Masterpiece shared atmosphere & interaction uniforms
+  uBlueprintMix: { value: number };
+  uRainWetness: { value: number };
+  uCloudCover: { value: number };
+  uNightWeight: { value: number };
+  /** 4-slot ring buffer: (worldX, worldZ, startTime, strength) */
+  uRipples: { value: THREE.Vector4[] };
 }
 
 export interface LoadedIslandWorld {

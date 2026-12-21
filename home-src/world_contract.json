@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "3.0.0",
   "title": "ChillPark 3D Personal HQ Island",
   "coordinateSystem": {
     "threeUp": "Y",
@@ -295,6 +295,7 @@
     { "name": "Pivot_Dock_Boat", "threePos": [2.2, 0.04, 10.2], "blenderPos": [2.2, -10.2, 0.04], "motion": "bob_water", "amplitude": 0.06 },
     { "name": "Pivot_Star_Ferry", "threePos": [16.34, 0.0, 14.11], "blenderPos": [16.34, -14.11, 0.0], "motion": "harbor_orbit", "amplitude": 1.0 },
     { "name": "Pivot_Harbor_Sailboat", "threePos": [-14.44, 0.0, 12.95], "blenderPos": [-14.44, -12.95, 0.0], "motion": "harbor_orbit", "amplitude": 1.0 },
+    { "name": "Pivot_HK_Junk", "threePos": [-22.70, 0.0, 1.79], "blenderPos": [-22.70, -1.79, 0.0], "motion": "harbor_orbit", "amplitude": 1.0 },
     { "name": "Pivot_JP_Noren", "threePos": [-7.22, 3.83, -1.5], "blenderPos": [-7.22, 1.5, 3.83], "motion": "sway_x", "amplitude": 0.12 },
     { "name": "Pivot_JP_RopewayCar_B", "threePos": [-7.6, 4.85, -4.05], "blenderPos": [-7.6, 4.05, 4.85], "motion": "glide_x", "amplitude": -1.6 },
     { "name": "Pivot_1TP_Bus", "threePos": [8.648, 3.18, -2.204], "blenderPos": [8.648, 2.204, 3.18], "motion": "arc_car", "amplitude": -1.0 },
@@ -343,5 +344,6 @@
     { "pos": [18.4, 6.4, -0.4], "target": [7.8, 3.1, -2.4] },
     { "pos": [15.4, 5.6, 11.8], "target": [6.8, 2.4, 4.4] },
     { "pos": [12.0, 8.4, 17.6], "target": [0.4, 3.8, 0.2] }
-  ]
+  ],
+  "waterfallAnchor": [-13.85, 0.78, -0.35]
 }
