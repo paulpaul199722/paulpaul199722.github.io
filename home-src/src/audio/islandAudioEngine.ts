@@ -244,8 +244,11 @@ function triggerMicroSfx(
   ctx: AudioContext,
   dest: AudioNode,
   whiteBuf: AudioBuffer,
+  pinkBuf: AudioBuffer,
   kind: MicroSfxKind,
+  v4State: V4SfxState,
 ): void {
+  if (triggerV4MicroSfx(ctx, dest, whiteBuf, pinkBuf, kind, v4State)) return;
   if (triggerV3MicroSfx(ctx, dest, whiteBuf, kind)) return;
   if (triggerV2MicroSfx(ctx, dest, whiteBuf, kind)) return;
   const now = ctx.currentTime;
@@ -739,6 +742,225 @@ function triggerV3MicroSfx(
     playNoiseTransient(ctx, dest, whiteBuf, now, 0.01, 'highpass', 3400, 0.9, 0.09);
     playSinePartial(ctx, dest, 880, now, 0.002, 0.045, 0.075);
     playSinePartial(ctx, dest, 1320, now + 0.003, 0.002, 0.045, 0.05);
+    return true;
+  }
+
+  return false;
+}
+
+interface V4SfxState {
+  lastThunderAt: number;
+}
+
+const THUNDER_COOLDOWN_SEC = 8.0;
+const LANTERN_CHIME_NOTES: readonly [number, number][] = [
+  [523.25, 0.0], // C5
+  [587.33, 0.11], // D5
+  [783.99, 0.22], // G5
+  [880.0, 0.34], // A5
+  [1174.66, 0.48], // D6
+];
+
+function triggerV4MicroSfx(
+  ctx: AudioContext,
+  dest: AudioNode,
+  whiteBuf: AudioBuffer,
+  pinkBuf: AudioBuffer,
+  kind: MicroSfxKind,
+  state: V4SfxState,
+): boolean {
+  const now = ctx.currentTime;
+
+  if (kind === 'lantern_chime') {
+    const lastIdx = LANTERN_CHIME_NOTES.length - 1;
+    for (let i = 0; i < LANTERN_CHIME_NOTES.length; i += 1) {
+      const [hz, offset] = LANTERN_CHIME_NOTES[i];
+      const u = i / lastIdx;
+      const t0 = now + offset;
+      const fundDecay = 1.15 + u * 0.5;
+      const fundPeak = 0.085 - u * 0.02;
+      const pan = -0.35 + u * 0.7;
+
+      const noteBus = ctx.createGain();
+      const panner = connectWithPan(ctx, noteBus, dest, pan, t0);
+
+      const osc1 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(safeFreq(ctx, hz), t0);
+      g1.gain.setValueAtTime(0.0001, t0);
+      g1.gain.linearRampToValueAtTime(fundPeak, t0 + 0.004);
+      g1.gain.exponentialRampToValueAtTime(0.0001, t0 + fundDecay);
+      osc1.connect(g1);
+      g1.connect(noteBus);
+
+      const osc2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(safeFreq(ctx, hz * 2), t0);
+      g2.gain.setValueAtTime(0.0001, t0);
+      g2.gain.linearRampToValueAtTime(0.022, t0 + 0.004);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.65);
+      osc2.connect(g2);
+      g2.connect(noteBus);
+
+      const osc3 = ctx.createOscillator();
+      const g3 = ctx.createGain();
+      osc3.type = 'sine';
+      osc3.frequency.setValueAtTime(safeFreq(ctx, hz * 3.98), t0);
+      g3.gain.setValueAtTime(0.0001, t0);
+      g3.gain.linearRampToValueAtTime(0.009, t0 + 0.003);
+      g3.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+      osc3.connect(g3);
+      g3.connect(noteBus);
+
+      let remaining = 3;
+      const releaseBus = (): void => {
+        remaining -= 1;
+        if (remaining > 0) return;
+        noteBus.disconnect();
+        panner?.disconnect();
+      };
+      osc3.onended = () => {
+        osc3.disconnect();
+        g3.disconnect();
+        releaseBus();
+      };
+      osc2.onended = () => {
+        osc2.disconnect();
+        g2.disconnect();
+        releaseBus();
+      };
+      osc1.onended = () => {
+        osc1.disconnect();
+        g1.disconnect();
+        releaseBus();
+      };
+
+      osc1.start(t0);
+      osc2.start(t0);
+      osc3.start(t0);
+      osc3.stop(t0 + 0.37);
+      osc2.stop(t0 + 0.67);
+      osc1.stop(t0 + fundDecay + 0.02);
+    }
+    return true;
+  }
+
+  if (kind === 'thunder_distant') {
+    if (now - state.lastThunderAt < THUNDER_COOLDOWN_SEC) return true;
+    state.lastThunderAt = now;
+
+    const dur = 2.6;
+    const thunderMix = ctx.createGain();
+    const pan = (Math.random() * 2 - 1) * 0.45;
+    const panner = connectWithPan(ctx, thunderMix, dest, pan, now);
+
+    // Pink noise 2.6s slice through 2 cascaded lowpass filters
+    const src = ctx.createBufferSource();
+    src.buffer = pinkBuf;
+    const lpf1 = ctx.createBiquadFilter();
+    lpf1.type = 'lowpass';
+    lpf1.Q.setValueAtTime(1.6, now);
+    lpf1.frequency.setValueAtTime(safeFreq(ctx, 95), now);
+    lpf1.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 42), now + dur);
+
+    const lpf2 = ctx.createBiquadFilter();
+    lpf2.type = 'lowpass';
+    lpf2.Q.setValueAtTime(0.8, now);
+    lpf2.frequency.setValueAtTime(safeFreq(ctx, 88), now);
+    lpf2.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 48), now + dur);
+
+    const noiseEnv = ctx.createGain();
+    noiseEnv.gain.setValueAtTime(0.0001, now);
+    noiseEnv.gain.linearRampToValueAtTime(0.14, now + 0.38);
+    noiseEnv.gain.linearRampToValueAtTime(0.075, now + 1.05);
+    noiseEnv.gain.linearRampToValueAtTime(0.11, now + 1.55);
+    noiseEnv.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(lpf1);
+    lpf1.connect(lpf2);
+    lpf2.connect(noiseEnv);
+    noiseEnv.connect(thunderMix);
+
+    // Soft 48 -> 36 Hz sub-bass sine body following twin-crest roll
+    const body = ctx.createOscillator();
+    const bodyEnv = ctx.createGain();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(safeFreq(ctx, 48), now);
+    body.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 36), now + dur);
+    bodyEnv.gain.setValueAtTime(0.0001, now);
+    bodyEnv.gain.linearRampToValueAtTime(0.045, now + 0.38);
+    bodyEnv.gain.linearRampToValueAtTime(0.024, now + 1.05);
+    bodyEnv.gain.linearRampToValueAtTime(0.035, now + 1.55);
+    bodyEnv.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    body.connect(bodyEnv);
+    bodyEnv.connect(thunderMix);
+
+    let remaining = 2;
+    const releaseMix = (): void => {
+      remaining -= 1;
+      if (remaining > 0) return;
+      thunderMix.disconnect();
+      panner?.disconnect();
+    };
+    src.onended = () => {
+      src.disconnect();
+      lpf1.disconnect();
+      lpf2.disconnect();
+      noiseEnv.disconnect();
+      releaseMix();
+    };
+    body.onended = () => {
+      body.disconnect();
+      bodyEnv.disconnect();
+      releaseMix();
+    };
+
+    const maxOffset = Math.max(0, pinkBuf.duration - dur - 0.06);
+    src.start(now, Math.random() * maxOffset, dur + 0.02);
+    body.start(now);
+    body.stop(now + dur + 0.04);
+    return true;
+  }
+
+  if (kind === 'camera_film') {
+    // 0-10ms brass detent
+    playNoiseTransient(ctx, dest, whiteBuf, now, 0.01, 'bandpass', 2900, 3.8, 0.11);
+    playSinePartial(ctx, dest, 940, now, 0.002, 0.009, 0.065, 'sine', 420);
+
+    // 10-45ms sprocket ratchet whirr
+    const whirrStart = now + 0.01;
+    const whirrDur = 0.035;
+    const wSrc = ctx.createBufferSource();
+    wSrc.buffer = whiteBuf;
+    const wBpf = ctx.createBiquadFilter();
+    wBpf.type = 'bandpass';
+    wBpf.Q.setValueAtTime(4.5, whirrStart);
+    wBpf.frequency.setValueAtTime(safeFreq(ctx, 1450), whirrStart);
+    wBpf.frequency.exponentialRampToValueAtTime(safeFreq(ctx, 2150), whirrStart + whirrDur);
+    const wEnv = ctx.createGain();
+    wEnv.gain.setValueAtTime(0.0001, whirrStart);
+    wEnv.gain.linearRampToValueAtTime(0.06, whirrStart + 0.004);
+    wEnv.gain.linearRampToValueAtTime(0.052, whirrStart + whirrDur - 0.005);
+    wEnv.gain.exponentialRampToValueAtTime(0.0001, whirrStart + whirrDur);
+    wSrc.connect(wBpf);
+    wBpf.connect(wEnv);
+    wEnv.connect(dest);
+    wSrc.onended = () => {
+      wSrc.disconnect();
+      wBpf.disconnect();
+      wEnv.disconnect();
+    };
+    wSrc.start(whirrStart, Math.random() * Math.max(0.1, whiteBuf.duration - whirrDur - 0.1), whirrDur + 0.01);
+
+    // 3 sprocket micro-ticks at 12/24/36ms + crisp 44ms latch click
+    playNoiseTransient(ctx, dest, whiteBuf, now + 0.012, 0.004, 'bandpass', 3400, 5.5, 0.055);
+    playNoiseTransient(ctx, dest, whiteBuf, now + 0.024, 0.004, 'bandpass', 3750, 5.5, 0.055);
+    playNoiseTransient(ctx, dest, whiteBuf, now + 0.036, 0.004, 'bandpass', 4100, 5.5, 0.055);
+    playNoiseTransient(ctx, dest, whiteBuf, now + 0.044, 0.005, 'highpass', 3600, 1.0, 0.095);
+    playSinePartial(ctx, dest, 1680, now + 0.044, 0.002, 0.006, 0.048, 'sine', 980);
     return true;
   }
 
@@ -1478,6 +1700,7 @@ export function mountIslandAudio(
 
   const vinylSynth = createVinylSynth(ctx, mixBus, whiteBuf, pinkBuf);
   const fireworkStops = new Set<() => void>();
+  const v4SfxState: V4SfxState = { lastThunderAt: -Infinity };
 
   const stopActiveFireworks = (): void => {
     const list = Array.from(fireworkStops);
@@ -1707,7 +1930,7 @@ export function mountIslandAudio(
 
   function playSfx(kind: MicroSfxKind): void {
     if (disposed || isMuted || isFadedOut || ctx.state !== 'running') return;
-    triggerMicroSfx(ctx, sfxBus, whiteBuf, kind);
+    triggerMicroSfx(ctx, sfxBus, whiteBuf, pinkBuf, kind, v4SfxState);
   }
 
   function setVinylMood(mood: VinylMood | null): void {

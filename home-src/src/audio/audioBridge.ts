@@ -18,7 +18,10 @@ export type MicroSfxKind =
   | 'ferry_horn'
   | 'water_plink'
   | 'gull_call'
-  | 'blueprint_toggle';
+  | 'blueprint_toggle'
+  | 'lantern_chime'
+  | 'thunder_distant'
+  | 'camera_film';
 
 export type SfxKind = MicroSfxKind;
 
@@ -260,7 +263,15 @@ export function createAudioBridge(onStateChange: (s: AudioState) => void): Audio
     },
 
     playSfx(kind: MicroSfxKind): void {
-      if (!dead && state === 'on' && engine && (ctx?.state as string) === 'running') {
+      // Strictly zero-op unless audio is actively 'on' (never auto-wakes AudioContext for storms/SFX)
+      if (
+        !dead &&
+        wantOn &&
+        state === 'on' &&
+        !doc?.hidden &&
+        engine &&
+        (ctx?.state as string) === 'running'
+      ) {
         engine.playSfx(kind);
       }
     },
