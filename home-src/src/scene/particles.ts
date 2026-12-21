@@ -241,12 +241,16 @@ void main() {
     pulse = lifeEnv * flicker * uGlowWeights.y;
     sz = scale * mix(0.095, 0.045, life) * (0.7 + 0.4 * flicker);
   } else {
+    float isSanctuary = 1.0 - step(0.50, aSeed.w);
+    float wanderXZ = mix(0.92, 0.48, isSanctuary);
+    float wanderY = mix(0.38, 0.24, isSanctuary);
+    float wander2 = mix(0.42, 0.22, isSanctuary);
     float t = uTime * (0.55 + speed * 0.55);
     float p6 = phase * 6.283185;
     worldCenter = aHomePos + vec3(
-      sin(t + p6) * 0.92 + cos(t * 0.47 + p6 * 1.7) * 0.42,
-      sin(t * 1.33 + p6 * 2.1) * 0.38,
-      cos(t * 0.89 + p6 * 1.3) * 0.92
+      sin(t + p6) * wanderXZ + cos(t * 0.47 + p6 * 1.7) * wander2,
+      sin(t * 1.33 + p6 * 2.1) * wanderY,
+      cos(t * 0.89 + p6 * 1.3) * wanderXZ
     );
     float b0 = 0.5 + 0.5 * sin(uTime * (1.7 + speed * 1.4) + phase * 23.0);
     float b2 = b0 * b0;
@@ -276,7 +280,7 @@ void main() {
   float halo = pow(max(1.0 - r, 0.0001), 2.4) * 0.55;
   float intensity = (core * 1.35 + halo) * vPulse;
 
-  vec3 fireflyCol = mix(vec3(1.15, 0.72, 0.22), vec3(1.85, 1.32, 0.62), core);
+  vec3 fireflyCol = mix(vec3(0.95, 0.88, 0.24), vec3(1.90, 1.72, 0.82), core);
   vec3 emberCol = mix(vec3(1.35, 0.42, 0.10), vec3(1.95, 1.08, 0.36), core);
   vec3 col = mix(fireflyCol, emberCol, vIsEmber) * intensity;
 
@@ -294,6 +298,8 @@ uniform float uTime;
 uniform vec2 uWindDir;
 uniform vec4 uWeather;
 uniform vec3 uVaporWeights;
+uniform float uBlueprintMix;
+uniform float uTideOffset;
 
 varying vec2 vUv;
 varying float vAlpha;
@@ -306,7 +312,7 @@ void main() {
   float phase = aSeed.x;
   float speed = aSeed.y;
   float scale = aSeed.z;
-  float kind = aSeed.w < 0.34 ? 0.0 : (aSeed.w < 0.66 ? 1.0 : 2.0);
+  float kind = aSeed.w < 0.34 ? 0.0 : (aSeed.w < 0.66 ? 1.0 : (aSeed.w < 0.86 ? 2.0 : 3.0));
   vKind = kind;
   vPhase = phase;
   vLife = 0.5;
@@ -357,9 +363,9 @@ void main() {
 
     float bell = smoothstep(0.0, 0.14, life) * (1.0 - smoothstep(0.32, 1.0, life));
     vAlpha = clamp(bell * 0.34 * smokeGain, 0.0, 0.54);
-  } else {
+  } else if (kind < 2.5) {
     float mistGain = uVaporWeights.y;
-    float angle = atan(aHomePos.z, aHomePos.x) + uTime * (0.018 + speed * 0.016) * (aSeed.w > 0.83 ? 1.0 : -1.0);
+    float angle = atan(aHomePos.z, aHomePos.x) + uTime * (0.018 + speed * 0.016) * (aSeed.w > 0.76 ? 1.0 : -1.0);
     float radius = length(aHomePos.xz) + sin(uTime * 0.22 + phase * 6.283185) * 0.65;
     float bobY = sin(uTime * 0.35 + phase * 9.0) * 0.18;
     worldCenter = vec3(cos(angle) * radius, aHomePos.y + bobY, sin(angle) * radius);
@@ -368,6 +374,23 @@ void main() {
     float mistVisible = step(0.004, mistGain);
     sizeXY = vec2(scale * 3.8 * breath, scale * 1.45 * breath) * mistVisible;
     vAlpha = clamp(0.24 * mistGain * (0.72 + 0.28 * sin(uTime * 0.4 + phase * 11.0)), 0.0, 0.42);
+  } else {
+    float life = fract(phase + uTime * (0.34 + speed * 0.22));
+    vLife = life;
+    float spread = pow(max(life, 0.0001), 0.72);
+    float ang = (phase - 0.5) * 3.14159265 + sin(uTime * 1.4 + phase * 12.0) * 0.35;
+    vec2 sprayXZ = vec2(-0.35 - 0.95 * spread, sin(ang) * (0.28 + 0.62 * spread)) + uWindDir * (life * 0.35);
+    float arcY = max(0.0, sin(life * 2.35) * (0.72 + speed * 0.35) + life * 0.22);
+    worldCenter = aHomePos + vec3(sprayXZ.x, arcY + uTideOffset * (1.0 - uBlueprintMix), sprayXZ.y);
+
+    float sz = scale * mix(0.28, 1.05, spread) * mix(1.0, 0.68, uBlueprintMix);
+    sizeXY = vec2(sz * 1.15, sz * 0.92);
+    vAlpha = clamp(
+      smoothstep(0.0, 0.14, life) * (1.0 - smoothstep(0.32, 1.0, life)) *
+      (0.38 + 0.12 * clamp(uVaporWeights.x, 0.0, 1.5)),
+      0.0,
+      0.52
+    );
   }
 
   vec3 offset = camRight * (position.x * sizeXY.x) + camUp * (position.y * sizeXY.y);
@@ -421,11 +444,18 @@ void main() {
       col = mix(col, vec3(0.45, 0.76, 0.98), uBlueprintMix);
       alpha *= (1.0 - uBlueprintMix * 0.85);
     }
-  } else {
+  } else if (vKind < 2.5) {
     col = mix(uHorizonColor * 0.92, uSkyMid * 0.85 + vec3(0.12), 0.35);
     if (uBlueprintMix > 0.001) {
       col = mix(col, vec3(0.38, 0.70, 0.96), uBlueprintMix * 0.85);
       alpha *= (1.0 - uBlueprintMix * 0.65);
+    }
+  } else {
+    vec3 nightSplash = mix(uSkyMid * 0.62 + vec3(0.22, 0.30, 0.36), uNightWarmTint * 0.55, 0.22);
+    col = mix(nightSplash, vec3(0.94, 0.97, 0.99), dayMix);
+    if (uBlueprintMix > 0.001) {
+      col = mix(col, vec3(0.42, 0.84, 1.0), uBlueprintMix);
+      alpha *= mix(1.0, 0.60, uBlueprintMix);
     }
   }
   if (alpha < 0.006) discard;
@@ -534,19 +564,38 @@ export function createParticleSystem(
     pillsSpec ? [pillsSpec.threePos[0], pillsSpec.threePos[1] + 0.85, pillsSpec.threePos[2]] : [-6.4, 1.6, 4.8],
     [onsenX - 0.8, onsenY + 0.15, onsenZ + 0.6],
   ];
+  let ffIdx = 0;
   for (let i = 0; i < GLOW_DESKTOP; i += 1) {
-    const tag = (i * 0.61803398875 + 0.17) % 1;
+    let tag = (i * 0.61803398875 + 0.17) % 1;
     if (tag >= 0.72) {
       const anchor = emberAnchors[i % emberAnchors.length];
       glowPos[i * 3] = anchor[0] + (rng() * 2 - 1) * 1.45;
       glowPos[i * 3 + 1] = anchor[1] + rng() * 0.45;
       glowPos[i * 3 + 2] = anchor[2] + (rng() * 2 - 1) * 1.35;
     } else {
-      const ang = rng() * Math.PI * 2;
-      const rad = Math.sqrt(rng()) * 11.8;
-      glowPos[i * 3] = Math.cos(ang) * rad;
-      glowPos[i * 3 + 1] = 1.0 + rng() * 3.2;
-      glowPos[i * 3 + 2] = Math.sin(ang) * rad * 0.88;
+      const bucket = ffIdx % 10;
+      ffIdx += 1;
+      if (bucket < 4) {
+        // 40% Apothecary herb pond sanctuary [-6.4, 1.0..2.1, 4.05..6.55]
+        glowPos[i * 3] = -6.4 + (rng() * 2 - 1) * 1.95;
+        glowPos[i * 3 + 1] = 1.0 + rng() * 1.1;
+        glowPos[i * 3 + 2] = 5.3 + (rng() * 2 - 1) * 1.25;
+        tag = (tag / 0.72) * 0.48;
+      } else if (bucket < 7) {
+        // 30% JP Onsen bamboo garden sanctuary [-8.4 ± 2.15, 1.9..3.25, -1.1 ± 1.65]
+        glowPos[i * 3] = -8.4 + (rng() * 2 - 1) * 2.15;
+        glowPos[i * 3 + 1] = 1.9 + rng() * 1.35;
+        glowPos[i * 3 + 2] = -1.1 + (rng() * 2 - 1) * 1.65;
+        tag = (tag / 0.72) * 0.48;
+      } else {
+        // 30% Island rim ambient fireflies (r = 3.5..11.5m)
+        const ang = rng() * Math.PI * 2;
+        const rad = 3.5 + Math.sqrt(rng()) * 8.0;
+        glowPos[i * 3] = Math.cos(ang) * rad;
+        glowPos[i * 3 + 1] = 1.1 + rng() * 2.6;
+        glowPos[i * 3 + 2] = Math.sin(ang) * rad * 0.88;
+        tag = 0.5 + (tag / 0.72) * 0.21;
+      }
     }
     glowSeed[i * 4] = rng();
     glowSeed[i * 4 + 1] = 0.5 + rng() * 0.85;
@@ -603,8 +652,20 @@ export function createParticleSystem(
       vaporPos[i * 3 + 1] = HQ_CHIMNEY_Y + (rng() * 2 - 1) * 0.03;
       vaporPos[i * 3 + 2] = HQ_CHIMNEY_Z + (rng() * 2 - 1) * 0.13;
       vaporSeed[i * 4 + 2] = 0.82 + rng() * 0.56;
+    } else if (slotIdx % 2 === 0) {
+      // Dedicated Waterfall Sea-Splash Mist plume (18 Desktop / 9 Mobile) at T(-14.32, 0.08, -0.35)
+      const splashIdx = slotIdx >> 1;
+      tag = 0.88 + rng() * 0.11;
+      vaporPos[i * 3] = -14.32 + (rng() * 2 - 1) * 0.28;
+      vaporPos[i * 3 + 1] = 0.08 + rng() * 0.1;
+      vaporPos[i * 3 + 2] = -0.35 + (rng() * 2 - 1) * 0.36;
+      vaporSeed[i * 4 + 2] = 0.78 + rng() * 0.42;
+      vaporSeed[i * 4] = (splashIdx * 0.61803398875) % 1;
+      vaporSeed[i * 4 + 1] = 0.45 + rng() * 0.85;
+      vaporSeed[i * 4 + 3] = tag;
+      continue;
     } else {
-      tag = 0.68 + rng() * 0.30;
+      tag = 0.68 + rng() * 0.16;
       const ang = ((slotIdx * 0.61803398875) % 1) * Math.PI * 2 + rng() * 0.25;
       const rX = 12.6 + rng() * 4.2;
       const rZ = 10.8 + rng() * 3.8;
@@ -632,6 +693,7 @@ export function createParticleSystem(
       uNightWarmTint: uniforms.uNightWarmTint,
       uEnvWeights: uniforms.uEnvWeights,
       uBlueprintMix: uniforms.uBlueprintMix,
+      uTideOffset: uniforms.uTideOffset,
       uVaporWeights,
     },
     transparent: true,
@@ -639,7 +701,7 @@ export function createParticleSystem(
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
   });
-  vaporMat.customProgramCacheKey = () => 'cp-vapor-v2';
+  vaporMat.customProgramCacheKey = () => 'cp-vapor-v4';
 
   const vaporMesh = createPoolMesh(
     'CP_Vapor_Mist',
@@ -669,15 +731,16 @@ export function createParticleSystem(
 
     const nightStars = ew.z;
     const nightWarm = ew.y;
+    const duskNight = smoothstep(0.05, 0.28, nightStars + nightWarm * 0.35);
+    const seasonGain = 0.28 * sw.x + 1.18 * sw.y + 0.42 * sw.z;
     const fireflyWeight =
-      nightStars > 0.05 && rain < 0.5
-        ? smoothstep(0.05, 0.24, nightStars) *
-          smoothstep(0.5, 0.12, rain) *
-          (0.42 + 0.58 * clamp01(sw.x + sw.y + sw.z * 0.6))
-        : 0;
+      duskNight *
+      (1 - smoothstep(0.12, 0.5, rain)) *
+      seasonGain *
+      (1 - uniforms.uBlueprintMix.value * 0.75);
     const emberWeight =
       smoothstep(0.04, 0.24, nightWarm + nightStars) *
-      smoothstep(0.85, 0.22, rain) *
+      (1 - smoothstep(0.22, 0.85, rain)) *
       (0.58 + 0.42 * sw.w);
     uGlowWeights.value.set(fireflyWeight, emberWeight);
     glowMesh.visible = Math.max(fireflyWeight, emberWeight) > 0.004;

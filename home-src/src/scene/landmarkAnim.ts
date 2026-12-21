@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import type { LandmarkId, LoadedIslandWorld, PivotSpec, WorldContract } from '../types/world';
+import type {
+  LandmarkId,
+  LoadedIslandWorld,
+  PivotSpec,
+  SharedEnvUniforms,
+  WorldContract,
+} from '../types/world';
 
 export type PillsBreathPhase = 'idle' | 'inhale' | 'hold' | 'exhale';
 
@@ -8,7 +14,7 @@ export interface LandmarkAnimator {
   setWorkoutStretchProgress(progress01: number | null): void;
   setPillsBreathPhase(phase: PillsBreathPhase): void;
   isSignalGreen(): boolean;
-  update(dt: number, elapsed: number, timePhase: number): void;
+  update(dt: number, elapsed: number, timePhase: number, tideOffset?: number): void;
 }
 
 interface PivotHandle {
@@ -127,6 +133,7 @@ function collectSignalMaterials(
 export function createLandmarkAnimator(
   contract: WorldContract,
   world: LoadedIslandWorld,
+  envUniforms?: SharedEnvUniforms,
 ): LandmarkAnimator {
   const specsByName = new Map<string, PivotSpec>();
   for (let i = 0; i < contract.landmarks.length; i += 1) {
@@ -248,17 +255,24 @@ export function createLandmarkAnimator(
     }
   }
 
-  function update(dt: number, elapsed: number, timePhase: number): void {
+  function update(dt: number, elapsed: number, timePhase: number, tideOffset?: number): void {
     const safeDt = dt > 0 ? Math.min(dt, 0.05) : 0.016;
 
-    // 1. Ambient — Pivot_Dock_Boat (ocean pitch/roll/bob)
+    // 1. Ambient — Pivot_Dock_Boat (ocean pitch/roll/bob + V4 tidal swell lockstep)
     if (dockBoat.obj) {
       const heaveScale = dockBoat.amp / 0.06;
+      const bpAtten = envUniforms ? 1 - clamp01(envUniforms.uBlueprintMix.value) : 1;
+      const liveTide =
+        (typeof tideOffset === 'number'
+          ? tideOffset
+          : envUniforms
+            ? envUniforms.uTideOffset.value
+            : 0) * bpAtten;
       const dy = (0.042 * Math.sin(elapsed * 1.15) + 0.018 * Math.sin(elapsed * 1.93 + 1.1)) * heaveScale;
       const pitch = 0.028 * Math.sin(elapsed * 1.07 + 0.4) + 0.012 * Math.cos(elapsed * 1.85);
       const roll = 0.045 * Math.sin(elapsed * 0.89 + 1.7) + 0.016 * Math.sin(elapsed * 1.62);
       const yaw = 0.032 * Math.sin(elapsed * 0.41 + 0.8);
-      dockBoat.obj.position.set(dockBoat.px, dockBoat.py + dy, dockBoat.pz);
+      dockBoat.obj.position.set(dockBoat.px, dockBoat.py + liveTide + dy, dockBoat.pz);
       dockBoat.obj.rotation.set(dockBoat.rx + pitch, dockBoat.ry + yaw, dockBoat.rz + roll);
     }
 

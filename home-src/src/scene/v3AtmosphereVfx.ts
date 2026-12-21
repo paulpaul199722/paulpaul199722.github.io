@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FILM_GRADE_GLSL } from '../shaders/envUniforms';
 import type { LoadedIslandWorld, SharedEnvUniforms } from '../types/world';
 
 export interface V3AtmosphereVfxController {
@@ -200,9 +201,10 @@ varying vec3 vWorldNormal;
 
 void main() {
   vUv = uv;
-  // Mid-fall ripple strictly pinned to 0 at crest (v=1) & sea splash (v=0)
-  float pinMask = sin(clamp(uv.y, 0.0, 1.0) * 3.14159265);
-  float flutter = sin(uv.y * 12.0 + uTime * 5.2 + uv.x * 6.2831853) * 0.015 * pinMask;
+  // Pin Zone A thermal brook (v >= 0.55), cliff crest (v = 0.55..0.50) & sea splash (v = 0.0) strictly to 0.0
+  float zoneB = 1.0 - step(0.515, uv.y);
+  float fallMask = zoneB * sin(clamp(uv.y / 0.50, 0.0, 1.0) * 3.14159265);
+  float flutter = sin(uv.y * 18.0 + uTime * 5.6 + uv.x * 6.2831853) * 0.015 * fallMask;
   vec3 displaced = position + normal * flutter;
 
   vec4 wp = modelMatrix * vec4(displaced, 1.0);
@@ -223,6 +225,7 @@ uniform float uWaterIrradiance;
 uniform vec3 uSkyMid;
 uniform vec3 uHorizonColor;
 uniform float uBlueprintMix;
+${FILM_GRADE_GLSL}
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -253,20 +256,27 @@ float wfStreak(vec2 p) {
 }
 
 void main() {
-  // Dual-speed downward scrolling foaming streaks (v=1.0 crest -> v=0.0 sea splash)
-  float sA = wfStreak(vec2(vUv.x * 5.8, vUv.y * 2.4 + uTime * 1.18));
-  float sB = wfStreak(vec2(vUv.x * 11.5 + 0.41, vUv.y * 4.4 + uTime * 1.85));
-  float streaks = smoothstep(0.24, 0.84, sA * 0.60 + sB * 0.40);
+  // Zero-shear dual-speed flow across unified 8x20 Mesh_Onsen_Waterfall:
+  // Zone A brook (v in [0.55, 1.0]) -> Crest Lip (v in [0.46, 0.58]) -> Zone B cascade (v in [0.0, 0.48]) -> Splash Base (v < 0.14)
+  float cascadeMask = 1.0 - smoothstep(0.47, 0.57, vUv.y);
 
-  // Frothy sea splash skirt (vUv.y < 0.15) & aerated overflow foam lip (vUv.y > 0.86)
-  float splashRipple = 0.72 + 0.28 * sin(vUv.x * 26.0 + uTime * 7.2 + sB * 5.0);
-  float baseFoam = (1.0 - smoothstep(0.0, 0.15, vUv.y)) * splashRipple;
-  float crestRipple = 0.66 + 0.34 * sin(vUv.x * 20.0 - uTime * 4.6 + sA * 3.2);
-  float crestFoam = smoothstep(0.86, 1.0, vUv.y) * crestRipple;
-  float foamMask = clamp(streaks * 0.62 + baseFoam * 0.92 + crestFoam * 0.78, 0.0, 1.0);
+  float bA = wfStreak(vec2(vUv.x * 4.2, vUv.y * 5.0 + uTime * 0.48));
+  float brook = smoothstep(0.32, 0.88, bA) * 0.24;
+  float poolLip = smoothstep(0.94, 1.0, vUv.y) * (0.35 + 0.15 * sin(vUv.x * 16.0 - uTime * 3.0));
 
-  // Soft horizontal edge feathering
-  float sideFeather = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
+  float sA = wfStreak(vec2(vUv.x * 6.0, vUv.y * 3.2 + uTime * 1.48));
+  float sB = wfStreak(vec2(vUv.x * 12.0 + 0.41, vUv.y * 5.8 + uTime * 2.25));
+  float cascadeStreaks = smoothstep(0.22, 0.82, sA * 0.58 + sB * 0.42) * 0.72;
+
+  float lipBand = smoothstep(0.46, 0.52, vUv.y) * (1.0 - smoothstep(0.54, 0.60, vUv.y));
+  float crestFoam = lipBand * (0.68 + 0.32 * sin(vUv.x * 22.0 - uTime * 5.4 + sA * 3.5)) * 0.88;
+
+  float splashRipple = 0.74 + 0.26 * sin(vUv.x * 28.0 + uTime * 8.0 + sB * 5.5);
+  float baseFoam = (1.0 - smoothstep(0.0, 0.14, vUv.y)) * splashRipple * 0.96;
+  float foamMask = clamp(mix(brook + poolLip, cascadeStreaks, cascadeMask) + crestFoam + baseFoam, 0.0, 1.0);
+
+  // Soft horizontal edge feathering (strictly ascending edge0 < edge1)
+  float sideFeather = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
 
   vec3 N = normalize(vWorldNormal);
   if (!gl_FrontFacing) N = -N;
@@ -289,25 +299,29 @@ void main() {
   vec3 foamCol = mix(nightFoam, dayFoam, dayW);
 
   vec3 rimTint = mix(uHorizonColor * 0.72 + uNightWarmTint * 0.22, vec3(0.82, 0.95, 0.98), dayW);
-  float baseMist = smoothstep(0.24, 0.0, vUv.y) * 0.16;
+  float baseMist = (1.0 - smoothstep(0.0, 0.18, vUv.y)) * 0.22;
+  float brookSpec = smoothstep(0.62, 0.92, bA) * (1.0 - cascadeMask) * (0.14 + 0.20 * dayW);
 
-  vec3 liveCol = mix(waterBody, foamCol, foamMask) + rimTint * (fresnel * 0.34 + baseMist * 0.35);
-  float liveAlpha = clamp((0.46 + foamMask * 0.48 + fresnel * 0.14) * sideFeather, 0.0, 0.95);
+  vec3 liveCol = mix(waterBody, foamCol, foamMask) + rimTint * (fresnel * 0.34 + baseMist * 0.35 + brookSpec);
+  float baseAlpha = mix(0.38, 0.52, cascadeMask);
+  float liveAlpha = clamp((baseAlpha + foamMask * 0.46 + fresnel * 0.14) * sideFeather, 0.0, 0.95);
 
-  // Blueprint drafting cyan flow vectors & datum rules (V-chevrons pointing downstream)
-  float chevron = (vUv.y * 12.0 + uTime * 2.4 - abs(vUv.x - 0.5) * 2.2) * 6.2831853;
-  float flowTicks = smoothstep(0.76, 0.95, sin(chevron));
+  // Blueprint drafting cyan flow vectors & cliff-crest datum line (zero phase shear)
+  float chevSlow = sin((vUv.y * 10.0 + uTime * 1.1 - abs(vUv.x - 0.5) * 1.8) * 6.2831853);
+  float chevFast = sin((vUv.y * 14.0 + uTime * 2.8 - abs(vUv.x - 0.5) * 2.4) * 6.2831853);
+  float flowTicks = mix(smoothstep(0.76, 0.95, chevSlow), smoothstep(0.74, 0.94, chevFast), cascadeMask);
   float streamLines = smoothstep(0.86, 0.98, abs(cos(vUv.x * 15.707963)));
-  float edgeRules = smoothstep(0.18, 0.06, vUv.x) + smoothstep(0.82, 0.94, vUv.x);
-  float datumEnds = (1.0 - smoothstep(0.0, 0.08, vUv.y)) + smoothstep(0.92, 1.0, vUv.y);
+  float edgeRules = (1.0 - smoothstep(0.06, 0.18, vUv.x)) + smoothstep(0.82, 0.94, vUv.x);
+  float datumEnds = (1.0 - smoothstep(0.0, 0.08, vUv.y)) + smoothstep(0.92, 1.0, vUv.y) + lipBand * 0.65;
 
   vec3 bpCore = vec3(0.014, 0.045, 0.125);
   vec3 bpCol = bpCore
     + vec3(0.24, 0.78, 1.0) * clamp(flowTicks * 0.75 + streamLines * 0.42, 0.0, 1.1)
-    + vec3(0.72, 0.92, 1.0) * clamp(edgeRules * 0.35 + datumEnds * 0.45, 0.0, 0.85);
+    + vec3(0.72, 0.92, 1.0) * clamp(edgeRules * 0.35 + datumEnds * 0.45, 0.0, 0.95);
   float bpAlpha = clamp((0.38 + flowTicks * 0.45 + streamLines * 0.25 + datumEnds * 0.30) * sideFeather, 0.0, 0.92);
 
   vec3 col = mix(liveCol, bpCol, uBlueprintMix);
+  col = applyFilmGrade(col, uFilmGrade, uBlueprintMix);
   float alpha = mix(liveAlpha, bpAlpha, uBlueprintMix);
   if (alpha < 0.008) discard;
 
@@ -448,6 +462,7 @@ export function createV3AtmosphereVfx(
       uSkyMid: envUniforms.uSkyMid,
       uHorizonColor: envUniforms.uHorizonColor,
       uBlueprintMix: envUniforms.uBlueprintMix,
+      uFilmGrade: envUniforms.uFilmGrade,
     },
     transparent: true,
     depthWrite: false,

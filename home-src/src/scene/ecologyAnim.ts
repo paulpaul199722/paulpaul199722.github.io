@@ -6,6 +6,7 @@ import {
 import type {
   HarborVesselId,
   LoadedIslandWorld,
+  SharedEnvUniforms,
   WeatherSnapshot,
 } from '../types/world';
 
@@ -36,6 +37,7 @@ export interface EcologyController {
     timeOfDay: number,
     weather?: EcologyWeatherInput,
     season?: number,
+    tideOffset?: number,
   ): void;
   setTier(isMobile: boolean): void;
   getVesselTargets(): ReadonlyArray<HarborVesselTarget>;
@@ -543,7 +545,7 @@ void main() {
 
   float z = vLocalPos.z;
   float dorsal = smoothstep(-0.01, 0.035, vLocalPos.y);
-  float headSpot = smoothstep(0.24, 0.36, z) * smoothstep(0.07, 0.01, abs(vLocalPos.x));
+  float headSpot = smoothstep(0.24, 0.36, z) * (1.0 - smoothstep(0.01, 0.07, abs(vLocalPos.x)));
   float midSaddle = smoothstep(-0.12, 0.02, z) * (1.0 - smoothstep(0.14, 0.25, z));
   float tailBand = smoothstep(-0.34, -0.22, z) * (1.0 - smoothstep(-0.16, -0.06, z));
 
@@ -553,7 +555,7 @@ void main() {
     pattern = mix(cIvory, cVermilion, clamp((headSpot + midSaddle) * dorsal, 0.0, 1.0));
   } else if (vVariety < 1.5) {
     // Yamabuki Ogon: luminous golden koi with ivory fins
-    float finFade = smoothstep(0.09, 0.16, abs(vLocalPos.x)) + smoothstep(-0.34, -0.44, z);
+    float finFade = smoothstep(0.09, 0.16, abs(vLocalPos.x)) + (1.0 - smoothstep(-0.44, -0.34, z));
     pattern = mix(cGold, cIvory, clamp(finFade * 0.85 + (1.0 - dorsal) * 0.25, 0.0, 1.0));
   } else if (vVariety < 2.5) {
     // Showa Calico: ivory base + vermilion saddle + sumi ink tail & shoulder spot
@@ -592,6 +594,8 @@ void main() {
 const WAKE_VERT = /* glsl */ `
 uniform float uTime;
 uniform float uWindStrength;
+uniform float uTideOffset;
+uniform float uBlueprintMix;
 
 varying vec2 vUv;
 
@@ -603,11 +607,11 @@ void main() {
   #endif
 
   vec4 wp = modelMatrix * localPos;
-  // Hug exact ocean swell from waterShader.ts so wakes float cleanly at y = 0.035 + swell (0 z-fighting)
+  // Hug exact ocean swell + V4 coastal tide from waterShader.ts (0 z-fighting)
   float swellAmp = 0.036 + 0.022 * clamp(uWindStrength, 0.0, 2.0);
   float w1 = sin(wp.x * 0.24 + wp.z * 0.19 + uTime * 1.05);
   float w2 = cos(wp.x * 0.17 - wp.z * 0.29 + uTime * 0.82);
-  wp.y = 0.035 + (w1 * 0.62 + w2 * 0.38) * swellAmp;
+  wp.y = 0.035 + uTideOffset * (1.0 - uBlueprintMix) + (w1 * 0.62 + w2 * 0.38) * swellAmp;
 
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -682,6 +686,7 @@ export function createEcologySystem(
   scene: THREE.Scene,
   world: LoadedIslandWorld,
   isMobile: boolean,
+  envUniforms?: SharedEnvUniforms,
 ): EcologyController {
   const group = new THREE.Group();
   group.name = 'CP_Ecology_Group';
@@ -701,7 +706,12 @@ export function createEcologySystem(
   const skyBpUniform = (
     skyDomeObj?.material as THREE.ShaderMaterial | undefined
   )?.uniforms?.uBlueprintMix as { value: number } | undefined;
-  const uBlueprintMix = skyBpUniform ?? { value: 0.0 };
+  const uBlueprintMix = envUniforms?.uBlueprintMix ?? skyBpUniform ?? { value: 0.0 };
+  const oceanObj = scene.getObjectByName('Ocean_Water') as THREE.Mesh | undefined;
+  const oceanTideUniform = (
+    oceanObj?.material as THREE.ShaderMaterial | undefined
+  )?.uniforms?.uTideOffset as { value: number } | undefined;
+  const uTideOffset = envUniforms?.uTideOffset ?? oceanTideUniform ?? { value: 0.0 };
 
   // 1. CP_Seagull_Flock (10 Desktop / 6 Mobile, 1 draw call, customProgramCacheKey 'cp-seagull-v2')
   const gullGeom = buildSeagullGeometry();
@@ -792,6 +802,7 @@ export function createEcologySystem(
     uniforms: {
       uTime,
       uWindStrength,
+      uTideOffset,
       uHorizonColor,
       uNightWarmTint,
       uEnvWeights,
@@ -806,7 +817,7 @@ export function createEcologySystem(
     polygonOffsetUnits: -2,
     side: THREE.DoubleSide,
   });
-  wakeMat.customProgramCacheKey = () => 'cp-wake-v2';
+  wakeMat.customProgramCacheKey = () => 'cp-wake-v4';
 
   const wakeMesh = new THREE.InstancedMesh(wakeGeom, wakeMat, VESSEL_WAKE_COUNT);
   wakeMesh.name = 'CP_Vessel_Wakes';
@@ -861,6 +872,7 @@ export function createEcologySystem(
     elapsed: number,
     windStrength: number,
     extraHeel: number,
+    tideY: number,
   ): void {
     const omega = (TAU / orbit.period) * orbit.dir;
     const theta = orbit.phase0 + elapsed * omega;
@@ -882,11 +894,11 @@ export function createEcologySystem(
       const dhdz = evalOceanSlopeZ(x, z, elapsed, windStrength);
       const pitch = (dhdx * fx + dhdz * fz) * 0.65;
       const roll = -(dhdx * -fz + dhdz * fx) * 0.75 + extraHeel;
-      pivot.position.set(x, waveBob, z);
+      pivot.position.set(x, waveBob + tideY, z);
       pivot.rotation.set(roll, yaw, pitch);
     }
 
-    scratchPos.set(x - fx * orbit.sternOffset, 0.035, z - fz * orbit.sternOffset);
+    scratchPos.set(x - fx * orbit.sternOffset, 0.035 + tideY, z - fz * orbit.sternOffset);
     scratchEuler.set(0, yaw, 0, 'YXZ');
     scratchQuat.setFromEuler(scratchEuler);
     if (pivot) {
@@ -944,6 +956,7 @@ export function createEcologySystem(
     timeOfDay: number,
     weather?: EcologyWeatherInput,
     season = 0,
+    tideOffset?: number,
   ): void {
     if (disposed) return;
     lastElapsed = elapsed;
@@ -1002,12 +1015,17 @@ export function createEcologySystem(
     }
     koiMesh.instanceMatrix.needsUpdate = true;
 
-    // 3. Harbor vessels & synchronized foaming V-wakes (3 instances in 1 draw call)
-    updateVesselAndWake(ferryPivot, 0, FERRY_ORBIT, elapsed, windStrength, 0);
+    // 3. Harbor vessels & synchronized foaming V-wakes (3 instances in 1 draw call, locked to uTideOffset)
+    if (typeof tideOffset === 'number' && !envUniforms && !oceanTideUniform) {
+      uTideOffset.value = tideOffset;
+    }
+    const rawTide = typeof tideOffset === 'number' ? tideOffset : uTideOffset.value;
+    const liveTide = rawTide * (1 - clamp01(uBlueprintMix.value));
+    updateVesselAndWake(ferryPivot, 0, FERRY_ORBIT, elapsed, windStrength, 0, liveTide);
     const sailHeel = 0.075 + 0.068 * windNorm + 0.022 * Math.sin(elapsed * 0.65 + 0.5);
-    updateVesselAndWake(sailPivot, 1, SAIL_ORBIT, elapsed, windStrength, sailHeel);
+    updateVesselAndWake(sailPivot, 1, SAIL_ORBIT, elapsed, windStrength, sailHeel, liveTide);
     const junkRoll = 0.038 + 0.042 * windNorm + 0.028 * Math.sin(elapsed * 0.52 + 1.4);
-    updateVesselAndWake(junkPivot, 2, JUNK_ORBIT, elapsed, windStrength, junkRoll);
+    updateVesselAndWake(junkPivot, 2, JUNK_ORBIT, elapsed, windStrength, junkRoll, liveTide);
     wakeMesh.instanceMatrix.needsUpdate = true;
 
     // 4. JP Onsen Terracotta Noren asymmetric ocean-breeze sway around local rotation.x
