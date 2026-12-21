@@ -310,6 +310,96 @@ def _build_cantilevered_roof(
     kit.add_box(bm_bronze, (0.34, 0.34, 0.06), (2.20, 0.80, 5.418))
     kit.add_cylinder(bm_bronze, 0.095, 0.068, 0.19, 14, (2.20, 0.80, 5.545))
 
+    # Apply the canonical 5mm architectural bevel to existing canopy geometry before appending V4 crisp arrays
+    bmesh.ops.remove_doubles(bm_bronze, verts=bm_bronze.verts, dist=1e-4)
+    bmesh.ops.recalc_face_normals(bm_bronze, faces=bm_bronze.faces)
+    sharp_edges = [e for e in bm_bronze.edges if e.is_manifold and e.calc_face_angle(0.0) > math.radians(32)]
+    if sharp_edges:
+        bmesh.ops.bevel(
+            bm_bronze,
+            geom=sharp_edges,
+            offset=0.005,
+            segments=1,
+            profile=0.5,
+            affect="EDGES",
+            clamp_overlap=True,
+        )
+        bmesh.ops.recalc_face_normals(bm_bronze, faces=bm_bronze.faces)
+
+    # V4 Architectural Solar Louver Array (World X[-1.28,+1.08], Y[+0.98,+1.94], Z[5.382,5.660])
+    kit.add_box(bm_bronze, (2.34, 0.044, 0.022), (-0.10, 1.18, 5.393))  # South longitudinal rail
+    kit.add_box(bm_bronze, (2.34, 0.044, 0.024), (-0.10, 1.72, 5.600))  # North elevated rail
+    for sx in (-1.18, 0.98):
+        kit.add_box(bm_bronze, (0.040, 0.040, 0.204), (sx, 1.72, 5.484))  # North stanchions
+    louver_tilt = math.radians(22.0)
+    louver_rot = Euler((louver_tilt, 0.0, 0.0), "XYZ").to_matrix()
+    fin_profile = ((-0.300, -0.010), (0.300, -0.010), (0.300, 0.002), (0.286, 0.010), (-0.286, 0.010), (-0.300, 0.002))
+    for i in range(6):
+        fx = -1.075 + i * 0.390
+        org = Vector((fx, 1.45, 5.532))
+        l_ring = [bm_bronze.verts.new(org + louver_rot @ Vector((-0.172, py, pz))) for py, pz in fin_profile]
+        r_ring = [bm_bronze.verts.new(org + louver_rot @ Vector((+0.172, py, pz))) for py, pz in fin_profile]
+        bm_bronze.faces.new(list(reversed(l_ring)))
+        bm_bronze.faces.new(r_ring)
+        for k in range(len(fin_profile)):
+            kn = (k + 1) % len(fin_profile)
+            bm_bronze.faces.new((l_ring[k], l_ring[kn], r_ring[kn], r_ring[k]))
+
+    # V4 Bronze Weather-Station Parabolic Dish at World B(+2.88, -1.48, 5.382), z_top <= 5.92m
+    dx, dy, dz0 = 2.88, -1.48, 5.382
+    mast_prof = ((0.082, 0.000), (0.044, 0.026), (0.024, 0.228))
+    m_rings = [
+        [bm_bronze.verts.new((dx + r * math.cos(math.tau * s / 6), dy + r * math.sin(math.tau * s / 6), dz0 + h)) for s in range(6)]
+        for r, h in mast_prof
+    ]
+    bm_bronze.faces.new(list(reversed(m_rings[0])))
+    bm_bronze.faces.new(m_rings[-1])
+    for b_idx in range(len(m_rings) - 1):
+        r0, r1 = m_rings[b_idx], m_rings[b_idx + 1]
+        for s in range(6):
+            sn = (s + 1) % 6
+            bm_bronze.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+    kit.add_box(bm_bronze, (0.068, 0.046, 0.046), (dx, dy, 5.635))  # Azimuth yoke
+
+    dish_c = Vector((dx, dy, 5.710))
+    dish_tilt, dish_az = math.radians(38.0), math.radians(-45.0)
+    z_ax = Vector((math.sin(dish_tilt) * math.cos(dish_az), math.sin(dish_tilt) * math.sin(dish_az), math.cos(dish_tilt))).normalized()
+    x_ax = Vector((0.0, 0.0, 1.0)).cross(z_ax).normalized()
+    y_ax = z_ax.cross(x_ax).normalized()
+    dish_prof = ((0.045, -0.022), (0.240, 0.056), (0.232, 0.068), (0.036, 0.002))
+    d_rings = [
+        [
+            bm_bronze.verts.new(
+                dish_c + x_ax * (r * math.cos(math.tau * s / 10)) + y_ax * (r * math.sin(math.tau * s / 10)) + z_ax * h
+            )
+            for s in range(10)
+        ]
+        for r, h in dish_prof
+    ]
+    bm_bronze.faces.new(list(reversed(d_rings[0])))
+    bm_bronze.faces.new(d_rings[-1])
+    for b_idx in range(len(d_rings) - 1):
+        r0, r1 = d_rings[b_idx], d_rings[b_idx + 1]
+        for s in range(10):
+            sn = (s + 1) % 10
+            bm_bronze.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+    for k in range(3):
+        ang = k * (math.tau / 3.0) + math.radians(30.0)
+        p0 = dish_c + x_ax * (0.195 * math.cos(ang)) + y_ax * (0.195 * math.sin(ang)) + z_ax * 0.068
+        p1 = dish_c + x_ax * (0.018 * math.cos(ang)) + y_ax * (0.018 * math.sin(ang)) + z_ax * 0.205
+        d_vec = p1 - p0
+        sz_ax = d_vec.normalized()
+        s_ref = Vector((0.0, 1.0, 0.0)) if abs(sz_ax.x) > 0.85 else Vector((1.0, 0.0, 0.0))
+        sx_ax = s_ref.cross(sz_ax).normalized()
+        sy_ax = sz_ax.cross(sx_ax).normalized()
+        sr0 = [bm_bronze.verts.new(p0 + sx_ax * (0.007 * math.cos(math.tau * j / 3)) + sy_ax * (0.007 * math.sin(math.tau * j / 3))) for j in range(3)]
+        sr1 = [bm_bronze.verts.new(p1 + sx_ax * (0.005 * math.cos(math.tau * j / 3)) + sy_ax * (0.005 * math.sin(math.tau * j / 3))) for j in range(3)]
+        bm_bronze.faces.new(list(reversed(sr0)))
+        bm_bronze.faces.new(sr1)
+        for j in range(3):
+            jn = (j + 1) % 3
+            bm_bronze.faces.new((sr0[j], sr0[jn], sr1[jn], sr1[j]))
+
     bmesh.ops.translate(bm_bronze, verts=bm_bronze.verts, vec=-roof_origin)
     objs.append(
         _parent_local_to_pivot(
@@ -318,8 +408,7 @@ def _build_cantilevered_roof(
                 "HQ_Roof_BronzeCanopy",
                 "Mat_Bronze_Frame",
                 col_hq,
-                bevel_width=0.005,
-                bevel_segments=1,
+                bevel_width=0.0,
             ),
             pivot_roof,
         )
@@ -361,6 +450,11 @@ def _build_cantilevered_roof(
     # Skylight low-iron glass pane (z = 5.445, cleanly suspended inside bronze curb)
     bm_sky_glass = bmesh.new()
     kit.add_box(bm_sky_glass, (1.58, 1.24, 0.016), (0.90, -0.20, 5.445))
+    # V4 Flush low-iron photovoltaic glass facets seated +2mm atop the 6 south-tilted solar louver fins
+    for i in range(6):
+        fx = -1.075 + i * 0.390
+        g_center = Vector((fx, 1.45, 5.532)) + louver_rot @ Vector((0.0, 0.0, 0.0155))
+        kit.add_box(bm_sky_glass, (0.320, 0.560, 0.007), g_center, (louver_tilt, 0.0, 0.0))
     bmesh.ops.translate(bm_sky_glass, verts=bm_sky_glass.verts, vec=-roof_origin)
     objs.append(
         _parent_local_to_pivot(
@@ -369,10 +463,27 @@ def _build_cantilevered_roof(
         )
     )
 
-    # Recessed warm architectural soffit wash ribbons along South & East eaves
+    # Recessed warm architectural soffit wash ribbons along South & East eaves + dish telemetry beacon ring
     bm_soffit_led = bmesh.new()
     kit.add_box(bm_soffit_led, (5.40, 0.032, 0.018), (0.45, -2.32, 5.052))
     kit.add_box(bm_soffit_led, (0.032, 3.80, 0.018), (3.42, -0.15, 5.052))
+    beacon_mat = Matrix((
+        (x_ax.x, y_ax.x, z_ax.x, 0.0),
+        (x_ax.y, y_ax.y, z_ax.y, 0.0),
+        (x_ax.z, y_ax.z, z_ax.z, 0.0),
+        (0.0, 0.0, 0.0, 1.0),
+    ))
+    b_c = dish_c + z_ax * 0.222
+    bmesh.ops.create_cone(
+        bm_soffit_led,
+        cap_ends=True,
+        cap_tris=False,
+        segments=4,
+        radius1=0.022,
+        radius2=0.022,
+        depth=0.016,
+        matrix=Matrix.Translation(b_c) @ beacon_mat,
+    )
     bmesh.ops.translate(bm_soffit_led, verts=bm_soffit_led.verts, vec=-roof_origin)
     objs.append(
         _parent_local_to_pivot(
@@ -788,10 +899,51 @@ def _verify_standalone(contract: dict, created: Sequence[bpy.types.Object]) -> N
         children = [ch for ch in bpy.data.objects if ch.parent == p_obj and ch.type == "MESH"]
         assert len(children) >= 1, f"Pivot {p['name']} has no child meshes"
 
+    # V4 Roof invariant: Pivot_Roof_HQ_Cutaway retains exact 4 child meshes (+0 draw calls)
+    # and clears Pivot_HQ_Beacon 360-deg spin + +3.6m cutaway roof lift with 0 BVH overlaps.
+    from mathutils.bvhtree import BVHTree
+
+    def _bvh(o: bpy.types.Object) -> BVHTree:
+        verts = [o.matrix_world @ v.co for v in o.data.vertices]
+        polys = [tuple(poly.vertices) for poly in o.data.polygons]
+        return BVHTree.FromPolygons(verts, polys, all_triangles=False)
+
+    roof_piv = bpy.data.objects["Pivot_Roof_HQ_Cutaway"]
+    roof_kids = [ch for ch in roof_piv.children if ch.type == "MESH"]
+    assert len(roof_kids) == 4, f"Expected 4 mesh children under Pivot_Roof_HQ_Cutaway, got {len(roof_kids)}"
+    roof_bvhs = [(ch.name, _bvh(ch)) for ch in roof_kids]
+    for i, (n1, b1) in enumerate(roof_bvhs):
+        for n2, b2 in roof_bvhs[i + 1 :]:
+            assert not b1.overlap(b2), f"Roof child overlap: {n1} <-> {n2}"
+
+    beacon_piv = bpy.data.objects["Pivot_HQ_Beacon"]
+    beacon_kids = [ch for ch in beacon_piv.children if ch.type == "MESH"]
+    b_rot0 = beacon_piv.rotation_euler.copy()
+    for step in range(16):
+        beacon_piv.rotation_euler = Euler((0.0, 0.0, math.tau * step / 16.0), "XYZ")
+        bpy.context.view_layer.update()
+        for ch in beacon_kids:
+            cb = _bvh(ch)
+            for rname, rb in roof_bvhs:
+                assert not cb.overlap(rb), f"Beacon spin overlap at step {step}: {ch.name} <-> {rname}"
+    beacon_piv.rotation_euler = b_rot0
+
+    r_loc0 = roof_piv.location.copy()
+    chim_bvhs = [_bvh(bpy.data.objects[n]) for n in ("HQ_Basalt_Chimney", "HQ_Chimney_RainHood")]
+    for frac in (0.0, 0.35, 0.70, 1.0):
+        roof_piv.location = r_loc0 + Vector((0.0, 0.0, 3.6 * frac))
+        bpy.context.view_layer.update()
+        for ch in roof_kids:
+            rb = _bvh(ch)
+            for cb in chim_bvhs:
+                assert not rb.overlap(cb), f"Cutaway lift overlap at frac={frac}: {ch.name} <-> chimney"
+    roof_piv.location = r_loc0
+    bpy.context.view_layer.update()
+
     print(
         f"[build_hq_hub] PASS: {len(created)} objects | {total_tris} tris (<=12000) | "
-        f"footprint={span_x:.2f}x{span_y:.2f}m | z=[{min_v.z:.3f}, {max_v.z:.3f}]m | "
-        f"non_manifold=0 | degenerate=0 | pivots={[p['name'] for p in expected_pivots]}"
+        f"roof_kids=4 | footprint={span_x:.2f}x{span_y:.2f}m | z=[{min_v.z:.3f}, {max_v.z:.3f}]m | "
+        f"non_manifold=0 | degenerate=0 | beacon_360=0_ov | lift_3.6m=0_ov | pivots={[p['name'] for p in expected_pivots]}"
     )
 
 
