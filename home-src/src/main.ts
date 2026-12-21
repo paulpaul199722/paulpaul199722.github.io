@@ -26,14 +26,22 @@ import { createParticleSystem, type ParticleSystemController } from './scene/par
 import type { PostcardResult } from './scene/postcard';
 import { createQualityGovernor } from './scene/qualityGovernor';
 import {
+  createSkyLanterns,
+  type SkyLanternsController,
+} from './scene/skyLanterns';
+import {
   createV3AtmosphereVfx,
   type V3AtmosphereVfxController,
 } from './scene/v3AtmosphereVfx';
 import { createWeatherSync } from './scene/weatherSync';
 import { loadIslandWorld, type LoadedWorld } from './scene/worldLoader';
 import {
+  computeTideOffset,
   createSharedEnvUniforms,
+  FILM_GRADE_INDEX,
+  FILM_GRADE_ORDER,
   spawnOceanRipple,
+  stepLightningFlash,
   updateDiurnalUniforms,
   updateSeasonUniforms,
 } from './shaders/envUniforms';
@@ -43,6 +51,7 @@ import { createOceanWater } from './shaders/waterShader';
 import { createWorldStore, type CodexDiscoveryResult } from './state/worldStore';
 import type {
   CodexPropSpec,
+  FilmGrade,
   HarborVesselId,
   HoverTarget,
   LandmarkId,
@@ -92,6 +101,17 @@ export interface ChillParkV3Stats {
   isIdle: boolean;
 }
 
+export interface ChillParkV4Stats {
+  filmGrade: FilmGrade;
+  lanternsActive: boolean;
+  lanternCount: number;
+  lightningFlash: number;
+  tideOffset: number;
+  drawCalls: number;
+  programs: number;
+  isIdle: boolean;
+}
+
 export interface ChillParkDebugHandle {
   getTelemetry(): ChillParkDebugTelemetry;
   getState(): WorldState;
@@ -117,6 +137,12 @@ export interface ChillParkDebugHandle {
   triggerVesselTap(id: HarborVesselId): void;
   cancelOpeningGlide(): void;
   getV3Stats(): ChillParkV3Stats;
+  releaseLanterns(): void;
+  setFilmGrade(g: FilmGrade | number): void;
+  cycleFilmGrade(): FilmGrade;
+  triggerLightning(): void;
+  toggleShortcutsModal(): boolean;
+  getV4Stats(): ChillParkV4Stats;
 }
 
 declare global {
@@ -152,7 +178,24 @@ const VALID_SFX = new Set<string>([
   'tap', 'rail', 'fly', 'dismiss', 'mechanic', 'bell', 'omikuji',
   'correct', 'wrong', 'shutter', 'glass_chime', 'chime', 'page', 'chime_done',
   'ferry_horn', 'water_plink', 'gull_call', 'blueprint_toggle',
+  'lantern_chime', 'thunder_distant', 'camera_film',
 ]);
+
+function normalizeFilmGradeInput(input: FilmGrade | number): FilmGrade | null {
+  if (typeof input === 'number') {
+    const idx = Math.trunc(input);
+    return FILM_GRADE_ORDER[idx] ?? null;
+  }
+  const key = String(input).trim().toLowerCase();
+  if (key === 'classic' || key === 'noir' || key === 'fuji' || key === 'kodak') {
+    return key;
+  }
+  const num = Number(key);
+  if (Number.isInteger(num) && num >= 0 && num < FILM_GRADE_ORDER.length) {
+    return FILM_GRADE_ORDER[num];
+  }
+  return null;
+}
 
 function toMicroSfx(sfx: string): MicroSfxKind {
   return (VALID_SFX.has(sfx) ? sfx : 'tap') as MicroSfxKind;
@@ -247,6 +290,7 @@ function bootstrap(): void {
   let liveScreens: LiveScreensController | null = null;
   let codexSystem: CodexSystemController | null = null;
   let v3Vfx: V3AtmosphereVfxController | null = null;
+  let skyLanterns: SkyLanternsController | null = null;
 
   let codexDrawer: CodexDrawerController | null = null;
   let codexDrawerPromise: Promise<CodexDrawerController> | null = null;
@@ -273,6 +317,25 @@ function bootstrap(): void {
   let lastSpatialSentAt = -Infinity;
   let lastSpatialDist = Number.NaN;
   let lastSpatialY = Number.NaN;
+  let pendingForcedLightning = false;
+  let thunderTimer: number | null = null;
+
+  function syncFilmGradeUniform(grade: FilmGrade | undefined): void {
+    envUniforms.uFilmGrade.value = FILM_GRADE_INDEX[grade ?? 'classic'] ?? 0;
+  }
+
+  function scheduleDistantThunder(): void {
+    if (audioBridge.getState() !== 'on') return;
+    if (thunderTimer !== null) {
+      window.clearTimeout(thunderTimer);
+    }
+    thunderTimer = window.setTimeout(() => {
+      thunderTimer = null;
+      if (audioBridge.getState() === 'on') {
+        audioBridge.playSfx('thunder_distant');
+      }
+    }, 220);
+  }
 
   // Dirty-tracked scene uniform cache (avoids redundant trig/shadow work when idle)
   let lastDiurnalPhase = -1;
@@ -286,6 +349,7 @@ function bootstrap(): void {
     const isEco = state.quality === 'eco';
     const { rain, mist, wind } = resolveEffectiveWeather(state);
     const mistChanged = Math.abs(mist - lastMistVal) > 1e-4;
+    syncFilmGradeUniform(state.filmGrade);
 
     if (
       force ||
@@ -357,6 +421,7 @@ function bootstrap(): void {
     engine.markActive();
     if (active) {
       hud.closeToolsPopover();
+      hud.closeShortcutsModal();
       codexDrawer?.close();
       const s = store.getState();
       if (s.activeCodexId !== null) store.setActiveCodex(null);
@@ -390,6 +455,7 @@ function bootstrap(): void {
   function clearOverlaysForZen(): void {
     hud.setHoverBeacon(null, 0, 0);
     hud.closeToolsPopover();
+    hud.closeShortcutsModal();
     codexDrawer?.close();
     if (store.getState().activeCodexId !== null) {
       store.setActiveCodex(null);
@@ -407,6 +473,70 @@ function bootstrap(): void {
     engine.markActive();
     audioBridge.playSfx(next ? 'tap' : 'dismiss');
     if (next) clearOverlaysForZen();
+  }
+
+  function handleToggleCutaway(): void {
+    audioBridge.playSfx('tap');
+    setCutawayState(!store.getState().cutaway);
+  }
+
+  function handleToggleBlueprint(): void {
+    store.toggleBlueprintMode();
+    audioBridge.playSfx('blueprint_toggle');
+    engine.markActive();
+  }
+
+  function handleToggleCinemaTour(): void {
+    audioBridge.playSfx('tap');
+    setCinemaTourState(!store.getState().cinemaTour);
+  }
+
+  function handleReleaseLanterns(): void {
+    hud.closeToolsPopover();
+    skyLanterns?.releaseLanterns();
+    engine.markActive();
+    audioBridge.playSfx('lantern_chime');
+    hud.showToast(getStrings(store.getState().lang).lanternsToast);
+  }
+
+  function handleCycleFilmGrade(): FilmGrade {
+    const next = store.cycleFilmGrade();
+    syncFilmGradeUniform(next);
+    engine.markActive();
+    audioBridge.playSfx('camera_film');
+    const s = getStrings(store.getState().lang);
+    hud.showToast(`${s.filmLabel} · ${s.filmGrades[next]}`);
+    return next;
+  }
+
+  function setFilmGradeState(gradeInput: FilmGrade | number): void {
+    const resolved = normalizeFilmGradeInput(gradeInput);
+    if (!resolved) return;
+    store.setFilmGrade(resolved);
+    syncFilmGradeUniform(resolved);
+    engine.markActive();
+  }
+
+  function handleToggleShortcutsModal(): boolean {
+    engine.markActive();
+    if (!hud.isShortcutsModalOpen() && store.getState().zenMode) {
+      store.setZenMode(false);
+    }
+    const isOpen = hud.toggleShortcutsModal();
+    audioBridge.playSfx(isOpen ? 'tap' : 'dismiss');
+    return isOpen;
+  }
+
+  function triggerLightningStrike(): void {
+    pendingForcedLightning = true;
+    const strike = stepLightningFlash(0, true, true);
+    envUniforms.uLightningFlash.value = strike.flash;
+    lighting.setLightningFlash(strike.flash);
+    if (strike.strikeStarted && audioBridge.getState() === 'on') {
+      scheduleDistantThunder();
+    }
+    engine.markActive();
+    engine.renderOnce(0);
   }
 
   function formatHoverBeacon(target: HoverTarget | null, lang: LangCode): HoverBeaconPayload {
@@ -491,6 +621,7 @@ function bootstrap(): void {
     const isEco = actualTier === 'eco';
     particles?.setTier(isEco);
     ecology?.setTier(isEco);
+    skyLanterns?.setQuality(isEco);
     if (ecology) {
       poiRaycast.registerVessels(ecology.getVesselTargets());
     }
@@ -578,6 +709,7 @@ function bootstrap(): void {
     if (!prop) return;
     engine.markActive();
     hud.closeToolsPopover();
+    hud.closeShortcutsModal();
     if (store.getState().cinemaTour) store.setCinemaTour(false);
     if (prop.requiresCutaway && !store.getState().cutaway) {
       setCutawayState(true);
@@ -651,6 +783,7 @@ function bootstrap(): void {
     engine.markActive();
     audioBridge.playSfx('tap');
     hud.closeToolsPopover();
+    hud.closeShortcutsModal();
     if (store.getState().cinemaTour) store.setCinemaTour(false);
     const drawer = await ensureCodexDrawer();
     drawer.open(store.getState());
@@ -718,12 +851,15 @@ function bootstrap(): void {
     try {
       const { capturePostcard } = await import('./scene/postcard');
       const state = store.getState();
+      syncFilmGradeUniform(state.filmGrade);
       const result = await capturePostcard({
         renderer: engine.renderer,
         renderFrame: () => engine.renderOnce(0),
         state,
         discoveredCount: state.discoveredIds?.length ?? 0,
         totalCodex: TOTAL_CODEX,
+        filmGrade: state.filmGrade ?? 'classic',
+        blueprintMode: Boolean(state.blueprintMode),
       });
       hud.showToast(getStrings(store.getState().lang).postcardSaved);
       return result;
@@ -736,6 +872,11 @@ function bootstrap(): void {
   }
 
   function handleEscape(): void {
+    if (hud.isShortcutsModalOpen()) {
+      hud.closeShortcutsModal();
+      audioBridge.playSfx('dismiss');
+      return;
+    }
     const st = store.getState();
     if (st.zenMode) {
       setZenState(false);
@@ -812,23 +953,25 @@ function bootstrap(): void {
       void openCodexDrawer();
     },
     onToggleCutaway() {
-      audioBridge.playSfx('tap');
-      setCutawayState(!store.getState().cutaway);
+      handleToggleCutaway();
     },
     onToggleCinemaTour() {
-      audioBridge.playSfx('tap');
-      setCinemaTourState(!store.getState().cinemaTour);
+      handleToggleCinemaTour();
     },
     onCapturePostcard() {
       void runCapturePostcard();
     },
     onToggleBlueprint() {
-      store.toggleBlueprintMode();
-      audioBridge.playSfx('blueprint_toggle');
-      engine.markActive();
+      handleToggleBlueprint();
     },
     onToggleZen() {
       toggleZenState();
+    },
+    onReleaseLanterns() {
+      handleReleaseLanterns();
+    },
+    onCycleFilmGrade() {
+      handleCycleFilmGrade();
     },
     onCloseCodexStory() {
       engine.markActive();
@@ -858,7 +1001,16 @@ function bootstrap(): void {
       void audioBridge.toggle();
     },
     {
+      onToggleCutaway: handleToggleCutaway,
+      onToggleBlueprint: handleToggleBlueprint,
+      onToggleCinemaTour: handleToggleCinemaTour,
+      onReleaseLanterns: handleReleaseLanterns,
+      onCycleFilmGrade: handleCycleFilmGrade,
       onToggleZen: toggleZenState,
+      onCapturePostcard: () => {
+        void runCapturePostcard();
+      },
+      onToggleShortcutsModal: handleToggleShortcutsModal,
     },
   );
 
@@ -886,7 +1038,8 @@ function bootstrap(): void {
       isHoverSuppressed: () => {
         const s = store.getState();
         return Boolean(
-          codexDrawer?.isOpen() ||
+          hud.isShortcutsModalOpen() ||
+            codexDrawer?.isOpen() ||
             s.mode === 'focus' ||
             s.focusedLandmark !== null ||
             hud.isToolsPopoverOpen() ||
@@ -899,7 +1052,7 @@ function bootstrap(): void {
       },
       onPickVessel: (id, wx, wz) => handlePickVessel(id, wx, wz),
       onPickOcean: (wx, wz) => {
-        if (codexDrawer?.isOpen() || hud.isToolsPopoverOpen()) return;
+        if (hud.isShortcutsModalOpen() || codexDrawer?.isOpen() || hud.isToolsPopoverOpen()) return;
         spawnOceanRipple(envUniforms, wx, wz, 1.0);
         audioBridge.playSfx('water_plink');
         engine.markActive();
@@ -914,21 +1067,47 @@ function bootstrap(): void {
       }
     },
     (ev) => {
-      if (ev.type === 'keydown' && (ev as KeyboardEvent).key === 'Escape') {
-        const st = store.getState();
-        if (
-          st.zenMode ||
-          codexDrawer?.isOpen() ||
-          hud.isToolsPopoverOpen() ||
-          st.activeCodexId !== null
-        ) {
-          return true;
+      if (ev.type === 'keydown') {
+        const ke = ev as KeyboardEvent;
+        if (ke.key === 'Escape') {
+          const st = store.getState();
+          if (
+            hud.isShortcutsModalOpen() ||
+            st.zenMode ||
+            codexDrawer?.isOpen() ||
+            hud.isToolsPopoverOpen() ||
+            st.activeCodexId !== null
+          ) {
+            return true;
+          }
+          lastTourCancelByEscAt = performance.now();
+          return false;
         }
-        lastTourCancelByEscAt = performance.now();
-        return false;
+        if (!ke.ctrlKey && !ke.metaKey && !ke.altKey) {
+          const lower = ke.key.toLowerCase();
+          if (
+            lower === 't' ||
+            lower === 'l' ||
+            lower === 'f' ||
+            lower === 'h' ||
+            lower === 'p' ||
+            lower === 'm' ||
+            lower === 'b' ||
+            lower === 'c' ||
+            ke.key === '?' ||
+            (ke.key === '/' && ke.shiftKey)
+          ) {
+            return true;
+          }
+        }
       }
       const target = ev.target instanceof Element ? ev.target : null;
-      return Boolean(target && target.closest('#cinema-tour-banner'));
+      return Boolean(
+        target &&
+          (target.closest('#cinema-tour-banner') ||
+            target.closest('#hud-shortcuts-modal') ||
+            target.closest('#hud-shortcuts-backdrop')),
+      );
     },
   );
 
@@ -936,6 +1115,7 @@ function bootstrap(): void {
     const wantTour = Boolean(next.cinemaTour);
     if (wantTour && !cinemaTour.isActive()) {
       hud.closeToolsPopover();
+      hud.closeShortcutsModal();
       codexDrawer?.close();
       cinemaTour.start(next.timePhase * 24);
       engine.markActive();
@@ -972,6 +1152,9 @@ function bootstrap(): void {
     if (next.lang !== prev.lang) {
       microHost?.setLang(next.lang);
     }
+    if (next.filmGrade !== prev.filmGrade) {
+      syncFilmGradeUniform(next.filmGrade);
+    }
     hud.sync(next);
     codexDrawer?.update(next);
     syncAudioFromState(next);
@@ -981,6 +1164,8 @@ function bootstrap(): void {
   // Initial HUD, audio & uniform sync before first frame
   const initialState = store.getState();
   applyBlueprintImmediate(Boolean(initialState.blueprintMode));
+  syncFilmGradeUniform(initialState.filmGrade);
+  envUniforms.uTideOffset.value = computeTideOffset(0, initialState.reducedMotion);
   envUniforms.uRainWetness.value = resolveEffectiveWeather(initialState).rain;
   hud.sync(initialState);
   syncAudioFromState(initialState);
@@ -1138,6 +1323,25 @@ function bootstrap(): void {
         isIdle: telem.isIdle,
       };
     },
+    releaseLanterns: () => handleReleaseLanterns(),
+    setFilmGrade: (g) => setFilmGradeState(g),
+    cycleFilmGrade: () => handleCycleFilmGrade(),
+    triggerLightning: () => triggerLightningStrike(),
+    toggleShortcutsModal: () => handleToggleShortcutsModal(),
+    getV4Stats: () => {
+      const s = store.getState();
+      const telem = engine.getTelemetry();
+      return {
+        filmGrade: s.filmGrade ?? 'classic',
+        lanternsActive: skyLanterns?.isWaveActive() ?? false,
+        lanternCount: skyLanterns?.getActiveCount() ?? 0,
+        lightningFlash: envUniforms.uLightningFlash.value,
+        tideOffset: envUniforms.uTideOffset.value,
+        drawCalls: telem.calls,
+        programs: telem.programs,
+        isIdle: telem.isIdle,
+      };
+    },
   };
 
   function fillEffectiveWeather(
@@ -1176,17 +1380,19 @@ function bootstrap(): void {
     particles = createParticleSystem(CONTRACT, envUniforms, isEco);
     engine.scene.add(particles.group);
 
-    landmarkAnimator = createLandmarkAnimator(CONTRACT, world);
-    ecology = createEcologySystem(engine.scene, world, isEco);
+    landmarkAnimator = createLandmarkAnimator(CONTRACT, world, envUniforms);
+    ecology = createEcologySystem(engine.scene, world, isEco, envUniforms);
     poiRaycast.registerVessels(ecology.getVesselTargets());
     trafficAndCutaway = createTrafficAndCutaway(world, CONTRACT);
     liveScreens = createLiveScreens(engine.scene, world);
-    // Attach Codex rings + fireworks & V3 VFX BEFORE prewarm() so all shaders compile at boot (delta_progs == 0)
+    // Attach Codex rings + fireworks, V3 VFX & V4 Sky Lanterns BEFORE prewarm() so all shaders compile at boot (delta_progs == 0)
     codexSystem = createCodexSystem(engine.scene, world, CONTRACT, isEco);
     v3Vfx?.dispose();
     v3Vfx = createV3AtmosphereVfx(engine.scene, world, envUniforms);
+    skyLanterns?.dispose();
+    skyLanterns = createSkyLanterns(engine.scene, envUniforms, isEco);
 
-    // Apply initial ?station=, ?cutaway=, ?blueprint=, ?zen= framing behind preloader before shader pre-warm
+    // Apply initial ?station=, ?cutaway=, ?blueprint=, ?zen=, ?film= framing behind preloader before shader pre-warm
     const bootState = store.getState();
     trafficAndCutaway.setCutaway(Boolean(bootState.cutaway));
     if (bootState.cutaway) {
@@ -1196,6 +1402,9 @@ function bootstrap(): void {
       lastCutawayProgress = trafficAndCutaway.getCutawayProgress();
     }
     applyBlueprintImmediate(Boolean(bootState.blueprintMode));
+    syncFilmGradeUniform(bootState.filmGrade);
+    const bootTideOffset = computeTideOffset(0, bootState.reducedMotion);
+    envUniforms.uTideOffset.value = bootTideOffset;
     fillEffectiveWeather(bootState, effectiveWeatherScratch);
     envUniforms.uRainWetness.value = effectiveWeatherScratch.rain;
     if (bootState.station > 0) {
@@ -1203,9 +1412,9 @@ function bootstrap(): void {
     }
     syncSceneFromState(bootState, true);
     particles.update(0.016, 0, bootState.focusedLandmark);
-    landmarkAnimator.update(0.016, 0, bootState.timePhase);
+    landmarkAnimator.update(0.016, 0, bootState.timePhase, bootTideOffset);
     trafficAndCutaway.update(0.016, 0, landmarkAnimator.isSignalGreen());
-    ecology.update(0.016, 0, bootState.timePhase, effectiveWeatherScratch, bootState.season);
+    ecology.update(0.016, 0, bootState.timePhase, effectiveWeatherScratch, bootState.season, bootTideOffset);
     liveScreens.update(0.016, 0, bootState, false);
     const bootCutP = trafficAndCutaway.getCutawayProgress();
     codexSystem.update(
@@ -1216,11 +1425,13 @@ function bootstrap(): void {
       bootCutP,
     );
     v3Vfx.update(0.016, 0, bootCutP);
+    skyLanterns.update(0.016, 0);
 
     hud.setPreloaderProgress(94);
     await engine.prewarm(engine.scene, engine.camera);
 
     const revealState = store.getState();
+    syncFilmGradeUniform(revealState.filmGrade);
     const shouldOpeningGlide =
       !revealState.cutaway &&
       !revealState.cinemaTour &&
@@ -1261,6 +1472,9 @@ function bootstrap(): void {
       if (!state.reducedMotion) {
         envUniforms.uTime.value = frame.elapsed;
       }
+
+      const tideOffset = computeTideOffset(frame.elapsed, state.reducedMotion);
+      envUniforms.uTideOffset.value = tideOffset;
 
       const nowMs = performance.now();
       fillEffectiveWeather(state, effectiveWeatherScratch);
@@ -1304,6 +1518,29 @@ function bootstrap(): void {
       const blueprintMoving =
         !state.reducedMotion && Math.abs(blueprintProg - targetBpProg) > 0.0005;
 
+      // V4 Storm sheet lightning (0 shadow dirtying; 220ms light-to-sound distant thunder when audio 'on')
+      const forceLightning = pendingForcedLightning;
+      pendingForcedLightning = false;
+      const rainActive = effectiveWeatherScratch.rain >= 0.45;
+      const strike = stepLightningFlash(
+        frame.dt,
+        rainActive && envUniforms.uBlueprintMix.value < 0.2 && !state.reducedMotion,
+        forceLightning,
+      );
+      envUniforms.uLightningFlash.value = strike.flash;
+      lighting.setLightningFlash(strike.flash);
+      if (strike.strikeStarted && audioBridge.getState() === 'on') {
+        scheduleDistantThunder();
+      }
+
+      // V4 Sky Lanterns (holds active 60fps during 14s grand release, returns to 30fps idle after)
+      const lanternsWavePre = skyLanterns?.isWaveActive() ?? false;
+      skyLanterns?.update(lanternsWavePre ? frame.dt : animDt, animElapsed);
+      const lanternsActive = skyLanterns?.isWaveActive() ?? false;
+      if (lanternsActive) {
+        engine.markActive();
+      }
+
       const seasonMorphing = Math.abs(state.season - state.targetSeason) > 0.001;
       const curCutP = trafficAndCutaway?.getCutawayProgress() ?? 0;
       const cutawayMoving = Math.abs(curCutP - (state.cutaway ? 1 : 0)) > 0.001;
@@ -1320,6 +1557,7 @@ function bootstrap(): void {
         blueprintMoving ||
         rainWetMoving ||
         fwActive ||
+        lanternsActive ||
         nowMs < mechanicBusyUntil;
       if (nextBusy !== lastBusy) {
         lastBusy = nextBusy;
@@ -1349,7 +1587,7 @@ function bootstrap(): void {
       poiRaycast.updateHover();
       syncSceneFromState(state);
       particles?.update(animDt, frame.elapsed, state.focusedLandmark);
-      landmarkAnimator?.update(animDt, animElapsed, state.timePhase);
+      landmarkAnimator?.update(animDt, animElapsed, state.timePhase, tideOffset);
 
       const prevCutP = lastCutawayProgress;
       const trafficDt = state.reducedMotion ? (cutawayMoving ? frame.dt : 0) : frame.dt;
@@ -1367,7 +1605,14 @@ function bootstrap(): void {
         engine.markShadowDirty();
       }
 
-      ecology?.update(animDt, animElapsed, state.timePhase, effectiveWeatherScratch, state.season);
+      ecology?.update(
+        animDt,
+        animElapsed,
+        state.timePhase,
+        effectiveWeatherScratch,
+        state.season,
+        tideOffset,
+      );
       liveScreens?.update(frame.dt, frame.elapsed, state, frame.isIdle);
       codexSystem?.update(
         fwActive ? frame.dt : animDt,
@@ -1383,8 +1628,14 @@ function bootstrap(): void {
 
   window.addEventListener('pagehide', (ev) => {
     if (ev.persisted) return;
+    if (thunderTimer !== null) {
+      window.clearTimeout(thunderTimer);
+      thunderTimer = null;
+    }
     v3Vfx?.dispose();
     v3Vfx = null;
+    skyLanterns?.dispose();
+    skyLanterns = null;
   });
 
   void initWorld().catch(() => {
