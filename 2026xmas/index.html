@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#0a0f15">
+  <meta name="theme-color" content="#12090d">
   <meta name="color-scheme" content="dark">
-  <title>平安夜行程 · Paul &amp; Venus · 2026/12/24</title>
-  <meta name="description" content="2026 年 12 月 24 日香港平安夜路線地圖，同 Venus 由啟德行到中環皇后像廣場。">
+  <title>平安夜門票行程 · Paul &amp; Venus · 2026/12/24</title>
+  <meta name="description" content="2026 年 12 月 24 日香港平安夜限定行程門票與路線地圖，同 Venus 由啟德漫步至中環皇后像廣場。">
 
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230a0f15'/%3E%3Cpath d='M32 10l3.2 6.8 7.3 1-5.3 5 1.3 7.2L32 26.5 25.5 30l1.3-7.2-5.3-5 7.3-1z' fill='%23e8bc6c'/%3E%3Cpath d='M32 18L19 36h6l-8 13h30l-8-13h6z' fill='%231c4437' stroke='%23e8bc6c' stroke-width='1.5' stroke-linejoin='round'/%3E%3Crect x='29' y='49' width='6' height='7' rx='1.5' fill='%236b4a31'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23160a0f' stroke='%23e6c585' stroke-width='2'/%3E%3Cpath d='M32 10l3.1 6.4 7 .9-5.1 4.9 1.2 6.8L32 25.6 25.8 29l1.2-6.8-5.1-4.9 7-.9z' fill='%23e6c585'/%3E%3Cpath d='M32 19L19 37h6l-7 12h28l-7-12h6z' fill='%231d4034' stroke='%23e6c585' stroke-width='1.5' stroke-linejoin='round'/%3E%3Crect x='29' y='49' width='6' height='6' rx='1' fill='%23784f32'/%3E%3C/svg%3E">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,70 +20,85 @@
 
   <style>
     :root {
-      /* Perceptually balanced midnight pine-ink neutral ramp (hex fallbacks + OKLCH) */
-      --bg-base: #090e14;
-      --bg-base: oklch(0.155 0.014 245);
-      --bg-panel: #0e141c;
-      --bg-panel: oklch(0.188 0.014 245);
-      --surface-card: #131b25;
-      --surface-card: oklch(0.222 0.016 245);
-      --surface-card-hover: #18222e;
-      --surface-card-hover: oklch(0.252 0.017 245);
-      --surface-card-active: #1c2633;
-      --surface-card-active: oklch(0.272 0.018 245);
-      --surface-frost: #112234;
-      --surface-frost: oklch(0.245 0.038 240);
-      --surface-frost-active: #162c43;
-      --surface-frost-active: oklch(0.285 0.044 240);
-      --surface-float: rgba(14, 20, 28, 0.84);
+      /* Style 2: Burgundy Velvet & Antique Brass Keepsake Ticket (OKLCH + hex fallback) */
+      --bg-velvet: #12090d;
+      --bg-velvet: oklch(0.155 0.022 8);
+      --bg-sheet: #190d12;
+      --bg-sheet: oklch(0.186 0.026 8);
+      --surface-ticket: #221319;
+      --surface-ticket: oklch(0.228 0.028 10);
+      --surface-ticket-hover: #2a1820;
+      --surface-ticket-hover: oklch(0.262 0.032 10);
+      --surface-ticket-active: #311c24;
+      --surface-ticket-active: oklch(0.285 0.036 10);
 
-      /* Hairline borders */
-      --border-hairline: rgba(240, 234, 222, 0.09);
-      --border-strong: rgba(232, 188, 108, 0.48);
-      --border-frost: rgba(178, 219, 250, 0.42);
-      --border-frost-strong: rgba(196, 230, 255, 0.72);
-      --border-live: rgba(98, 214, 159, 0.56);
+      /* Collector's #7 Snow Climax ticket (deep twilight silver-navy velvet) */
+      --surface-frost: #15212d;
+      --surface-frost: oklch(0.242 0.03 242);
+      --surface-frost-active: #1b2c3c;
+      --surface-frost-active: oklch(0.286 0.038 242);
 
-      /* Three disciplined text roles (all >= 4.5:1 against card surfaces) */
-      --ink-primary: #f4efe6;
-      --ink-primary: oklch(0.953 0.014 82);
-      --ink-secondary: #c9d2dc;
-      --ink-secondary: oklch(0.858 0.016 245);
-      --ink-muted: #93a1b1;
-      --ink-muted: oklch(0.706 0.022 245);
+      /* #8 Finale Grand Evergreen ticket */
+      --surface-pine: #152520;
+      --surface-pine: oklch(0.242 0.028 168);
 
-      /* Semantic palette */
-      --amber: #e8bc6c;
-      --amber: oklch(0.818 0.118 82);
-      --amber-bright: #f4d28f;
-      --amber-soft: rgba(232, 188, 108, 0.13);
-      --amber-ink: #1a1308;
-      --mtr: #67b4f5;
-      --mtr: oklch(0.752 0.132 245);
-      --mtr-soft: rgba(103, 180, 245, 0.14);
-      --frost: #c6e5ff;
-      --frost: oklch(0.91 0.056 238);
-      --frost-soft: rgba(198, 229, 255, 0.14);
-      --pine: #1e4b3c;
-      --holly: #cf6363;
-      --live: #62d69f;
-      --live-soft: rgba(98, 214, 159, 0.14);
+      --surface-float: rgba(25, 13, 18, 0.88);
+      --surface-float-frost: rgba(21, 33, 45, 0.92);
 
-      /* Elevation (strictly neutral vertical shadows — zero neon halos) */
-      --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.28);
-      --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
-      --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.54);
+      /* Brass, wine, verdigris, pearl */
+      --brass: #e6c585;
+      --brass: oklch(0.836 0.098 84);
+      --brass-bright: #f5dfb0;
+      --brass-soft: rgba(230, 197, 133, 0.14);
+      --brass-line: rgba(230, 197, 133, 0.24);
+      --brass-strong: rgba(230, 197, 133, 0.6);
+      --brass-ink: #1b1008;
+
+      --crimson: #b53c4c;
+      --crimson: oklch(0.542 0.148 16);
+      --crimson-soft: rgba(181, 60, 76, 0.2);
+
+      /* Distinct cool antique verdigris for MTR rails (high contrast vs burgundy + brass) */
+      --mtr: #72c8d4;
+      --mtr: oklch(0.79 0.088 205);
+      --mtr-soft: rgba(114, 200, 212, 0.16);
+
+      --frost: #d9ecfa;
+      --frost: oklch(0.928 0.034 236);
+      --frost-soft: rgba(217, 236, 250, 0.15);
+      --frost-line: rgba(196, 224, 246, 0.42);
+      --frost-strong: rgba(217, 236, 250, 0.78);
+
+      --live: #68d6a0;
+      --live-soft: rgba(104, 214, 160, 0.16);
+      --live-line: rgba(104, 214, 160, 0.56);
+
+      /* Three text roles (>= 4.5:1 on velvet surfaces) */
+      --ink-pearl: #f7efe2;
+      --ink-pearl: oklch(0.955 0.018 82);
+      --ink-cream: #d9c8c0;
+      --ink-cream: oklch(0.842 0.022 36);
+      --ink-rose-muted: #b0989a;
+      --ink-rose-muted: oklch(0.706 0.026 8);
+
+      /* Hairlines */
+      --hairline: rgba(247, 239, 226, 0.11);
+
+      /* Strictly neutral vertical elevation shadows */
+      --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48);
+      --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.62);
 
       /* Typography */
-      --font-display: "Noto Serif TC", "Songti TC", "PMingLiU", "STSong", Georgia, serif;
+      --font-serif: "Noto Serif TC", "Songti TC", "PMingLiU", "STSong", Georgia, serif;
       --font-sans: -apple-system, BlinkMacSystemFont, "PingFang HK", "Noto Sans TC", "Hiragino Sans GB", "Microsoft JhengHei", sans-serif;
-      --text-xs: 0.71875rem;  /* 11.5px floor for functional badges/labels */
+      --text-xs: 0.71875rem;  /* 11.5px floor */
       --text-sm: 0.75rem;     /* 12px */
       --text-md: 0.875rem;    /* 14px */
       --text-base: 0.9375rem; /* 15px */
-      --text-lg: 1.0625rem;   /* 17px */
+      --text-lg: 1.125rem;    /* 18px */
 
-      /* 4px spacing scale */
+      /* 4px grid */
       --s-1: 4px;
       --s-2: 8px;
       --s-3: 12px;
@@ -91,9 +106,11 @@
       --s-5: 20px;
       --s-6: 24px;
 
-      /* Motion tokens (Emil Kowalski / Apple fluid curves) */
+      /* Ticket geometry */
+      --stub-w: 80px;
+
+      /* Motion curves */
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-      --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
       --dur-press: 120ms;
       --dur-fast: 180ms;
       --dur-ui: 240ms;
@@ -107,16 +124,15 @@
       display: none !important;
     }
 
-    /* Crafted browser chrome details */
     ::selection {
-      background: rgba(232, 188, 108, 0.28);
-      color: var(--ink-primary);
+      background: rgba(230, 197, 133, 0.28);
+      color: var(--ink-pearl);
     }
 
     html {
       height: 100%;
-      background: var(--bg-base);
-      color: var(--ink-primary);
+      background: var(--bg-velvet);
+      color: var(--ink-pearl);
       font-family: var(--font-sans);
       font-size: 16px;
       line-height: 1.5;
@@ -131,10 +147,10 @@
       margin: 0;
       height: 100dvh;
       overflow: hidden;
-      background: var(--bg-base);
-      color: var(--ink-primary);
+      background: var(--bg-velvet);
+      color: var(--ink-pearl);
       overscroll-behavior: none;
-      caret-color: var(--amber);
+      caret-color: var(--brass);
     }
 
     button, a, input[type="range"] {
@@ -147,35 +163,31 @@
       -webkit-touch-callout: none;
     }
 
-    /* Accessible skip link */
+    :is(button, a, input[type="range"]):focus-visible {
+      outline: 2px solid var(--brass);
+      outline-offset: 2px;
+    }
+
     .skip-link {
       position: fixed;
-      top: 8px;
-      left: 8px;
+      top: var(--s-2);
+      left: var(--s-2);
       z-index: 900;
       padding: var(--s-2) var(--s-3);
-      border-radius: 8px;
-      background: var(--amber);
-      color: var(--amber-ink);
+      border-radius: 6px;
+      background: var(--brass);
+      color: var(--brass-ink);
       font-size: var(--text-sm);
-      font-weight: 600;
+      font-weight: 700;
       text-decoration: none;
-      transform: translateY(-140%);
+      transform: translateY(-160%);
       transition: transform var(--dur-fast) var(--ease-out);
     }
     .skip-link:focus-visible {
       transform: translateY(0);
-      outline: 2px solid var(--ink-primary);
-      outline-offset: 2px;
     }
 
-    /* Unified focus rings */
-    :is(button, a, input[type="range"]):focus-visible {
-      outline: 2px solid var(--amber);
-      outline-offset: 2px;
-    }
-
-    /* Ambient + Lee Tung Ave #7 snowfall canvas */
+    /* Full-screen warm bokeh & #7 crystal snowfall */
     #snow-canvas {
       position: fixed;
       inset: 0;
@@ -183,15 +195,14 @@
       height: 100%;
       pointer-events: none;
       z-index: 60;
-      opacity: 0.92;
+      opacity: 0.94;
       transition: opacity 420ms var(--ease-out);
     }
-
     body.snow-off:not(.snow-burst) #snow-canvas {
       opacity: 0;
     }
 
-    /* Directional winter-frost curtain during #7 climax (no zero-offset glow shadow) */
+    /* Subtle winter frost curtain for Lee Tung Ave 21:00 */
     #frost-veil {
       position: fixed;
       inset: 0;
@@ -199,16 +210,15 @@
       z-index: 55;
       opacity: 0;
       background:
-        linear-gradient(180deg, rgba(164, 214, 255, 0.14) 0%, rgba(164, 214, 255, 0.03) 34%, transparent 64%),
-        linear-gradient(0deg, rgba(132, 194, 245, 0.12) 0%, transparent 28%);
-      transition: opacity 550ms var(--ease-out);
+        linear-gradient(180deg, rgba(196, 224, 246, 0.14) 0%, rgba(196, 224, 246, 0.03) 34%, transparent 66%),
+        linear-gradient(0deg, rgba(145, 198, 238, 0.14) 0%, transparent 26%);
+      transition: opacity 560ms var(--ease-out);
     }
-
     body.snow-burst #frost-veil {
       opacity: 1;
     }
 
-    /* App Shell */
+    /* Shell */
     .app-shell {
       position: relative;
       display: flex;
@@ -219,7 +229,7 @@
       z-index: 1;
     }
 
-    /* Header: quiet midnight panel with restrained tungsten fairy-light garland */
+    /* Keepsake Mobile Top Header with teardrop Edison bulbs */
     .app-header {
       position: relative;
       flex: 0 0 auto;
@@ -227,42 +237,40 @@
       align-items: center;
       justify-content: space-between;
       gap: var(--s-3);
-      padding: calc(var(--s-2) + env(safe-area-inset-top, 0px)) max(var(--s-4), env(safe-area-inset-right, 0px)) var(--s-2) max(var(--s-4), env(safe-area-inset-left, 0px));
-      min-height: calc(56px + env(safe-area-inset-top, 0px));
-      background: var(--bg-panel);
-      border-bottom: 1px solid var(--border-hairline);
+      padding: calc(10px + env(safe-area-inset-top, 0px)) max(var(--s-4), env(safe-area-inset-right, 0px)) 10px max(var(--s-4), env(safe-area-inset-left, 0px));
+      min-height: calc(58px + env(safe-area-inset-top, 0px));
+      background: var(--bg-sheet);
+      border-bottom: 1px solid var(--brass-line);
       z-index: 30;
     }
 
+    /* Teardrop vintage tungsten filament garland */
     .garland-svg {
       position: absolute;
       left: 0;
       right: 0;
       top: calc(env(safe-area-inset-top, 0px) - 2px);
       width: 100%;
-      height: 20px;
+      height: 22px;
       pointer-events: none;
-      opacity: 0.9;
+      opacity: 0.92;
       overflow: visible;
     }
 
     .bulb {
       transform-box: fill-box;
-      transform-origin: center;
+      transform-origin: center top;
     }
 
     @media (prefers-reduced-motion: no-preference) {
-      .bulb {
-        animation: bulb-shimmer 5.2s ease-in-out infinite;
-      }
-      .bulb.b2 { animation-delay: -1.4s; animation-duration: 6.1s; }
-      .bulb.b3 { animation-delay: -2.9s; animation-duration: 4.5s; }
-      .bulb.b4 { animation-delay: -0.9s; animation-duration: 6.8s; }
+      .bulb { animation: edison-warm 5.4s ease-in-out infinite; }
+      .bulb.b2 { animation-delay: -1.6s; animation-duration: 6.2s; }
+      .bulb.b3 { animation-delay: -3.1s; animation-duration: 4.8s; }
     }
 
-    @keyframes bulb-shimmer {
+    @keyframes edison-warm {
       0%, 100% { opacity: 0.94; }
-      50% { opacity: 0.48; }
+      50% { opacity: 0.56; }
     }
 
     .brand {
@@ -274,10 +282,18 @@
       z-index: 2;
     }
 
-    .brand-tree {
-      flex: 0 0 26px;
-      width: 26px;
-      height: 30px;
+    /* Crimson wax-seal emblem holding crisp gold pine silhouette */
+    .wax-seal {
+      flex: 0 0 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--crimson);
+      border: 1.5px solid var(--brass);
+      box-shadow: var(--shadow-sm);
     }
 
     .brand-copy {
@@ -286,12 +302,11 @@
 
     .brand-title {
       margin: 0;
-      font-family: var(--font-display);
+      font-family: var(--font-serif);
       font-size: var(--text-lg);
       font-weight: 700;
       line-height: 1.2;
-      letter-spacing: -0.01em;
-      color: var(--ink-primary);
+      color: var(--ink-pearl);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -301,7 +316,7 @@
       margin: 2px 0 0;
       font-size: var(--text-sm);
       line-height: 1.25;
-      color: var(--ink-muted);
+      color: var(--brass);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       overflow: hidden;
@@ -322,10 +337,10 @@
       align-items: center;
       gap: 6px;
       padding: var(--s-1) var(--s-2);
-      border-radius: 8px;
-      border: 1px solid var(--border-hairline);
-      background: rgba(244, 239, 230, 0.04);
-      color: var(--ink-secondary);
+      border-radius: 6px;
+      border: 1px solid var(--brass-line);
+      background: var(--brass-soft);
+      color: var(--brass-bright);
       font-size: var(--text-xs);
       font-weight: 500;
       line-height: 1.3;
@@ -334,32 +349,21 @@
     }
 
     .status-chip.is-live-day {
-      border-color: var(--border-live);
+      border-color: var(--live-line);
       background: var(--live-soft);
-      color: #a4f1cc;
+      color: #a9f4cf;
     }
 
     .status-dot {
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: var(--amber);
+      background: var(--brass);
       flex: 0 0 auto;
     }
 
     .status-chip.is-live-day .status-dot {
       background: var(--live);
-    }
-
-    @media (prefers-reduced-motion: no-preference) {
-      .status-chip.is-live-day .status-dot {
-        animation: live-dot-fade 2.4s ease-in-out infinite;
-      }
-    }
-
-    @keyframes live-dot-fade {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.35; }
     }
 
     .icon-btn {
@@ -370,10 +374,10 @@
       width: 36px;
       height: 36px;
       padding: 0;
-      border-radius: 10px;
-      border: 1px solid var(--border-hairline);
-      background: var(--surface-card);
-      color: var(--ink-secondary);
+      border-radius: 8px;
+      border: 1px solid var(--brass-line);
+      background: var(--surface-ticket);
+      color: var(--ink-cream);
       cursor: pointer;
       transition:
         transform var(--dur-press) var(--ease-out),
@@ -381,25 +385,21 @@
         border-color var(--dur-fast) var(--ease-out),
         color var(--dur-fast) var(--ease-out);
     }
-
-    /* >= 44px touch target without bloating header */
     .icon-btn::after {
       content: "";
       position: absolute;
       inset: -4px;
     }
-
     .icon-btn:active {
       transform: scale(0.96);
     }
-
     .icon-btn[aria-pressed="true"] {
-      border-color: var(--border-frost);
+      border-color: var(--frost-line);
       background: var(--frost-soft);
       color: var(--frost);
     }
 
-    /* Workspace: Mobile vertical split (Map -> Playback Dock -> Timeline) */
+    /* Workspace: Mobile vertical split (Map top, Dock middle, Ticket list bottom) */
     .workspace {
       position: relative;
       flex: 1 1 auto;
@@ -413,11 +413,11 @@
     .map-pane {
       position: relative;
       flex: 0 0 44dvh;
-      min-height: 248px;
-      max-height: 460px;
+      min-height: 244px;
+      max-height: 452px;
       width: 100%;
-      background: #070b10;
-      border-bottom: 1px solid var(--border-hairline);
+      background: #10080b;
+      border-bottom: 1px solid var(--brass-line);
       overflow: hidden;
     }
 
@@ -426,44 +426,41 @@
       inset: 0;
       width: 100%;
       height: 100%;
-      background: #070b10;
+      background: #10080b;
       z-index: 1;
     }
 
-    /* Velvet midnight tint over Esri Dark Gray Canvas tiles */
+    /* Warm burgundy-sepia midnight tint so Victoria Harbour looks like antique velvet & bronze */
     .leaflet-tile-pane {
-      filter: brightness(0.76) contrast(1.16);
+      filter: brightness(0.78) contrast(1.22) sepia(0.36) hue-rotate(-34deg) saturate(1.12);
     }
     .leaflet-tile-pane.osm-fallback {
-      filter: invert(93%) hue-rotate(190deg) brightness(84%) contrast(96%) saturate(0.65);
+      filter: invert(93%) hue-rotate(170deg) sepia(0.28) brightness(80%) contrast(1.06);
     }
 
-    /* Quiet directional edge fade (no heavy chromatic box-shadow halo) */
     .map-scrim {
       position: absolute;
       inset: 0;
       pointer-events: none;
       z-index: 400;
       background:
-        linear-gradient(180deg, rgba(9, 14, 20, 0.42) 0%, transparent 14%, transparent 82%, rgba(9, 14, 20, 0.6) 100%);
+        linear-gradient(180deg, rgba(18, 9, 13, 0.48) 0%, transparent 16%, transparent 80%, rgba(18, 9, 13, 0.68) 100%);
       transition: background 500ms var(--ease-out);
     }
-
     body.snow-burst .map-scrim {
       background:
-        linear-gradient(180deg, rgba(16, 36, 56, 0.45) 0%, transparent 20%, transparent 78%, rgba(16, 36, 56, 0.56) 100%);
+        linear-gradient(180deg, rgba(17, 30, 44, 0.5) 0%, transparent 20%, transparent 78%, rgba(17, 30, 44, 0.64) 100%);
     }
 
-    /* Sleek translucent Leaflet zoom controls (floating chrome) */
+    /* Brass-framed floating Leaflet controls */
     .leaflet-control-zoom {
-      border: 1px solid rgba(244, 239, 230, 0.14) !important;
-      border-radius: 10px !important;
+      border: 1px solid var(--brass-line) !important;
+      border-radius: 8px !important;
       overflow: hidden;
       box-shadow: var(--shadow-md) !important;
       margin-top: var(--s-3) !important;
       margin-right: var(--s-3) !important;
     }
-
     .leaflet-control-zoom a {
       width: 36px !important;
       height: 36px !important;
@@ -471,34 +468,29 @@
       background: var(--surface-float) !important;
       -webkit-backdrop-filter: blur(14px) saturate(140%);
       backdrop-filter: blur(14px) saturate(140%);
-      color: var(--ink-primary) !important;
-      border-bottom: 1px solid var(--border-hairline) !important;
+      color: var(--brass) !important;
+      border-bottom: 1px solid var(--brass-line) !important;
       font-size: 16px !important;
-      font-weight: 500 !important;
+      font-family: var(--font-serif) !important;
       transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
     }
-    .leaflet-control-zoom a:last-child {
-      border-bottom: none !important;
-    }
-    .leaflet-control-zoom a:active {
-      background: var(--surface-card-active) !important;
-      color: var(--amber) !important;
-    }
+    .leaflet-control-zoom a:last-child { border-bottom: none !important; }
+    .leaflet-control-zoom a:active { background: var(--surface-ticket-active) !important; }
 
     .leaflet-control-attribution {
-      background: rgba(9, 14, 20, 0.78) !important;
-      color: rgba(201, 210, 220, 0.76) !important;
+      background: rgba(18, 9, 13, 0.8) !important;
+      color: rgba(217, 200, 192, 0.78) !important;
       font-size: 10px !important;
       line-height: 1.4 !important;
       padding: 2px 8px !important;
       border-top-left-radius: 6px;
     }
     .leaflet-control-attribution a {
-      color: var(--amber) !important;
+      color: var(--brass) !important;
       text-underline-offset: 2px;
     }
 
-    /* Floating map legend & actions (translucent material with top specular edge) */
+    /* Map Legend & Floating Pills */
     .map-legend {
       position: absolute;
       left: max(var(--s-3), env(safe-area-inset-left, 0px));
@@ -508,16 +500,15 @@
       align-items: center;
       gap: var(--s-3);
       padding: 6px var(--s-3);
-      border-radius: 10px;
+      border-radius: 8px;
       background: var(--surface-float);
       -webkit-backdrop-filter: blur(14px) saturate(140%);
       backdrop-filter: blur(14px) saturate(140%);
-      border: 1px solid rgba(244, 239, 230, 0.14);
-      border-top-color: rgba(244, 239, 230, 0.24);
+      border: 1px solid var(--brass-line);
       box-shadow: var(--shadow-md);
       font-size: var(--text-xs);
       line-height: 1.25;
-      color: var(--ink-secondary);
+      color: var(--ink-cream);
       pointer-events: none;
     }
 
@@ -527,13 +518,11 @@
       gap: 6px;
       white-space: nowrap;
     }
-
     .legend-dash {
       width: 18px;
       height: 0;
-      border-top: 2px dashed var(--amber);
+      border-top: 2px dashed var(--brass);
     }
-
     .legend-solid {
       width: 18px;
       height: 0;
@@ -557,13 +546,12 @@
       gap: 6px;
       height: 36px;
       padding: 0 var(--s-3);
-      border-radius: 10px;
+      border-radius: 8px;
       background: var(--surface-float);
       -webkit-backdrop-filter: blur(14px) saturate(140%);
       backdrop-filter: blur(14px) saturate(140%);
-      border: 1px solid rgba(244, 239, 230, 0.14);
-      border-top-color: rgba(244, 239, 230, 0.24);
-      color: var(--ink-primary);
+      border: 1px solid var(--brass-line);
+      color: var(--ink-pearl);
       font-family: inherit;
       font-size: var(--text-xs);
       font-weight: 500;
@@ -576,36 +564,30 @@
         border-color var(--dur-fast) var(--ease-out),
         color var(--dur-fast) var(--ease-out);
     }
-
-    .map-pill-btn:active {
-      transform: scale(0.96);
+    .map-pill-btn:active { transform: scale(0.96); }
+    .map-pill-btn.is-brass {
+      border-color: var(--brass-strong);
+      background: rgba(58, 22, 30, 0.92);
+      color: var(--brass-bright);
     }
 
-    .map-pill-btn.is-amber {
-      border-color: var(--border-strong);
-      background: rgba(34, 28, 18, 0.9);
-      color: var(--amber-bright);
-    }
-
-    /* Playback live stop banner (materializes smoothly with blur crossfade) */
+    /* Playback Toast Banner — styled like a gilded velvet ticket stub */
     .play-toast {
       position: absolute;
       top: var(--s-3);
       left: max(var(--s-3), env(safe-area-inset-left, 0px));
       right: 56px;
-      max-width: 344px;
+      max-width: 348px;
       z-index: 460;
       display: flex;
-      align-items: flex-start;
-      gap: var(--s-3);
-      padding: 10px var(--s-3);
-      border-radius: 14px;
-      background: rgba(14, 20, 28, 0.9);
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
-      backdrop-filter: blur(18px) saturate(150%);
-      border: 1px solid var(--border-strong);
-      border-top-color: rgba(244, 210, 143, 0.56);
+      align-items: stretch;
+      border-radius: 10px;
+      background: rgba(25, 13, 18, 0.93);
+      -webkit-backdrop-filter: blur(18px) saturate(145%);
+      backdrop-filter: blur(18px) saturate(145%);
+      border: 1px solid var(--brass-strong);
       box-shadow: var(--shadow-lg);
+      overflow: hidden;
       opacity: 0;
       transform: translateY(-6px) scale(0.97);
       transform-origin: top left;
@@ -628,38 +610,39 @@
     }
 
     .play-toast.is-snow {
-      background: rgba(15, 31, 48, 0.92);
-      border-color: var(--border-frost-strong);
+      background: var(--surface-float-frost);
+      border-color: var(--frost-strong);
     }
 
     .play-toast.is-mtr {
-      border-color: rgba(103, 180, 245, 0.52);
+      border-color: rgba(114, 200, 212, 0.62);
     }
 
     .play-toast-badge {
-      flex: 0 0 28px;
+      flex: 0 0 40px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
-      background: var(--amber-soft);
-      color: var(--amber);
+      background: var(--brass-soft);
+      border-right: 1px dashed var(--brass-line);
+      color: var(--brass);
     }
 
     .play-toast.is-snow .play-toast-badge {
       background: var(--frost-soft);
+      border-right-color: var(--frost-line);
       color: var(--frost);
     }
 
     .play-toast.is-mtr .play-toast-badge {
       background: var(--mtr-soft);
+      border-right-color: rgba(114, 200, 212, 0.35);
       color: var(--mtr);
     }
 
     .play-toast-body {
       min-width: 0;
+      padding: var(--s-2) var(--s-3);
       transition: opacity 150ms var(--ease-out), filter 150ms var(--ease-out);
     }
 
@@ -670,20 +653,15 @@
 
     .play-toast-time {
       display: block;
+      font-family: var(--font-serif);
       font-size: var(--text-xs);
-      font-weight: 600;
+      font-weight: 700;
       line-height: 1.25;
-      color: var(--amber);
+      color: var(--brass);
       font-variant-numeric: tabular-nums;
     }
-
-    .play-toast.is-snow .play-toast-time {
-      color: var(--frost);
-    }
-
-    .play-toast.is-mtr .play-toast-time {
-      color: var(--mtr);
-    }
+    .play-toast.is-snow .play-toast-time { color: var(--frost); }
+    .play-toast.is-mtr .play-toast-time { color: var(--mtr); }
 
     .play-toast-title {
       display: block;
@@ -691,21 +669,22 @@
       font-size: var(--text-sm);
       font-weight: 600;
       line-height: 1.35;
-      color: var(--ink-primary);
+      color: var(--ink-pearl);
     }
 
-    /* Playback Control Dock */
+    /* Playback Control Ribbon */
     .playback-dock {
       flex: 0 0 auto;
       display: flex;
       align-items: center;
       gap: var(--s-2);
       padding: var(--s-2) max(var(--s-3), env(safe-area-inset-right, 0px)) var(--s-2) max(var(--s-3), env(safe-area-inset-left, 0px));
-      background: var(--bg-panel);
-      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-sheet);
+      border-bottom: 1px solid var(--brass-line);
       z-index: 25;
     }
 
+    /* Primary Antique Brass Play Button */
     .play-btn {
       flex: 0 0 auto;
       display: inline-flex;
@@ -714,11 +693,11 @@
       gap: 6px;
       height: 40px;
       padding: 0 var(--s-3);
-      border-radius: 10px;
-      border: 1px solid rgba(255, 232, 184, 0.35);
-      background: var(--amber);
-      color: var(--amber-ink);
-      font-family: inherit;
+      border-radius: 8px;
+      border: 1px solid rgba(245, 223, 176, 0.55);
+      background: var(--brass);
+      color: var(--brass-ink);
+      font-family: var(--font-serif);
       font-size: var(--text-md);
       font-weight: 700;
       line-height: 1;
@@ -731,15 +710,11 @@
         color var(--dur-fast) var(--ease-out);
       white-space: nowrap;
     }
-
-    .play-btn:active {
-      transform: scale(0.96);
-    }
-
+    .play-btn:active { transform: scale(0.96); }
     .play-btn.is-playing {
-      background: var(--surface-card-active);
-      color: var(--amber-bright);
-      border-color: var(--border-strong);
+      background: var(--crimson);
+      color: var(--ink-pearl);
+      border-color: var(--brass);
     }
 
     .progress-wrap {
@@ -757,7 +732,7 @@
       gap: var(--s-2);
       font-size: var(--text-sm);
       line-height: 1.2;
-      color: var(--ink-muted);
+      color: var(--ink-rose-muted);
       font-variant-numeric: tabular-nums;
     }
 
@@ -765,7 +740,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: var(--ink-secondary);
+      color: var(--ink-cream);
     }
 
     .progress-slider {
@@ -783,13 +758,12 @@
       border-radius: 999px;
       background: linear-gradient(
         90deg,
-        var(--amber) 0%,
-        var(--amber) var(--pct, 0%),
-        rgba(244, 239, 230, 0.16) var(--pct, 0%),
-        rgba(244, 239, 230, 0.16) 100%
+        var(--brass) 0%,
+        var(--brass) var(--pct, 0%),
+        rgba(247, 239, 226, 0.16) var(--pct, 0%),
+        rgba(247, 239, 226, 0.16) 100%
       );
     }
-
     .progress-slider::-webkit-slider-thumb {
       -webkit-appearance: none;
       appearance: none;
@@ -797,35 +771,29 @@
       height: 14px;
       margin-top: -5px;
       border-radius: 50%;
-      background: var(--ink-primary);
-      border: 2px solid var(--amber);
+      background: var(--crimson);
+      border: 2px solid var(--brass-bright);
       box-shadow: var(--shadow-sm);
       transition: transform var(--dur-press) var(--ease-out);
     }
-
-    .progress-slider:active::-webkit-slider-thumb {
-      transform: scale(1.18);
-    }
+    .progress-slider:active::-webkit-slider-thumb { transform: scale(1.18); }
 
     .progress-slider::-moz-range-track {
       height: 4px;
       border-radius: 999px;
-      background: rgba(244, 239, 230, 0.16);
+      background: rgba(247, 239, 226, 0.16);
     }
-
     .progress-slider::-moz-range-progress {
       height: 4px;
       border-radius: 999px;
-      background: var(--amber);
+      background: var(--brass);
     }
-
     .progress-slider::-moz-range-thumb {
       width: 12px;
       height: 12px;
       border-radius: 50%;
-      background: var(--ink-primary);
-      border: 2px solid var(--amber);
-      box-shadow: var(--shadow-sm);
+      background: var(--crimson);
+      border: 2px solid var(--brass-bright);
     }
 
     .dock-controls {
@@ -843,10 +811,10 @@
       min-width: 34px;
       height: 36px;
       padding: 0 var(--s-2);
-      border-radius: 10px;
-      border: 1px solid var(--border-hairline);
-      background: var(--surface-card);
-      color: var(--ink-secondary);
+      border-radius: 8px;
+      border: 1px solid var(--brass-line);
+      background: var(--surface-ticket);
+      color: var(--ink-cream);
       font-family: inherit;
       font-size: var(--text-xs);
       font-weight: 600;
@@ -859,24 +827,19 @@
         background-color var(--dur-fast) var(--ease-out),
         color var(--dur-fast) var(--ease-out);
     }
-
     .dock-chip::after {
       content: "";
       position: absolute;
       inset: -4px -2px;
     }
-
-    .dock-chip:active {
-      transform: scale(0.96);
-    }
-
+    .dock-chip:active { transform: scale(0.96); }
     .dock-chip.is-active {
-      border-color: var(--border-strong);
-      color: var(--amber-bright);
-      background: var(--amber-soft);
+      border-color: var(--brass-strong);
+      background: var(--crimson-soft);
+      color: var(--brass-bright);
     }
 
-    /* Timeline Pane with refined custom scrollbar & subtle top scroll-edge mask */
+    /* Ticket Deck Pane */
     .timeline-pane {
       position: relative;
       flex: 1 1 auto;
@@ -886,232 +849,214 @@
       -webkit-overflow-scrolling: touch;
       scroll-padding-top: var(--s-4);
       padding: var(--s-4) max(var(--s-4), env(safe-area-inset-right, 0px)) calc(var(--s-6) + env(safe-area-inset-bottom, 0px)) max(var(--s-4), env(safe-area-inset-left, 0px));
-      background: var(--bg-base);
+      background: var(--bg-velvet);
       scrollbar-width: thin;
-      scrollbar-color: rgba(232, 188, 108, 0.28) transparent;
+      scrollbar-color: rgba(230, 197, 133, 0.3) transparent;
       -webkit-mask-image: linear-gradient(180deg, transparent 0px, #000 14px, #000 100%);
       mask-image: linear-gradient(180deg, transparent 0px, #000 14px, #000 100%);
     }
-
-    .timeline-pane::-webkit-scrollbar {
-      width: 6px;
-    }
-    .timeline-pane::-webkit-scrollbar-track {
-      background: transparent;
-    }
+    .timeline-pane::-webkit-scrollbar { width: 6px; }
+    .timeline-pane::-webkit-scrollbar-track { background: transparent; }
     .timeline-pane::-webkit-scrollbar-thumb {
-      background: rgba(232, 188, 108, 0.26);
+      background: rgba(230, 197, 133, 0.28);
       border-radius: 999px;
     }
 
-    .timeline-intro {
+    /* Keepsake Sheet Header with brass corner brackets */
+    .sheet-banner {
+      position: relative;
       display: flex;
       align-items: baseline;
       justify-content: space-between;
       gap: var(--s-2);
-      margin: 0 2px var(--s-3);
       flex-wrap: wrap;
+      margin: 0 0 var(--s-3);
+      padding: 0 0 var(--s-2);
+      border-bottom: 1px dashed var(--brass-line);
     }
 
-    .timeline-heading {
+    .sheet-title {
       margin: 0;
-      font-family: var(--font-display);
-      font-size: 1rem;
+      font-family: var(--font-serif);
+      font-size: 1.0625rem;
       font-weight: 700;
       line-height: 1.3;
-      color: var(--ink-primary);
-      text-wrap: balance;
+      color: var(--ink-pearl);
     }
 
-    .timeline-summary {
+    .sheet-meta {
       margin: 0;
       font-size: var(--text-sm);
       line-height: 1.3;
-      color: var(--ink-muted);
+      color: var(--brass);
       font-variant-numeric: tabular-nums;
     }
 
+    /* Ticket Deck List */
     .timeline-list {
-      position: relative;
       list-style: none;
       margin: 0;
       padding: 0;
       display: flex;
       flex-direction: column;
       gap: var(--s-3);
-      --rail-progress: 0%;
-    }
-
-    /* Base vertical track */
-    .timeline-list::before {
-      content: "";
-      position: absolute;
-      left: 13px;
-      top: 24px;
-      bottom: 24px;
-      width: 2px;
-      background: rgba(244, 239, 230, 0.12);
-      border-radius: 999px;
-      pointer-events: none;
-    }
-
-    /* Active filled rail progress */
-    .timeline-rail-fill {
-      position: absolute;
-      left: 13px;
-      top: 24px;
-      width: 2px;
-      height: calc((100% - 48px) * var(--rail-progress, 0));
-      background: var(--amber);
-      border-radius: 999px;
-      pointer-events: none;
-      transition: height var(--dur-ui) var(--ease-out);
     }
 
     .timeline-item {
       position: relative;
-      display: grid;
-      grid-template-columns: 28px minmax(0, 1fr);
-      gap: var(--s-3);
-      align-items: stretch;
     }
 
-    /* One calm staggered entrance on load (only under motion allowed) */
     @media (prefers-reduced-motion: no-preference) {
       .timeline-item {
-        animation: item-enter 320ms var(--ease-out) both;
+        animation: ticket-enter 320ms var(--ease-out) both;
       }
-      .timeline-item:nth-child(2) { animation-delay: 0ms; }
-      .timeline-item:nth-child(3) { animation-delay: 40ms; }
-      .timeline-item:nth-child(4) { animation-delay: 75ms; }
-      .timeline-item:nth-child(5) { animation-delay: 110ms; }
-      .timeline-item:nth-child(6) { animation-delay: 140ms; }
-      .timeline-item:nth-child(7) { animation-delay: 165ms; }
-      .timeline-item:nth-child(8) { animation-delay: 190ms; }
-      .timeline-item:nth-child(9) { animation-delay: 215ms; }
+      .timeline-item:nth-child(2) { animation-delay: 40ms; }
+      .timeline-item:nth-child(3) { animation-delay: 75ms; }
+      .timeline-item:nth-child(4) { animation-delay: 110ms; }
+      .timeline-item:nth-child(5) { animation-delay: 140ms; }
+      .timeline-item:nth-child(6) { animation-delay: 165ms; }
+      .timeline-item:nth-child(7) { animation-delay: 190ms; }
+      .timeline-item:nth-child(8) { animation-delay: 215ms; }
     }
 
-    @keyframes item-enter {
-      from {
-        opacity: 0;
-        transform: translateY(8px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
+    @keyframes ticket-enter {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
     }
 
-    .rail-node-wrap {
+    /* Perforated Velvet Ticket Card (TRUE transparent semicircular notches!) */
+    .ticket {
       position: relative;
-      display: flex;
-      justify-content: center;
-      padding-top: var(--s-4);
-      z-index: 2;
-    }
-
-    .rail-node {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: var(--bg-base);
-      border: 1.5px solid rgba(244, 239, 230, 0.24);
-      color: var(--ink-secondary);
-      font-size: var(--text-xs);
-      font-weight: 600;
-      line-height: 1;
-      font-variant-numeric: tabular-nums;
-      transition:
-        transform var(--dur-ui) var(--ease-out),
-        border-color var(--dur-fast) var(--ease-out),
-        background-color var(--dur-fast) var(--ease-out),
-        color var(--dur-fast) var(--ease-out);
-    }
-
-    .timeline-item.is-selected .rail-node {
-      background: var(--amber);
-      border-color: var(--amber-bright);
-      color: var(--amber-ink);
-      transform: scale(1.08);
-    }
-
-    .timeline-item.is-climax .rail-node {
-      border-color: var(--border-frost);
-      color: var(--frost);
-      background: var(--surface-frost);
-    }
-
-    .timeline-item.is-climax.is-selected .rail-node {
-      background: var(--frost);
-      border-color: var(--ink-primary);
-      color: #0b1b2b;
-    }
-
-    .timeline-item.is-live .rail-node {
-      border-color: var(--live);
-      color: #a4f1cc;
-      background: rgba(16, 40, 31, 0.9);
-    }
-
-    /* Card surface: single border elevation (no ghost card shadow + border combo) */
-    .timeline-card {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      border-radius: 16px;
-      background: var(--surface-card);
-      border: 1px solid var(--border-hairline);
+      display: grid;
+      grid-template-columns: var(--stub-w) minmax(0, 1fr);
+      border-radius: 12px;
+      background: var(--surface-ticket);
+      border: 1px solid var(--hairline);
+      -webkit-mask:
+        radial-gradient(circle 6px at var(--stub-w) 0, transparent 96%, #000) top / 100% 52% no-repeat,
+        radial-gradient(circle 6px at var(--stub-w) 100%, transparent 96%, #000) bottom / 100% 52% no-repeat;
+      mask:
+        radial-gradient(circle 6px at var(--stub-w) 0, transparent 96%, #000) top / 100% 52% no-repeat,
+        radial-gradient(circle 6px at var(--stub-w) 100%, transparent 96%, #000) bottom / 100% 52% no-repeat;
       transition:
         background-color var(--dur-fast) var(--ease-out),
         border-color var(--dur-fast) var(--ease-out),
         opacity var(--dur-fast) var(--ease-out);
     }
 
-    .timeline-item.is-past:not(.is-selected) .timeline-card {
-      opacity: 0.58;
+    .timeline-item.is-past:not(.is-selected) .ticket {
+      opacity: 0.56;
     }
 
-    .timeline-item.is-selected .timeline-card {
-      background: var(--surface-card-active);
-      border-color: var(--border-strong);
+    .timeline-item.is-selected .ticket {
+      background: var(--surface-ticket-active);
+      border-color: var(--brass-strong);
     }
 
-    /* #7 Lee Tung Ave 21:00 Snow Climax moment */
-    .timeline-item.is-climax .timeline-card {
+    /* #7 Lee Tung Ave Collector's Snow Ticket */
+    .timeline-item.is-climax .ticket {
       background: var(--surface-frost);
-      border-color: var(--border-frost);
+      border-color: var(--frost-line);
     }
-
-    .timeline-item.is-climax.is-selected .timeline-card {
+    .timeline-item.is-climax.is-selected .ticket {
       background: var(--surface-frost-active);
-      border-color: var(--border-frost-strong);
+      border-color: var(--frost-strong);
     }
 
-    /* #8 Finale subtle evergreen tone */
-    .timeline-item.is-finale .timeline-card {
-      background: #121d1c;
-      background: oklch(0.228 0.022 185);
-      border-color: rgba(232, 188, 108, 0.24);
+    /* #8 Finale Grand Evergreen Ticket */
+    .timeline-item.is-finale .ticket {
+      background: var(--surface-pine);
+      border-color: var(--brass-line);
+    }
+    .timeline-item.is-finale.is-selected .ticket {
+      border-color: var(--brass-strong);
     }
 
-    .timeline-item.is-finale.is-selected .timeline-card {
-      border-color: var(--border-strong);
+    .timeline-item.is-live .ticket {
+      border-color: var(--live-line);
     }
 
-    .timeline-item.is-live .timeline-card {
-      border-color: var(--border-live);
+    /* Left Time Stub */
+    .ticket-stub {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: var(--s-3) var(--s-2);
+      border: 0;
+      border-right: 1px dashed var(--brass-line);
+      background: rgba(0, 0, 0, 0.16);
+      color: var(--brass);
+      font-family: var(--font-serif);
+      text-align: center;
+      cursor: pointer;
+      border-radius: 11px 0 0 11px;
+      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
     }
 
-    /* Native button inside article so <a> in footer is never nested inside <button> */
-    .card-hit {
+    .timeline-item.is-climax .ticket-stub {
+      border-right-color: var(--frost-line);
+      color: var(--frost);
+    }
+
+    .timeline-item.is-selected .ticket-stub {
+      background: var(--brass-soft);
+      color: var(--brass-bright);
+    }
+    .timeline-item.is-climax.is-selected .ticket-stub {
+      background: var(--frost-soft);
+      color: var(--frost);
+    }
+
+    .stub-no {
+      font-family: var(--font-sans);
+      font-size: var(--text-xs);
+      font-weight: 600;
+      line-height: 1;
+      color: var(--ink-rose-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .timeline-item.is-climax .stub-no { color: #b9d5ea; }
+    .timeline-item.is-selected .stub-no { color: var(--brass-bright); }
+    .timeline-item.is-climax.is-selected .stub-no { color: var(--frost); }
+
+    .stub-start {
+      font-size: 1.0625rem;
+      font-weight: 700;
+      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stub-end {
+      font-family: var(--font-sans);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      line-height: 1.1;
+      color: var(--ink-rose-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .timeline-item.is-climax .stub-end { color: #b9d5ea; }
+
+    .stub-icon {
+      margin-top: 4px;
+      opacity: 0.9;
+    }
+
+    /* Right Ticket Body */
+    .ticket-main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .ticket-hit {
       display: block;
       width: 100%;
-      padding: var(--s-4) var(--s-4) var(--s-3);
+      padding: var(--s-3) var(--s-4) var(--s-2);
       border: 0;
-      border-radius: 15px 15px 0 0;
+      border-radius: 0 11px 0 0;
       background: transparent;
       color: inherit;
       font-family: inherit;
@@ -1121,29 +1066,16 @@
       -webkit-user-select: text;
       transition: transform var(--dur-press) var(--ease-out);
     }
-
-    .card-hit:active {
+    .ticket-hit:active {
       transform: scale(0.99);
     }
 
-    .card-meta-row {
+    .ticket-badges {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 6px var(--s-2);
-      margin-bottom: var(--s-2);
-    }
-
-    .card-time {
-      font-size: var(--text-sm);
-      font-weight: 700;
-      line-height: 1.25;
-      color: var(--amber);
-      font-variant-numeric: tabular-nums;
-    }
-
-    .timeline-item.is-climax .card-time {
-      color: var(--frost);
+      gap: 6px;
+      margin-bottom: 6px;
     }
 
     .badge {
@@ -1151,174 +1083,200 @@
       align-items: center;
       gap: 4px;
       padding: 2px var(--s-2);
-      border-radius: 8px;
+      border-radius: 6px;
       font-size: var(--text-xs);
       font-weight: 500;
       line-height: 1.3;
       white-space: nowrap;
     }
-
     .badge-walk {
-      background: var(--amber-soft);
-      color: #f0cf91;
+      background: var(--brass-soft);
+      color: var(--brass-bright);
     }
-
     .badge-mtr {
       background: var(--mtr-soft);
-      color: #97cdf9;
+      color: #a4e3ec;
     }
-
     .badge-climax {
       background: var(--frost-soft);
-      color: #d9efff;
+      color: var(--frost);
     }
-
     .badge-live {
       background: var(--live-soft);
-      color: #a4f1cc;
+      color: #a9f4cf;
       font-variant-numeric: tabular-nums;
     }
-
     .badge-next {
-      background: var(--amber-soft);
-      color: var(--amber-bright);
+      background: var(--crimson-soft);
+      color: #f6bec4;
     }
 
-    .card-title-row {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: var(--s-3);
-    }
-
-    .card-title {
+    .ticket-title {
       margin: 0;
+      font-family: var(--font-serif);
       font-size: var(--text-base);
-      font-weight: 600;
+      font-weight: 700;
       line-height: 1.42;
-      color: var(--ink-primary);
+      color: var(--ink-pearl);
       text-wrap: balance;
       line-break: strict;
     }
 
-    .card-detail {
+    .ticket-detail {
       margin: 6px 0 0;
       font-size: var(--text-md);
-      line-height: 1.6;
-      color: var(--ink-secondary);
+      line-height: 1.58;
+      color: var(--ink-cream);
       text-wrap: pretty;
       line-break: strict;
     }
-
-    .timeline-item.is-climax .card-detail {
-      color: #cae0f2;
+    .timeline-item.is-climax .ticket-detail {
+      color: #cde2f2;
     }
 
-    .card-footer-row {
+    /* Grand Finale Brass-Foil Tree Illustration framed inside #8 */
+    .finale-frame {
+      margin: var(--s-3) var(--s-4) var(--s-1);
+      padding: var(--s-3) var(--s-3);
+      border-radius: 8px;
+      border: 1px solid var(--brass-line);
+      background: rgba(9, 21, 17, 0.56);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--s-3);
+    }
+    .finale-tree {
+      flex: 0 0 48px;
+      width: 48px;
+      height: 60px;
+    }
+    .finale-caption {
+      font-family: var(--font-serif);
+      font-size: var(--text-sm);
+      line-height: 1.55;
+      color: var(--brass-bright);
+    }
+    .finale-caption span {
+      display: block;
+      font-family: var(--font-sans);
+      font-size: var(--text-xs);
+      color: var(--ink-cream);
+      margin-top: 2px;
+    }
+
+    .ticket-footer {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: var(--s-2);
       margin: 0 var(--s-4);
       padding: var(--s-2) 0 var(--s-3);
-      border-top: 1px solid rgba(244, 239, 230, 0.07);
+      border-top: 1px solid rgba(247, 239, 226, 0.08);
       font-size: var(--text-sm);
       line-height: 1.3;
-      color: var(--ink-muted);
+      color: var(--ink-rose-muted);
     }
 
-    .card-place {
+    .ticket-place {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      color: var(--ink-muted);
       min-width: 0;
     }
 
-    .card-gmaps {
+    .ticket-gmaps {
       flex: 0 0 auto;
       display: inline-flex;
       align-items: center;
       min-height: 28px;
-      color: var(--amber);
+      color: var(--brass);
       font-weight: 500;
       text-decoration: underline;
-      text-decoration-color: rgba(232, 188, 108, 0.45);
+      text-decoration-color: rgba(230, 197, 133, 0.5);
       text-underline-offset: 3px;
       white-space: nowrap;
     }
 
-    .finale-tree {
-      flex: 0 0 46px;
-      width: 46px;
-      height: 58px;
-      margin-top: -2px;
-    }
-
+    /* Footer Keepsake Colophon */
     .timeline-footer {
       margin: var(--s-5) var(--s-1) var(--s-2);
+      padding-top: var(--s-3);
+      border-top: 1px dashed var(--brass-line);
       text-align: center;
       font-size: var(--text-sm);
       line-height: 1.65;
-      color: var(--ink-muted);
+      color: var(--ink-rose-muted);
       line-break: strict;
     }
-
     .timeline-footer strong {
-      font-family: var(--font-display);
-      color: var(--amber);
-      font-weight: 500;
+      font-family: var(--font-serif);
+      color: var(--brass);
+      font-weight: 700;
     }
 
-    /* Leaflet Custom Pins */
+    /* Map Pins: Rotated Brass Diamonds (venues) + Vintage Octagon/Roundel MTR */
     .custom-marker-wrap {
       background: transparent !important;
       border: none !important;
     }
 
-    .pin-venue {
+    .pin-venue-wrap {
       position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 30px;
-      height: 30px;
-      border-radius: 50%;
-      background: #141c27;
-      border: 2px solid var(--amber);
-      color: var(--amber);
-      box-shadow: 0 0 0 2.5px rgba(9, 14, 20, 0.88), var(--shadow-sm);
-      transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+      width: 34px;
+      height: 34px;
       cursor: pointer;
     }
 
-    .pin-venue.is-climax {
-      width: 34px;
-      height: 34px;
-      background: #11263c;
+    .pin-diamond {
+      position: absolute;
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      transform: rotate(45deg);
+      background: #28141c;
+      border: 2px solid var(--brass);
+      box-shadow: 0 0 0 2px rgba(18, 9, 13, 0.88), var(--shadow-sm);
+      transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+    }
+
+    .pin-venue-wrap.is-climax .pin-diamond {
+      width: 30px;
+      height: 30px;
+      background: #172736;
       border-color: var(--frost);
-      color: var(--frost);
     }
 
-    .pin-venue.is-tree {
-      width: 34px;
-      height: 34px;
-      background: #153129;
-      border-color: var(--amber);
-      color: var(--amber);
+    .pin-venue-wrap.is-tree .pin-diamond {
+      width: 30px;
+      height: 30px;
+      background: #16332a;
+      border-color: var(--brass);
     }
 
-    .pin-venue.is-active {
-      transform: scale(1.2);
-      background: var(--amber);
-      color: var(--amber-ink);
-      box-shadow: 0 0 0 3px rgba(9, 14, 20, 0.92), var(--shadow-md);
+    .pin-venue-wrap.is-active .pin-diamond {
+      transform: rotate(45deg) scale(1.18);
+      background: var(--brass);
     }
-
-    .pin-venue.is-climax.is-active {
+    .pin-venue-wrap.is-climax.is-active .pin-diamond {
       background: var(--frost);
-      color: #0b1b2b;
     }
+
+    .pin-glyph {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--brass);
+      transition: color var(--dur-fast) var(--ease-out);
+    }
+    .pin-venue-wrap.is-climax .pin-glyph { color: var(--frost); }
+    .pin-venue-wrap.is-active .pin-glyph { color: var(--brass-ink); }
+    .pin-venue-wrap.is-climax.is-active .pin-glyph { color: #0e2031; }
 
     .pin-mtr {
       position: relative;
@@ -1328,104 +1286,85 @@
       width: 18px;
       height: 18px;
       border-radius: 50%;
-      background: #0e1d2d;
+      background: #102529;
       border: 2.5px solid var(--mtr);
-      box-shadow: 0 0 0 2px rgba(9, 14, 20, 0.9);
+      box-shadow: 0 0 0 2px rgba(18, 9, 13, 0.9);
       cursor: pointer;
       transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
     }
-
     .pin-mtr::before {
       content: "";
       width: 5px;
       height: 5px;
       border-radius: 50%;
-      background: var(--ink-primary);
+      background: var(--ink-pearl);
     }
-
     .pin-mtr.is-transfer {
       width: 12px;
       height: 12px;
       border-width: 2px;
     }
-    .pin-mtr.is-transfer::before {
-      display: none;
-    }
-
+    .pin-mtr.is-transfer::before { display: none; }
     .pin-mtr.is-active {
-      transform: scale(1.3);
+      transform: scale(1.28);
       background: var(--mtr);
-      border-color: var(--ink-primary);
+      border-color: var(--ink-pearl);
     }
 
     .pin-label {
       position: absolute;
       left: 50%;
-      top: calc(100% + 5px);
+      top: calc(100% + 6px);
       transform: translateX(-50%);
       display: inline-flex;
       align-items: center;
       gap: 3px;
       padding: 2px 6px;
-      border-radius: 6px;
-      background: rgba(9, 14, 20, 0.92);
-      border: 1px solid rgba(244, 239, 230, 0.14);
-      color: var(--ink-primary);
+      border-radius: 5px;
+      background: rgba(18, 9, 13, 0.92);
+      border: 1px solid var(--brass-line);
+      color: var(--ink-pearl);
       font-size: var(--text-xs);
       font-weight: 600;
       line-height: 1.25;
       white-space: nowrap;
       pointer-events: none;
     }
-    .pin-label.lbl-top {
-      top: auto;
-      bottom: calc(100% + 6px);
-    }
-    .pin-label.lbl-left {
-      top: 50%;
-      left: auto;
-      right: calc(100% + 6px);
-      transform: translateY(-50%);
-    }
-    .pin-label.lbl-right {
-      top: 50%;
-      left: calc(100% + 6px);
-      transform: translateY(-50%);
-    }
+    .pin-label.lbl-top { top: auto; bottom: calc(100% + 7px); }
+    .pin-label.lbl-left { top: 50%; left: auto; right: calc(100% + 8px); transform: translateY(-50%); }
+    .pin-label.lbl-right { top: 50%; left: calc(100% + 8px); transform: translateY(-50%); }
 
-    .map-zoom-low .pin-venue:not(.is-active) .pin-label.hide-low-zoom,
+    .map-zoom-low .pin-venue-wrap:not(.is-active) .pin-label.hide-low-zoom,
     .map-zoom-low .pin-mtr:not(.is-active) .pin-label.hide-low-zoom,
     .map-zoom-low .pin-mtr.is-transfer:not(.is-active) .pin-label {
       display: none;
     }
-    .map-zoom-mid .pin-venue:not(.is-active) .pin-label.hide-mid-zoom,
+    .map-zoom-mid .pin-venue-wrap:not(.is-active) .pin-label.hide-mid-zoom,
     .map-zoom-mid .pin-mtr:not(.is-active) .pin-label.hide-mid-zoom {
       display: none;
     }
 
-    /* Animated moving couple beacon with directional heading pointer */
+    /* Moving Wax-Seal Heart Medallion with Directional Pointer */
     .mover-marker {
       position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 36px;
-      height: 36px;
+      width: 38px;
+      height: 38px;
       border-radius: 50%;
-      background: var(--amber);
-      border: 2.5px solid var(--ink-primary);
-      color: var(--amber-ink);
+      background: var(--crimson);
+      border: 2.5px solid var(--brass-bright);
+      color: var(--brass-bright);
       box-shadow: var(--shadow-md);
-      transition: background-color 300ms var(--ease-out);
+      transition: background-color 300ms var(--ease-out), border-color 300ms var(--ease-out), color 300ms var(--ease-out);
     }
 
     .mover-heading {
       position: absolute;
-      inset: -8px;
+      inset: -9px;
       pointer-events: none;
-      transform: rotate(0deg);
     }
-
     .mover-heading::before {
       content: "";
       position: absolute;
@@ -1436,76 +1375,62 @@
       height: 0;
       border-left: 5px solid transparent;
       border-right: 5px solid transparent;
-      border-bottom: 7px solid var(--ink-primary);
+      border-bottom: 8px solid var(--brass-bright);
     }
 
     .mover-ring {
       position: absolute;
       inset: -6px;
       border-radius: 50%;
-      border: 2px solid var(--amber);
+      border: 2px solid var(--brass);
       pointer-events: none;
     }
-
     @media (prefers-reduced-motion: no-preference) {
-      .mover-ring {
-        animation: mover-ripple 1.7s var(--ease-out) infinite;
-      }
+      .mover-ring { animation: wax-ripple 1.7s var(--ease-out) infinite; }
     }
-
     body.snow-burst .mover-marker {
       background: var(--frost);
-      color: #0b1b2b;
+      border-color: #ffffff;
+      color: #0e2031;
     }
-    body.snow-burst .mover-ring {
-      border-color: var(--frost);
-    }
-
-    @keyframes mover-ripple {
+    body.snow-burst .mover-ring { border-color: var(--frost); }
+    @keyframes wax-ripple {
       0% { transform: scale(0.8); opacity: 0.85; }
       100% { transform: scale(1.75); opacity: 0; }
     }
 
-    /* Lee Tung Ave frost ripple wave during #7 climax */
     .snow-ripple-ring {
       width: 112px;
       height: 112px;
       border-radius: 50%;
-      background: radial-gradient(circle, rgba(198, 229, 255, 0.28) 0%, rgba(198, 229, 255, 0.08) 50%, transparent 72%);
-      border: 1.5px solid rgba(198, 229, 255, 0.65);
+      background: radial-gradient(circle, rgba(217, 236, 250, 0.28) 0%, rgba(217, 236, 250, 0.08) 50%, transparent 72%);
+      border: 1.5px solid rgba(217, 236, 250, 0.65);
       pointer-events: none;
     }
-
     @media (prefers-reduced-motion: no-preference) {
-      .snow-ripple-ring {
-        animation: climax-ring 2.6s var(--ease-out) infinite;
-      }
+      .snow-ripple-ring { animation: climax-ring 2.6s var(--ease-out) infinite; }
     }
-
     @keyframes climax-ring {
       0% { transform: scale(0.35); opacity: 0.92; }
       100% { transform: scale(1.45); opacity: 0; }
     }
 
-    /* Translucent Leaflet Popup */
+    /* Gilded Velvet Leaflet Popup */
     .leaflet-popup-content-wrapper {
-      background: rgba(14, 20, 28, 0.94) !important;
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
-      backdrop-filter: blur(18px) saturate(150%);
-      color: var(--ink-primary) !important;
-      border: 1px solid rgba(244, 239, 230, 0.16) !important;
-      border-top-color: rgba(244, 239, 230, 0.28) !important;
-      border-radius: 14px !important;
+      background: rgba(25, 13, 18, 0.95) !important;
+      -webkit-backdrop-filter: blur(18px) saturate(145%);
+      backdrop-filter: blur(18px) saturate(145%);
+      color: var(--ink-pearl) !important;
+      border: 1px solid var(--brass-strong) !important;
+      border-radius: 12px !important;
       box-shadow: var(--shadow-lg) !important;
       padding: 0 !important;
     }
-
     .leaflet-popup-tip {
-      background: rgba(14, 20, 28, 0.94) !important;
-      border-left: 1px solid rgba(244, 239, 230, 0.16) !important;
-      border-bottom: 1px solid rgba(244, 239, 230, 0.16) !important;
+      background: rgba(25, 13, 18, 0.95) !important;
+      border-left: 1px solid var(--brass-strong) !important;
+      border-bottom: 1px solid var(--brass-strong) !important;
     }
-
     .leaflet-popup-content {
       margin: var(--s-3) var(--s-4) !important;
       min-width: 196px;
@@ -1513,213 +1438,226 @@
       font-family: var(--font-sans) !important;
       line-height: 1.48 !important;
     }
-
     .leaflet-popup-close-button {
-      color: var(--ink-muted) !important;
+      color: var(--brass) !important;
       top: 6px !important;
       right: 6px !important;
       width: 28px !important;
       height: 28px !important;
     }
-
     .popup-time {
+      font-family: var(--font-serif);
       font-size: var(--text-xs);
       font-weight: 700;
-      color: var(--amber);
+      color: var(--brass);
       font-variant-numeric: tabular-nums;
       margin-bottom: 2px;
     }
-    .popup-time.is-snow {
-      color: var(--frost);
-    }
-
+    .popup-time.is-snow { color: var(--frost); }
     .popup-name {
+      font-family: var(--font-serif);
       font-size: var(--text-md);
-      font-weight: 600;
-      color: var(--ink-primary);
+      font-weight: 700;
+      color: var(--ink-pearl);
       padding-right: 18px;
     }
-
     .popup-desc {
       margin-top: 4px;
       font-size: var(--text-sm);
-      color: var(--ink-secondary);
+      color: var(--ink-cream);
       line-height: 1.5;
     }
-
     .popup-jumps {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
       margin-top: var(--s-2);
     }
-
     .popup-jump {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
       min-height: 30px;
       padding: 4px var(--s-2);
-      border-radius: 8px;
-      border: 1px solid var(--border-strong);
-      background: var(--amber-soft);
-      color: var(--amber-bright);
+      border-radius: 6px;
+      border: 1px solid var(--brass-strong);
+      background: var(--brass-soft);
+      color: var(--brass-bright);
       font-family: inherit;
       font-size: var(--text-xs);
       font-weight: 600;
       cursor: pointer;
     }
-
     .popup-jump.is-snow {
-      border-color: var(--border-frost);
+      border-color: var(--frost-line);
       background: var(--frost-soft);
       color: var(--frost);
     }
-
     .popup-nav-link {
       display: inline-block;
       margin-top: var(--s-2);
       font-size: var(--text-sm);
-      color: var(--ink-primary);
+      color: var(--brass-bright);
       text-decoration: underline;
-      text-decoration-color: rgba(232, 188, 108, 0.55);
+      text-decoration-color: rgba(230, 197, 133, 0.55);
       text-underline-offset: 3px;
     }
 
-    /* Capability-gated hovers only */
+    /* Capability-gated hovers */
     @media (hover: hover) and (pointer: fine) {
-      .icon-btn:hover {
-        border-color: var(--border-strong);
-        color: var(--ink-primary);
-        background: var(--surface-card-hover);
-      }
-      .play-btn:hover {
-        background: var(--amber-bright);
-      }
-      .play-btn.is-playing:hover {
-        background: var(--surface-card-hover);
-      }
-      .dock-chip:hover {
-        border-color: var(--border-strong);
-        color: var(--amber-bright);
-      }
-      .map-pill-btn:hover {
-        border-color: var(--border-strong);
-        color: var(--amber-bright);
-      }
-      .timeline-card:hover {
-        background: var(--surface-card-hover);
-        border-color: rgba(244, 239, 230, 0.16);
-      }
-      .timeline-item.is-climax .timeline-card:hover {
-        background: var(--surface-frost-active);
-        border-color: var(--border-frost-strong);
-      }
-      .timeline-item.is-selected .timeline-card:hover {
-        background: var(--surface-card-active);
-      }
-      .leaflet-control-zoom a:hover {
-        background: rgba(24, 34, 46, 0.96) !important;
-        color: var(--amber) !important;
-      }
-      .pin-venue:hover {
-        transform: scale(1.1);
-      }
-      .pin-mtr:hover {
-        transform: scale(1.16);
-      }
+      .icon-btn:hover { border-color: var(--brass-strong); color: var(--ink-pearl); background: var(--surface-ticket-hover); }
+      .play-btn:hover { background: var(--brass-bright); }
+      .play-btn.is-playing:hover { background: #c54859; }
+      .dock-chip:hover { border-color: var(--brass-strong); color: var(--brass-bright); }
+      .map-pill-btn:hover { border-color: var(--brass-strong); color: var(--brass-bright); }
+      .ticket:hover { background: var(--surface-ticket-hover); border-color: var(--brass-line); }
+      .timeline-item.is-climax .ticket:hover { background: var(--surface-frost-active); border-color: var(--frost-strong); }
+      .timeline-item.is-selected .ticket:hover { background: var(--surface-ticket-active); }
+      .leaflet-control-zoom a:hover { background: rgba(42, 24, 32, 0.96) !important; color: var(--brass-bright) !important; }
+      .pin-venue-wrap:hover .pin-diamond { transform: rotate(45deg) scale(1.1); }
+      .pin-mtr:hover { transform: scale(1.16); }
     }
 
-    /* Desktop Split Layout */
-    @media (min-width: 900px) {
+    /* Desktop Full-Bleed Cinema Map + Floating Keepsake Itinerary Sheet + Floating Brass Player */
+    @media (min-width: 960px) {
+      :root {
+        --stub-w: 88px;
+      }
       .app-header {
-        padding: var(--s-3) var(--s-6);
-      }
-      .brand-title {
-        font-size: 1.1875rem;
-      }
-      .workspace {
-        display: grid;
-        grid-template-columns: 440px minmax(0, 1fr);
-        grid-template-rows: auto minmax(0, 1fr);
-        grid-template-areas:
-          "dock map"
-          "timeline map";
-      }
-      .map-pane {
-        grid-area: map;
-        flex: none;
-        height: 100%;
-        min-height: 0;
-        max-height: none;
-        border-bottom: none;
-        border-left: 1px solid var(--border-hairline);
-      }
-      .playback-dock {
-        grid-area: dock;
-        flex-wrap: wrap;
-        gap: var(--s-2) var(--s-3);
-        padding: var(--s-3) var(--s-4);
-      }
-      .playback-dock .play-btn {
-        order: 1;
-      }
-      .playback-dock .dock-controls {
-        order: 2;
-        margin-left: auto;
-      }
-      .playback-dock .progress-wrap {
-        order: 3;
-        flex: 0 0 100%;
-        padding-top: 2px;
-      }
-      .timeline-pane {
-        grid-area: timeline;
-        padding: var(--s-4) var(--s-4) var(--s-6);
-      }
-      .play-toast {
+        position: fixed;
         top: var(--s-4);
         left: var(--s-4);
-        max-width: 380px;
+        width: 424px;
+        border-radius: 14px 14px 0 0;
+        border: 1px solid var(--brass-line);
+        border-bottom: 1px dashed var(--brass-line);
+        background: rgba(25, 13, 18, 0.93);
+        -webkit-backdrop-filter: blur(18px) saturate(145%);
+        backdrop-filter: blur(18px) saturate(145%);
+        box-shadow: var(--shadow-lg);
+        padding: var(--s-3) var(--s-4);
+        min-height: 68px;
       }
-      .map-legend {
-        left: var(--s-4);
-        bottom: var(--s-5);
-      }
-      .map-bottom-right {
-        right: var(--s-4);
-        bottom: var(--s-6);
-      }
-    }
-
-    /* Compact phone guards (320px–390px) */
-    @media (max-width: 420px) {
-      .play-btn-long {
-        display: none;
+      .garland-svg {
+        top: -2px;
+        opacity: 0.85;
       }
       .status-chip {
         display: none;
       }
-      .dock-step-btn {
-        display: none;
+      .desktop-status-bar {
+        display: flex !important;
       }
-    }
-
-    @media (max-height: 620px) and (max-width: 899px) {
+      .workspace {
+        position: fixed;
+        inset: 0;
+        display: block;
+      }
       .map-pane {
-        flex-basis: 40dvh;
-        min-height: 188px;
+        position: fixed;
+        inset: 0;
+        height: 100dvh;
+        max-height: none;
+        min-height: 0;
+        border-bottom: none;
+      }
+      /* Floating keepsake ticket deck on left */
+      .timeline-pane {
+        position: fixed;
+        top: calc(var(--s-4) + 68px);
+        left: var(--s-4);
+        bottom: var(--s-4);
+        width: 424px;
+        border-radius: 0 0 14px 14px;
+        border: 1px solid var(--brass-line);
+        border-top: 0;
+        background: rgba(18, 9, 13, 0.91);
+        -webkit-backdrop-filter: blur(18px) saturate(140%);
+        backdrop-filter: blur(18px) saturate(140%);
+        box-shadow: var(--shadow-lg);
+        padding: var(--s-3) var(--s-4) var(--s-5);
+        z-index: 26;
+      }
+      /* Floating brass cinema playback ribbon centered at bottom of map */
+      .playback-dock {
+        position: fixed;
+        left: calc(var(--s-4) + 424px + var(--s-5));
+        right: var(--s-5);
+        bottom: var(--s-5);
+        max-width: 680px;
+        margin: 0 auto;
+        border-radius: 14px;
+        border: 1px solid var(--brass-strong);
+        background: rgba(25, 13, 18, 0.92);
+        -webkit-backdrop-filter: blur(18px) saturate(150%);
+        backdrop-filter: blur(18px) saturate(150%);
+        box-shadow: var(--shadow-lg);
+        padding: 10px var(--s-4);
+        gap: var(--s-3);
+        z-index: 470;
+      }
+      .play-toast {
+        top: var(--s-4);
+        left: calc(var(--s-4) + 424px + var(--s-4));
+        right: auto;
+        max-width: 390px;
+      }
+      .map-legend {
+        left: calc(var(--s-4) + 424px + var(--s-4));
+        bottom: calc(var(--s-5) + 74px);
+      }
+      .map-bottom-right {
+        right: var(--s-4);
+        bottom: calc(var(--s-5) + 74px);
+      }
+      .leaflet-control-zoom {
+        margin-top: var(--s-4) !important;
+        margin-right: var(--s-4) !important;
       }
     }
 
-    /* Reduced transparency & high contrast (Apple design §14) */
+    .desktop-status-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s-2);
+      margin-bottom: var(--s-3);
+      padding: 6px var(--s-3);
+      border-radius: 8px;
+      border: 1px solid var(--brass-line);
+      background: var(--brass-soft);
+      font-size: var(--text-xs);
+      color: var(--brass-bright);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .desktop-status-bar.is-live-day {
+      border-color: var(--live-line);
+      background: var(--live-soft);
+      color: #a9f4cf;
+    }
+
+    /* Compact mobile guards */
+    @media (max-width: 420px) {
+      :root { --stub-w: 72px; }
+      .play-btn-long { display: none; }
+      .status-chip { display: none; }
+      .dock-step-btn { display: none; }
+    }
+
+    @media (max-height: 620px) and (max-width: 959px) {
+      .map-pane { flex-basis: 40dvh; min-height: 188px; }
+    }
+
     @media (prefers-reduced-transparency: reduce) {
+      .app-header,
+      .timeline-pane,
+      .playback-dock,
       .map-legend,
       .map-pill-btn,
       .play-toast,
       .leaflet-control-zoom a,
       .leaflet-popup-content-wrapper {
-        background: #0e141c !important;
+        background: #190d12 !important;
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
       }
@@ -1727,59 +1665,51 @@
 
     @media (prefers-contrast: more) {
       :root {
-        --border-hairline: rgba(244, 239, 230, 0.34);
-        --ink-muted: #b8c4d1;
+        --hairline: rgba(247, 239, 226, 0.34);
+        --ink-rose-muted: #d2bec0;
       }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .play-toast {
-        transform: none !important;
-      }
-      * {
-        scroll-behavior: auto !important;
-      }
+      .play-toast { transform: none !important; }
+      * { scroll-behavior: auto !important; }
     }
   </style>
 </head>
 <body>
-  <a class="skip-link" href="#timeline-pane">跳去行程時間軸</a>
+  <a class="skip-link" href="#timeline-pane">跳去行程門票</a>
   <canvas id="snow-canvas" aria-hidden="true"></canvas>
   <div id="frost-veil" aria-hidden="true"></div>
 
   <div class="app-shell">
     <header class="app-header">
-      <svg class="garland-svg" viewBox="0 0 1200 20" preserveAspectRatio="none" aria-hidden="true">
+      <svg class="garland-svg" viewBox="0 0 600 22" preserveAspectRatio="none" aria-hidden="true">
         <defs>
-          <radialGradient id="bulbGlow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#fff4cc" stop-opacity="0.9"/>
-            <stop offset="48%" stop-color="#e8bc6c" stop-opacity="0.45"/>
-            <stop offset="100%" stop-color="#e8bc6c" stop-opacity="0"/>
+          <radialGradient id="edisonGlow" cx="50%" cy="55%" r="50%">
+            <stop offset="0%" stop-color="#fff0c8" stop-opacity="0.9"/>
+            <stop offset="48%" stop-color="#e6c585" stop-opacity="0.38"/>
+            <stop offset="100%" stop-color="#e6c585" stop-opacity="0"/>
           </radialGradient>
         </defs>
-        <path d="M0 2 Q150 15 300 4 T600 5 T900 4 T1200 3" fill="none" stroke="rgba(232,188,108,0.22)" stroke-width="1"/>
-        <g class="bulb b1"><circle cx="70" cy="10" r="7" fill="url(#bulbGlow)"/><circle cx="70" cy="10" r="1.6" fill="#fff5d6"/></g>
-        <g class="bulb b2"><circle cx="190" cy="12" r="8" fill="url(#bulbGlow)"/><circle cx="190" cy="12" r="1.8" fill="#ffebc0"/></g>
-        <g class="bulb b3"><circle cx="320" cy="6" r="7" fill="url(#bulbGlow)"/><circle cx="320" cy="6" r="1.6" fill="#fff5d6"/></g>
-        <g class="bulb b4"><circle cx="470" cy="12" r="8" fill="url(#bulbGlow)"/><circle cx="470" cy="12" r="1.7" fill="#ffe7b6"/></g>
-        <g class="bulb b2"><circle cx="620" cy="6" r="7" fill="url(#bulbGlow)"/><circle cx="620" cy="6" r="1.6" fill="#fff5d6"/></g>
-        <g class="bulb b1"><circle cx="770" cy="12" r="8" fill="url(#bulbGlow)"/><circle cx="770" cy="12" r="1.8" fill="#ffebc0"/></g>
-        <g class="bulb b3"><circle cx="920" cy="6" r="7" fill="url(#bulbGlow)"/><circle cx="920" cy="6" r="1.6" fill="#fff5d6"/></g>
-        <g class="bulb b4"><circle cx="1075" cy="11" r="8" fill="url(#bulbGlow)"/><circle cx="1075" cy="11" r="1.8" fill="#ffe7b6"/></g>
+        <path d="M0 2 Q100 13 200 3 T400 4 T600 2" fill="none" stroke="rgba(230,197,133,0.28)" stroke-width="1"/>
+        <g class="bulb b1"><circle cx="48" cy="11" r="8" fill="url(#edisonGlow)"/><ellipse cx="48" cy="10.5" rx="2.1" ry="3.2" fill="#ffeec2"/></g>
+        <g class="bulb b2"><circle cx="128" cy="10" r="8" fill="url(#edisonGlow)"/><ellipse cx="128" cy="9.5" rx="2" ry="3" fill="#ffe7b0"/></g>
+        <g class="bulb b3"><circle cx="222" cy="8" r="7" fill="url(#edisonGlow)"/><ellipse cx="222" cy="7.5" rx="1.9" ry="2.9" fill="#fff2cf"/></g>
+        <g class="bulb b1"><circle cx="322" cy="10" r="8" fill="url(#edisonGlow)"/><ellipse cx="322" cy="9.5" rx="2.1" ry="3.2" fill="#ffeec2"/></g>
+        <g class="bulb b2"><circle cx="426" cy="8" r="7" fill="url(#edisonGlow)"/><ellipse cx="426" cy="7.5" rx="2" ry="3" fill="#ffe7b0"/></g>
+        <g class="bulb b3"><circle cx="530" cy="10" r="8" fill="url(#edisonGlow)"/><ellipse cx="530" cy="9.5" rx="2.1" ry="3.1" fill="#fff2cf"/></g>
       </svg>
 
       <div class="brand">
-        <svg class="brand-tree" viewBox="0 0 36 40" aria-hidden="true">
-          <path d="M18 1.5l2 4.1 4.5.6-3.3 3.1.8 4.4-4-2.1-4 2.1.8-4.4-3.3-3.1 4.5-.6z" fill="#e8bc6c"/>
-          <path d="M18 9L8.5 21h4.6l-6.6 10.5h23L22.9 21h4.6z" fill="#184336" stroke="#e8bc6c" stroke-width="1.2" stroke-linejoin="round"/>
-          <rect x="15.6" y="31.5" width="4.8" height="6" rx="1.2" fill="#6b4a31"/>
-          <circle cx="15" cy="20" r="1.2" fill="#f4d28f"/>
-          <circle cx="21.5" cy="24.5" r="1.2" fill="#cf6363"/>
-          <circle cx="13.5" cy="27.5" r="1.2" fill="#c6e5ff"/>
-        </svg>
+        <span class="wax-seal" aria-hidden="true">
+          <svg width="18" height="20" viewBox="0 0 24 26" aria-hidden="true">
+            <path d="M12 1.5l1.6 3.3 3.6.5-2.6 2.5.6 3.6L12 9.6l-3.2 1.8.6-3.6L6.8 5.3l3.6-.5z" fill="#f5dfb0"/>
+            <path d="M12 9L5 18.5h3.5L4.5 24h15l-4-5.5H19z" fill="#f5dfb0" fill-opacity="0.92"/>
+          </svg>
+        </span>
         <div class="brand-copy">
-          <h1 class="brand-title">平安夜行程 · Paul &amp; Venus</h1>
-          <p class="brand-sub">2026/12/24 · 啟德 → 灣仔 → 銅鑼灣 → 中環</p>
+          <h1 class="brand-title">平安夜門票 · Paul &amp; Venus</h1>
+          <p class="brand-sub">2026 年 12 月 24 日 · 啟德 → 灣仔 → 中環</p>
         </div>
       </div>
 
@@ -1822,7 +1752,7 @@
         </div>
 
         <div class="map-bottom-right">
-          <button id="follow-btn" class="map-pill-btn is-amber" type="button" hidden>
+          <button id="follow-btn" class="map-pill-btn is-brass" type="button" hidden>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4"/>
               <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
@@ -1871,19 +1801,22 @@
         </div>
       </section>
 
-      <section id="timeline-pane" class="timeline-pane" aria-label="平安夜行程時間軸">
-        <div class="timeline-intro">
-          <h2 class="timeline-heading">平安夜時間軸</h2>
-          <p class="timeline-summary">8 段行程 · 4 段港鐵 · 唔搭的士</p>
+      <section id="timeline-pane" class="timeline-pane" aria-label="平安夜行程門票">
+        <div id="desktop-status-bar" class="desktop-status-bar">
+          <span id="desktop-status-text">2026/12/24</span>
+          <span>兩張同行 · 唔搭的士</span>
         </div>
 
-        <ol id="timeline-list" class="timeline-list">
-          <span id="timeline-rail-fill" class="timeline-rail-fill" aria-hidden="true"></span>
-        </ol>
+        <div class="sheet-banner">
+          <h2 class="sheet-title">平安夜行程存根</h2>
+          <p class="sheet-meta">8 張票券 · 4 段港鐵</p>
+        </div>
+
+        <ol id="timeline-list" class="timeline-list"></ol>
 
         <footer class="timeline-footer">
-          <strong>Merry Christmas Eve, Venus</strong><br>
-          全程步行加港鐵，記得著暖啲、帶定遮。
+          <strong>Admit Two · Paul &amp; Venus</strong><br>
+          2026 年 12 月 24 日，記得著暖啲、帶定遮。
         </footer>
       </section>
     </main>
@@ -1898,282 +1831,180 @@
     "use strict";
 
     // -----------------------------
-    // 1. Data Model (Exact HK coords & itinerary)
+    // 1. Unified SVG Icon Set (1.75px stroke, 0 emojis)
     // -----------------------------
     const ICONS = {
-      bell: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
-      walk: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-6-2-3 4-2 3 4 3 1"/><path d="M14 14l1.5 6"/></svg>',
-      mtr: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M9 15h.01M15 15h.01M8 18l-2 3M16 18l2 3"/></svg>',
-      camera: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
-      sparkle: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>',
-      utensils: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
-      snow: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/><path d="M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/></svg>',
-      snowTiny: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c6e5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg>',
-      tree: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l-6 8h3.5L5 17h14l-4.5-7H18z"/><path d="M12 17v5"/></svg>',
+      bell: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+      walk: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-6-2-3 4-2 3 4 3 1"/><path d="M14 14l1.5 6"/></svg>',
+      mtr: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M9 15h.01M15 15h.01M8 18l-2 3M16 18l2 3"/></svg>',
+      camera: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
+      sparkle: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>',
+      utensils: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
+      snow: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/><path d="M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/></svg>',
+      snowTiny: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#d9ecfa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg>',
+      tree: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l-6 8h3.5L5 17h14l-4.5-7H18z"/><path d="M12 17v5"/></svg>',
       pin: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
       play: '<path d="M6.5 4.2l13 7.8-13 7.8z"/>',
       pause: '<rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/>',
       heart: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>'
     };
 
+    const FINALE_CARD_HTML = `
+      <div class="finale-frame">
+        <svg class="finale-tree" viewBox="0 0 64 80" aria-hidden="true">
+          <path d="M32 3l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.1-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z" fill="#e6c585"/>
+          <path d="M32 15L19 32h7l-10 15h8l-11 16h38L40 47h8L38 32h7z" fill="#184034" stroke="#e6c585" stroke-width="1.4" stroke-linejoin="round"/>
+          <path d="M22 30.5Q27 33 32 30.5T42 30.5" fill="none" stroke="rgba(230,197,133,0.65)" stroke-width="1.1"/>
+          <path d="M18 45.5Q25 49 32 45.5T46 45.5" fill="none" stroke="rgba(230,197,133,0.58)" stroke-width="1.1"/>
+          <path d="M14 60Q23 64 32 60T50 60" fill="none" stroke="rgba(217,236,250,0.48)" stroke-width="1.1"/>
+          <circle cx="29" cy="27" r="1.9" fill="#f5dfb0"/>
+          <circle cx="37" cy="36" r="2.1" fill="#c94f5e"/>
+          <circle cx="24" cy="40" r="1.8" fill="#d9ecfa"/>
+          <circle cx="34" cy="50" r="2.1" fill="#f5dfb0"/>
+          <circle cx="23" cy="54" r="2" fill="#c94f5e"/>
+          <circle cx="42" cy="56" r="1.8" fill="#d9ecfa"/>
+          <rect x="28" y="63" width="8" height="10" rx="1.5" fill="#6b442b"/>
+          <ellipse cx="32" cy="74" rx="16" ry="2.8" fill="rgba(230,197,133,0.2)"/>
+        </svg>
+        <div class="finale-caption">
+          皇后像廣場 · 22 米聖誕樹
+          <span>中環冬日小鎮開放至凌晨 1:30，壓軸倒數迎接聖誕節。</span>
+        </div>
+      </div>
+    `;
+
     const PLACES = {
       airside: {
-        id: "airside",
-        name: "Airside 啟德",
-        short: "Airside",
-        coords: [22.3298, 114.1985],
-        kind: "venue",
-        stepIds: [1, 2],
-        labelPos: "lbl-top",
-        hideLowZoom: false,
-        note: "15:30 集合提醒 · 16:00 出發"
+        id: "airside", name: "Airside 啟德", short: "Airside",
+        coords: [22.3298, 114.1985], kind: "venue", stepIds: [1, 2],
+        labelPos: "lbl-top", hideLowZoom: false, note: "15:30 集合提醒 · 16:00 出發"
       },
       kaitak_mtr: {
-        id: "kaitak_mtr",
-        name: "啟德站",
-        short: "啟德站",
-        coords: [22.3286, 114.1943],
-        kind: "mtr",
-        stepIds: [2],
-        labelPos: "lbl-left",
-        hideLowZoom: true,
-        note: "屯馬綫出發往紅磡"
+        id: "kaitak_mtr", name: "啟德站", short: "啟德站",
+        coords: [22.3286, 114.1943], kind: "mtr", stepIds: [2],
+        labelPos: "lbl-left", hideLowZoom: true, note: "屯馬綫出發往紅磡"
       },
       sungwongtoi_mtr: { id: "sungwongtoi_mtr", coords: [22.3258, 114.1914], kind: "waypoint" },
       tokwawan_mtr: { id: "tokwawan_mtr", coords: [22.3172, 114.1878], kind: "waypoint" },
       homantin_mtr: { id: "homantin_mtr", coords: [22.3092, 114.1831], kind: "waypoint" },
       hunghom_mtr: {
-        id: "hunghom_mtr",
-        name: "紅磡站（轉東鐵綫）",
-        short: "紅磡轉車",
-        coords: [22.3031, 114.1815],
-        kind: "transfer",
-        stepIds: [2],
-        labelPos: "lbl-right",
-        note: "屯馬綫轉東鐵綫過海去會展站"
+        id: "hunghom_mtr", name: "紅磡站（轉東鐵綫）", short: "紅磡轉車",
+        coords: [22.3031, 114.1815], kind: "transfer", stepIds: [2],
+        labelPos: "lbl-right", note: "屯馬綫轉東鐵綫過海去會展站"
       },
       exhibition_mtr: {
-        id: "exhibition_mtr",
-        name: "會展站",
-        short: "會展站",
-        coords: [22.2822, 114.1753],
-        kind: "mtr",
-        stepIds: [2],
-        labelPos: "lbl-top",
-        hideLowZoom: true,
-        note: "落車後步行去灣仔利東街"
+        id: "exhibition_mtr", name: "會展站", short: "會展站",
+        coords: [22.2822, 114.1753], kind: "mtr", stepIds: [2],
+        labelPos: "lbl-top", hideLowZoom: true, note: "落車後步行去灣仔利東街"
       },
       leetung: {
-        id: "leetung",
-        name: "利東街 灣仔",
-        short: "利東街",
-        shortIcon: "snowTiny",
-        coords: [22.2743, 114.1722],
-        kind: "climax",
-        stepIds: [3, 7],
-        labelPos: "lbl-bottom",
-        hideLowZoom: false,
-        note: "17:00 亮燈影相 · 21:00 飄雪尾場"
+        id: "leetung", name: "利東街 灣仔", short: "利東街", shortIcon: "snowTiny",
+        coords: [22.2743, 114.1722], kind: "climax", stepIds: [3, 7],
+        labelPos: "lbl-bottom", hideLowZoom: false, note: "17:00 亮燈影相 · 21:00 飄雪尾場"
       },
       leegardens: {
-        id: "leegardens",
-        name: "利園區 銅鑼灣",
-        short: "利園區",
-        coords: [22.2786, 114.1847],
-        kind: "venue",
-        stepIds: [4],
-        labelPos: "lbl-right",
-        hideLowZoom: false,
-        note: "18:00 銅鑼灣冬日小鎮燈光騷"
+        id: "leegardens", name: "利園區 銅鑼灣", short: "利園區",
+        coords: [22.2786, 114.1847], kind: "venue", stepIds: [4],
+        labelPos: "lbl-right", hideLowZoom: false, note: "18:00 銅鑼灣冬日小鎮燈光騷"
       },
       cwb_mtr: {
-        id: "cwb_mtr",
-        name: "銅鑼灣站",
-        short: "銅鑼灣站",
-        coords: [22.2802, 114.1849],
-        kind: "mtr",
-        stepIds: [5],
-        labelPos: "lbl-top",
-        hideLowZoom: true,
-        hideMidZoom: true,
-        note: "港島綫往中環站"
+        id: "cwb_mtr", name: "銅鑼灣站", short: "銅鑼灣站",
+        coords: [22.2802, 114.1849], kind: "mtr", stepIds: [5],
+        labelPos: "lbl-top", hideLowZoom: true, hideMidZoom: true, note: "港島綫往中環站"
       },
       wanchai_mtr: {
-        id: "wanchai_mtr",
-        name: "灣仔站",
-        short: "灣仔站",
-        coords: [22.2771, 114.1732],
-        kind: "mtr",
-        stepIds: [7, 8],
-        labelPos: "lbl-right",
-        hideLowZoom: true,
-        hideMidZoom: true,
-        note: "出入利東街飄雪尾場"
+        id: "wanchai_mtr", name: "灣仔站", short: "灣仔站",
+        coords: [22.2771, 114.1732], kind: "mtr", stepIds: [7, 8],
+        labelPos: "lbl-right", hideLowZoom: true, hideMidZoom: true, note: "出入利東街飄雪尾場"
       },
       admiralty_mtr: { id: "admiralty_mtr", coords: [22.2788, 114.1646], kind: "waypoint" },
       central_mtr: {
-        id: "central_mtr",
-        name: "中環站",
-        short: "中環站",
-        coords: [22.2819, 114.1582],
-        kind: "mtr",
-        stepIds: [5, 7, 8],
-        labelPos: "lbl-bottom",
-        hideLowZoom: true,
-        hideMidZoom: true,
-        note: "蘭桂坊及皇后像廣場樞紐"
+        id: "central_mtr", name: "中環站", short: "中環站",
+        coords: [22.2819, 114.1582], kind: "mtr", stepIds: [5, 7, 8],
+        labelPos: "lbl-bottom", hideLowZoom: true, hideMidZoom: true, note: "蘭桂坊及皇后像廣場樞紐"
       },
       fumi: {
-        id: "fumi",
-        name: "FUMI Izakaya 蘭桂坊",
-        short: "FUMI JOE",
-        coords: [22.2809, 114.1556],
-        kind: "venue",
-        stepIds: [6],
-        labelPos: "lbl-left",
-        hideLowZoom: true,
-        note: "19:00 晚餐 · 入座即落單，20:25 埋單"
+        id: "fumi", name: "FUMI Izakaya 蘭桂坊", short: "FUMI JOE",
+        coords: [22.2809, 114.1556], kind: "venue", stepIds: [6],
+        labelPos: "lbl-left", hideLowZoom: true, note: "19:00 晚餐 · 入座即落單，20:25 埋單"
       },
       statuesquare: {
-        id: "statuesquare",
-        name: "皇后像廣場 中環",
-        short: "皇后像廣場",
-        coords: [22.2823, 114.1602],
-        kind: "tree",
-        stepIds: [8],
-        labelPos: "lbl-top",
-        hideLowZoom: false,
-        note: "22 米聖誕樹 · 開到凌晨 1:30"
+        id: "statuesquare", name: "皇后像廣場 中環", short: "皇后像廣場",
+        coords: [22.2823, 114.1602], kind: "tree", stepIds: [8],
+        labelPos: "lbl-top", hideLowZoom: false, note: "22 米聖誕樹 · 開到凌晨 1:30"
       }
     };
 
     const ITINERARY = [
       {
-        id: 1,
-        time: "15:30",
-        startMin: 15 * 60 + 30,
-        endMin: 16 * 60,
+        id: 1, no: "01", stubStart: "15:30", stubEnd: "出發",
+        time: "15:30", startMin: 930, endMin: 960,
         title: "出發提醒",
         detail: "確認帶齊電話電量、八達通同外套，準備由 Airside 啟德出發。",
-        placeId: "airside",
-        focusPlaces: ["airside"],
-        mode: "walk",
-        badgeText: "準備出發",
-        icon: "bell",
-        zoom: 16
+        placeId: "airside", focusPlaces: ["airside"],
+        mode: "walk", badgeText: "準備出發", icon: "bell", zoom: 16
       },
       {
-        id: 2,
-        time: "16:00–16:30",
-        startMin: 16 * 60,
-        endMin: 16 * 60 + 30,
+        id: 2, no: "02", stubStart: "16:00", stubEnd: "16:30",
+        time: "16:00–16:30", startMin: 960, endMin: 990,
         title: "Airside → 步行啟德站 → 屯馬綫去會展站 → 灣仔",
         detail: "由啟德行去站口，搭屯馬綫經紅磡轉東鐵綫過海到會展站，再慢步入灣仔。",
-        placeId: "exhibition_mtr",
-        focusPlaces: ["airside", "kaitak_mtr", "hunghom_mtr", "exhibition_mtr", "leetung"],
-        legIds: [0, 1, 2, 3],
-        mode: "mtr",
-        badgeText: "步行＋港鐵",
-        icon: "mtr"
+        placeId: "exhibition_mtr", focusPlaces: ["airside", "kaitak_mtr", "hunghom_mtr", "exhibition_mtr", "leetung"],
+        legIds: [0, 1, 2, 3], mode: "mtr", badgeText: "步行＋港鐵", icon: "mtr"
       },
       {
-        id: 3,
-        time: "16:30–17:45",
-        startMin: 16 * 60 + 30,
-        endMin: 17 * 60 + 45,
+        id: 3, no: "03", stubStart: "16:30", stubEnd: "17:45",
+        time: "16:30–17:45", startMin: 990, endMin: 1065,
         title: "利東街聖誕燈飾影相（17:00 亮燈）",
         detail: "提早到利東街揀好位置，17:00 準時睇全街暖金燈飾亮燈影相。",
-        placeId: "leetung",
-        focusPlaces: ["leetung"],
-        legIds: [3],
-        mode: "walk",
-        badgeText: "亮燈影相",
-        icon: "camera",
-        zoom: 17
+        placeId: "leetung", focusPlaces: ["leetung"],
+        legIds: [3], mode: "walk", badgeText: "亮燈影相", icon: "camera", zoom: 17
       },
       {
-        id: 4,
-        time: "17:45–18:30",
-        startMin: 17 * 60 + 45,
-        endMin: 18 * 60 + 30,
+        id: 4, no: "04", stubStart: "17:45", stubEnd: "18:30",
+        time: "17:45–18:30", startMin: 1065, endMin: 1110,
         title: "銅鑼灣冬日小鎮（18:00 燈光騷）",
         detail: "由灣仔步行過利園區，剛好趕及 18:00 睇冬日小鎮燈光騷。",
-        placeId: "leegardens",
-        focusPlaces: ["leetung", "leegardens"],
-        legIds: [4],
-        mode: "walk",
-        badgeText: "燈光騷",
-        icon: "sparkle",
-        zoom: 16
+        placeId: "leegardens", focusPlaces: ["leetung", "leegardens"],
+        legIds: [4], mode: "walk", badgeText: "燈光騷", icon: "sparkle", zoom: 16
       },
       {
-        id: 5,
-        time: "18:30",
-        startMin: 18 * 60 + 30,
-        endMin: 19 * 60,
+        id: 5, no: "05", stubStart: "18:30", stubEnd: "港鐵",
+        time: "18:30", startMin: 1110, endMin: 1140,
         title: "港鐵銅鑼灣 → 中環，步行去蘭桂坊（唔搭的士）",
         detail: "避開聖誕塞車，搭港島綫直接去中環站，再輕鬆行斜路上蘭桂坊。",
-        placeId: "central_mtr",
-        focusPlaces: ["leegardens", "cwb_mtr", "central_mtr", "fumi"],
-        legIds: [5, 6, 7],
-        mode: "mtr",
-        badgeText: "港鐵＋步行",
-        icon: "mtr"
+        placeId: "central_mtr", focusPlaces: ["leegardens", "cwb_mtr", "central_mtr", "fumi"],
+        legIds: [5, 6, 7], mode: "mtr", badgeText: "港鐵＋步行", icon: "mtr"
       },
       {
-        id: 6,
-        time: "19:00–20:35",
-        startMin: 19 * 60,
-        endMin: 20 * 60 + 35,
+        id: 6, no: "06", stubStart: "19:00", stubEnd: "20:35",
+        time: "19:00–20:35", startMin: 1140, endMin: 1235,
         title: "FUMI JOE 晚餐（入座即刻落單，20:25 埋單）",
         detail: "坐低就即刻落單確保準時食完，20:25 埋單，留時間返利東街睇飄雪。",
-        placeId: "fumi",
-        focusPlaces: ["fumi"],
-        legIds: [7],
-        mode: "walk",
-        badgeText: "聖誕晚餐",
-        icon: "utensils",
-        zoom: 17
+        placeId: "fumi", focusPlaces: ["fumi"],
+        legIds: [7], mode: "walk", badgeText: "聖誕晚餐", icon: "utensils", zoom: 17
       },
       {
-        id: 7,
-        time: "20:35–21:15",
-        startMin: 20 * 60 + 35,
-        endMin: 21 * 60 + 15,
+        id: 7, no: "07", stubStart: "20:35", stubEnd: "21:15",
+        time: "20:35–21:15", startMin: 1235, endMin: 1275,
         title: "港鐵中環 → 灣仔，利東街睇 21:00 飄雪尾場",
         detail: "全晚重點時刻。由蘭桂坊落中環站搭返灣仔站，準時迎接利東街 21:00 飄雪尾場。",
-        placeId: "leetung",
-        focusPlaces: ["fumi", "central_mtr", "wanchai_mtr", "leetung"],
-        legIds: [8, 9, 10],
-        mode: "climax",
-        badgeText: "全晚重點",
-        icon: "snow",
-        isClimax: true
+        placeId: "leetung", focusPlaces: ["fumi", "central_mtr", "wanchai_mtr", "leetung"],
+        legIds: [8, 9, 10], mode: "climax", badgeText: "全晚重點 · 特別場", icon: "snow", isClimax: true
       },
       {
-        id: 8,
-        time: "21:30–00:30",
-        startMin: 21 * 60 + 30,
-        endMin: 24 * 60 + 30,
+        id: 8, no: "08", stubStart: "21:30", stubEnd: "00:30",
+        time: "21:30–00:30", startMin: 1290, endMin: 1470,
         title: "中環冬日小鎮（22 米聖誕樹，開到凌晨 1:30）",
         detail: "由灣仔站搭返中環站行去皇后像廣場，喺 22 米聖誕樹下迎接聖誕節。",
-        placeId: "statuesquare",
-        focusPlaces: ["leetung", "wanchai_mtr", "central_mtr", "statuesquare"],
-        legIds: [11, 12, 13],
-        mode: "tree",
-        badgeText: "平安夜壓軸",
-        icon: "tree",
-        isFinale: true
+        placeId: "statuesquare", focusPlaces: ["leetung", "wanchai_mtr", "central_mtr", "statuesquare"],
+        legIds: [11, 12, 13], mode: "tree", badgeText: "平安夜壓軸", icon: "tree", isFinale: true
       }
     ];
 
     const ROUTE_LEGS = [
       { id: 0, stepId: 2, mode: "walk", coords: [PLACES.airside.coords, PLACES.kaitak_mtr.coords], travelSec: 1.5 },
-      {
-        id: 1, stepId: 2, mode: "mtr",
-        coords: [PLACES.kaitak_mtr.coords, PLACES.sungwongtoi_mtr.coords, PLACES.tokwawan_mtr.coords, PLACES.homantin_mtr.coords, PLACES.hunghom_mtr.coords],
-        travelSec: 2.8
-      },
+      { id: 1, stepId: 2, mode: "mtr", coords: [PLACES.kaitak_mtr.coords, PLACES.sungwongtoi_mtr.coords, PLACES.tokwawan_mtr.coords, PLACES.homantin_mtr.coords, PLACES.hunghom_mtr.coords], travelSec: 2.8 },
       { id: 2, stepId: 2, mode: "mtr", coords: [PLACES.hunghom_mtr.coords, [22.2932, 114.1786], PLACES.exhibition_mtr.coords], travelSec: 2.4 },
       { id: 3, stepId: 2, mode: "walk", coords: [PLACES.exhibition_mtr.coords, [22.2784, 114.1743], PLACES.leetung.coords], travelSec: 1.9 },
       { id: 4, stepId: 4, mode: "walk", coords: [PLACES.leetung.coords, [22.2762, 114.1781], PLACES.leegardens.coords], travelSec: 2.1 },
@@ -2218,34 +2049,15 @@
       ev.endSec = totalPlaySec;
     }
 
-    const FINALE_TREE_SVG = `
-      <svg class="finale-tree" viewBox="0 0 64 80" aria-hidden="true">
-        <path d="M32 3l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.1-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z" fill="#e8bc6c"/>
-        <path d="M32 15L19 32h7l-10 15h8l-11 16h38L40 47h8L38 32h7z" fill="#174636" stroke="#e8bc6c" stroke-width="1.2" stroke-linejoin="round"/>
-        <path d="M22 30.5Q27 33 32 30.5T42 30.5" fill="none" stroke="rgba(232,188,108,0.55)" stroke-width="1"/>
-        <path d="M18 45.5Q25 49 32 45.5T46 45.5" fill="none" stroke="rgba(232,188,108,0.5)" stroke-width="1"/>
-        <path d="M14 60Q23 64 32 60T50 60" fill="none" stroke="rgba(198,229,255,0.45)" stroke-width="1.1"/>
-        <circle cx="29" cy="27" r="1.8" fill="#f4d28f"/>
-        <circle cx="37" cy="36" r="2" fill="#cf6363"/>
-        <circle cx="24" cy="40" r="1.8" fill="#c6e5ff"/>
-        <circle cx="34" cy="50" r="2" fill="#f4d28f"/>
-        <circle cx="23" cy="54" r="1.9" fill="#cf6363"/>
-        <circle cx="42" cy="56" r="1.7" fill="#c6e5ff"/>
-        <rect x="28" y="63" width="8" height="10" rx="2" fill="#6b4a31"/>
-        <ellipse cx="32" cy="74" rx="16" ry="2.8" fill="rgba(198,229,255,0.2)"/>
-      </svg>
-    `;
-
     function gmapsUrl(place) {
       const [lat, lng] = place.coords;
       return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
     }
 
     // -----------------------------
-    // 2. Render Accessible Timeline DOM
+    // 2. Render Perforated Ticket Deck
     // -----------------------------
     const timelineListEl = document.getElementById("timeline-list");
-    const timelineRailFillEl = document.getElementById("timeline-rail-fill");
     const timelineItemMap = new Map();
 
     function renderTimeline() {
@@ -2265,33 +2077,35 @@
             : "badge-walk";
 
         li.innerHTML = `
-          <div class="rail-node-wrap">
-            <span class="rail-node" aria-hidden="true">${item.id}</span>
-          </div>
-          <article class="timeline-card">
-            <button type="button" class="card-hit" data-step-btn="${item.id}" aria-pressed="false">
-              <div class="card-meta-row">
-                <span class="card-time">${item.time}</span>
-                <span class="badge ${badgeCls}">${ICONS[item.icon] || ""}<span>${item.badgeText}</span></span>
-                <span class="badge badge-live" data-live-badge hidden>進行中</span>
-                <span class="badge badge-next" data-next-badge hidden>下一站</span>
-              </div>
-              <div class="card-title-row">
-                <h3 class="card-title">${item.title}</h3>
-                ${item.isFinale ? FINALE_TREE_SVG : ""}
-              </div>
-              <p class="card-detail">${item.detail}</p>
+          <article class="ticket">
+            <button type="button" class="ticket-stub" data-step-stub="${item.id}" aria-label="前往第 ${item.id} 項 ${item.time}">
+              <span class="stub-no">NO.${item.no}</span>
+              <span class="stub-start">${item.stubStart}</span>
+              <span class="stub-end">${item.stubEnd}</span>
+              <span class="stub-icon">${ICONS[item.icon] || ""}</span>
             </button>
-            <div class="card-footer-row">
-              <span class="card-place">${ICONS.pin}<span>${place.name}</span></span>
-              <a class="card-gmaps" href="${gmapsUrl(place)}" target="_blank" rel="noopener noreferrer">Google 地圖</a>
+            <div class="ticket-main">
+              <button type="button" class="ticket-hit" data-step-btn="${item.id}" aria-pressed="false">
+                <div class="ticket-badges">
+                  <span class="badge ${badgeCls}">${item.badgeText}</span>
+                  <span class="badge badge-live" data-live-badge hidden>進行中</span>
+                  <span class="badge badge-next" data-next-badge hidden>下一站</span>
+                </div>
+                <h3 class="ticket-title">${item.title}</h3>
+                <p class="ticket-detail">${item.detail}</p>
+              </button>
+              ${item.isFinale ? FINALE_CARD_HTML : ""}
+              <div class="ticket-footer">
+                <span class="ticket-place">${ICONS.pin}<span>${place.name}</span></span>
+                <a class="ticket-gmaps" href="${gmapsUrl(place)}" target="_blank" rel="noopener noreferrer">Google 地圖</a>
+              </div>
             </div>
           </article>
         `;
 
-        li.querySelector(".card-hit").addEventListener("click", () => {
-          selectStep(item.id, { fromMap: false, fly: true, triggerSnow: Boolean(item.isClimax) });
-        });
+        const onPick = () => selectStep(item.id, { fromMap: false, fly: true, triggerSnow: Boolean(item.isClimax) });
+        li.querySelector(".ticket-stub").addEventListener("click", onPick);
+        li.querySelector(".ticket-hit").addEventListener("click", onPick);
 
         timelineItemMap.set(item.id, li);
         frag.appendChild(li);
@@ -2301,17 +2115,8 @@
 
     renderTimeline();
 
-    function updateRailFill(stepId) {
-      if (!stepId) {
-        timelineListEl.style.setProperty("--rail-progress", "0");
-        return;
-      }
-      const frac = Math.max(0, Math.min(1, (stepId - 1) / (ITINERARY.length - 1)));
-      timelineListEl.style.setProperty("--rail-progress", String(frac));
-    }
-
     // -----------------------------
-    // 3. Initialize Leaflet Map (Free Esri Dark Gray + OSM Fallback)
+    // 3. Initialize Leaflet Map (Warm Sepia-Velvet Esri Dark Gray)
     // -----------------------------
     const mapEl = document.getElementById("map");
     const map = L.map("map", {
@@ -2339,7 +2144,7 @@
 
     let labelTileLayer = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-      { maxNativeZoom: 16, maxZoom: 19, opacity: 0.54 }
+      { maxNativeZoom: 16, maxZoom: 19, opacity: 0.56 }
     ).addTo(map);
 
     baseTileLayer.on("tileerror", () => {
@@ -2373,7 +2178,7 @@
 
       legHaloLayers.set(leg.id, L.polyline(leg.coords, {
         pane: "routeHaloPane",
-        color: isMtr ? "#67b4f5" : "#e8bc6c",
+        color: isMtr ? "#72c8d4" : "#e6c585",
         weight: isMtr ? 8 : 6,
         opacity: isMtr ? 0.14 : 0.12,
         lineCap: "round",
@@ -2383,9 +2188,9 @@
 
       legBaseLayers.set(leg.id, L.polyline(leg.coords, {
         pane: "routeBasePane",
-        color: isMtr ? "#67b4f5" : "#e8bc6c",
+        color: isMtr ? "#72c8d4" : "#e6c585",
         weight: isMtr ? 3.2 : 2.6,
-        opacity: isMtr ? 0.88 : 0.9,
+        opacity: isMtr ? 0.9 : 0.92,
         dashArray: isMtr ? null : "5, 8",
         lineCap: "round",
         lineJoin: "round",
@@ -2396,15 +2201,15 @@
     const activeLegGroup = L.layerGroup().addTo(map);
     const trailLayer = L.polyline([], {
       pane: "routeActivePane",
-      color: "#f4d28f",
+      color: "#f5dfb0",
       weight: 4,
-      opacity: 0.95,
+      opacity: 0.96,
       lineCap: "round",
       lineJoin: "round",
       interactive: false
     }).addTo(map);
 
-    // Street-anchored frost zone + expanding wave on Lee Tung Ave during #7 climax
+    // Street-anchored Lee Tung Ave snow climax zone
     let climaxRippleMarker = null;
     let climaxAreaCircle = null;
     function setClimaxRipple(active) {
@@ -2413,11 +2218,11 @@
           climaxAreaCircle = L.circle(PLACES.leetung.coords, {
             pane: "climaxRipplePane",
             radius: 145,
-            color: "#c6e5ff",
+            color: "#d9ecfa",
             weight: 1,
-            opacity: 0.45,
-            fillColor: "#8ecbff",
-            fillOpacity: 0.12,
+            opacity: 0.5,
+            fillColor: "#a6d2f5",
+            fillOpacity: 0.14,
             interactive: false
           }).addTo(map);
         }
@@ -2434,18 +2239,12 @@
           }).addTo(map);
         }
       } else {
-        if (climaxAreaCircle) {
-          map.removeLayer(climaxAreaCircle);
-          climaxAreaCircle = null;
-        }
-        if (climaxRippleMarker) {
-          map.removeLayer(climaxRippleMarker);
-          climaxRippleMarker = null;
-        }
+        if (climaxAreaCircle) { map.removeLayer(climaxAreaCircle); climaxAreaCircle = null; }
+        if (climaxRippleMarker) { map.removeLayer(climaxRippleMarker); climaxRippleMarker = null; }
       }
     }
 
-    // Markers
+    // Markers (Brass Diamond Medallions + Verdigris MTR Roundels)
     const markerMap = new Map();
     const sharedClickIdx = new Map();
 
@@ -2469,8 +2268,7 @@
 
       const isClimax = place.kind === "climax";
       const isTree = place.kind === "tree";
-      const size = (isClimax || isTree) ? 34 : 30;
-      const cls = `pin-venue${isClimax ? " is-climax" : ""}${isTree ? " is-tree" : ""}${isActive ? " is-active" : ""}`;
+      const cls = `pin-venue-wrap${isClimax ? " is-climax" : ""}${isTree ? " is-tree" : ""}${isActive ? " is-active" : ""}`;
       const innerSvg = isClimax
         ? ICONS.snow
         : isTree
@@ -2483,9 +2281,9 @@
 
       return L.divIcon({
         className: "custom-marker-wrap",
-        html: `<div class="${cls}">${innerSvg}<span class="${labelCls}">${labelContent}</span></div>`,
-        iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2]
+        html: `<div class="${cls}"><span class="pin-diamond" aria-hidden="true"></span><span class="pin-glyph">${innerSvg}</span><span class="${labelCls}">${labelContent}</span></div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17]
       });
     }
 
@@ -2533,9 +2331,8 @@
         let chosenId = ids[0];
         if (ids.length > 1) {
           const curIdx = ids.indexOf(selectedStepId);
-          if (curIdx !== -1) {
-            chosenId = ids[(curIdx + 1) % ids.length];
-          } else {
+          if (curIdx !== -1) chosenId = ids[(curIdx + 1) % ids.length];
+          else {
             const lastIdx = sharedClickIdx.get(place.id) || 0;
             chosenId = ids[lastIdx % ids.length];
             sharedClickIdx.set(place.id, lastIdx + 1);
@@ -2547,9 +2344,9 @@
 
       marker.bindPopup(() => buildPopupHtml(place, selectedStepId), {
         closeButton: true,
-        autoPanPaddingTopLeft: [18, 72],
-        autoPanPaddingBottomRight: [18, 68],
-        offset: [0, -14]
+        autoPanPaddingTopLeft: getFitPadding().topLeft,
+        autoPanPaddingBottomRight: getFitPadding().bottomRight,
+        offset: [0, -16]
       });
 
       marker.on("popupopen", (e) => {
@@ -2566,6 +2363,20 @@
       markerMap.set(place.id, { place, marker });
     }
 
+    function getFitPadding() {
+      const isDesktop = window.innerWidth >= 960;
+      if (isDesktop) {
+        return {
+          topLeft: [472, 64],
+          bottomRight: [54, 128]
+        };
+      }
+      return {
+        topLeft: [28, 46],
+        bottomRight: [28, 66]
+      };
+    }
+
     function updateZoomLabelClass() {
       const z = map.getZoom();
       mapEl.classList.toggle("map-zoom-low", z < 14);
@@ -2575,16 +2386,29 @@
     updateZoomLabelClass();
 
     function fitOverview(animate = true) {
+      const pad = getFitPadding();
       map.fitBounds(allRouteBounds, {
-        paddingTopLeft: [28, 40],
-        paddingBottomRight: [28, 62],
+        paddingTopLeft: pad.topLeft,
+        paddingBottomRight: pad.bottomRight,
         animate,
         duration: 0.72
       });
     }
 
+    // Offset flyTo center on Desktop so targets sit cleanly inside the right canvas (clear of the left ticket sheet)
+    function focusLatLng(latlng, zoom, duration = 0.7) {
+      const isDesktop = window.innerWidth >= 960;
+      if (!isDesktop) {
+        map.flyTo(latlng, zoom, { duration, easeLinearity: 0.25 });
+        return;
+      }
+      const targetPt = map.project(latlng, zoom).subtract([212, -24]);
+      const shifted = map.unproject(targetPt, zoom);
+      map.flyTo(shifted, zoom, { duration, easeLinearity: 0.25 });
+    }
+
     // -----------------------------
-    // 4. Snowfall Canvas Engine (ambient + #7 climax burst)
+    // 4. Dual-Mood Snowfall Canvas (Warm Champagne Bokeh -> Silver Crystal Climax)
     // -----------------------------
     const snowCanvas = document.getElementById("snow-canvas");
     const snowCtx = snowCanvas.getContext("2d");
@@ -2611,16 +2435,18 @@
 
     function makeFlake(randomY = true) {
       const isCrystal = Math.random() < 0.16;
+      const isWarmBokeh = !isCrystal && Math.random() < 0.34;
       return {
         x: Math.random() * (snowW || 400),
         y: randomY ? Math.random() * (snowH || 800) : -12 - Math.random() * 40,
-        r: isCrystal ? 3.2 + Math.random() * 2.5 : 1.0 + Math.random() * 2.1,
-        speedY: 16 + Math.random() * 32,
-        driftX: (Math.random() - 0.5) * 16,
+        r: isCrystal ? 3.2 + Math.random() * 2.4 : isWarmBokeh ? 1.8 + Math.random() * 2.4 : 1.0 + Math.random() * 1.9,
+        speedY: 14 + Math.random() * 30,
+        driftX: (Math.random() - 0.5) * 15,
         wobblePhase: Math.random() * Math.PI * 2,
-        wobbleSpeed: 0.55 + Math.random() * 1.05,
-        alpha: 0.28 + Math.random() * 0.5,
+        wobbleSpeed: 0.55 + Math.random() * 1.0,
+        alpha: 0.25 + Math.random() * 0.48,
         isCrystal,
+        isWarmBokeh,
         rot: Math.random() * Math.PI
       };
     }
@@ -2634,7 +2460,7 @@
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(rot);
-      ctx.strokeStyle = `rgba(218, 238, 255, ${alpha})`;
+      ctx.strokeStyle = `rgba(222, 239, 255, ${alpha})`;
       ctx.lineWidth = 1;
       for (let i = 0; i < 3; i++) {
         ctx.beginPath();
@@ -2655,8 +2481,8 @@
       lastSnowTs = ts;
 
       snowCtx.clearRect(0, 0, snowW, snowH);
-      const count = snowBurstActive ? MAX_FLAKES : 40;
-      const speedMult = snowBurstActive ? 2.1 : 1.0;
+      const count = snowBurstActive ? MAX_FLAKES : 42;
+      const speedMult = snowBurstActive ? 2.15 : 1.0;
 
       for (let i = 0; i < count; i++) {
         const f = flakes[i];
@@ -2669,13 +2495,19 @@
         else if (f.x < -14) f.x = snowW + 10;
         else if (f.x > snowW + 14) f.x = -10;
 
-        const alpha = snowBurstActive ? Math.min(0.92, f.alpha * 1.4) : f.alpha * 0.72;
+        const alpha = snowBurstActive ? Math.min(0.92, f.alpha * 1.45) : f.alpha * 0.78;
         if (f.isCrystal && (snowBurstActive || f.r > 4.2)) {
           drawCrystal(snowCtx, f.x, f.y, f.r, f.rot, alpha);
         } else {
           snowCtx.beginPath();
           snowCtx.arc(f.x, f.y, snowBurstActive ? f.r * 1.15 : f.r, 0, Math.PI * 2);
-          snowCtx.fillStyle = snowBurstActive ? `rgba(220, 240, 255, ${alpha})` : `rgba(244, 246, 250, ${alpha})`;
+          if (snowBurstActive) {
+            snowCtx.fillStyle = `rgba(222, 239, 255, ${alpha})`;
+          } else if (f.isWarmBokeh) {
+            snowCtx.fillStyle = `rgba(245, 219, 168, ${alpha * 0.55})`;
+          } else {
+            snowCtx.fillStyle = `rgba(247, 240, 230, ${alpha})`;
+          }
           snowCtx.fill();
         }
       }
@@ -2691,18 +2523,13 @@
     }
 
     function setSnowBurst(active, autoClearMs = 0) {
-      if (snowBurstTimer) {
-        clearTimeout(snowBurstTimer);
-        snowBurstTimer = null;
-      }
+      if (snowBurstTimer) { clearTimeout(snowBurstTimer); snowBurstTimer = null; }
       snowBurstActive = active;
       document.body.classList.toggle("snow-burst", active);
       setClimaxRipple(active);
       if (active) {
         ensureSnowLoop();
-        if (autoClearMs > 0) {
-          snowBurstTimer = setTimeout(() => setSnowBurst(false), autoClearMs);
-        }
+        if (autoClearMs > 0) snowBurstTimer = setTimeout(() => setSnowBurst(false), autoClearMs);
       } else if (!snowEnabled) {
         snowCtx.clearRect(0, 0, snowW, snowH);
       }
@@ -2755,13 +2582,13 @@
         const halo = legHaloLayers.get(leg.id);
         const isMtr = leg.mode === "mtr";
 
-        if (base) base.setStyle({ opacity: hasFocus ? (isHighlighted ? 1 : 0.22) : (isMtr ? 0.88 : 0.9) });
+        if (base) base.setStyle({ opacity: hasFocus ? (isHighlighted ? 1 : 0.22) : (isMtr ? 0.9 : 0.92) });
         if (halo) halo.setStyle({ opacity: hasFocus ? (isHighlighted ? 0.34 : 0.04) : (isMtr ? 0.14 : 0.12) });
 
         if (isHighlighted) {
           L.polyline(leg.coords, {
             pane: "routeActivePane",
-            color: isMtr ? "#a8d9ff" : "#f7dfab",
+            color: isMtr ? "#b8edf4" : "#fff0ca",
             weight: isMtr ? 4.2 : 3.2,
             opacity: 0.96,
             dashArray: isMtr ? null : "5, 8",
@@ -2795,12 +2622,11 @@
       }
 
       selectedStepId = stepId;
-      updateRailFill(stepId);
 
       for (const [id, li] of timelineItemMap.entries()) {
         const active = id === stepId;
         li.classList.toggle("is-selected", active);
-        const btn = li.querySelector(".card-hit");
+        const btn = li.querySelector(".ticket-hit");
         if (btn) btn.setAttribute("aria-pressed", String(active));
       }
 
@@ -2814,23 +2640,21 @@
       highlightLegs(item.legIds || []);
       refreshMarkerStates(stepId);
 
-      if (triggerSnow || item.isClimax) {
-        setSnowBurst(true, isPlaying ? 0 : 6500);
-      } else if (!isPlaying) {
-        setSnowBurst(false);
-      }
+      if (triggerSnow || item.isClimax) setSnowBurst(true, isPlaying ? 0 : 6500);
+      else if (!isPlaying) setSnowBurst(false);
 
       if (fly) {
         const pts = (item.focusPlaces || [item.placeId]).map((pid) => PLACES[pid].coords);
         if (pts.length > 1) {
+          const pad = getFitPadding();
           map.flyToBounds(L.latLngBounds(pts), {
-            paddingTopLeft: [34, 58],
-            paddingBottomRight: [34, 62],
+            paddingTopLeft: pad.topLeft,
+            paddingBottomRight: pad.bottomRight,
             maxZoom: 16,
             duration: 0.72
           });
         } else {
-          map.flyTo(pts[0], item.zoom || 16, { duration: 0.68 });
+          focusLatLng(pts[0], item.zoom || 16, 0.68);
         }
       }
 
@@ -2850,7 +2674,7 @@
     }
 
     // -----------------------------
-    // 6. Animated Route Playback Engine (Heading + Blur-Bridge Toast)
+    // 6. Animated Route Playback Engine
     // -----------------------------
     const playBtn = document.getElementById("play-btn");
     const playIcon = document.getElementById("play-icon");
@@ -2890,15 +2714,14 @@
           icon: L.divIcon({
             className: "custom-marker-wrap",
             html: `<div class="mover-marker"><span class="mover-ring" aria-hidden="true"></span><span class="mover-heading" aria-hidden="true"></span>${ICONS.heart}</div>`,
-            iconSize: [36, 36],
-            iconAnchor: [18, 18]
+            iconSize: [38, 38],
+            iconAnchor: [19, 19]
           })
         }).addTo(map);
       } else {
         moverMarker.setLatLng(pos);
       }
-      const el = moverMarker.getElement();
-      const arrow = el?.querySelector(".mover-heading");
+      const arrow = moverMarker.getElement()?.querySelector(".mover-heading");
       if (arrow) arrow.style.transform = `rotate(${headingDeg}deg)`;
     }
 
@@ -2923,11 +2746,13 @@
       for (let i = 0; i < segLens.length; i++) {
         if (target <= segLens[i] || i === segLens.length - 1) {
           const frac = segLens[i] === 0 ? 1 : target / segLens[i];
-          const pos = [
-            coords[i][0] + (coords[i + 1][0] - coords[i][0]) * frac,
-            coords[i][1] + (coords[i + 1][1] - coords[i][1]) * frac
-          ];
-          return { pos, heading: bearingDeg(coords[i], coords[i + 1]) };
+          return {
+            pos: [
+              coords[i][0] + (coords[i + 1][0] - coords[i][0]) * frac,
+              coords[i][1] + (coords[i + 1][1] - coords[i][1]) * frac
+            ],
+            heading: bearingDeg(coords[i], coords[i + 1])
+          };
         }
         target -= segLens[i];
       }
@@ -2996,10 +2821,7 @@
             ? ICONS.tree
             : ICONS.walk;
 
-      if (toastSwapTimer) {
-        clearTimeout(toastSwapTimer);
-        toastSwapTimer = null;
-      }
+      if (toastSwapTimer) { clearTimeout(toastSwapTimer); toastSwapTimer = null; }
 
       if (wasVisible && !prefersReducedMotion) {
         playToastBody.classList.add("is-swapping");
@@ -3068,14 +2890,11 @@
         setSnowBurst(Boolean(ev.snowBurst), 0);
 
         if (forceCamera || !userInteractedDuringPlay) {
-          map.flyTo(pos, ev.zoom || 15, {
-            duration: ev.type === "travel" ? 0.85 : 0.72,
-            easeLinearity: 0.25
-          });
+          focusLatLng(pos, ev.zoom || 15, ev.type === "travel" ? 0.85 : 0.72);
         }
       } else if (!userInteractedDuringPlay) {
-        const bounds = map.getBounds().pad(-0.22);
-        if (!bounds.contains(pos)) map.panTo(pos, { animate: true, duration: 0.48 });
+        const bounds = map.getBounds().pad(-0.24);
+        if (!bounds.contains(pos)) focusLatLng(pos, map.getZoom(), 0.45);
       }
     }
 
@@ -3117,10 +2936,7 @@
 
     function pausePlayback() {
       isPlaying = false;
-      if (playRafId) {
-        cancelAnimationFrame(playRafId);
-        playRafId = 0;
-      }
+      if (playRafId) { cancelAnimationFrame(playRafId); playRafId = 0; }
       syncPlayButtonUI();
     }
 
@@ -3135,21 +2951,17 @@
       hidePlayToast();
       setSnowBurst(false);
       trailLayer.setLatLngs([]);
-      if (moverMarker) {
-        map.removeLayer(moverMarker);
-        moverMarker = null;
-      }
+      if (moverMarker) { map.removeLayer(moverMarker); moverMarker = null; }
       progressSlider.value = "0";
       progressSlider.style.setProperty("--pct", "0%");
       progressPct.textContent = "0%";
       progressStage.textContent = "準備出發 · Airside";
       highlightLegs([]);
       refreshMarkerStates(null);
-      updateRailFill(null);
       selectedStepId = null;
       for (const li of timelineItemMap.values()) {
         li.classList.remove("is-selected");
-        const btn = li.querySelector(".card-hit");
+        const btn = li.querySelector(".ticket-hit");
         if (btn) btn.setAttribute("aria-pressed", "false");
       }
       syncPlayButtonUI();
@@ -3166,7 +2978,6 @@
       if (isPlaying) pausePlayback();
       else startPlayback();
     });
-
     prevStopBtn.addEventListener("click", () => stepRelative(-1));
     nextStopBtn.addEventListener("click", () => stepRelative(1));
     resetBtn.addEventListener("click", resetPlayback);
@@ -3188,10 +2999,7 @@
     });
 
     overviewBtn.addEventListener("click", () => {
-      if (isPlaying) {
-        userInteractedDuringPlay = true;
-        followBtn.hidden = false;
-      }
+      if (isPlaying) { userInteractedDuringPlay = true; followBtn.hidden = false; }
       fitOverview(true);
     });
 
@@ -3202,24 +3010,15 @@
     });
 
     map.on("dragstart", () => {
-      if (isPlaying) {
-        userInteractedDuringPlay = true;
-        followBtn.hidden = false;
-      }
+      if (isPlaying) { userInteractedDuringPlay = true; followBtn.hidden = false; }
     });
 
-    // Keyboard shortcuts (zero animation penalty)
     document.addEventListener("keydown", (e) => {
       if (e.target instanceof Element && e.target.matches("input, textarea, select")) return;
-      if (e.key === "Escape") {
-        map.closePopup();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        stepRelative(1);
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        stepRelative(-1);
-      } else if (e.key === " " && e.target === document.body) {
+      if (e.key === "Escape") map.closePopup();
+      else if (e.key === "ArrowRight") { e.preventDefault(); stepRelative(1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); stepRelative(-1); }
+      else if (e.key === " " && e.target === document.body) {
         e.preventDefault();
         if (isPlaying) pausePlayback();
         else startPlayback();
@@ -3227,10 +3026,12 @@
     });
 
     // -----------------------------
-    // 7. Live Real-Time Highlight (Strictly HK 2026-12-24, plus 12/25 00:00-00:30 finale)
+    // 7. Live Real-Time Highlight (Strictly HK 2026-12-24, plus 12/25 00:00–00:30)
     // -----------------------------
     const liveStatusPill = document.getElementById("live-status-pill");
     const liveStatusText = document.getElementById("live-status-text");
+    const desktopStatusBar = document.getElementById("desktop-status-bar");
+    const desktopStatusText = document.getElementById("desktop-status-text");
 
     function getHongKongNow() {
       const params = new URLSearchParams(window.location.search);
@@ -3240,20 +3041,14 @@
         const [hh, mm] = timePart.split(":").map(Number);
         return { dateStr: datePart, mins: hh * 60 + mm };
       }
-
       const dtf = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Hong_Kong",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false
       });
       const parts = Object.fromEntries(dtf.formatToParts(new Date()).map((p) => [p.type, p.value]));
       const hh = Number(parts.hour === "24" ? 0 : parts.hour);
-      const mm = Number(parts.minute);
-      return { dateStr: `${parts.year}-${parts.month}-${parts.day}`, mins: hh * 60 + mm };
+      return { dateStr: `${parts.year}-${parts.month}-${parts.day}`, mins: hh * 60 + Number(parts.minute) };
     }
 
     function formatMinsLeft(minsLeft) {
@@ -3274,17 +3069,20 @@
       const isLiveActiveDay = isEveDay || isMidnightFinale;
 
       liveStatusPill.classList.toggle("is-live-day", isLiveActiveDay);
+      desktopStatusBar.classList.toggle("is-live-day", isLiveActiveDay);
 
+      let statusLabel = "2026/12/24";
       if (isLiveActiveDay) {
-        liveStatusText.textContent = isMidnightFinale ? "聖誕夜壓軸中" : "平安夜進行中";
+        statusLabel = isMidnightFinale ? "聖誕夜壓軸進行中" : "平安夜進行中";
       } else {
-        const targetUtc = Date.UTC(2026, 11, 24);
         const [y, m, d] = dateStr.split("-").map(Number);
-        const diffDays = Math.round((targetUtc - Date.UTC(y, m - 1, d)) / 86400000);
-        if (diffDays === 1) liveStatusText.textContent = "聽日就係平安夜";
-        else if (diffDays > 1) liveStatusText.textContent = `倒數 ${diffDays} 日`;
-        else liveStatusText.textContent = "2026/12/24 回憶";
+        const diffDays = Math.round((Date.UTC(2026, 11, 24) - Date.UTC(y, m - 1, d)) / 86400000);
+        if (diffDays === 1) statusLabel = "聽日就係平安夜";
+        else if (diffDays > 1) statusLabel = `倒數 ${diffDays} 日`;
+        else statusLabel = "2026/12/24 紀念票券";
       }
+      liveStatusText.textContent = statusLabel;
+      desktopStatusText.textContent = statusLabel;
 
       let liveStepId = null;
       let nextStepId = null;
