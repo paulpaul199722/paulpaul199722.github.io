@@ -3,12 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#090e14">
+  <meta name="theme-color" content="#0a0f15">
   <meta name="color-scheme" content="dark">
   <title>平安夜行程 · Paul &amp; Venus · 2026/12/24</title>
-  <meta name="description" content="2026 年 12 月 24 日香港平安夜拍拖行程地圖，同 Venus 由啟德玩到中環皇后像廣場。">
+  <meta name="description" content="2026 年 12 月 24 日香港平安夜路線地圖，同 Venus 由啟德行到中環皇后像廣場。">
 
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23090e14'/%3E%3Cpath d='M32 10l3.2 6.8 7.3 1-5.3 5 1.3 7.2L32 26.5 25.5 30l1.3-7.2-5.3-5 7.3-1z' fill='%23f4c572'/%3E%3Cpath d='M32 18L19 36h6l-8 13h30l-8-13h6z' fill='%231d473a' stroke='%23f4c572' stroke-width='1.5' stroke-linejoin='round'/%3E%3Crect x='29' y='49' width='6' height='7' rx='1.5' fill='%236d4b31'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230a0f15'/%3E%3Cpath d='M32 10l3.2 6.8 7.3 1-5.3 5 1.3 7.2L32 26.5 25.5 30l1.3-7.2-5.3-5 7.3-1z' fill='%23e8bc6c'/%3E%3Cpath d='M32 18L19 36h6l-8 13h30l-8-13h6z' fill='%231c4437' stroke='%23e8bc6c' stroke-width='1.5' stroke-linejoin='round'/%3E%3Crect x='29' y='49' width='6' height='7' rx='1.5' fill='%236b4a31'/%3E%3C/svg%3E">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
@@ -16,33 +20,83 @@
 
   <style>
     :root {
-      --bg-night: #090e14;
-      --bg-deep: #06090e;
-      --surface-panel: #0e151f;
-      --surface-card: #121b27;
-      --surface-card-active: #1a2433;
-      --surface-frost: #102033;
-      --border-hairline: rgba(244, 197, 114, 0.14);
-      --border-subtle: rgba(216, 232, 248, 0.1);
-      --border-strong: rgba(244, 197, 114, 0.45);
-      --ink-ivory: #f6efe2;
-      --ink-body: #d5dce4;
-      --ink-muted: #93a3b4;
-      --accent-amber: #f4c572;
-      --accent-amber-soft: rgba(244, 197, 114, 0.16);
-      --accent-amber-glow: rgba(244, 197, 114, 0.42);
-      --accent-mtr: #5cb3ff;
-      --accent-mtr-soft: rgba(92, 179, 255, 0.18);
-      --accent-frost: #c6e6ff;
-      --accent-frost-glow: rgba(164, 217, 255, 0.45);
-      --accent-pine: #1e4b3d;
-      --accent-holly: #d15b5b;
-      --live-green: #58d69c;
-      --font-serif: "Noto Serif TC", "Songti TC", "PMingLiU", "STSong", Georgia, serif;
+      /* Perceptually balanced midnight pine-ink neutral ramp (hex fallbacks + OKLCH) */
+      --bg-base: #090e14;
+      --bg-base: oklch(0.155 0.014 245);
+      --bg-panel: #0e141c;
+      --bg-panel: oklch(0.188 0.014 245);
+      --surface-card: #131b25;
+      --surface-card: oklch(0.222 0.016 245);
+      --surface-card-hover: #18222e;
+      --surface-card-hover: oklch(0.252 0.017 245);
+      --surface-card-active: #1c2633;
+      --surface-card-active: oklch(0.272 0.018 245);
+      --surface-frost: #112234;
+      --surface-frost: oklch(0.245 0.038 240);
+      --surface-frost-active: #162c43;
+      --surface-frost-active: oklch(0.285 0.044 240);
+      --surface-float: rgba(14, 20, 28, 0.84);
+
+      /* Hairline borders */
+      --border-hairline: rgba(240, 234, 222, 0.09);
+      --border-strong: rgba(232, 188, 108, 0.48);
+      --border-frost: rgba(178, 219, 250, 0.42);
+      --border-frost-strong: rgba(196, 230, 255, 0.72);
+      --border-live: rgba(98, 214, 159, 0.56);
+
+      /* Three disciplined text roles (all >= 4.5:1 against card surfaces) */
+      --ink-primary: #f4efe6;
+      --ink-primary: oklch(0.953 0.014 82);
+      --ink-secondary: #c9d2dc;
+      --ink-secondary: oklch(0.858 0.016 245);
+      --ink-muted: #93a1b1;
+      --ink-muted: oklch(0.706 0.022 245);
+
+      /* Semantic palette */
+      --amber: #e8bc6c;
+      --amber: oklch(0.818 0.118 82);
+      --amber-bright: #f4d28f;
+      --amber-soft: rgba(232, 188, 108, 0.13);
+      --amber-ink: #1a1308;
+      --mtr: #67b4f5;
+      --mtr: oklch(0.752 0.132 245);
+      --mtr-soft: rgba(103, 180, 245, 0.14);
+      --frost: #c6e5ff;
+      --frost: oklch(0.91 0.056 238);
+      --frost-soft: rgba(198, 229, 255, 0.14);
+      --pine: #1e4b3c;
+      --holly: #cf6363;
+      --live: #62d69f;
+      --live-soft: rgba(98, 214, 159, 0.14);
+
+      /* Elevation (strictly neutral vertical shadows — zero neon halos) */
+      --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.28);
+      --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+      --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.54);
+
+      /* Typography */
+      --font-display: "Noto Serif TC", "Songti TC", "PMingLiU", "STSong", Georgia, serif;
       --font-sans: -apple-system, BlinkMacSystemFont, "PingFang HK", "Noto Sans TC", "Hiragino Sans GB", "Microsoft JhengHei", sans-serif;
-      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-      --header-h: 54px;
-      --dock-h: 64px;
+      --text-xs: 0.71875rem;  /* 11.5px floor for functional badges/labels */
+      --text-sm: 0.75rem;     /* 12px */
+      --text-md: 0.875rem;    /* 14px */
+      --text-base: 0.9375rem; /* 15px */
+      --text-lg: 1.0625rem;   /* 17px */
+
+      /* 4px spacing scale */
+      --s-1: 4px;
+      --s-2: 8px;
+      --s-3: 12px;
+      --s-4: 16px;
+      --s-5: 20px;
+      --s-6: 24px;
+
+      /* Motion tokens (Emil Kowalski / Apple fluid curves) */
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+      --dur-press: 120ms;
+      --dur-fast: 180ms;
+      --dur-ui: 240ms;
     }
 
     *, *::before, *::after {
@@ -53,11 +107,19 @@
       display: none !important;
     }
 
+    /* Crafted browser chrome details */
+    ::selection {
+      background: rgba(232, 188, 108, 0.28);
+      color: var(--ink-primary);
+    }
+
     html {
       height: 100%;
-      background: var(--bg-night);
-      color: var(--ink-ivory);
+      background: var(--bg-base);
+      color: var(--ink-primary);
       font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
       -webkit-tap-highlight-color: transparent;
@@ -69,25 +131,51 @@
       margin: 0;
       height: 100dvh;
       overflow: hidden;
-      background:
-        radial-gradient(ellipse 90% 45% at 50% 0%, rgba(244, 197, 114, 0.11), transparent 68%),
-        radial-gradient(ellipse 70% 45% at 85% 95%, rgba(92, 179, 255, 0.08), transparent 65%),
-        var(--bg-night);
-      color: var(--ink-ivory);
+      background: var(--bg-base);
+      color: var(--ink-primary);
       overscroll-behavior: none;
+      caret-color: var(--amber);
     }
 
-    button, a, [role="button"], input[type="range"] {
+    button, a, input[type="range"] {
       touch-action: manipulation;
     }
 
-    button, [role="button"], .chip, .legend-bar {
+    button, .map-legend {
       user-select: none;
       -webkit-user-select: none;
       -webkit-touch-callout: none;
     }
 
-    /* Full-screen ambient + climax snowfall canvas */
+    /* Accessible skip link */
+    .skip-link {
+      position: fixed;
+      top: 8px;
+      left: 8px;
+      z-index: 900;
+      padding: var(--s-2) var(--s-3);
+      border-radius: 8px;
+      background: var(--amber);
+      color: var(--amber-ink);
+      font-size: var(--text-sm);
+      font-weight: 600;
+      text-decoration: none;
+      transform: translateY(-140%);
+      transition: transform var(--dur-fast) var(--ease-out);
+    }
+    .skip-link:focus-visible {
+      transform: translateY(0);
+      outline: 2px solid var(--ink-primary);
+      outline-offset: 2px;
+    }
+
+    /* Unified focus rings */
+    :is(button, a, input[type="range"]):focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 2px;
+    }
+
+    /* Ambient + Lee Tung Ave #7 snowfall canvas */
     #snow-canvas {
       position: fixed;
       inset: 0;
@@ -95,15 +183,15 @@
       height: 100%;
       pointer-events: none;
       z-index: 60;
-      opacity: 0.9;
-      transition: opacity 0.6s var(--ease-out);
+      opacity: 0.92;
+      transition: opacity 420ms var(--ease-out);
     }
 
     body.snow-off:not(.snow-burst) #snow-canvas {
       opacity: 0;
     }
 
-    /* Subtle frost halo during Lee Tung Ave 21:00 snow climax */
+    /* Directional winter-frost curtain during #7 climax (no zero-offset glow shadow) */
     #frost-veil {
       position: fixed;
       inset: 0;
@@ -111,17 +199,16 @@
       z-index: 55;
       opacity: 0;
       background:
-        radial-gradient(circle at 50% 35%, rgba(198, 230, 255, 0.16), transparent 55%),
-        inset 0 0 0 0 transparent;
-      box-shadow: inset 0 0 90px rgba(145, 206, 255, 0.34);
-      transition: opacity 0.9s var(--ease-out);
+        linear-gradient(180deg, rgba(164, 214, 255, 0.14) 0%, rgba(164, 214, 255, 0.03) 34%, transparent 64%),
+        linear-gradient(0deg, rgba(132, 194, 245, 0.12) 0%, transparent 28%);
+      transition: opacity 550ms var(--ease-out);
     }
 
     body.snow-burst #frost-veil {
       opacity: 1;
     }
 
-    /* App Shell: mobile vertical split (map top, dock middle, timeline bottom) */
+    /* App Shell */
     .app-shell {
       position: relative;
       display: flex;
@@ -132,64 +219,65 @@
       z-index: 1;
     }
 
-    /* Top Header with subtle warm fairy-light garland */
+    /* Header: quiet midnight panel with restrained tungsten fairy-light garland */
     .app-header {
       position: relative;
       flex: 0 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      padding: calc(8px + env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) 8px max(14px, env(safe-area-inset-left, 0px));
-      min-height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
-      background:
-        linear-gradient(180deg, rgba(16, 23, 33, 0.98) 0%, rgba(10, 15, 22, 0.94) 100%);
+      gap: var(--s-3);
+      padding: calc(var(--s-2) + env(safe-area-inset-top, 0px)) max(var(--s-4), env(safe-area-inset-right, 0px)) var(--s-2) max(var(--s-4), env(safe-area-inset-left, 0px));
+      min-height: calc(56px + env(safe-area-inset-top, 0px));
+      background: var(--bg-panel);
       border-bottom: 1px solid var(--border-hairline);
       z-index: 30;
     }
 
-    /* Delicate incandescent fairy-light wire along top border */
     .garland-svg {
       position: absolute;
       left: 0;
       right: 0;
       top: calc(env(safe-area-inset-top, 0px) - 2px);
       width: 100%;
-      height: 22px;
+      height: 20px;
       pointer-events: none;
-      opacity: 0.92;
+      opacity: 0.9;
       overflow: visible;
     }
 
     .bulb {
       transform-box: fill-box;
       transform-origin: center;
-      animation: bulb-glow 4.6s ease-in-out infinite;
     }
-    .bulb.b2 { animation-delay: -1.1s; animation-duration: 5.4s; }
-    .bulb.b3 { animation-delay: -2.4s; animation-duration: 3.9s; }
-    .bulb.b4 { animation-delay: -0.7s; animation-duration: 6.1s; }
-    .bulb.b5 { animation-delay: -3.2s; animation-duration: 4.8s; }
 
-    @keyframes bulb-glow {
-      0%, 100% { opacity: 0.95; }
-      50% { opacity: 0.52; }
+    @media (prefers-reduced-motion: no-preference) {
+      .bulb {
+        animation: bulb-shimmer 5.2s ease-in-out infinite;
+      }
+      .bulb.b2 { animation-delay: -1.4s; animation-duration: 6.1s; }
+      .bulb.b3 { animation-delay: -2.9s; animation-duration: 4.5s; }
+      .bulb.b4 { animation-delay: -0.9s; animation-duration: 6.8s; }
+    }
+
+    @keyframes bulb-shimmer {
+      0%, 100% { opacity: 0.94; }
+      50% { opacity: 0.48; }
     }
 
     .brand {
       position: relative;
       display: flex;
       align-items: center;
-      gap: 9px;
+      gap: var(--s-3);
       min-width: 0;
       z-index: 2;
     }
 
     .brand-tree {
-      flex: 0 0 28px;
-      width: 28px;
+      flex: 0 0 26px;
+      width: 26px;
       height: 30px;
-      filter: drop-shadow(0 0 8px rgba(244, 197, 114, 0.36));
     }
 
     .brand-copy {
@@ -198,12 +286,12 @@
 
     .brand-title {
       margin: 0;
-      font-family: var(--font-serif);
-      font-size: 16px;
-      font-weight: 600;
-      line-height: 1.15;
-      letter-spacing: 0.04em;
-      color: var(--ink-ivory);
+      font-family: var(--font-display);
+      font-size: var(--text-lg);
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -211,8 +299,8 @@
 
     .brand-sub {
       margin: 2px 0 0;
-      font-size: 11px;
-      line-height: 1.15;
+      font-size: var(--text-sm);
+      line-height: 1.25;
       color: var(--ink-muted);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
@@ -224,50 +312,54 @@
       position: relative;
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: var(--s-2);
       flex: 0 0 auto;
       z-index: 2;
     }
 
-    .status-pill {
+    .status-chip {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 4px 9px;
-      border-radius: 999px;
-      border: 1px solid rgba(244, 197, 114, 0.22);
-      background: rgba(244, 197, 114, 0.09);
-      color: var(--accent-amber);
-      font-size: 11px;
+      gap: 6px;
+      padding: var(--s-1) var(--s-2);
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: rgba(244, 239, 230, 0.04);
+      color: var(--ink-secondary);
+      font-size: var(--text-xs);
       font-weight: 500;
-      line-height: 1;
+      line-height: 1.3;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
 
-    .status-pill.is-live-day {
-      border-color: rgba(88, 214, 156, 0.45);
-      background: rgba(88, 214, 156, 0.14);
-      color: #9bf0c6;
+    .status-chip.is-live-day {
+      border-color: var(--border-live);
+      background: var(--live-soft);
+      color: #a4f1cc;
     }
 
     .status-dot {
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: currentColor;
+      background: var(--amber);
       flex: 0 0 auto;
     }
 
-    .status-pill.is-live-day .status-dot {
-      box-shadow: 0 0 0 0 rgba(88, 214, 156, 0.65);
-      animation: live-pulse 2.2s ease-out infinite;
+    .status-chip.is-live-day .status-dot {
+      background: var(--live);
     }
 
-    @keyframes live-pulse {
-      0% { box-shadow: 0 0 0 0 rgba(88, 214, 156, 0.6); }
-      70% { box-shadow: 0 0 0 7px rgba(88, 214, 156, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(88, 214, 156, 0); }
+    @media (prefers-reduced-motion: no-preference) {
+      .status-chip.is-live-day .status-dot {
+        animation: live-dot-fade 2.4s ease-in-out infinite;
+      }
+    }
+
+    @keyframes live-dot-fade {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
     }
 
     .icon-btn {
@@ -279,18 +371,22 @@
       height: 36px;
       padding: 0;
       border-radius: 10px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(18, 27, 39, 0.85);
-      color: var(--ink-body);
+      border: 1px solid var(--border-hairline);
+      background: var(--surface-card);
+      color: var(--ink-secondary);
       cursor: pointer;
-      transition: transform 120ms var(--ease-out), background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out);
+      transition:
+        transform var(--dur-press) var(--ease-out),
+        background-color var(--dur-fast) var(--ease-out),
+        border-color var(--dur-fast) var(--ease-out),
+        color var(--dur-fast) var(--ease-out);
     }
 
-    /* Expand touch hit target to >=44px without inflating visual size */
+    /* >= 44px touch target without bloating header */
     .icon-btn::after {
       content: "";
       position: absolute;
-      inset: -5px;
+      inset: -4px;
     }
 
     .icon-btn:active {
@@ -298,22 +394,12 @@
     }
 
     .icon-btn[aria-pressed="true"] {
-      border-color: rgba(198, 230, 255, 0.48);
-      background: rgba(145, 206, 255, 0.16);
-      color: var(--accent-frost);
+      border-color: var(--border-frost);
+      background: var(--frost-soft);
+      color: var(--frost);
     }
 
-    .icon-btn:focus-visible,
-    .play-btn:focus-visible,
-    .dock-chip:focus-visible,
-    .timeline-card:focus-visible,
-    .map-pill-btn:focus-visible,
-    .popup-jump:focus-visible {
-      outline: 2px solid var(--accent-amber);
-      outline-offset: 2px;
-    }
-
-    /* Main Workspace */
+    /* Workspace: Mobile vertical split (Map -> Playback Dock -> Timeline) */
     .workspace {
       position: relative;
       flex: 1 1 auto;
@@ -323,14 +409,14 @@
       overflow: hidden;
     }
 
-    /* Map Pane (Upper half on mobile) */
+    /* Map Pane */
     .map-pane {
       position: relative;
       flex: 0 0 44dvh;
-      min-height: 255px;
+      min-height: 248px;
       max-height: 460px;
       width: 100%;
-      background: #080d13;
+      background: #070b10;
       border-bottom: 1px solid var(--border-hairline);
       overflow: hidden;
     }
@@ -340,248 +426,282 @@
       inset: 0;
       width: 100%;
       height: 100%;
-      background: #080d13;
+      background: #070b10;
       z-index: 1;
     }
 
-    /* Subtle warm midnight vignette over dark tiles */
-    .map-vignette {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      z-index: 400;
-      box-shadow:
-        inset 0 24px 36px -18px rgba(6, 9, 14, 0.72),
-        inset 0 -28px 42px -18px rgba(6, 9, 14, 0.85),
-        inset 0 0 85px rgba(244, 197, 114, 0.06);
-      transition: box-shadow 0.8s var(--ease-out);
-    }
-
-    body.snow-burst .map-vignette {
-      box-shadow:
-        inset 0 24px 36px -18px rgba(9, 19, 32, 0.75),
-        inset 0 -28px 42px -18px rgba(9, 19, 32, 0.85),
-        inset 0 0 110px rgba(175, 220, 255, 0.34);
-    }
-
-    /* Crisp velvet midnight polish on Esri Dark Gray Canvas tiles */
+    /* Velvet midnight tint over Esri Dark Gray Canvas tiles */
     .leaflet-tile-pane {
-      filter: brightness(0.76) contrast(1.18);
+      filter: brightness(0.76) contrast(1.16);
     }
     .leaflet-tile-pane.osm-fallback {
       filter: invert(93%) hue-rotate(190deg) brightness(84%) contrast(96%) saturate(0.65);
     }
 
-    /* Compact Leaflet chrome styled for dark theme */
+    /* Quiet directional edge fade (no heavy chromatic box-shadow halo) */
+    .map-scrim {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 400;
+      background:
+        linear-gradient(180deg, rgba(9, 14, 20, 0.42) 0%, transparent 14%, transparent 82%, rgba(9, 14, 20, 0.6) 100%);
+      transition: background 500ms var(--ease-out);
+    }
+
+    body.snow-burst .map-scrim {
+      background:
+        linear-gradient(180deg, rgba(16, 36, 56, 0.45) 0%, transparent 20%, transparent 78%, rgba(16, 36, 56, 0.56) 100%);
+    }
+
+    /* Sleek translucent Leaflet zoom controls (floating chrome) */
     .leaflet-control-zoom {
-      border: 1px solid var(--border-subtle) !important;
-      border-radius: 12px !important;
+      border: 1px solid rgba(244, 239, 230, 0.14) !important;
+      border-radius: 10px !important;
       overflow: hidden;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
-      margin-top: 10px !important;
-      margin-right: 10px !important;
+      box-shadow: var(--shadow-md) !important;
+      margin-top: var(--s-3) !important;
+      margin-right: var(--s-3) !important;
     }
 
     .leaflet-control-zoom a {
-      width: 34px !important;
-      height: 34px !important;
-      line-height: 34px !important;
-      background: rgba(13, 20, 29, 0.9) !important;
-      color: var(--ink-ivory) !important;
-      border-bottom: 1px solid var(--border-subtle) !important;
+      width: 36px !important;
+      height: 36px !important;
+      line-height: 36px !important;
+      background: var(--surface-float) !important;
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      backdrop-filter: blur(14px) saturate(140%);
+      color: var(--ink-primary) !important;
+      border-bottom: 1px solid var(--border-hairline) !important;
       font-size: 16px !important;
       font-weight: 500 !important;
+      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
     }
     .leaflet-control-zoom a:last-child {
       border-bottom: none !important;
     }
     .leaflet-control-zoom a:active {
-      background: rgba(244, 197, 114, 0.2) !important;
-      color: var(--accent-amber) !important;
+      background: var(--surface-card-active) !important;
+      color: var(--amber) !important;
     }
 
     .leaflet-control-attribution {
-      background: rgba(9, 14, 20, 0.72) !important;
-      color: rgba(185, 200, 215, 0.7) !important;
-      font-size: 9px !important;
-      padding: 2px 6px !important;
+      background: rgba(9, 14, 20, 0.78) !important;
+      color: rgba(201, 210, 220, 0.76) !important;
+      font-size: 10px !important;
+      line-height: 1.4 !important;
+      padding: 2px 8px !important;
       border-top-left-radius: 6px;
     }
     .leaflet-control-attribution a {
-      color: rgba(244, 197, 114, 0.78) !important;
+      color: var(--amber) !important;
+      text-underline-offset: 2px;
     }
 
-    /* Custom Map Overlay Pills */
-    .map-overlay-bottom-left {
+    /* Floating map legend & actions (translucent material with top specular edge) */
+    .map-legend {
       position: absolute;
-      left: max(10px, env(safe-area-inset-left, 0px));
-      bottom: 22px;
+      left: max(var(--s-3), env(safe-area-inset-left, 0px));
+      bottom: 24px;
       z-index: 450;
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 6px 10px;
-      border-radius: 999px;
-      background: rgba(10, 15, 22, 0.86);
-      border: 1px solid var(--border-subtle);
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
-      font-size: 11px;
-      color: var(--ink-body);
+      gap: var(--s-3);
+      padding: 6px var(--s-3);
+      border-radius: 10px;
+      background: var(--surface-float);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid rgba(244, 239, 230, 0.14);
+      border-top-color: rgba(244, 239, 230, 0.24);
+      box-shadow: var(--shadow-md);
+      font-size: var(--text-xs);
+      line-height: 1.25;
+      color: var(--ink-secondary);
       pointer-events: none;
     }
 
     .legend-item {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       white-space: nowrap;
     }
 
-    .legend-line-walk {
+    .legend-dash {
       width: 18px;
       height: 0;
-      border-top: 2.5px dashed var(--accent-amber);
+      border-top: 2px dashed var(--amber);
     }
 
-    .legend-line-mtr {
+    .legend-solid {
       width: 18px;
       height: 0;
-      border-top: 3px solid var(--accent-mtr);
+      border-top: 3px solid var(--mtr);
       border-radius: 2px;
     }
 
-    .map-overlay-bottom-right {
+    .map-bottom-right {
       position: absolute;
-      right: max(10px, env(safe-area-inset-right, 0px));
-      bottom: 22px;
+      right: max(var(--s-3), env(safe-area-inset-right, 0px));
+      bottom: 24px;
       z-index: 450;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: var(--s-2);
     }
 
     .map-pill-btn {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      height: 32px;
-      padding: 0 11px;
-      border-radius: 999px;
-      background: rgba(12, 18, 27, 0.9);
-      border: 1px solid var(--border-subtle);
-      color: var(--ink-ivory);
+      gap: 6px;
+      height: 36px;
+      padding: 0 var(--s-3);
+      border-radius: 10px;
+      background: var(--surface-float);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid rgba(244, 239, 230, 0.14);
+      border-top-color: rgba(244, 239, 230, 0.24);
+      color: var(--ink-primary);
       font-family: inherit;
-      font-size: 11.5px;
+      font-size: var(--text-xs);
       font-weight: 500;
+      line-height: 1;
       cursor: pointer;
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
-      transition: transform 120ms var(--ease-out), border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+      box-shadow: var(--shadow-md);
+      transition:
+        transform var(--dur-press) var(--ease-out),
+        background-color var(--dur-fast) var(--ease-out),
+        border-color var(--dur-fast) var(--ease-out),
+        color var(--dur-fast) var(--ease-out);
     }
+
     .map-pill-btn:active {
       transform: scale(0.96);
     }
+
     .map-pill-btn.is-amber {
       border-color: var(--border-strong);
-      background: rgba(244, 197, 114, 0.18);
-      color: var(--accent-amber);
-    }
-    .map-pill-btn[hidden] {
-      display: none !important;
+      background: rgba(34, 28, 18, 0.9);
+      color: var(--amber-bright);
     }
 
-    /* Playback live announcement banner anchored near top-left of map */
+    /* Playback live stop banner (materializes smoothly with blur crossfade) */
     .play-toast {
       position: absolute;
-      top: 10px;
-      left: max(10px, env(safe-area-inset-left, 0px));
-      right: 54px;
-      max-width: 340px;
+      top: var(--s-3);
+      left: max(var(--s-3), env(safe-area-inset-left, 0px));
+      right: 56px;
+      max-width: 344px;
       z-index: 460;
       display: flex;
       align-items: flex-start;
-      gap: 9px;
-      padding: 9px 12px;
+      gap: var(--s-3);
+      padding: 10px var(--s-3);
       border-radius: 14px;
-      background: rgba(12, 19, 29, 0.93);
-      border: 1px solid rgba(244, 197, 114, 0.36);
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52), 0 0 24px rgba(244, 197, 114, 0.12);
+      background: rgba(14, 20, 28, 0.9);
+      -webkit-backdrop-filter: blur(18px) saturate(150%);
+      backdrop-filter: blur(18px) saturate(150%);
+      border: 1px solid var(--border-strong);
+      border-top-color: rgba(244, 210, 143, 0.56);
+      box-shadow: var(--shadow-lg);
       opacity: 0;
-      transform: translateY(-8px) scale(0.98);
+      transform: translateY(-6px) scale(0.97);
+      transform-origin: top left;
       pointer-events: none;
-      transition: opacity 240ms var(--ease-out), transform 240ms var(--ease-out), border-color 300ms var(--ease-out), box-shadow 300ms var(--ease-out);
+      transition:
+        opacity 180ms var(--ease-out),
+        transform 220ms var(--ease-out),
+        border-color var(--dur-ui) var(--ease-out),
+        background-color var(--dur-ui) var(--ease-out);
     }
 
     .play-toast.is-visible {
       opacity: 1;
       transform: translateY(0) scale(1);
+      transition:
+        opacity 240ms var(--ease-out),
+        transform 260ms var(--ease-out),
+        border-color var(--dur-ui) var(--ease-out),
+        background-color var(--dur-ui) var(--ease-out);
     }
 
     .play-toast.is-snow {
-      background: rgba(14, 29, 46, 0.95);
-      border-color: rgba(182, 224, 255, 0.65);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 32px rgba(145, 206, 255, 0.32);
+      background: rgba(15, 31, 48, 0.92);
+      border-color: var(--border-frost-strong);
+    }
+
+    .play-toast.is-mtr {
+      border-color: rgba(103, 180, 245, 0.52);
     }
 
     .play-toast-badge {
-      flex: 0 0 auto;
+      flex: 0 0 28px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       width: 28px;
       height: 28px;
-      border-radius: 9px;
-      background: var(--accent-amber-soft);
-      color: var(--accent-amber);
+      border-radius: 8px;
+      background: var(--amber-soft);
+      color: var(--amber);
     }
 
     .play-toast.is-snow .play-toast-badge {
-      background: rgba(182, 224, 255, 0.2);
-      color: var(--accent-frost);
+      background: var(--frost-soft);
+      color: var(--frost);
     }
 
     .play-toast.is-mtr .play-toast-badge {
-      background: var(--accent-mtr-soft);
-      color: var(--accent-mtr);
+      background: var(--mtr-soft);
+      color: var(--mtr);
     }
 
-    .play-toast-text {
+    .play-toast-body {
       min-width: 0;
+      transition: opacity 150ms var(--ease-out), filter 150ms var(--ease-out);
+    }
+
+    .play-toast-body.is-swapping {
+      opacity: 0.3;
+      filter: blur(2px);
     }
 
     .play-toast-time {
       display: block;
-      font-size: 11px;
+      font-size: var(--text-xs);
       font-weight: 600;
-      color: var(--accent-amber);
+      line-height: 1.25;
+      color: var(--amber);
       font-variant-numeric: tabular-nums;
-      line-height: 1.2;
     }
 
     .play-toast.is-snow .play-toast-time {
-      color: var(--accent-frost);
+      color: var(--frost);
     }
 
     .play-toast.is-mtr .play-toast-time {
-      color: var(--accent-mtr);
+      color: var(--mtr);
     }
 
     .play-toast-title {
       display: block;
       margin-top: 2px;
-      font-size: 12.5px;
+      font-size: var(--text-sm);
       font-weight: 600;
-      color: var(--ink-ivory);
-      line-height: 1.3;
+      line-height: 1.35;
+      color: var(--ink-primary);
     }
 
-    /* Playback Control Dock (between map and timeline on mobile) */
+    /* Playback Control Dock */
     .playback-dock {
       flex: 0 0 auto;
       display: flex;
       align-items: center;
-      gap: 9px;
-      padding: 9px max(12px, env(safe-area-inset-right, 0px)) 9px max(12px, env(safe-area-inset-left, 0px));
-      background: linear-gradient(180deg, #101824 0%, #0c121b 100%);
+      gap: var(--s-2);
+      padding: var(--s-2) max(var(--s-3), env(safe-area-inset-right, 0px)) var(--s-2) max(var(--s-3), env(safe-area-inset-left, 0px));
+      background: var(--bg-panel);
       border-bottom: 1px solid var(--border-hairline);
       z-index: 25;
     }
@@ -592,20 +712,23 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      height: 38px;
-      padding: 0 13px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 226, 168, 0.35);
-      background: linear-gradient(180deg, #f7d186 0%, #e4ac4e 100%);
-      color: #161108;
+      height: 40px;
+      padding: 0 var(--s-3);
+      border-radius: 10px;
+      border: 1px solid rgba(255, 232, 184, 0.35);
+      background: var(--amber);
+      color: var(--amber-ink);
       font-family: inherit;
-      font-size: 13px;
+      font-size: var(--text-md);
       font-weight: 700;
       line-height: 1;
-      letter-spacing: 0.01em;
       cursor: pointer;
-      box-shadow: 0 4px 16px rgba(244, 197, 114, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-      transition: transform 110ms var(--ease-out), filter 150ms var(--ease-out), box-shadow 180ms var(--ease-out);
+      box-shadow: var(--shadow-sm);
+      transition:
+        transform var(--dur-press) var(--ease-out),
+        background-color var(--dur-fast) var(--ease-out),
+        border-color var(--dur-fast) var(--ease-out),
+        color var(--dur-fast) var(--ease-out);
       white-space: nowrap;
     }
 
@@ -614,10 +737,9 @@
     }
 
     .play-btn.is-playing {
-      background: linear-gradient(180deg, #1f2e42 0%, #162232 100%);
-      color: var(--accent-amber);
+      background: var(--surface-card-active);
+      color: var(--amber-bright);
       border-color: var(--border-strong);
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 0 14px rgba(244, 197, 114, 0.16);
     }
 
     .progress-wrap {
@@ -625,16 +747,16 @@
       min-width: 0;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: var(--s-1);
     }
 
     .progress-meta {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
-      font-size: 10.5px;
-      line-height: 1;
+      gap: var(--s-2);
+      font-size: var(--text-sm);
+      line-height: 1.2;
       color: var(--ink-muted);
       font-variant-numeric: tabular-nums;
     }
@@ -643,95 +765,105 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: var(--ink-body);
+      color: var(--ink-secondary);
     }
 
     .progress-slider {
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
-      height: 18px;
+      height: 20px;
       margin: 0;
       background: transparent;
       cursor: pointer;
     }
 
-    .progress-slider:focus-visible {
-      outline: 2px solid var(--accent-amber);
-      outline-offset: 2px;
-      border-radius: 6px;
-    }
-
     .progress-slider::-webkit-slider-runnable-track {
-      height: 5px;
+      height: 4px;
       border-radius: 999px;
       background: linear-gradient(
         90deg,
-        var(--accent-amber) 0%,
-        var(--accent-amber) var(--pct, 0%),
-        rgba(216, 232, 248, 0.16) var(--pct, 0%),
-        rgba(216, 232, 248, 0.16) 100%
+        var(--amber) 0%,
+        var(--amber) var(--pct, 0%),
+        rgba(244, 239, 230, 0.16) var(--pct, 0%),
+        rgba(244, 239, 230, 0.16) 100%
       );
     }
 
     .progress-slider::-webkit-slider-thumb {
       -webkit-appearance: none;
       appearance: none;
-      width: 15px;
-      height: 15px;
+      width: 14px;
+      height: 14px;
       margin-top: -5px;
       border-radius: 50%;
-      background: #fff3d6;
-      border: 2px solid var(--accent-amber);
-      box-shadow: 0 0 10px rgba(244, 197, 114, 0.65);
+      background: var(--ink-primary);
+      border: 2px solid var(--amber);
+      box-shadow: var(--shadow-sm);
+      transition: transform var(--dur-press) var(--ease-out);
+    }
+
+    .progress-slider:active::-webkit-slider-thumb {
+      transform: scale(1.18);
     }
 
     .progress-slider::-moz-range-track {
-      height: 5px;
+      height: 4px;
       border-radius: 999px;
-      background: rgba(216, 232, 248, 0.16);
+      background: rgba(244, 239, 230, 0.16);
     }
 
     .progress-slider::-moz-range-progress {
-      height: 5px;
+      height: 4px;
       border-radius: 999px;
-      background: var(--accent-amber);
+      background: var(--amber);
     }
 
     .progress-slider::-moz-range-thumb {
-      width: 13px;
-      height: 13px;
+      width: 12px;
+      height: 12px;
       border-radius: 50%;
-      background: #fff3d6;
-      border: 2px solid var(--accent-amber);
-      box-shadow: 0 0 10px rgba(244, 197, 114, 0.65);
+      background: var(--ink-primary);
+      border: 2px solid var(--amber);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .dock-controls {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 4px;
     }
 
     .dock-chip {
       position: relative;
-      flex: 0 0 auto;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       min-width: 34px;
-      height: 34px;
-      padding: 0 8px;
+      height: 36px;
+      padding: 0 var(--s-2);
       border-radius: 10px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(18, 27, 39, 0.9);
-      color: var(--ink-body);
+      border: 1px solid var(--border-hairline);
+      background: var(--surface-card);
+      color: var(--ink-secondary);
       font-family: inherit;
-      font-size: 11.5px;
+      font-size: var(--text-xs);
       font-weight: 600;
+      line-height: 1;
       font-variant-numeric: tabular-nums;
       cursor: pointer;
-      transition: transform 110ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+      transition:
+        transform var(--dur-press) var(--ease-out),
+        border-color var(--dur-fast) var(--ease-out),
+        background-color var(--dur-fast) var(--ease-out),
+        color var(--dur-fast) var(--ease-out);
     }
 
     .dock-chip::after {
       content: "";
       position: absolute;
-      inset: -5px;
+      inset: -4px -2px;
     }
 
     .dock-chip:active {
@@ -740,11 +872,11 @@
 
     .dock-chip.is-active {
       border-color: var(--border-strong);
-      color: var(--accent-amber);
-      background: var(--accent-amber-soft);
+      color: var(--amber-bright);
+      background: var(--amber-soft);
     }
 
-    /* Timeline Pane (Lower half on mobile) */
+    /* Timeline Pane with refined custom scrollbar & subtle top scroll-edge mask */
     .timeline-pane {
       position: relative;
       flex: 1 1 auto;
@@ -752,32 +884,51 @@
       overflow-y: auto;
       overscroll-behavior: contain;
       -webkit-overflow-scrolling: touch;
-      padding: 12px max(14px, env(safe-area-inset-right, 0px)) calc(28px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
-      background:
-        linear-gradient(180deg, rgba(11, 17, 24, 0.98) 0%, rgba(8, 12, 18, 1) 100%);
+      scroll-padding-top: var(--s-4);
+      padding: var(--s-4) max(var(--s-4), env(safe-area-inset-right, 0px)) calc(var(--s-6) + env(safe-area-inset-bottom, 0px)) max(var(--s-4), env(safe-area-inset-left, 0px));
+      background: var(--bg-base);
+      scrollbar-width: thin;
+      scrollbar-color: rgba(232, 188, 108, 0.28) transparent;
+      -webkit-mask-image: linear-gradient(180deg, transparent 0px, #000 14px, #000 100%);
+      mask-image: linear-gradient(180deg, transparent 0px, #000 14px, #000 100%);
+    }
+
+    .timeline-pane::-webkit-scrollbar {
+      width: 6px;
+    }
+    .timeline-pane::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .timeline-pane::-webkit-scrollbar-thumb {
+      background: rgba(232, 188, 108, 0.26);
+      border-radius: 999px;
     }
 
     .timeline-intro {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: 10px;
-      margin: 2px 2px 12px;
+      gap: var(--s-2);
+      margin: 0 2px var(--s-3);
+      flex-wrap: wrap;
     }
 
     .timeline-heading {
       margin: 0;
-      font-family: var(--font-serif);
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--ink-ivory);
-      letter-spacing: 0.03em;
+      font-family: var(--font-display);
+      font-size: 1rem;
+      font-weight: 700;
+      line-height: 1.3;
+      color: var(--ink-primary);
+      text-wrap: balance;
     }
 
-    .timeline-hint {
+    .timeline-summary {
       margin: 0;
-      font-size: 11px;
+      font-size: var(--text-sm);
+      line-height: 1.3;
       color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
     }
 
     .timeline-list {
@@ -787,40 +938,75 @@
       padding: 0;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: var(--s-3);
+      --rail-progress: 0%;
     }
 
-    /* Continuous golden hairline vertical rail */
+    /* Base vertical track */
     .timeline-list::before {
       content: "";
       position: absolute;
-      left: 17px;
-      top: 22px;
+      left: 13px;
+      top: 24px;
       bottom: 24px;
-      width: 1.5px;
-      background: linear-gradient(
-        180deg,
-        rgba(244, 197, 114, 0.22) 0%,
-        rgba(244, 197, 114, 0.45) 75%,
-        rgba(198, 230, 255, 0.45) 86%,
-        rgba(244, 197, 114, 0.5) 100%
-      );
+      width: 2px;
+      background: rgba(244, 239, 230, 0.12);
+      border-radius: 999px;
       pointer-events: none;
+    }
+
+    /* Active filled rail progress */
+    .timeline-rail-fill {
+      position: absolute;
+      left: 13px;
+      top: 24px;
+      width: 2px;
+      height: calc((100% - 48px) * var(--rail-progress, 0));
+      background: var(--amber);
+      border-radius: 999px;
+      pointer-events: none;
+      transition: height var(--dur-ui) var(--ease-out);
     }
 
     .timeline-item {
       position: relative;
       display: grid;
-      grid-template-columns: 36px 1fr;
-      gap: 10px;
+      grid-template-columns: 28px minmax(0, 1fr);
+      gap: var(--s-3);
       align-items: stretch;
+    }
+
+    /* One calm staggered entrance on load (only under motion allowed) */
+    @media (prefers-reduced-motion: no-preference) {
+      .timeline-item {
+        animation: item-enter 320ms var(--ease-out) both;
+      }
+      .timeline-item:nth-child(2) { animation-delay: 0ms; }
+      .timeline-item:nth-child(3) { animation-delay: 40ms; }
+      .timeline-item:nth-child(4) { animation-delay: 75ms; }
+      .timeline-item:nth-child(5) { animation-delay: 110ms; }
+      .timeline-item:nth-child(6) { animation-delay: 140ms; }
+      .timeline-item:nth-child(7) { animation-delay: 165ms; }
+      .timeline-item:nth-child(8) { animation-delay: 190ms; }
+      .timeline-item:nth-child(9) { animation-delay: 215ms; }
+    }
+
+    @keyframes item-enter {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
     }
 
     .rail-node-wrap {
       position: relative;
       display: flex;
       justify-content: center;
-      padding-top: 15px;
+      padding-top: var(--s-4);
       z-index: 2;
     }
 
@@ -831,197 +1017,213 @@
       width: 24px;
       height: 24px;
       border-radius: 50%;
-      background: var(--bg-night);
-      border: 1.5px solid rgba(244, 197, 114, 0.36);
-      color: var(--accent-amber);
-      font-size: 11px;
-      font-weight: 700;
+      background: var(--bg-base);
+      border: 1.5px solid rgba(244, 239, 230, 0.24);
+      color: var(--ink-secondary);
+      font-size: var(--text-xs);
+      font-weight: 600;
+      line-height: 1;
       font-variant-numeric: tabular-nums;
-      transition: transform 220ms var(--ease-out), border-color 220ms var(--ease-out), background-color 220ms var(--ease-out), box-shadow 220ms var(--ease-out), color 220ms var(--ease-out);
+      transition:
+        transform var(--dur-ui) var(--ease-out),
+        border-color var(--dur-fast) var(--ease-out),
+        background-color var(--dur-fast) var(--ease-out),
+        color var(--dur-fast) var(--ease-out);
     }
 
     .timeline-item.is-selected .rail-node {
-      background: var(--accent-amber);
-      border-color: #fff3d6;
-      color: #161108;
-      transform: scale(1.1);
-      box-shadow: 0 0 16px rgba(244, 197, 114, 0.65);
+      background: var(--amber);
+      border-color: var(--amber-bright);
+      color: var(--amber-ink);
+      transform: scale(1.08);
     }
 
     .timeline-item.is-climax .rail-node {
-      border-color: rgba(182, 224, 255, 0.72);
-      color: var(--accent-frost);
-      background: #10243a;
-      box-shadow: 0 0 14px rgba(145, 206, 255, 0.35);
+      border-color: var(--border-frost);
+      color: var(--frost);
+      background: var(--surface-frost);
     }
 
     .timeline-item.is-climax.is-selected .rail-node {
-      background: var(--accent-frost);
-      border-color: #ffffff;
-      color: #0b1c2e;
-      box-shadow: 0 0 20px rgba(182, 224, 255, 0.85);
+      background: var(--frost);
+      border-color: var(--ink-primary);
+      color: #0b1b2b;
     }
 
     .timeline-item.is-live .rail-node {
-      border-color: var(--live-green);
-      color: #9bf0c6;
-      box-shadow: 0 0 0 4px rgba(88, 214, 156, 0.22);
+      border-color: var(--live);
+      color: #a4f1cc;
+      background: rgba(16, 40, 31, 0.9);
     }
 
+    /* Card surface: single border elevation (no ghost card shadow + border combo) */
     .timeline-card {
-      width: 100%;
-      text-align: left;
-      font-family: inherit;
-      padding: 12px 13px;
-      border-radius: 15px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border-radius: 16px;
       background: var(--surface-card);
-      border: 1px solid var(--border-subtle);
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
-      color: var(--ink-ivory);
-      cursor: pointer;
-      transition: transform 120ms var(--ease-out), background-color 200ms var(--ease-out), border-color 200ms var(--ease-out), box-shadow 220ms var(--ease-out);
-    }
-
-    .timeline-card:active {
-      transform: scale(0.985);
+      border: 1px solid var(--border-hairline);
+      transition:
+        background-color var(--dur-fast) var(--ease-out),
+        border-color var(--dur-fast) var(--ease-out),
+        opacity var(--dur-fast) var(--ease-out);
     }
 
     .timeline-item.is-past:not(.is-selected) .timeline-card {
-      opacity: 0.62;
+      opacity: 0.58;
     }
 
     .timeline-item.is-selected .timeline-card {
       background: var(--surface-card-active);
       border-color: var(--border-strong);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(244, 197, 114, 0.16), 0 0 24px rgba(244, 197, 114, 0.11);
     }
 
-    /* Special hero treatment for #7 Lee Tung Ave 21:00 snowfall climax */
+    /* #7 Lee Tung Ave 21:00 Snow Climax moment */
     .timeline-item.is-climax .timeline-card {
-      background:
-        radial-gradient(circle at 92% 16%, rgba(198, 230, 255, 0.16), transparent 48%),
-        linear-gradient(135deg, #11243a 0%, #101b29 65%, #162230 100%);
-      border-color: rgba(164, 217, 255, 0.45);
-      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(220, 240, 255, 0.2);
+      background: var(--surface-frost);
+      border-color: var(--border-frost);
     }
 
     .timeline-item.is-climax.is-selected .timeline-card {
-      border-color: rgba(198, 230, 255, 0.85);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 28px rgba(145, 206, 255, 0.26);
+      background: var(--surface-frost-active);
+      border-color: var(--border-frost-strong);
     }
 
-    /* Special subtle pine-amber glow for #8 Finale */
+    /* #8 Finale subtle evergreen tone */
     .timeline-item.is-finale .timeline-card {
-      background:
-        radial-gradient(circle at 94% 50%, rgba(30, 75, 61, 0.42), transparent 52%),
-        linear-gradient(135deg, #131c24 0%, #111b1e 100%);
-      border-color: rgba(244, 197, 114, 0.28);
+      background: #121d1c;
+      background: oklch(0.228 0.022 185);
+      border-color: rgba(232, 188, 108, 0.24);
+    }
+
+    .timeline-item.is-finale.is-selected .timeline-card {
+      border-color: var(--border-strong);
     }
 
     .timeline-item.is-live .timeline-card {
-      border-color: rgba(88, 214, 156, 0.62);
-      box-shadow: 0 0 0 1px rgba(88, 214, 156, 0.24), 0 8px 26px rgba(88, 214, 156, 0.12);
+      border-color: var(--border-live);
     }
 
-    .card-top {
+    /* Native button inside article so <a> in footer is never nested inside <button> */
+    .card-hit {
+      display: block;
+      width: 100%;
+      padding: var(--s-4) var(--s-4) var(--s-3);
+      border: 0;
+      border-radius: 15px 15px 0 0;
+      background: transparent;
+      color: inherit;
+      font-family: inherit;
+      text-align: start;
+      cursor: pointer;
+      user-select: text;
+      -webkit-user-select: text;
+      transition: transform var(--dur-press) var(--ease-out);
+    }
+
+    .card-hit:active {
+      transform: scale(0.99);
+    }
+
+    .card-meta-row {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 6px 8px;
-      margin-bottom: 5px;
+      gap: 6px var(--s-2);
+      margin-bottom: var(--s-2);
     }
 
     .card-time {
-      font-size: 12px;
+      font-size: var(--text-sm);
       font-weight: 700;
-      color: var(--accent-amber);
+      line-height: 1.25;
+      color: var(--amber);
       font-variant-numeric: tabular-nums;
-      letter-spacing: 0.02em;
     }
 
     .timeline-item.is-climax .card-time {
-      color: var(--accent-frost);
+      color: var(--frost);
     }
 
     .badge {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 2px 7px;
-      border-radius: 999px;
-      font-size: 10.5px;
-      font-weight: 600;
+      padding: 2px var(--s-2);
+      border-radius: 8px;
+      font-size: var(--text-xs);
+      font-weight: 500;
       line-height: 1.3;
       white-space: nowrap;
     }
 
     .badge-walk {
-      background: rgba(244, 197, 114, 0.12);
-      color: #f3ce88;
-      border: 1px solid rgba(244, 197, 114, 0.24);
+      background: var(--amber-soft);
+      color: #f0cf91;
     }
 
     .badge-mtr {
-      background: rgba(92, 179, 255, 0.13);
-      color: #8cc9ff;
-      border: 1px solid rgba(92, 179, 255, 0.28);
+      background: var(--mtr-soft);
+      color: #97cdf9;
     }
 
     .badge-climax {
-      background: rgba(182, 224, 255, 0.18);
-      color: #dcf0ff;
-      border: 1px solid rgba(182, 224, 255, 0.45);
+      background: var(--frost-soft);
+      color: #d9efff;
     }
 
     .badge-live {
-      background: rgba(88, 214, 156, 0.18);
-      color: #a1f3cb;
-      border: 1px solid rgba(88, 214, 156, 0.45);
+      background: var(--live-soft);
+      color: #a4f1cc;
+      font-variant-numeric: tabular-nums;
     }
 
     .badge-next {
-      background: rgba(244, 197, 114, 0.16);
-      color: #f6d591;
-      border: 1px solid rgba(244, 197, 114, 0.36);
+      background: var(--amber-soft);
+      color: var(--amber-bright);
     }
 
     .card-title-row {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
-      gap: 10px;
+      gap: var(--s-3);
     }
 
     .card-title {
       margin: 0;
-      font-size: 14.5px;
+      font-size: var(--text-base);
       font-weight: 600;
       line-height: 1.42;
-      color: var(--ink-ivory);
-      text-wrap: pretty;
+      color: var(--ink-primary);
+      text-wrap: balance;
+      line-break: strict;
     }
 
     .card-detail {
-      margin: 5px 0 0;
-      font-size: 12px;
-      line-height: 1.48;
-      color: var(--ink-muted);
+      margin: 6px 0 0;
+      font-size: var(--text-md);
+      line-height: 1.6;
+      color: var(--ink-secondary);
       text-wrap: pretty;
+      line-break: strict;
     }
 
     .timeline-item.is-climax .card-detail {
-      color: #b7cde0;
+      color: #cae0f2;
     }
 
     .card-footer-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      margin-top: 8px;
-      padding-top: 7px;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
-      font-size: 11px;
+      gap: var(--s-2);
+      margin: 0 var(--s-4);
+      padding: var(--s-2) 0 var(--s-3);
+      border-top: 1px solid rgba(244, 239, 230, 0.07);
+      font-size: var(--text-sm);
+      line-height: 1.3;
       color: var(--ink-muted);
     }
 
@@ -1029,14 +1231,20 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      color: #b4c2d1;
+      color: var(--ink-muted);
+      min-width: 0;
     }
 
     .card-gmaps {
-      color: var(--accent-amber);
-      text-decoration: none;
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      min-height: 28px;
+      color: var(--amber);
       font-weight: 500;
-      padding: 2px 0;
+      text-decoration: underline;
+      text-decoration-color: rgba(232, 188, 108, 0.45);
+      text-underline-offset: 3px;
       white-space: nowrap;
     }
 
@@ -1044,24 +1252,25 @@
       flex: 0 0 46px;
       width: 46px;
       height: 58px;
-      filter: drop-shadow(0 0 12px rgba(244, 197, 114, 0.28));
+      margin-top: -2px;
     }
 
     .timeline-footer {
-      margin: 18px 4px 6px;
+      margin: var(--s-5) var(--s-1) var(--s-2);
       text-align: center;
-      font-size: 11.5px;
-      color: rgba(152, 166, 181, 0.78);
-      line-height: 1.6;
+      font-size: var(--text-sm);
+      line-height: 1.65;
+      color: var(--ink-muted);
+      line-break: strict;
     }
 
     .timeline-footer strong {
-      font-family: var(--font-serif);
-      color: var(--accent-amber);
+      font-family: var(--font-display);
+      color: var(--amber);
       font-weight: 500;
     }
 
-    /* Custom Leaflet Markers */
+    /* Leaflet Custom Pins */
     .custom-marker-wrap {
       background: transparent !important;
       border: none !important;
@@ -1075,42 +1284,40 @@
       width: 30px;
       height: 30px;
       border-radius: 50%;
-      background: #141e2b;
-      border: 2px solid var(--accent-amber);
-      color: var(--accent-amber);
-      box-shadow: 0 0 0 3px rgba(9, 14, 20, 0.8), 0 0 14px rgba(244, 197, 114, 0.42);
-      transition: transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out), background-color 200ms var(--ease-out);
+      background: #141c27;
+      border: 2px solid var(--amber);
+      color: var(--amber);
+      box-shadow: 0 0 0 2.5px rgba(9, 14, 20, 0.88), var(--shadow-sm);
+      transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
       cursor: pointer;
     }
 
     .pin-venue.is-climax {
       width: 34px;
       height: 34px;
-      background: #10263d;
-      border-color: var(--accent-frost);
-      color: var(--accent-frost);
-      box-shadow: 0 0 0 3px rgba(9, 14, 20, 0.85), 0 0 18px rgba(164, 217, 255, 0.6);
+      background: #11263c;
+      border-color: var(--frost);
+      color: var(--frost);
     }
 
     .pin-venue.is-tree {
-      background: #163329;
-      border-color: var(--accent-amber);
-      color: var(--accent-amber);
       width: 34px;
       height: 34px;
+      background: #153129;
+      border-color: var(--amber);
+      color: var(--amber);
     }
 
     .pin-venue.is-active {
-      transform: scale(1.22);
-      background: var(--accent-amber);
-      color: #161108;
-      box-shadow: 0 0 0 4px rgba(9, 14, 20, 0.9), 0 0 0 8px rgba(244, 197, 114, 0.28), 0 0 24px rgba(244, 197, 114, 0.72);
+      transform: scale(1.2);
+      background: var(--amber);
+      color: var(--amber-ink);
+      box-shadow: 0 0 0 3px rgba(9, 14, 20, 0.92), var(--shadow-md);
     }
 
     .pin-venue.is-climax.is-active {
-      background: var(--accent-frost);
-      color: #0b1c2e;
-      box-shadow: 0 0 0 4px rgba(9, 14, 20, 0.9), 0 0 0 9px rgba(182, 224, 255, 0.35), 0 0 26px rgba(182, 224, 255, 0.9);
+      background: var(--frost);
+      color: #0b1b2b;
     }
 
     .pin-mtr {
@@ -1121,11 +1328,11 @@
       width: 18px;
       height: 18px;
       border-radius: 50%;
-      background: #0d1d2e;
-      border: 2.5px solid var(--accent-mtr);
-      box-shadow: 0 0 0 2.5px rgba(9, 14, 20, 0.88), 0 0 10px rgba(92, 179, 255, 0.48);
+      background: #0e1d2d;
+      border: 2.5px solid var(--mtr);
+      box-shadow: 0 0 0 2px rgba(9, 14, 20, 0.9);
       cursor: pointer;
-      transition: transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out);
+      transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
     }
 
     .pin-mtr::before {
@@ -1133,14 +1340,13 @@
       width: 5px;
       height: 5px;
       border-radius: 50%;
-      background: #eaf5ff;
+      background: var(--ink-primary);
     }
 
     .pin-mtr.is-transfer {
       width: 12px;
       height: 12px;
       border-width: 2px;
-      border-color: rgba(124, 199, 255, 0.82);
     }
     .pin-mtr.is-transfer::before {
       display: none;
@@ -1148,31 +1354,32 @@
 
     .pin-mtr.is-active {
       transform: scale(1.3);
-      border-color: #ffffff;
-      background: var(--accent-mtr);
-      box-shadow: 0 0 0 3px rgba(9, 14, 20, 0.9), 0 0 18px rgba(92, 179, 255, 0.9);
+      background: var(--mtr);
+      border-color: var(--ink-primary);
     }
 
     .pin-label {
       position: absolute;
       left: 50%;
-      top: calc(100% + 4px);
+      top: calc(100% + 5px);
       transform: translateX(-50%);
-      padding: 1px 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 6px;
       border-radius: 6px;
-      background: rgba(9, 14, 20, 0.9);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      color: var(--ink-ivory);
-      font-size: 10px;
+      background: rgba(9, 14, 20, 0.92);
+      border: 1px solid rgba(244, 239, 230, 0.14);
+      color: var(--ink-primary);
+      font-size: var(--text-xs);
       font-weight: 600;
-      line-height: 1.35;
+      line-height: 1.25;
       white-space: nowrap;
       pointer-events: none;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
     }
     .pin-label.lbl-top {
       top: auto;
-      bottom: calc(100% + 5px);
+      bottom: calc(100% + 6px);
     }
     .pin-label.lbl-left {
       top: 50%;
@@ -1185,162 +1392,7 @@
       left: calc(100% + 6px);
       transform: translateY(-50%);
     }
-    .pin-label.lbl-bottom-left {
-      top: calc(100% + 4px);
-      left: auto;
-      right: -2px;
-      transform: none;
-    }
 
-    /* Animated moving couple / lantern beacon */
-    .mover-marker {
-      position: relative;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 36px;
-      height: 36px;
-      border-radius: 50%;
-      background: radial-gradient(circle, #fff8e4 0%, #f4c572 48%, #e29d38 100%);
-      border: 2.5px solid #ffffff;
-      color: #211508;
-      box-shadow: 0 0 18px rgba(244, 197, 114, 0.95), 0 0 38px rgba(244, 197, 114, 0.52);
-    }
-
-    .mover-ring {
-      position: absolute;
-      inset: -7px;
-      border-radius: 50%;
-      border: 2px solid rgba(244, 197, 114, 0.72);
-      animation: mover-ripple 1.6s ease-out infinite;
-    }
-
-    body.snow-burst .mover-marker {
-      background: radial-gradient(circle, #ffffff 0%, #cbeaff 52%, #7bc0ff 100%);
-      box-shadow: 0 0 22px rgba(198, 230, 255, 0.95), 0 0 42px rgba(145, 206, 255, 0.65);
-    }
-
-    body.snow-burst .mover-ring {
-      border-color: rgba(198, 230, 255, 0.85);
-    }
-
-    @keyframes mover-ripple {
-      0% { transform: scale(0.75); opacity: 0.9; }
-      100% { transform: scale(1.75); opacity: 0; }
-    }
-
-    /* Snow climax expanding wave on Lee Tung Ave */
-    .snow-ripple-ring {
-      width: 110px;
-      height: 110px;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(198, 230, 255, 0.36) 0%, rgba(145, 206, 255, 0.14) 45%, transparent 72%);
-      border: 1.5px solid rgba(208, 235, 255, 0.7);
-      animation: climax-ring 2.6s ease-out infinite;
-      pointer-events: none;
-    }
-
-    @keyframes climax-ring {
-      0% { transform: scale(0.35); opacity: 0.95; }
-      100% { transform: scale(1.45); opacity: 0; }
-    }
-
-    /* Dark Glass Leaflet Popup */
-    .leaflet-popup-content-wrapper {
-      background: rgba(13, 20, 30, 0.96) !important;
-      color: var(--ink-ivory) !important;
-      border: 1px solid rgba(244, 197, 114, 0.35) !important;
-      border-radius: 14px !important;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62) !important;
-      padding: 0 !important;
-    }
-
-    .leaflet-popup-tip {
-      background: rgba(13, 20, 30, 0.96) !important;
-      border-left: 1px solid rgba(244, 197, 114, 0.35) !important;
-      border-bottom: 1px solid rgba(244, 197, 114, 0.35) !important;
-    }
-
-    .leaflet-popup-content {
-      margin: 11px 13px !important;
-      min-width: 185px;
-      max-width: 245px;
-      font-family: var(--font-sans) !important;
-      line-height: 1.45 !important;
-    }
-
-    .leaflet-popup-close-button {
-      color: var(--ink-muted) !important;
-      top: 6px !important;
-      right: 7px !important;
-      width: 24px !important;
-      height: 24px !important;
-    }
-
-    .popup-kicker {
-      font-size: 10.5px;
-      font-weight: 700;
-      color: var(--accent-amber);
-      font-variant-numeric: tabular-nums;
-      margin-bottom: 2px;
-    }
-
-    .popup-kicker.is-snow {
-      color: var(--accent-frost);
-    }
-
-    .popup-name {
-      font-size: 13.5px;
-      font-weight: 600;
-      color: var(--ink-ivory);
-      padding-right: 16px;
-    }
-
-    .popup-desc {
-      margin-top: 3px;
-      font-size: 11.5px;
-      color: var(--ink-muted);
-    }
-
-    .popup-jumps {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
-      margin-top: 8px;
-    }
-
-    .popup-jump {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 4px 8px;
-      border-radius: 8px;
-      border: 1px solid var(--border-strong);
-      background: var(--accent-amber-soft);
-      color: var(--accent-amber);
-      font-family: inherit;
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .popup-jump.is-snow {
-      border-color: rgba(182, 224, 255, 0.6);
-      background: rgba(182, 224, 255, 0.16);
-      color: var(--accent-frost);
-    }
-
-    .popup-nav-link {
-      display: inline-block;
-      margin-top: 7px;
-      font-size: 11px;
-      color: var(--ink-body);
-      text-decoration: underline;
-      text-decoration-color: rgba(244, 197, 114, 0.45);
-      text-underline-offset: 2px;
-    }
-
-    /* Smart zoom-based label decluttering (active marker always shows label) */
     .map-zoom-low .pin-venue:not(.is-active) .pin-label.hide-low-zoom,
     .map-zoom-low .pin-mtr:not(.is-active) .pin-label.hide-low-zoom,
     .map-zoom-low .pin-mtr.is-transfer:not(.is-active) .pin-label {
@@ -1351,58 +1403,245 @@
       display: none;
     }
 
-    /* Capability-gated hovers only (no sticky hover on touch phones) */
-    @media (hover: hover) and (pointer: fine) {
-      .icon-btn:hover {
-        border-color: var(--border-strong);
-        color: var(--ink-ivory);
-        background: rgba(28, 39, 54, 0.92);
-      }
-      .play-btn:hover {
-        filter: brightness(1.05);
-      }
-      .dock-chip:hover {
-        border-color: var(--border-strong);
-        color: var(--accent-amber);
-      }
-      .map-pill-btn:hover {
-        border-color: var(--border-strong);
-        color: var(--accent-amber);
-      }
-      .timeline-card:hover {
-        border-color: rgba(244, 197, 114, 0.34);
-        background: #172230;
-      }
-      .timeline-item.is-climax .timeline-card:hover {
-        border-color: rgba(182, 224, 255, 0.68);
-      }
-      .leaflet-control-zoom a:hover {
-        background: rgba(24, 34, 48, 0.96) !important;
-        color: var(--accent-amber) !important;
-      }
-      .pin-venue:hover {
-        transform: scale(1.12);
-      }
-      .pin-mtr:hover {
-        transform: scale(1.18);
+    /* Animated moving couple beacon with directional heading pointer */
+    .mover-marker {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--amber);
+      border: 2.5px solid var(--ink-primary);
+      color: var(--amber-ink);
+      box-shadow: var(--shadow-md);
+      transition: background-color 300ms var(--ease-out);
+    }
+
+    .mover-heading {
+      position: absolute;
+      inset: -8px;
+      pointer-events: none;
+      transform: rotate(0deg);
+    }
+
+    .mover-heading::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
+      border-bottom: 7px solid var(--ink-primary);
+    }
+
+    .mover-ring {
+      position: absolute;
+      inset: -6px;
+      border-radius: 50%;
+      border: 2px solid var(--amber);
+      pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .mover-ring {
+        animation: mover-ripple 1.7s var(--ease-out) infinite;
       }
     }
 
-    /* Desktop / Tablet Landscape split layout */
+    body.snow-burst .mover-marker {
+      background: var(--frost);
+      color: #0b1b2b;
+    }
+    body.snow-burst .mover-ring {
+      border-color: var(--frost);
+    }
+
+    @keyframes mover-ripple {
+      0% { transform: scale(0.8); opacity: 0.85; }
+      100% { transform: scale(1.75); opacity: 0; }
+    }
+
+    /* Lee Tung Ave frost ripple wave during #7 climax */
+    .snow-ripple-ring {
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(198, 229, 255, 0.28) 0%, rgba(198, 229, 255, 0.08) 50%, transparent 72%);
+      border: 1.5px solid rgba(198, 229, 255, 0.65);
+      pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .snow-ripple-ring {
+        animation: climax-ring 2.6s var(--ease-out) infinite;
+      }
+    }
+
+    @keyframes climax-ring {
+      0% { transform: scale(0.35); opacity: 0.92; }
+      100% { transform: scale(1.45); opacity: 0; }
+    }
+
+    /* Translucent Leaflet Popup */
+    .leaflet-popup-content-wrapper {
+      background: rgba(14, 20, 28, 0.94) !important;
+      -webkit-backdrop-filter: blur(18px) saturate(150%);
+      backdrop-filter: blur(18px) saturate(150%);
+      color: var(--ink-primary) !important;
+      border: 1px solid rgba(244, 239, 230, 0.16) !important;
+      border-top-color: rgba(244, 239, 230, 0.28) !important;
+      border-radius: 14px !important;
+      box-shadow: var(--shadow-lg) !important;
+      padding: 0 !important;
+    }
+
+    .leaflet-popup-tip {
+      background: rgba(14, 20, 28, 0.94) !important;
+      border-left: 1px solid rgba(244, 239, 230, 0.16) !important;
+      border-bottom: 1px solid rgba(244, 239, 230, 0.16) !important;
+    }
+
+    .leaflet-popup-content {
+      margin: var(--s-3) var(--s-4) !important;
+      min-width: 196px;
+      max-width: 256px;
+      font-family: var(--font-sans) !important;
+      line-height: 1.48 !important;
+    }
+
+    .leaflet-popup-close-button {
+      color: var(--ink-muted) !important;
+      top: 6px !important;
+      right: 6px !important;
+      width: 28px !important;
+      height: 28px !important;
+    }
+
+    .popup-time {
+      font-size: var(--text-xs);
+      font-weight: 700;
+      color: var(--amber);
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 2px;
+    }
+    .popup-time.is-snow {
+      color: var(--frost);
+    }
+
+    .popup-name {
+      font-size: var(--text-md);
+      font-weight: 600;
+      color: var(--ink-primary);
+      padding-right: 18px;
+    }
+
+    .popup-desc {
+      margin-top: 4px;
+      font-size: var(--text-sm);
+      color: var(--ink-secondary);
+      line-height: 1.5;
+    }
+
+    .popup-jumps {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: var(--s-2);
+    }
+
+    .popup-jump {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 30px;
+      padding: 4px var(--s-2);
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--amber-soft);
+      color: var(--amber-bright);
+      font-family: inherit;
+      font-size: var(--text-xs);
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .popup-jump.is-snow {
+      border-color: var(--border-frost);
+      background: var(--frost-soft);
+      color: var(--frost);
+    }
+
+    .popup-nav-link {
+      display: inline-block;
+      margin-top: var(--s-2);
+      font-size: var(--text-sm);
+      color: var(--ink-primary);
+      text-decoration: underline;
+      text-decoration-color: rgba(232, 188, 108, 0.55);
+      text-underline-offset: 3px;
+    }
+
+    /* Capability-gated hovers only */
+    @media (hover: hover) and (pointer: fine) {
+      .icon-btn:hover {
+        border-color: var(--border-strong);
+        color: var(--ink-primary);
+        background: var(--surface-card-hover);
+      }
+      .play-btn:hover {
+        background: var(--amber-bright);
+      }
+      .play-btn.is-playing:hover {
+        background: var(--surface-card-hover);
+      }
+      .dock-chip:hover {
+        border-color: var(--border-strong);
+        color: var(--amber-bright);
+      }
+      .map-pill-btn:hover {
+        border-color: var(--border-strong);
+        color: var(--amber-bright);
+      }
+      .timeline-card:hover {
+        background: var(--surface-card-hover);
+        border-color: rgba(244, 239, 230, 0.16);
+      }
+      .timeline-item.is-climax .timeline-card:hover {
+        background: var(--surface-frost-active);
+        border-color: var(--border-frost-strong);
+      }
+      .timeline-item.is-selected .timeline-card:hover {
+        background: var(--surface-card-active);
+      }
+      .leaflet-control-zoom a:hover {
+        background: rgba(24, 34, 46, 0.96) !important;
+        color: var(--amber) !important;
+      }
+      .pin-venue:hover {
+        transform: scale(1.1);
+      }
+      .pin-mtr:hover {
+        transform: scale(1.16);
+      }
+    }
+
+    /* Desktop Split Layout */
     @media (min-width: 900px) {
       .app-header {
-        padding: 10px 22px;
+        padding: var(--s-3) var(--s-6);
       }
       .brand-title {
-        font-size: 18px;
-      }
-      .brand-sub {
-        font-size: 12px;
+        font-size: 1.1875rem;
       }
       .workspace {
         display: grid;
-        grid-template-columns: 430px 1fr;
-        grid-template-rows: auto 1fr;
+        grid-template-columns: 440px minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
         grid-template-areas:
           "dock map"
           "timeline map";
@@ -1418,50 +1657,84 @@
       }
       .playback-dock {
         grid-area: dock;
-        padding: 12px 16px;
-        border-right: none;
+        flex-wrap: wrap;
+        gap: var(--s-2) var(--s-3);
+        padding: var(--s-3) var(--s-4);
+      }
+      .playback-dock .play-btn {
+        order: 1;
+      }
+      .playback-dock .dock-controls {
+        order: 2;
+        margin-left: auto;
+      }
+      .playback-dock .progress-wrap {
+        order: 3;
+        flex: 0 0 100%;
+        padding-top: 2px;
       }
       .timeline-pane {
         grid-area: timeline;
-        padding: 14px 16px 32px;
+        padding: var(--s-4) var(--s-4) var(--s-6);
       }
       .play-toast {
-        top: 14px;
-        left: 14px;
+        top: var(--s-4);
+        left: var(--s-4);
         max-width: 380px;
       }
-      .map-overlay-bottom-left {
-        left: 14px;
-        bottom: 18px;
+      .map-legend {
+        left: var(--s-4);
+        bottom: var(--s-5);
       }
-      .map-overlay-bottom-right {
-        right: 14px;
-        bottom: 24px;
+      .map-bottom-right {
+        right: var(--s-4);
+        bottom: var(--s-6);
       }
     }
 
-    @media (max-width: 380px) {
-      .play-btn-text-long {
+    /* Compact phone guards (320px–390px) */
+    @media (max-width: 420px) {
+      .play-btn-long {
         display: none;
       }
-      .status-pill {
+      .status-chip {
+        display: none;
+      }
+      .dock-step-btn {
         display: none;
       }
     }
 
     @media (max-height: 620px) and (max-width: 899px) {
       .map-pane {
-        flex-basis: 42dvh;
-        min-height: 190px;
+        flex-basis: 40dvh;
+        min-height: 188px;
+      }
+    }
+
+    /* Reduced transparency & high contrast (Apple design §14) */
+    @media (prefers-reduced-transparency: reduce) {
+      .map-legend,
+      .map-pill-btn,
+      .play-toast,
+      .leaflet-control-zoom a,
+      .leaflet-popup-content-wrapper {
+        background: #0e141c !important;
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+      }
+    }
+
+    @media (prefers-contrast: more) {
+      :root {
+        --border-hairline: rgba(244, 239, 230, 0.34);
+        --ink-muted: #b8c4d1;
       }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .bulb,
-      .status-pill.is-live-day .status-dot,
-      .mover-ring,
-      .snow-ripple-ring {
-        animation: none !important;
+      .play-toast {
+        transform: none !important;
       }
       * {
         scroll-behavior: auto !important;
@@ -1470,54 +1743,53 @@
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#timeline-pane">跳去行程時間軸</a>
   <canvas id="snow-canvas" aria-hidden="true"></canvas>
   <div id="frost-veil" aria-hidden="true"></div>
 
   <div class="app-shell">
     <header class="app-header">
-      <svg class="garland-svg" viewBox="0 0 1200 24" preserveAspectRatio="none" aria-hidden="true">
+      <svg class="garland-svg" viewBox="0 0 1200 20" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <radialGradient id="bulbGlow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#fff4cc" stop-opacity="0.95"/>
-            <stop offset="45%" stop-color="#f4c572" stop-opacity="0.55"/>
-            <stop offset="100%" stop-color="#f4c572" stop-opacity="0"/>
+            <stop offset="0%" stop-color="#fff4cc" stop-opacity="0.9"/>
+            <stop offset="48%" stop-color="#e8bc6c" stop-opacity="0.45"/>
+            <stop offset="100%" stop-color="#e8bc6c" stop-opacity="0"/>
           </radialGradient>
         </defs>
-        <path d="M0 3 Q150 18 300 5 T600 6 T900 5 T1200 4" fill="none" stroke="rgba(244,197,114,0.22)" stroke-width="1"/>
-        <g class="bulb b1"><circle cx="70" cy="11" r="8" fill="url(#bulbGlow)"/><circle cx="70" cy="11" r="1.8" fill="#fff6da"/></g>
-        <g class="bulb b2"><circle cx="170" cy="14" r="9" fill="url(#bulbGlow)"/><circle cx="170" cy="14" r="2" fill="#ffebc1"/></g>
-        <g class="bulb b3"><circle cx="280" cy="7" r="7" fill="url(#bulbGlow)"/><circle cx="280" cy="7" r="1.7" fill="#fff6da"/></g>
-        <g class="bulb b4"><circle cx="420" cy="14" r="9" fill="url(#bulbGlow)"/><circle cx="420" cy="14" r="1.9" fill="#ffe8ba"/></g>
-        <g class="bulb b5"><circle cx="560" cy="8" r="8" fill="url(#bulbGlow)"/><circle cx="560" cy="8" r="1.8" fill="#fff6da"/></g>
-        <g class="bulb b2"><circle cx="710" cy="14" r="9" fill="url(#bulbGlow)"/><circle cx="710" cy="14" r="2" fill="#ffebc1"/></g>
-        <g class="bulb b1"><circle cx="850" cy="8" r="8" fill="url(#bulbGlow)"/><circle cx="850" cy="8" r="1.8" fill="#fff6da"/></g>
-        <g class="bulb b3"><circle cx="980" cy="12" r="8" fill="url(#bulbGlow)"/><circle cx="980" cy="12" r="1.9" fill="#ffe8ba"/></g>
-        <g class="bulb b4"><circle cx="1115" cy="8" r="9" fill="url(#bulbGlow)"/><circle cx="1115" cy="8" r="2" fill="#fff6da"/></g>
+        <path d="M0 2 Q150 15 300 4 T600 5 T900 4 T1200 3" fill="none" stroke="rgba(232,188,108,0.22)" stroke-width="1"/>
+        <g class="bulb b1"><circle cx="70" cy="10" r="7" fill="url(#bulbGlow)"/><circle cx="70" cy="10" r="1.6" fill="#fff5d6"/></g>
+        <g class="bulb b2"><circle cx="190" cy="12" r="8" fill="url(#bulbGlow)"/><circle cx="190" cy="12" r="1.8" fill="#ffebc0"/></g>
+        <g class="bulb b3"><circle cx="320" cy="6" r="7" fill="url(#bulbGlow)"/><circle cx="320" cy="6" r="1.6" fill="#fff5d6"/></g>
+        <g class="bulb b4"><circle cx="470" cy="12" r="8" fill="url(#bulbGlow)"/><circle cx="470" cy="12" r="1.7" fill="#ffe7b6"/></g>
+        <g class="bulb b2"><circle cx="620" cy="6" r="7" fill="url(#bulbGlow)"/><circle cx="620" cy="6" r="1.6" fill="#fff5d6"/></g>
+        <g class="bulb b1"><circle cx="770" cy="12" r="8" fill="url(#bulbGlow)"/><circle cx="770" cy="12" r="1.8" fill="#ffebc0"/></g>
+        <g class="bulb b3"><circle cx="920" cy="6" r="7" fill="url(#bulbGlow)"/><circle cx="920" cy="6" r="1.6" fill="#fff5d6"/></g>
+        <g class="bulb b4"><circle cx="1075" cy="11" r="8" fill="url(#bulbGlow)"/><circle cx="1075" cy="11" r="1.8" fill="#ffe7b6"/></g>
       </svg>
 
       <div class="brand">
         <svg class="brand-tree" viewBox="0 0 36 40" aria-hidden="true">
-          <path d="M18 1.5l2 4.1 4.5.6-3.3 3.1.8 4.4-4-2.1-4 2.1.8-4.4-3.3-3.1 4.5-.6z" fill="#f4c572"/>
-          <path d="M18 9L8.5 21h4.6l-6.6 10.5h23L22.9 21h4.6z" fill="#184336" stroke="#f4c572" stroke-width="1.2" stroke-linejoin="round"/>
-          <rect x="15.6" y="31.5" width="4.8" height="6" rx="1.2" fill="#704c31"/>
-          <circle cx="15" cy="20" r="1.2" fill="#ffd98a"/>
-          <circle cx="21.5" cy="24.5" r="1.2" fill="#e06f6f"/>
-          <circle cx="13.5" cy="27.5" r="1.2" fill="#c6e6ff"/>
-          <circle cx="20" cy="16" r="1" fill="#fff1c4"/>
+          <path d="M18 1.5l2 4.1 4.5.6-3.3 3.1.8 4.4-4-2.1-4 2.1.8-4.4-3.3-3.1 4.5-.6z" fill="#e8bc6c"/>
+          <path d="M18 9L8.5 21h4.6l-6.6 10.5h23L22.9 21h4.6z" fill="#184336" stroke="#e8bc6c" stroke-width="1.2" stroke-linejoin="round"/>
+          <rect x="15.6" y="31.5" width="4.8" height="6" rx="1.2" fill="#6b4a31"/>
+          <circle cx="15" cy="20" r="1.2" fill="#f4d28f"/>
+          <circle cx="21.5" cy="24.5" r="1.2" fill="#cf6363"/>
+          <circle cx="13.5" cy="27.5" r="1.2" fill="#c6e5ff"/>
         </svg>
         <div class="brand-copy">
-          <h1 class="brand-title">平安夜行程 · Venus</h1>
+          <h1 class="brand-title">平安夜行程 · Paul &amp; Venus</h1>
           <p class="brand-sub">2026/12/24 · 啟德 → 灣仔 → 銅鑼灣 → 中環</p>
         </div>
       </div>
 
       <div class="header-actions">
-        <span id="live-status-pill" class="status-pill" aria-live="polite">
+        <span id="live-status-pill" class="status-chip" aria-live="polite">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="live-status-text">2026/12/24</span>
         </span>
         <button id="snow-toggle-btn" class="icon-btn" type="button" aria-pressed="true" aria-label="開關背景雪花" title="開關背景雪花">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/>
             <path d="M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5M4.5 9.5L7 12l-2.5 2.5M19.5 9.5L17 12l2.5 2.5"/>
           </svg>
@@ -1528,37 +1800,37 @@
     <main class="workspace">
       <section class="map-pane" aria-label="平安夜互動路線地圖">
         <div id="map"></div>
-        <div class="map-vignette" aria-hidden="true"></div>
+        <div class="map-scrim" aria-hidden="true"></div>
 
         <div id="play-toast" class="play-toast" role="status" aria-live="polite">
           <div id="play-toast-badge" class="play-toast-badge" aria-hidden="true"></div>
-          <div class="play-toast-text">
-            <span id="play-toast-time" class="play-toast-time">15:30</span>
-            <span id="play-toast-title" class="play-toast-title">出發提醒</span>
+          <div id="play-toast-body" class="play-toast-body">
+            <span id="play-toast-time" class="play-toast-time"></span>
+            <span id="play-toast-title" class="play-toast-title"></span>
           </div>
         </div>
 
-        <div class="map-overlay-bottom-left" aria-label="路線圖例">
+        <div class="map-legend" aria-label="路線圖例">
           <span class="legend-item">
-            <span class="legend-line-walk" aria-hidden="true"></span>
+            <span class="legend-dash" aria-hidden="true"></span>
             <span>步行</span>
           </span>
           <span class="legend-item">
-            <span class="legend-line-mtr" aria-hidden="true"></span>
+            <span class="legend-solid" aria-hidden="true"></span>
             <span>港鐵</span>
           </span>
         </div>
 
-        <div class="map-overlay-bottom-right">
+        <div class="map-bottom-right">
           <button id="follow-btn" class="map-pill-btn is-amber" type="button" hidden>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4"/>
               <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
             </svg>
             跟隨路線
           </button>
           <button id="overview-btn" class="map-pill-btn" type="button" title="顯示全晚路線">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
             </svg>
             全景
@@ -1571,7 +1843,7 @@
           <svg id="play-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M6.5 4.2l13 7.8-13 7.8z"/>
           </svg>
-          <span id="play-label">播放<span class="play-btn-text-long">全晚路線</span></span>
+          <span id="play-label">播放<span class="play-btn-long">全晚路線</span></span>
         </button>
 
         <div class="progress-wrap">
@@ -1582,26 +1854,36 @@
           <input id="progress-slider" class="progress-slider" type="range" min="0" max="1000" value="0" aria-label="路線播放進度">
         </div>
 
-        <button id="speed-btn" class="dock-chip" type="button" title="切換播放速度" aria-label="播放速度">1×</button>
-        <button id="reset-btn" class="dock-chip" type="button" title="重設路線" aria-label="重設播放">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
-            <path d="M3 3v5h5"/>
-          </svg>
-        </button>
+        <div class="dock-controls">
+          <button id="prev-stop-btn" class="dock-chip dock-step-btn" type="button" title="上一站（←）" aria-label="上一站">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button id="next-stop-btn" class="dock-chip dock-step-btn" type="button" title="下一站（→）" aria-label="下一站">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+          <button id="speed-btn" class="dock-chip" type="button" title="切換播放速度" aria-label="播放速度">1×</button>
+          <button id="reset-btn" class="dock-chip" type="button" title="重設路線" aria-label="重設播放">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+          </button>
+        </div>
       </section>
 
       <section id="timeline-pane" class="timeline-pane" aria-label="平安夜行程時間軸">
         <div class="timeline-intro">
           <h2 class="timeline-heading">平安夜時間軸</h2>
-          <p class="timeline-hint">撳行程睇地圖 · 撳標記跳行程</p>
+          <p class="timeline-summary">8 段行程 · 4 段港鐵 · 唔搭的士</p>
         </div>
 
-        <ol id="timeline-list" class="timeline-list"></ol>
+        <ol id="timeline-list" class="timeline-list">
+          <span id="timeline-rail-fill" class="timeline-rail-fill" aria-hidden="true"></span>
+        </ol>
 
         <footer class="timeline-footer">
-          <strong>Merry Christmas Eve, Venus.</strong><br>
-          全程步行加港鐵，唔搭的士輕鬆行。記得著暖啲、帶定遮。
+          <strong>Merry Christmas Eve, Venus</strong><br>
+          全程步行加港鐵，記得著暖啲、帶定遮。
         </footer>
       </section>
     </main>
@@ -1618,6 +1900,22 @@
     // -----------------------------
     // 1. Data Model (Exact HK coords & itinerary)
     // -----------------------------
+    const ICONS = {
+      bell: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+      walk: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-6-2-3 4-2 3 4 3 1"/><path d="M14 14l1.5 6"/></svg>',
+      mtr: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M9 15h.01M15 15h.01M8 18l-2 3M16 18l2 3"/></svg>',
+      camera: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
+      sparkle: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>',
+      utensils: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
+      snow: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/><path d="M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/></svg>',
+      snowTiny: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#c6e5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg>',
+      tree: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l-6 8h3.5L5 17h14l-4.5-7H18z"/><path d="M12 17v5"/></svg>',
+      pin: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
+      play: '<path d="M6.5 4.2l13 7.8-13 7.8z"/>',
+      pause: '<rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/>',
+      heart: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>'
+    };
+
     const PLACES = {
       airside: {
         id: "airside",
@@ -1641,27 +1939,9 @@
         hideLowZoom: true,
         note: "屯馬綫出發往紅磡"
       },
-      sungwongtoi_mtr: {
-        id: "sungwongtoi_mtr",
-        name: "宋皇臺站",
-        short: "宋皇臺",
-        coords: [22.3258, 114.1914],
-        kind: "waypoint"
-      },
-      tokwawan_mtr: {
-        id: "tokwawan_mtr",
-        name: "土瓜灣站",
-        short: "土瓜灣",
-        coords: [22.3172, 114.1878],
-        kind: "waypoint"
-      },
-      homantin_mtr: {
-        id: "homantin_mtr",
-        name: "何文田站",
-        short: "何文田",
-        coords: [22.3092, 114.1831],
-        kind: "waypoint"
-      },
+      sungwongtoi_mtr: { id: "sungwongtoi_mtr", coords: [22.3258, 114.1914], kind: "waypoint" },
+      tokwawan_mtr: { id: "tokwawan_mtr", coords: [22.3172, 114.1878], kind: "waypoint" },
+      homantin_mtr: { id: "homantin_mtr", coords: [22.3092, 114.1831], kind: "waypoint" },
       hunghom_mtr: {
         id: "hunghom_mtr",
         name: "紅磡站（轉東鐵綫）",
@@ -1686,7 +1966,8 @@
       leetung: {
         id: "leetung",
         name: "利東街 灣仔",
-        short: "利東街 ❄️",
+        short: "利東街",
+        shortIcon: "snowTiny",
         coords: [22.2743, 114.1722],
         kind: "climax",
         stepIds: [3, 7],
@@ -1729,13 +2010,7 @@
         hideMidZoom: true,
         note: "出入利東街飄雪尾場"
       },
-      admiralty_mtr: {
-        id: "admiralty_mtr",
-        name: "金鐘站",
-        short: "金鐘",
-        coords: [22.2788, 114.1646],
-        kind: "waypoint"
-      },
+      admiralty_mtr: { id: "admiralty_mtr", coords: [22.2788, 114.1646], kind: "waypoint" },
       central_mtr: {
         id: "central_mtr",
         name: "中環站",
@@ -1807,7 +2082,7 @@
         startMin: 16 * 60 + 30,
         endMin: 17 * 60 + 45,
         title: "利東街聖誕燈飾影相（17:00 亮燈）",
-        detail: "提早少少到利東街揀好角度，17:00 準時見證全街暖金燈飾亮燈影相。",
+        detail: "提早到利東街揀好位置，17:00 準時睇全街暖金燈飾亮燈影相。",
         placeId: "leetung",
         focusPlaces: ["leetung"],
         legIds: [3],
@@ -1822,7 +2097,7 @@
         startMin: 17 * 60 + 45,
         endMin: 18 * 60 + 30,
         title: "銅鑼灣冬日小鎮（18:00 燈光騷）",
-        detail: "沿灣仔步行過利園區，剛好趕及 18:00 睇冬日小鎮燈光騷。",
+        detail: "由灣仔步行過利園區，剛好趕及 18:00 睇冬日小鎮燈光騷。",
         placeId: "leegardens",
         focusPlaces: ["leetung", "leegardens"],
         legIds: [4],
@@ -1851,7 +2126,7 @@
         startMin: 19 * 60,
         endMin: 20 * 60 + 35,
         title: "FUMI JOE 晚餐（入座即刻落單，20:25 埋單）",
-        detail: "坐低就即刻落單確保準時食完，20:25 埋單，留時間趕去利東街飄雪尾場。",
+        detail: "坐低就即刻落單確保準時食完，20:25 埋單，留時間返利東街睇飄雪。",
         placeId: "fumi",
         focusPlaces: ["fumi"],
         legIds: [7],
@@ -1865,8 +2140,8 @@
         time: "20:35–21:15",
         startMin: 20 * 60 + 35,
         endMin: 21 * 60 + 15,
-        title: "港鐵中環 → 灣仔，利東街睇 21:00 飄雪尾場 ❄️",
-        detail: "全晚重點時刻！由蘭桂坊落中環站搭返灣仔站，準時迎接利東街 21:00 飄雪尾場。",
+        title: "港鐵中環 → 灣仔，利東街睇 21:00 飄雪尾場",
+        detail: "全晚重點時刻。由蘭桂坊落中環站搭返灣仔站，準時迎接利東街 21:00 飄雪尾場。",
         placeId: "leetung",
         focusPlaces: ["fumi", "central_mtr", "wanchai_mtr", "leetung"],
         legIds: [8, 9, 10],
@@ -1881,7 +2156,7 @@
         startMin: 21 * 60 + 30,
         endMin: 24 * 60 + 30,
         title: "中環冬日小鎮（22 米聖誕樹，開到凌晨 1:30）",
-        detail: "由灣仔站搭返中環站行去皇后像廣場，喺 22 米聖誕樹下慢慢倒數迎接聖誕節。",
+        detail: "由灣仔站搭返中環站行去皇后像廣場，喺 22 米聖誕樹下迎接聖誕節。",
         placeId: "statuesquare",
         focusPlaces: ["leetung", "wanchai_mtr", "central_mtr", "statuesquare"],
         legIds: [11, 12, 13],
@@ -1892,175 +2167,27 @@
       }
     ];
 
-    // Exact route sequence with realistic MTR bends (Hung Hom cross-harbour & Admiralty)
-    // Tiny parallel offsets keep repeated Island Line legs clearly visible when zoomed in.
     const ROUTE_LEGS = [
+      { id: 0, stepId: 2, mode: "walk", coords: [PLACES.airside.coords, PLACES.kaitak_mtr.coords], travelSec: 1.5 },
       {
-        id: 0,
-        stepId: 2,
-        mode: "walk",
-        label: "步行：Airside → 啟德站",
-        coords: [PLACES.airside.coords, PLACES.kaitak_mtr.coords],
-        travelSec: 1.5
-      },
-      {
-        id: 1,
-        stepId: 2,
-        mode: "mtr",
-        label: "屯馬綫：啟德站 → 紅磡站",
-        coords: [
-          PLACES.kaitak_mtr.coords,
-          PLACES.sungwongtoi_mtr.coords,
-          PLACES.tokwawan_mtr.coords,
-          PLACES.homantin_mtr.coords,
-          PLACES.hunghom_mtr.coords
-        ],
+        id: 1, stepId: 2, mode: "mtr",
+        coords: [PLACES.kaitak_mtr.coords, PLACES.sungwongtoi_mtr.coords, PLACES.tokwawan_mtr.coords, PLACES.homantin_mtr.coords, PLACES.hunghom_mtr.coords],
         travelSec: 2.8
       },
-      {
-        id: 2,
-        stepId: 2,
-        mode: "mtr",
-        label: "東鐵綫過海：紅磡站 → 會展站",
-        coords: [
-          PLACES.hunghom_mtr.coords,
-          [22.2932, 114.1786],
-          PLACES.exhibition_mtr.coords
-        ],
-        travelSec: 2.4
-      },
-      {
-        id: 3,
-        stepId: 2,
-        mode: "walk",
-        label: "步行：會展站 → 利東街",
-        coords: [
-          PLACES.exhibition_mtr.coords,
-          [22.2784, 114.1743],
-          PLACES.leetung.coords
-        ],
-        travelSec: 1.9
-      },
-      {
-        id: 4,
-        stepId: 4,
-        mode: "walk",
-        label: "步行：利東街 → 利園區",
-        coords: [
-          PLACES.leetung.coords,
-          [22.2762, 114.1781],
-          PLACES.leegardens.coords
-        ],
-        travelSec: 2.1
-      },
-      {
-        id: 5,
-        stepId: 5,
-        mode: "walk",
-        label: "步行：利園區 → 銅鑼灣站",
-        coords: [PLACES.leegardens.coords, PLACES.cwb_mtr.coords],
-        travelSec: 1.1
-      },
-      {
-        id: 6,
-        stepId: 5,
-        mode: "mtr",
-        label: "港島綫：銅鑼灣站 → 中環站",
-        coords: [
-          [22.28045, 114.1849],
-          [22.27755, 114.1732],
-          [22.2792, 114.1646],
-          [22.28225, 114.1582]
-        ],
-        travelSec: 2.8
-      },
-      {
-        id: 7,
-        stepId: 5,
-        mode: "walk",
-        label: "步行：中環站 → FUMI 蘭桂坊",
-        coords: [
-          [22.28225, 114.1582],
-          [22.2815, 114.1567],
-          PLACES.fumi.coords
-        ],
-        travelSec: 1.5
-      },
-      {
-        id: 8,
-        stepId: 7,
-        mode: "walk",
-        label: "步行：FUMI 蘭桂坊 → 中環站",
-        coords: [
-          PLACES.fumi.coords,
-          [22.2810, 114.1570],
-          [22.28175, 114.1582]
-        ],
-        travelSec: 1.4
-      },
-      {
-        id: 9,
-        stepId: 7,
-        mode: "mtr",
-        label: "港島綫：中環站 → 灣仔站",
-        coords: [
-          [22.28175, 114.1582],
-          [22.27875, 114.1646],
-          [22.27705, 114.1732]
-        ],
-        travelSec: 2.4
-      },
-      {
-        id: 10,
-        stepId: 7,
-        mode: "walk",
-        label: "步行：灣仔站 → 利東街（飄雪尾場）",
-        coords: [
-          [22.27705, 114.1732],
-          [22.2757, 114.1726],
-          PLACES.leetung.coords
-        ],
-        travelSec: 1.6
-      },
-      {
-        id: 11,
-        stepId: 8,
-        mode: "walk",
-        label: "步行：利東街 → 灣仔站",
-        coords: [
-          PLACES.leetung.coords,
-          [22.2757, 114.17315],
-          [22.27675, 114.1732]
-        ],
-        travelSec: 1.3
-      },
-      {
-        id: 12,
-        stepId: 8,
-        mode: "mtr",
-        label: "港島綫：灣仔站 → 中環站",
-        coords: [
-          [22.27675, 114.1732],
-          [22.2783, 114.1646],
-          [22.28145, 114.1582]
-        ],
-        travelSec: 2.4
-      },
-      {
-        id: 13,
-        stepId: 8,
-        mode: "walk",
-        label: "步行：中環站 → 皇后像廣場",
-        coords: [
-          [22.28145, 114.1582],
-          [22.2819, 114.1593],
-          PLACES.statuesquare.coords
-        ],
-        travelSec: 1.5
-      }
+      { id: 2, stepId: 2, mode: "mtr", coords: [PLACES.hunghom_mtr.coords, [22.2932, 114.1786], PLACES.exhibition_mtr.coords], travelSec: 2.4 },
+      { id: 3, stepId: 2, mode: "walk", coords: [PLACES.exhibition_mtr.coords, [22.2784, 114.1743], PLACES.leetung.coords], travelSec: 1.9 },
+      { id: 4, stepId: 4, mode: "walk", coords: [PLACES.leetung.coords, [22.2762, 114.1781], PLACES.leegardens.coords], travelSec: 2.1 },
+      { id: 5, stepId: 5, mode: "walk", coords: [PLACES.leegardens.coords, PLACES.cwb_mtr.coords], travelSec: 1.1 },
+      { id: 6, stepId: 5, mode: "mtr", coords: [[22.28045, 114.1849], [22.27755, 114.1732], [22.2792, 114.1646], [22.28225, 114.1582]], travelSec: 2.8 },
+      { id: 7, stepId: 5, mode: "walk", coords: [[22.28225, 114.1582], [22.2815, 114.1567], PLACES.fumi.coords], travelSec: 1.5 },
+      { id: 8, stepId: 7, mode: "walk", coords: [PLACES.fumi.coords, [22.2810, 114.1570], [22.28175, 114.1582]], travelSec: 1.4 },
+      { id: 9, stepId: 7, mode: "mtr", coords: [[22.28175, 114.1582], [22.27875, 114.1646], [22.27705, 114.1732]], travelSec: 2.4 },
+      { id: 10, stepId: 7, mode: "walk", coords: [[22.27705, 114.1732], [22.2757, 114.1726], PLACES.leetung.coords], travelSec: 1.6 },
+      { id: 11, stepId: 8, mode: "walk", coords: [PLACES.leetung.coords, [22.2757, 114.17315], [22.27675, 114.1732]], travelSec: 1.3 },
+      { id: 12, stepId: 8, mode: "mtr", coords: [[22.27675, 114.1732], [22.2783, 114.1646], [22.28145, 114.1582]], travelSec: 2.4 },
+      { id: 13, stepId: 8, mode: "walk", coords: [[22.28145, 114.1582], [22.2819, 114.1593], PLACES.statuesquare.coords], travelSec: 1.5 }
     ];
 
-    // Cinematic playback sequence with purposeful dwells at every milestone
     const PLAYBACK_EVENTS = [
       { type: "dwell", duration: 1.5, stepId: 1, legId: null, pos: PLACES.airside.coords, time: "15:30", label: "出發提醒 · Airside 啟德", mode: "walk", zoom: 16 },
       { type: "travel", duration: ROUTE_LEGS[0].travelSec, stepId: 2, legId: 0, time: "16:00", label: "步行去啟德站", mode: "walk", zoom: 16 },
@@ -2076,15 +2203,14 @@
       { type: "dwell", duration: 2.2, stepId: 6, legId: 7, pos: PLACES.fumi.coords, time: "19:00–20:35", label: "FUMI JOE 晚餐（20:25 埋單）", mode: "walk", zoom: 17 },
       { type: "travel", duration: ROUTE_LEGS[8].travelSec, stepId: 7, legId: 8, time: "20:35", label: "步行返中環站", mode: "walk", zoom: 16 },
       { type: "travel", duration: ROUTE_LEGS[9].travelSec, stepId: 7, legId: 9, time: "20:42", label: "港島綫：中環 → 灣仔站", mode: "mtr", zoom: 14 },
-      { type: "travel", duration: ROUTE_LEGS[10].travelSec, stepId: 7, legId: 10, time: "20:54", label: "快步去利東街睇飄雪！", mode: "walk", zoom: 16 },
-      { type: "dwell", duration: 4.0, stepId: 7, legId: 10, pos: PLACES.leetung.coords, time: "21:00 飄雪尾場 ❄️", label: "利東街飄雪尾場（全晚重點）", mode: "snow", zoom: 17, snowBurst: true },
+      { type: "travel", duration: ROUTE_LEGS[10].travelSec, stepId: 7, legId: 10, time: "20:54", label: "步行返利東街睇飄雪尾場", mode: "walk", zoom: 16 },
+      { type: "dwell", duration: 4.0, stepId: 7, legId: 10, pos: PLACES.leetung.coords, time: "21:00 飄雪尾場", label: "利東街飄雪尾場（全晚重點）", mode: "snow", zoom: 17, snowBurst: true },
       { type: "travel", duration: ROUTE_LEGS[11].travelSec, stepId: 8, legId: 11, time: "21:16", label: "步行返灣仔站", mode: "walk", zoom: 16 },
       { type: "travel", duration: ROUTE_LEGS[12].travelSec, stepId: 8, legId: 12, time: "21:20", label: "港島綫：灣仔 → 中環站", mode: "mtr", zoom: 14 },
       { type: "travel", duration: ROUTE_LEGS[13].travelSec, stepId: 8, legId: 13, time: "21:26", label: "步行去皇后像廣場", mode: "walk", zoom: 16 },
       { type: "dwell", duration: 3.0, stepId: 8, legId: 13, pos: PLACES.statuesquare.coords, time: "21:30–00:30", label: "中環冬日小鎮 · 22 米聖誕樹", mode: "tree", zoom: 17 }
     ];
 
-    // Pre-compute cumulative seconds and total length
     let totalPlaySec = 0;
     for (const ev of PLAYBACK_EVENTS) {
       ev.startSec = totalPlaySec;
@@ -2092,57 +2218,35 @@
       ev.endSec = totalPlaySec;
     }
 
-    // Unified 1.75px stroke SVG icons
-    const ICONS = {
-      bell: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
-      walk: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-6-2-3 4-2 3 4 3 1"/><path d="M14 14l1.5 6"/></svg>',
-      mtr: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M9 15h.01M15 15h.01M8 18l-2 3M16 18l2 3"/></svg>',
-      camera: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
-      sparkle: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>',
-      utensils: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
-      snow: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/><path d="M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/></svg>',
-      tree: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l-6 8h3.5L5 17h14l-4.5-7H18z"/><path d="M12 17v5"/></svg>',
-      pin: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
-      play: '<path d="M6.5 4.2l13 7.8-13 7.8z"/>',
-      pause: '<rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/>',
-      couple: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>'
-    };
-
     const FINALE_TREE_SVG = `
       <svg class="finale-tree" viewBox="0 0 64 80" aria-hidden="true">
-        <defs>
-          <radialGradient id="treeAura" cx="50%" cy="42%" r="52%">
-            <stop offset="0%" stop-color="#f4c572" stop-opacity="0.34"/>
-            <stop offset="100%" stop-color="#f4c572" stop-opacity="0"/>
-          </radialGradient>
-        </defs>
-        <circle cx="32" cy="34" r="28" fill="url(#treeAura)"/>
-        <path d="M32 3l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.1-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z" fill="#f7d588"/>
-        <path d="M32 15L19 32h7l-10 15h8l-11 16h38L40 47h8L38 32h7z" fill="#174636" stroke="#f4c572" stroke-width="1.2" stroke-linejoin="round"/>
-        <path d="M22 30.5Q27 33 32 30.5T42 30.5" fill="none" stroke="rgba(244,197,114,0.55)" stroke-width="1"/>
-        <path d="M18 45.5Q25 49 32 45.5T46 45.5" fill="none" stroke="rgba(244,197,114,0.5)" stroke-width="1"/>
-        <path d="M14 60Q23 64 32 60T50 60" fill="none" stroke="rgba(198,230,255,0.45)" stroke-width="1.1"/>
-        <circle cx="29" cy="27" r="1.8" fill="#ffe8aa"/>
-        <circle cx="37" cy="36" r="2" fill="#e06f6f"/>
-        <circle cx="24" cy="40" r="1.8" fill="#c6e6ff"/>
-        <circle cx="34" cy="50" r="2" fill="#ffe8aa"/>
-        <circle cx="23" cy="54" r="1.9" fill="#e06f6f"/>
-        <circle cx="42" cy="56" r="1.7" fill="#c6e6ff"/>
-        <rect x="28" y="63" width="8" height="10" rx="2" fill="#6b4930"/>
-        <ellipse cx="32" cy="74" rx="16" ry="3" fill="rgba(198,230,255,0.22)"/>
+        <path d="M32 3l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.1-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z" fill="#e8bc6c"/>
+        <path d="M32 15L19 32h7l-10 15h8l-11 16h38L40 47h8L38 32h7z" fill="#174636" stroke="#e8bc6c" stroke-width="1.2" stroke-linejoin="round"/>
+        <path d="M22 30.5Q27 33 32 30.5T42 30.5" fill="none" stroke="rgba(232,188,108,0.55)" stroke-width="1"/>
+        <path d="M18 45.5Q25 49 32 45.5T46 45.5" fill="none" stroke="rgba(232,188,108,0.5)" stroke-width="1"/>
+        <path d="M14 60Q23 64 32 60T50 60" fill="none" stroke="rgba(198,229,255,0.45)" stroke-width="1.1"/>
+        <circle cx="29" cy="27" r="1.8" fill="#f4d28f"/>
+        <circle cx="37" cy="36" r="2" fill="#cf6363"/>
+        <circle cx="24" cy="40" r="1.8" fill="#c6e5ff"/>
+        <circle cx="34" cy="50" r="2" fill="#f4d28f"/>
+        <circle cx="23" cy="54" r="1.9" fill="#cf6363"/>
+        <circle cx="42" cy="56" r="1.7" fill="#c6e5ff"/>
+        <rect x="28" y="63" width="8" height="10" rx="2" fill="#6b4a31"/>
+        <ellipse cx="32" cy="74" rx="16" ry="2.8" fill="rgba(198,229,255,0.2)"/>
       </svg>
     `;
-
-    // -----------------------------
-    // 2. Render Timeline DOM
-    // -----------------------------
-    const timelineListEl = document.getElementById("timeline-list");
-    const timelineItemMap = new Map();
 
     function gmapsUrl(place) {
       const [lat, lng] = place.coords;
       return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
     }
+
+    // -----------------------------
+    // 2. Render Accessible Timeline DOM
+    // -----------------------------
+    const timelineListEl = document.getElementById("timeline-list");
+    const timelineRailFillEl = document.getElementById("timeline-rail-fill");
+    const timelineItemMap = new Map();
 
     function renderTimeline() {
       const frag = document.createDocumentFragment();
@@ -2164,35 +2268,29 @@
           <div class="rail-node-wrap">
             <span class="rail-node" aria-hidden="true">${item.id}</span>
           </div>
-          <div class="timeline-card" role="button" tabindex="0" data-step-btn="${item.id}" aria-label="${item.time} ${item.title}">
-            <div class="card-top">
-              <span class="card-time">${item.time}</span>
-              <span class="badge ${badgeCls}">${ICONS[item.icon] || ""}<span>${item.badgeText}</span></span>
-              <span class="badge badge-live" data-live-badge hidden>進行中</span>
-              <span class="badge badge-next" data-next-badge hidden>下一站</span>
-            </div>
-            <div class="card-title-row">
-              <h3 class="card-title">${item.title}</h3>
-              ${item.isFinale ? FINALE_TREE_SVG : ""}
-            </div>
-            <p class="card-detail">${item.detail}</p>
+          <article class="timeline-card">
+            <button type="button" class="card-hit" data-step-btn="${item.id}" aria-pressed="false">
+              <div class="card-meta-row">
+                <span class="card-time">${item.time}</span>
+                <span class="badge ${badgeCls}">${ICONS[item.icon] || ""}<span>${item.badgeText}</span></span>
+                <span class="badge badge-live" data-live-badge hidden>進行中</span>
+                <span class="badge badge-next" data-next-badge hidden>下一站</span>
+              </div>
+              <div class="card-title-row">
+                <h3 class="card-title">${item.title}</h3>
+                ${item.isFinale ? FINALE_TREE_SVG : ""}
+              </div>
+              <p class="card-detail">${item.detail}</p>
+            </button>
             <div class="card-footer-row">
               <span class="card-place">${ICONS.pin}<span>${place.name}</span></span>
-              <a class="card-gmaps" href="${gmapsUrl(place)}" target="_blank" rel="noopener noreferrer" data-gmaps-link>Google 地圖</a>
+              <a class="card-gmaps" href="${gmapsUrl(place)}" target="_blank" rel="noopener noreferrer">Google 地圖</a>
             </div>
-          </div>
+          </article>
         `;
 
-        const card = li.querySelector(".timeline-card");
-        card.addEventListener("click", (e) => {
-          if (e.target.closest("[data-gmaps-link]")) return;
-          selectStep(item.id, { fromMap: false, fly: true, triggerSnow: !!item.isClimax });
-        });
-        card.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            selectStep(item.id, { fromMap: false, fly: true, triggerSnow: !!item.isClimax });
-          }
+        li.querySelector(".card-hit").addEventListener("click", () => {
+          selectStep(item.id, { fromMap: false, fly: true, triggerSnow: Boolean(item.isClimax) });
         });
 
         timelineItemMap.set(item.id, li);
@@ -2203,8 +2301,17 @@
 
     renderTimeline();
 
+    function updateRailFill(stepId) {
+      if (!stepId) {
+        timelineListEl.style.setProperty("--rail-progress", "0");
+        return;
+      }
+      const frac = Math.max(0, Math.min(1, (stepId - 1) / (ITINERARY.length - 1)));
+      timelineListEl.style.setProperty("--rail-progress", String(frac));
+    }
+
     // -----------------------------
-    // 3. Initialize Leaflet Map
+    // 3. Initialize Leaflet Map (Free Esri Dark Gray + OSM Fallback)
     // -----------------------------
     const mapEl = document.getElementById("map");
     const map = L.map("map", {
@@ -2219,8 +2326,6 @@
 
     L.control.zoom({ position: "topright" }).addTo(map);
 
-    // Primary free, watermark-free dark basemap: Esri World Dark Gray Base + Reference labels
-    // Automatically falls back to dark-inverted OpenStreetMap tiles if Esri fails.
     let tileErrors = 0;
     let usingOsmFallback = false;
     let baseTileLayer = L.tileLayer(
@@ -2234,11 +2339,7 @@
 
     let labelTileLayer = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-      {
-        maxNativeZoom: 16,
-        maxZoom: 19,
-        opacity: 0.56
-      }
+      { maxNativeZoom: 16, maxZoom: 19, opacity: 0.54 }
     ).addTo(map);
 
     baseTileLayer.on("tileerror", () => {
@@ -2256,102 +2357,95 @@
       }
     });
 
-    // Separate panes so active routes, markers, and moving beacon stack crisply
     map.createPane("routeHaloPane").style.zIndex = 410;
     map.createPane("routeBasePane").style.zIndex = 415;
     map.createPane("routeActivePane").style.zIndex = 425;
     map.createPane("climaxRipplePane").style.zIndex = 420;
     map.createPane("moverPane").style.zIndex = 650;
 
-    // Draw all route legs (walk = dashed warm amber, MTR = solid harbor blue + glow)
     const legHaloLayers = new Map();
     const legBaseLayers = new Map();
     const allRouteBounds = L.latLngBounds();
 
     for (const leg of ROUTE_LEGS) {
       for (const c of leg.coords) allRouteBounds.extend(c);
+      const isMtr = leg.mode === "mtr";
 
-      if (leg.mode === "mtr") {
-        const halo = L.polyline(leg.coords, {
-          pane: "routeHaloPane",
-          color: "#5cb3ff",
-          weight: 9,
-          opacity: 0.16,
-          lineCap: "round",
-          lineJoin: "round",
-          interactive: false
-        }).addTo(map);
-        legHaloLayers.set(leg.id, halo);
+      legHaloLayers.set(leg.id, L.polyline(leg.coords, {
+        pane: "routeHaloPane",
+        color: isMtr ? "#67b4f5" : "#e8bc6c",
+        weight: isMtr ? 8 : 6,
+        opacity: isMtr ? 0.14 : 0.12,
+        lineCap: "round",
+        lineJoin: "round",
+        interactive: false
+      }).addTo(map));
 
-        const line = L.polyline(leg.coords, {
-          pane: "routeBasePane",
-          color: "#5cb3ff",
-          weight: 3.4,
-          opacity: 0.86,
-          lineCap: "round",
-          lineJoin: "round",
-          interactive: false
-        }).addTo(map);
-        legBaseLayers.set(leg.id, line);
-      } else {
-        const halo = L.polyline(leg.coords, {
-          pane: "routeHaloPane",
-          color: "#f4c572",
-          weight: 7,
-          opacity: 0.14,
-          lineCap: "round",
-          lineJoin: "round",
-          interactive: false
-        }).addTo(map);
-        legHaloLayers.set(leg.id, halo);
-
-        const line = L.polyline(leg.coords, {
-          pane: "routeBasePane",
-          color: "#f4c572",
-          weight: 2.8,
-          opacity: 0.9,
-          dashArray: "5, 8",
-          lineCap: "round",
-          lineJoin: "round",
-          interactive: false
-        }).addTo(map);
-        legBaseLayers.set(leg.id, line);
-      }
+      legBaseLayers.set(leg.id, L.polyline(leg.coords, {
+        pane: "routeBasePane",
+        color: isMtr ? "#67b4f5" : "#e8bc6c",
+        weight: isMtr ? 3.2 : 2.6,
+        opacity: isMtr ? 0.88 : 0.9,
+        dashArray: isMtr ? null : "5, 8",
+        lineCap: "round",
+        lineJoin: "round",
+        interactive: false
+      }).addTo(map));
     }
 
-    // Active highlight polyline layer & playback progress trail
     const activeLegGroup = L.layerGroup().addTo(map);
     const trailLayer = L.polyline([], {
       pane: "routeActivePane",
-      color: "#ffe4a3",
+      color: "#f4d28f",
       weight: 4,
-      opacity: 0.92,
+      opacity: 0.95,
       lineCap: "round",
       lineJoin: "round",
       interactive: false
     }).addTo(map);
 
-    // Expanding frost ripple on Lee Tung Avenue during #7 snow burst
+    // Street-anchored frost zone + expanding wave on Lee Tung Ave during #7 climax
     let climaxRippleMarker = null;
+    let climaxAreaCircle = null;
     function setClimaxRipple(active) {
-      if (active && !climaxRippleMarker) {
-        climaxRippleMarker = L.marker(PLACES.leetung.coords, {
-          pane: "climaxRipplePane",
-          interactive: false,
-          icon: L.divIcon({
-            className: "custom-marker-wrap",
-            html: '<div class="snow-ripple-ring"></div>',
-            iconSize: [110, 110],
-            iconAnchor: [55, 55]
-          })
-        }).addTo(map);
-      } else if (!active && climaxRippleMarker) {
-        map.removeLayer(climaxRippleMarker);
-        climaxRippleMarker = null;
+      if (active) {
+        if (!climaxAreaCircle) {
+          climaxAreaCircle = L.circle(PLACES.leetung.coords, {
+            pane: "climaxRipplePane",
+            radius: 145,
+            color: "#c6e5ff",
+            weight: 1,
+            opacity: 0.45,
+            fillColor: "#8ecbff",
+            fillOpacity: 0.12,
+            interactive: false
+          }).addTo(map);
+        }
+        if (!climaxRippleMarker) {
+          climaxRippleMarker = L.marker(PLACES.leetung.coords, {
+            pane: "climaxRipplePane",
+            interactive: false,
+            icon: L.divIcon({
+              className: "custom-marker-wrap",
+              html: '<div class="snow-ripple-ring"></div>',
+              iconSize: [112, 112],
+              iconAnchor: [56, 56]
+            })
+          }).addTo(map);
+        }
+      } else {
+        if (climaxAreaCircle) {
+          map.removeLayer(climaxAreaCircle);
+          climaxAreaCircle = null;
+        }
+        if (climaxRippleMarker) {
+          map.removeLayer(climaxRippleMarker);
+          climaxRippleMarker = null;
+        }
       }
     }
 
-    // Draw interactive markers for the 10 user locations + tiny Hung Hom transfer node
+    // Markers
     const markerMap = new Map();
     const sharedClickIdx = new Map();
 
@@ -2359,6 +2453,7 @@
       const labelPosCls = place.labelPos ? ` ${place.labelPos}` : "";
       const zoomCls = `${place.hideLowZoom ? " hide-low-zoom" : ""}${place.hideMidZoom ? " hide-mid-zoom" : ""}`;
       const labelCls = `pin-label${labelPosCls}${zoomCls}`;
+      const labelContent = `${place.shortIcon ? ICONS[place.shortIcon] : ""}<span>${place.short}</span>`;
 
       if (place.kind === "mtr" || place.kind === "transfer") {
         const isTransfer = place.kind === "transfer";
@@ -2366,7 +2461,7 @@
         const cls = `pin-mtr${isTransfer ? " is-transfer" : ""}${isActive ? " is-active" : ""}`;
         return L.divIcon({
           className: "custom-marker-wrap",
-          html: `<div class="${cls}"><span class="${labelCls}">${place.short}</span></div>`,
+          html: `<div class="${cls}"><span class="${labelCls}">${labelContent}</span></div>`,
           iconSize: [size, size],
           iconAnchor: [size / 2, size / 2]
         });
@@ -2388,7 +2483,7 @@
 
       return L.divIcon({
         className: "custom-marker-wrap",
-        html: `<div class="${cls}">${innerSvg}<span class="${labelCls}">${place.short}</span></div>`,
+        html: `<div class="${cls}">${innerSvg}<span class="${labelCls}">${labelContent}</span></div>`,
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2]
       });
@@ -2397,7 +2492,7 @@
     function buildPopupHtml(place, activeStepId) {
       const stepIds = place.stepIds || [];
       const currentStep = ITINERARY.find((s) => s.id === (stepIds.includes(activeStepId) ? activeStepId : stepIds[0]));
-      const isSnowPopup = currentStep && currentStep.isClimax;
+      const isSnowPopup = Boolean(currentStep && currentStep.isClimax);
       const kicker = currentStep ? currentStep.time : "港鐵轉乘";
       const desc = place.note || (currentStep ? currentStep.detail : "");
 
@@ -2411,7 +2506,7 @@
       }
 
       return `
-        <div class="popup-kicker${isSnowPopup ? " is-snow" : ""}">${kicker}</div>
+        <div class="popup-time${isSnowPopup ? " is-snow" : ""}">${kicker}</div>
         <div class="popup-name">${place.name}</div>
         <div class="popup-desc">${desc}</div>
         ${jumpsHtml}
@@ -2435,7 +2530,6 @@
         const ids = place.stepIds || [];
         if (ids.length === 0) return;
 
-        // If a marker belongs to multiple itinerary items (e.g. Lee Tung Ave #3 & #7), cycle smoothly
         let chosenId = ids[0];
         if (ids.length > 1) {
           const curIdx = ids.indexOf(selectedStepId);
@@ -2448,18 +2542,13 @@
           }
         }
 
-        selectStep(chosenId, {
-          fromMap: true,
-          fly: false,
-          openPlaceId: place.id,
-          triggerSnow: chosenId === 7
-        });
+        selectStep(chosenId, { fromMap: true, fly: false, openPlaceId: place.id, triggerSnow: chosenId === 7 });
       });
 
       marker.bindPopup(() => buildPopupHtml(place, selectedStepId), {
         closeButton: true,
-        autoPanPaddingTopLeft: [18, 56],
-        autoPanPaddingBottomRight: [18, 50],
+        autoPanPaddingTopLeft: [18, 72],
+        autoPanPaddingBottomRight: [18, 68],
         offset: [0, -14]
       });
 
@@ -2487,10 +2576,10 @@
 
     function fitOverview(animate = true) {
       map.fitBounds(allRouteBounds, {
-        paddingTopLeft: [28, 36],
-        paddingBottomRight: [28, 54],
+        paddingTopLeft: [28, 40],
+        paddingBottomRight: [28, 62],
         animate,
-        duration: 0.75
+        duration: 0.72
       });
     }
 
@@ -2509,7 +2598,7 @@
     let snowW = 0;
     let snowH = 0;
     let flakes = [];
-    const MAX_FLAKES = 170;
+    const MAX_FLAKES = 175;
 
     function resizeSnowCanvas() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2525,12 +2614,12 @@
       return {
         x: Math.random() * (snowW || 400),
         y: randomY ? Math.random() * (snowH || 800) : -12 - Math.random() * 40,
-        r: isCrystal ? 3.2 + Math.random() * 2.6 : 1.1 + Math.random() * 2.2,
-        speedY: 18 + Math.random() * 34,
-        driftX: (Math.random() - 0.5) * 18,
+        r: isCrystal ? 3.2 + Math.random() * 2.5 : 1.0 + Math.random() * 2.1,
+        speedY: 16 + Math.random() * 32,
+        driftX: (Math.random() - 0.5) * 16,
         wobblePhase: Math.random() * Math.PI * 2,
-        wobbleSpeed: 0.6 + Math.random() * 1.1,
-        alpha: 0.3 + Math.random() * 0.52,
+        wobbleSpeed: 0.55 + Math.random() * 1.05,
+        alpha: 0.28 + Math.random() * 0.5,
         isCrystal,
         rot: Math.random() * Math.PI
       };
@@ -2538,16 +2627,14 @@
 
     function initFlakes() {
       flakes = [];
-      for (let i = 0; i < MAX_FLAKES; i++) {
-        flakes.push(makeFlake(true));
-      }
+      for (let i = 0; i < MAX_FLAKES; i++) flakes.push(makeFlake(true));
     }
 
     function drawCrystal(ctx, x, y, r, rot, alpha) {
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(rot);
-      ctx.strokeStyle = `rgba(220, 240, 255, ${alpha})`;
+      ctx.strokeStyle = `rgba(218, 238, 255, ${alpha})`;
       ctx.lineWidth = 1;
       for (let i = 0; i < 3; i++) {
         ctx.beginPath();
@@ -2568,33 +2655,27 @@
       lastSnowTs = ts;
 
       snowCtx.clearRect(0, 0, snowW, snowH);
-      const count = snowBurstActive ? MAX_FLAKES : 42;
-      const speedMult = snowBurstActive ? 2.15 : 1.0;
+      const count = snowBurstActive ? MAX_FLAKES : 40;
+      const speedMult = snowBurstActive ? 2.1 : 1.0;
 
       for (let i = 0; i < count; i++) {
         const f = flakes[i];
         f.wobblePhase += f.wobbleSpeed * dt;
         f.y += f.speedY * speedMult * dt;
-        f.x += (f.driftX + Math.sin(f.wobblePhase) * (snowBurstActive ? 22 : 10)) * dt;
-        f.rot += 0.35 * dt;
+        f.x += (f.driftX + Math.sin(f.wobblePhase) * (snowBurstActive ? 22 : 9)) * dt;
+        f.rot += 0.32 * dt;
 
-        if (f.y > snowH + 14) {
-          flakes[i] = makeFlake(false);
-        } else if (f.x < -14) {
-          f.x = snowW + 10;
-        } else if (f.x > snowW + 14) {
-          f.x = -10;
-        }
+        if (f.y > snowH + 14) flakes[i] = makeFlake(false);
+        else if (f.x < -14) f.x = snowW + 10;
+        else if (f.x > snowW + 14) f.x = -10;
 
-        const alpha = snowBurstActive ? Math.min(0.95, f.alpha * 1.45) : f.alpha * 0.78;
+        const alpha = snowBurstActive ? Math.min(0.92, f.alpha * 1.4) : f.alpha * 0.72;
         if (f.isCrystal && (snowBurstActive || f.r > 4.2)) {
           drawCrystal(snowCtx, f.x, f.y, f.r, f.rot, alpha);
         } else {
           snowCtx.beginPath();
           snowCtx.arc(f.x, f.y, snowBurstActive ? f.r * 1.15 : f.r, 0, Math.PI * 2);
-          snowCtx.fillStyle = snowBurstActive
-            ? `rgba(222, 241, 255, ${alpha})`
-            : `rgba(244, 248, 255, ${alpha})`;
+          snowCtx.fillStyle = snowBurstActive ? `rgba(220, 240, 255, ${alpha})` : `rgba(244, 246, 250, ${alpha})`;
           snowCtx.fill();
         }
       }
@@ -2620,9 +2701,7 @@
       if (active) {
         ensureSnowLoop();
         if (autoClearMs > 0) {
-          snowBurstTimer = setTimeout(() => {
-            setSnowBurst(false);
-          }, autoClearMs);
+          snowBurstTimer = setTimeout(() => setSnowBurst(false), autoClearMs);
         }
       } else if (!snowEnabled) {
         snowCtx.clearRect(0, 0, snowW, snowH);
@@ -2636,11 +2715,8 @@
       snowEnabled = !snowEnabled;
       snowToggleBtn.setAttribute("aria-pressed", String(snowEnabled));
       document.body.classList.toggle("snow-off", !snowEnabled);
-      if (snowEnabled) {
-        ensureSnowLoop();
-      } else if (!snowBurstActive) {
-        snowCtx.clearRect(0, 0, snowW, snowH);
-      }
+      if (snowEnabled) ensureSnowLoop();
+      else if (!snowBurstActive) snowCtx.clearRect(0, 0, snowW, snowH);
     });
 
     window.addEventListener("resize", () => {
@@ -2657,9 +2733,17 @@
     ensureSnowLoop();
 
     // -----------------------------
-    // 5. Selection & Map <-> Timeline Sync
+    // 5. Bidirectional Selection & Sync
     // -----------------------------
     let selectedStepId = null;
+    let popupOpenTimer = null;
+
+    function cancelPendingPopup() {
+      if (popupOpenTimer) {
+        clearTimeout(popupOpenTimer);
+        popupOpenTimer = null;
+      }
+    }
 
     function highlightLegs(legIds) {
       activeLegGroup.clearLayers();
@@ -2669,17 +2753,18 @@
         const isHighlighted = hasFocus && legIds.includes(leg.id);
         const base = legBaseLayers.get(leg.id);
         const halo = legHaloLayers.get(leg.id);
+        const isMtr = leg.mode === "mtr";
 
-        if (base) base.setStyle({ opacity: hasFocus ? (isHighlighted ? 1 : 0.24) : (leg.mode === "mtr" ? 0.86 : 0.9) });
-        if (halo) halo.setStyle({ opacity: hasFocus ? (isHighlighted ? 0.36 : 0.04) : (leg.mode === "mtr" ? 0.16 : 0.14) });
+        if (base) base.setStyle({ opacity: hasFocus ? (isHighlighted ? 1 : 0.22) : (isMtr ? 0.88 : 0.9) });
+        if (halo) halo.setStyle({ opacity: hasFocus ? (isHighlighted ? 0.34 : 0.04) : (isMtr ? 0.14 : 0.12) });
 
         if (isHighlighted) {
           L.polyline(leg.coords, {
             pane: "routeActivePane",
-            color: leg.mode === "mtr" ? "#a6d8ff" : "#fff1c7",
-            weight: leg.mode === "mtr" ? 4.4 : 3.2,
+            color: isMtr ? "#a8d9ff" : "#f7dfab",
+            weight: isMtr ? 4.2 : 3.2,
             opacity: 0.96,
-            dashArray: leg.mode === "walk" ? "5, 8" : null,
+            dashArray: isMtr ? null : "5, 8",
             lineCap: "round",
             lineJoin: "round",
             interactive: false
@@ -2693,7 +2778,7 @@
       const focusSet = new Set(item ? item.focusPlaces : []);
 
       for (const { place, marker } of markerMap.values()) {
-        const isActive = focusSet.has(place.id) && (place.id === item?.placeId || (place.kind !== "transfer"));
+        const isActive = focusSet.has(place.id) && (place.id === item?.placeId || place.kind !== "transfer");
         const isPrimary = item && place.id === item.placeId;
         marker.setIcon(buildMarkerIcon(place, Boolean(isPrimary || (item && item.focusPlaces.length <= 2 && isActive))));
       }
@@ -2704,16 +2789,19 @@
       if (!item) return;
       const { fromMap = false, fromPlayback = false, fly = true, openPlaceId = null, triggerSnow = false, scroll = true } = opts;
 
-      // Pause playback and hide floating toast if user manually selects a card or marker
       if (!fromPlayback) {
         if (isPlaying) pausePlayback();
         hidePlayToast();
       }
 
       selectedStepId = stepId;
+      updateRailFill(stepId);
 
       for (const [id, li] of timelineItemMap.entries()) {
-        li.classList.toggle("is-selected", id === stepId);
+        const active = id === stepId;
+        li.classList.toggle("is-selected", active);
+        const btn = li.querySelector(".card-hit");
+        if (btn) btn.setAttribute("aria-pressed", String(active));
       }
 
       if (scroll) {
@@ -2726,36 +2814,35 @@
       highlightLegs(item.legIds || []);
       refreshMarkerStates(stepId);
 
-      // Snow burst trigger when selecting or playing into #7 Lee Tung Ave 21:00
       if (triggerSnow || item.isClimax) {
         setSnowBurst(true, isPlaying ? 0 : 6500);
       } else if (!isPlaying) {
         setSnowBurst(false);
       }
 
-      // Fly camera smoothly
       if (fly) {
         const pts = (item.focusPlaces || [item.placeId]).map((pid) => PLACES[pid].coords);
         if (pts.length > 1) {
           map.flyToBounds(L.latLngBounds(pts), {
-            paddingTopLeft: [34, 52],
-            paddingBottomRight: [34, 58],
+            paddingTopLeft: [34, 58],
+            paddingBottomRight: [34, 62],
             maxZoom: 16,
             duration: 0.72
           });
         } else {
-          map.flyTo(pts[0], item.zoom || 16, { duration: 0.7 });
+          map.flyTo(pts[0], item.zoom || 16, { duration: 0.68 });
         }
       }
 
-      // Open popup on target place only for manual selections (never during playback/scrubbing)
       const popupTargetId = openPlaceId || item.placeId;
       const targetEntry = markerMap.get(popupTargetId);
+      cancelPendingPopup();
       if (targetEntry && !isPlaying && !fromPlayback) {
         if (fly) {
-          setTimeout(() => {
+          popupOpenTimer = setTimeout(() => {
+            popupOpenTimer = null;
             if (selectedStepId === stepId && !isPlaying) targetEntry.marker.openPopup();
-          }, 380);
+          }, 360);
         } else {
           targetEntry.marker.openPopup();
         }
@@ -2763,7 +2850,7 @@
     }
 
     // -----------------------------
-    // 6. Animated Route Playback Engine
+    // 6. Animated Route Playback Engine (Heading + Blur-Bridge Toast)
     // -----------------------------
     const playBtn = document.getElementById("play-btn");
     const playIcon = document.getElementById("play-icon");
@@ -2771,12 +2858,15 @@
     const progressSlider = document.getElementById("progress-slider");
     const progressStage = document.getElementById("progress-stage");
     const progressPct = document.getElementById("progress-pct");
+    const prevStopBtn = document.getElementById("prev-stop-btn");
+    const nextStopBtn = document.getElementById("next-stop-btn");
     const speedBtn = document.getElementById("speed-btn");
     const resetBtn = document.getElementById("reset-btn");
     const overviewBtn = document.getElementById("overview-btn");
     const followBtn = document.getElementById("follow-btn");
     const playToast = document.getElementById("play-toast");
     const playToastBadge = document.getElementById("play-toast-badge");
+    const playToastBody = document.getElementById("play-toast-body");
     const playToastTime = document.getElementById("play-toast-time");
     const playToastTitle = document.getElementById("play-toast-title");
 
@@ -2786,10 +2876,12 @@
     let playRafId = 0;
     let lastPlayTs = 0;
     let lastAnnouncedEventIdx = -1;
+    let lastHeadingDeg = 0;
     let userInteractedDuringPlay = false;
     let moverMarker = null;
+    let toastSwapTimer = null;
 
-    function createMoverIfNeeded(pos) {
+    function createMoverIfNeeded(pos, headingDeg) {
       if (!moverMarker) {
         moverMarker = L.marker(pos, {
           pane: "moverPane",
@@ -2797,7 +2889,7 @@
           zIndexOffset: 900,
           icon: L.divIcon({
             className: "custom-marker-wrap",
-            html: `<div class="mover-marker"><span class="mover-ring" aria-hidden="true"></span>${ICONS.couple}</div>`,
+            html: `<div class="mover-marker"><span class="mover-ring" aria-hidden="true"></span><span class="mover-heading" aria-hidden="true"></span>${ICONS.heart}</div>`,
             iconSize: [36, 36],
             iconAnchor: [18, 18]
           })
@@ -2805,18 +2897,25 @@
       } else {
         moverMarker.setLatLng(pos);
       }
+      const el = moverMarker.getElement();
+      const arrow = el?.querySelector(".mover-heading");
+      if (arrow) arrow.style.transform = `rotate(${headingDeg}deg)`;
     }
 
-    // Distance-based polyline interpolation so speed stays physically steady
-    function interpolatePolyline(coords, t) {
-      if (coords.length === 1) return coords[0];
+    function bearingDeg(from, to) {
+      const dLng = (to[1] - from[1]) * Math.cos(((from[0] + to[0]) * 0.5) * Math.PI / 180);
+      const dLat = to[0] - from[0];
+      if (Math.hypot(dLng, dLat) < 1e-6) return lastHeadingDeg;
+      return (Math.atan2(dLng, dLat) * 180) / Math.PI;
+    }
+
+    function interpolatePolylineWithHeading(coords, t) {
+      if (coords.length === 1) return { pos: coords[0], heading: lastHeadingDeg };
       const clamped = Math.max(0, Math.min(1, t));
       const segLens = [];
       let total = 0;
       for (let i = 0; i < coords.length - 1; i++) {
-        const dLat = coords[i + 1][0] - coords[i][0];
-        const dLng = coords[i + 1][1] - coords[i][1];
-        const d = Math.hypot(dLat, dLng);
+        const d = Math.hypot(coords[i + 1][0] - coords[i][0], coords[i + 1][1] - coords[i][1]);
         segLens.push(d);
         total += d;
       }
@@ -2824,14 +2923,15 @@
       for (let i = 0; i < segLens.length; i++) {
         if (target <= segLens[i] || i === segLens.length - 1) {
           const frac = segLens[i] === 0 ? 1 : target / segLens[i];
-          return [
+          const pos = [
             coords[i][0] + (coords[i + 1][0] - coords[i][0]) * frac,
             coords[i][1] + (coords[i + 1][1] - coords[i][1]) * frac
           ];
+          return { pos, heading: bearingDeg(coords[i], coords[i + 1]) };
         }
         target -= segLens[i];
       }
-      return coords[coords.length - 1];
+      return { pos: coords[coords.length - 1], heading: lastHeadingDeg };
     }
 
     function computeStateAtTime(sec) {
@@ -2841,11 +2941,11 @@
       const ev = PLAYBACK_EVENTS[idx];
       const localT = ev.duration > 0 ? Math.max(0, Math.min(1, (clamped - ev.startSec) / ev.duration)) : 1;
 
-      const pos = ev.type === "travel"
-        ? interpolatePolyline(ROUTE_LEGS[ev.legId].coords, localT)
-        : ev.pos;
+      const sample = ev.type === "travel"
+        ? interpolatePolylineWithHeading(ROUTE_LEGS[ev.legId].coords, localT)
+        : { pos: ev.pos, heading: lastHeadingDeg };
+      lastHeadingDeg = sample.heading;
 
-      // Build glowing trail up to current position
       const trail = [];
       for (let i = 0; i <= idx; i++) {
         const e = PLAYBACK_EVENTS[i];
@@ -2857,13 +2957,11 @@
         if (i < idx) {
           for (const c of coords) trail.push(c);
         } else {
-          // Partial leg up to localT
           const segLens = [];
           let total = 0;
           for (let j = 0; j < coords.length - 1; j++) {
-            const d = Math.hypot(coords[j + 1][0] - coords[j][0], coords[j + 1][1] - coords[j][1]);
-            segLens.push(d);
-            total += d;
+            segLens.push(Math.hypot(coords[j + 1][0] - coords[j][0], coords[j + 1][1] - coords[j][1]));
+            total += segLens[j];
           }
           trail.push(coords[0]);
           let remain = localT * total;
@@ -2883,12 +2981,11 @@
         }
       }
 
-      return { idx, ev, pos, trail, pct: clamped / totalPlaySec };
+      return { idx, ev, pos: sample.pos, heading: sample.heading, trail, pct: clamped / totalPlaySec };
     }
 
     function showPlayToast(ev) {
-      playToastTime.textContent = ev.time;
-      playToastTitle.textContent = ev.label;
+      const wasVisible = playToast.classList.contains("is-visible");
       playToast.classList.toggle("is-snow", Boolean(ev.snowBurst));
       playToast.classList.toggle("is-mtr", ev.mode === "mtr");
       playToastBadge.innerHTML = ev.mode === "snow"
@@ -2898,6 +2995,25 @@
           : ev.mode === "tree"
             ? ICONS.tree
             : ICONS.walk;
+
+      if (toastSwapTimer) {
+        clearTimeout(toastSwapTimer);
+        toastSwapTimer = null;
+      }
+
+      if (wasVisible && !prefersReducedMotion) {
+        playToastBody.classList.add("is-swapping");
+        toastSwapTimer = setTimeout(() => {
+          playToastTime.textContent = ev.time;
+          playToastTitle.textContent = ev.label;
+          playToastBody.classList.remove("is-swapping");
+        }, 90);
+      } else {
+        playToastTime.textContent = ev.time;
+        playToastTitle.textContent = ev.label;
+        playToastBody.classList.remove("is-swapping");
+      }
+
       playToast.classList.add("is-visible");
     }
 
@@ -2909,25 +3025,24 @@
       playBtn.classList.toggle("is-playing", isPlaying);
       playIcon.innerHTML = isPlaying ? ICONS.pause : ICONS.play;
       if (isPlaying) {
-        playLabel.innerHTML = `暫停`;
+        playLabel.innerHTML = "暫停";
         playBtn.setAttribute("aria-label", "暫停播放");
       } else if (playElapsedSec >= totalPlaySec - 0.05) {
-        playLabel.innerHTML = `重播<span class="play-btn-text-long">全晚路線</span>`;
+        playLabel.innerHTML = '重播<span class="play-btn-long">全晚路線</span>';
         playBtn.setAttribute("aria-label", "重播全晚路線");
       } else if (playElapsedSec > 0.05) {
-        playLabel.innerHTML = `繼續<span class="play-btn-text-long">播放</span>`;
+        playLabel.innerHTML = '繼續<span class="play-btn-long">播放</span>';
         playBtn.setAttribute("aria-label", "繼續播放全晚路線");
       } else {
-        playLabel.innerHTML = `播放<span class="play-btn-text-long">全晚路線</span>`;
+        playLabel.innerHTML = '播放<span class="play-btn-long">全晚路線</span>';
         playBtn.setAttribute("aria-label", "播放全晚路線");
       }
     }
 
     function renderPlaybackFrame(forceCamera = false) {
-      const state = computeStateAtTime(playElapsedSec);
-      const { idx, ev, pos, trail, pct } = state;
+      const { idx, ev, pos, heading, trail, pct } = computeStateAtTime(playElapsedSec);
 
-      createMoverIfNeeded(pos);
+      createMoverIfNeeded(pos, heading);
       trailLayer.setLatLngs(trail);
 
       const pctInt = Math.round(pct * 100);
@@ -2940,7 +3055,6 @@
         lastAnnouncedEventIdx = idx;
         showPlayToast(ev);
 
-        // Sync timeline highlight & scroll
         if (selectedStepId !== ev.stepId) {
           selectStep(ev.stepId, {
             fromMap: false,
@@ -2951,26 +3065,17 @@
           });
         }
 
-        // Trigger or release climax snowfall effect
-        if (ev.snowBurst) {
-          setSnowBurst(true, 0);
-        } else {
-          setSnowBurst(false);
-        }
+        setSnowBurst(Boolean(ev.snowBurst), 0);
 
         if (forceCamera || !userInteractedDuringPlay) {
-          const targetZoom = ev.zoom || 15;
-          map.flyTo(pos, targetZoom, {
-            duration: ev.type === "travel" ? 0.85 : 0.75,
+          map.flyTo(pos, ev.zoom || 15, {
+            duration: ev.type === "travel" ? 0.85 : 0.72,
             easeLinearity: 0.25
           });
         }
       } else if (!userInteractedDuringPlay) {
-        // Keep moving marker gently inside frame during long legs
         const bounds = map.getBounds().pad(-0.22);
-        if (!bounds.contains(pos)) {
-          map.panTo(pos, { animate: true, duration: 0.5 });
-        }
+        if (!bounds.contains(pos)) map.panTo(pos, { animate: true, duration: 0.48 });
       }
     }
 
@@ -2995,6 +3100,7 @@
     }
 
     function startPlayback() {
+      cancelPendingPopup();
       map.closePopup();
       if (playElapsedSec >= totalPlaySec - 0.05) {
         playElapsedSec = 0;
@@ -3020,8 +3126,10 @@
 
     function resetPlayback() {
       pausePlayback();
+      cancelPendingPopup();
       playElapsedSec = 0;
       lastAnnouncedEventIdx = -1;
+      lastHeadingDeg = 0;
       userInteractedDuringPlay = false;
       followBtn.hidden = true;
       hidePlayToast();
@@ -3037,12 +3145,21 @@
       progressStage.textContent = "準備出發 · Airside";
       highlightLegs([]);
       refreshMarkerStates(null);
+      updateRailFill(null);
       selectedStepId = null;
       for (const li of timelineItemMap.values()) {
         li.classList.remove("is-selected");
+        const btn = li.querySelector(".card-hit");
+        if (btn) btn.setAttribute("aria-pressed", "false");
       }
       syncPlayButtonUI();
       fitOverview(true);
+    }
+
+    function stepRelative(delta) {
+      const cur = selectedStepId ?? (delta > 0 ? 0 : ITINERARY.length + 1);
+      const target = Math.max(1, Math.min(ITINERARY.length, cur + delta));
+      selectStep(target, { fromMap: false, fly: true, triggerSnow: target === 7 });
     }
 
     playBtn.addEventListener("click", () => {
@@ -3050,6 +3167,8 @@
       else startPlayback();
     });
 
+    prevStopBtn.addEventListener("click", () => stepRelative(-1));
+    nextStopBtn.addEventListener("click", () => stepRelative(1));
     resetBtn.addEventListener("click", resetPlayback);
 
     speedBtn.addEventListener("click", () => {
@@ -3059,6 +3178,7 @@
     });
 
     progressSlider.addEventListener("input", () => {
+      cancelPendingPopup();
       map.closePopup();
       const ratio = Number(progressSlider.value) / 1000;
       playElapsedSec = ratio * totalPlaySec;
@@ -3078,15 +3198,31 @@
     followBtn.addEventListener("click", () => {
       userInteractedDuringPlay = false;
       followBtn.hidden = true;
-      if (moverMarker) {
-        renderPlaybackFrame(true);
-      }
+      if (moverMarker) renderPlaybackFrame(true);
     });
 
     map.on("dragstart", () => {
       if (isPlaying) {
         userInteractedDuringPlay = true;
         followBtn.hidden = false;
+      }
+    });
+
+    // Keyboard shortcuts (zero animation penalty)
+    document.addEventListener("keydown", (e) => {
+      if (e.target instanceof Element && e.target.matches("input, textarea, select")) return;
+      if (e.key === "Escape") {
+        map.closePopup();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepRelative(1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepRelative(-1);
+      } else if (e.key === " " && e.target === document.body) {
+        e.preventDefault();
+        if (isPlaying) pausePlayback();
+        else startPlayback();
       }
     });
 
@@ -3097,13 +3233,12 @@
     const liveStatusText = document.getElementById("live-status-text");
 
     function getHongKongNow() {
-      // Optional testing query param (?simTime=2026-12-24T21:00) for verifying live state
       const params = new URLSearchParams(window.location.search);
       const sim = params.get("simTime");
       if (sim && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(sim)) {
         const [datePart, timePart] = sim.split("T");
         const [hh, mm] = timePart.split(":").map(Number);
-        return { dateStr: datePart, mins: hh * 60 + mm, hh, mm };
+        return { dateStr: datePart, mins: hh * 60 + mm };
       }
 
       const dtf = new Intl.DateTimeFormat("en-CA", {
@@ -3118,12 +3253,16 @@
       const parts = Object.fromEntries(dtf.formatToParts(new Date()).map((p) => [p.type, p.value]));
       const hh = Number(parts.hour === "24" ? 0 : parts.hour);
       const mm = Number(parts.minute);
-      return {
-        dateStr: `${parts.year}-${parts.month}-${parts.day}`,
-        mins: hh * 60 + mm,
-        hh,
-        mm
-      };
+      return { dateStr: `${parts.year}-${parts.month}-${parts.day}`, mins: hh * 60 + mm };
+    }
+
+    function formatMinsLeft(minsLeft) {
+      if (minsLeft >= 60) {
+        const h = Math.floor(minsLeft / 60);
+        const m = minsLeft % 60;
+        return m > 0 ? `剩 ${h} 小時 ${m} 分鐘` : `剩 ${h} 小時`;
+      }
+      return `剩 ${Math.max(1, minsLeft)} 分鐘`;
     }
 
     let initialLiveFocused = false;
@@ -3141,8 +3280,7 @@
       } else {
         const targetUtc = Date.UTC(2026, 11, 24);
         const [y, m, d] = dateStr.split("-").map(Number);
-        const curUtc = Date.UTC(y, m - 1, d);
-        const diffDays = Math.round((targetUtc - curUtc) / 86400000);
+        const diffDays = Math.round((targetUtc - Date.UTC(y, m - 1, d)) / 86400000);
         if (diffDays === 1) liveStatusText.textContent = "聽日就係平安夜";
         else if (diffDays > 1) liveStatusText.textContent = `倒數 ${diffDays} 日`;
         else liveStatusText.textContent = "2026/12/24 回憶";
@@ -3176,8 +3314,14 @@
 
         const liveBadge = li.querySelector("[data-live-badge]");
         const nextBadge = li.querySelector("[data-next-badge]");
-        if (liveBadge) liveBadge.hidden = !isLive;
-        if (nextBadge) nextBadge.hidden = !isNext;
+        if (liveBadge) {
+          liveBadge.hidden = !isLive;
+          if (isLive) liveBadge.textContent = `進行中 · ${formatMinsLeft(item.endMin - effectiveMins)}`;
+        }
+        if (nextBadge) {
+          nextBadge.hidden = !isNext;
+          if (isNext) nextBadge.textContent = `下一站 · ${formatMinsLeft(item.startMin - effectiveMins)}`;
+        }
       }
 
       if (!initialLiveFocused && liveStepId !== null && !isPlaying && selectedStepId === null) {
@@ -3186,7 +3330,6 @@
       }
     }
 
-    // Boot view: frame full Hong Kong route cleanly & check HK date
     fitOverview(false);
     updateLiveHighlight();
     setInterval(updateLiveHighlight, 30000);
