@@ -1,0 +1,5 @@
+engine=Unreal Engine 5.9
+level=/Game/Cinematics/ChristmasEveRoute
+sequence=/Game/Cinematics/HKChristmasEve
+config=/Game/Cinematics/HKChristmasEve_Render
+frames=0-240 @ 24fps

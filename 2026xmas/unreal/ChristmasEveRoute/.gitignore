@@ -3,6 +3,8 @@ Binaries/
 DerivedDataCache/
 Intermediate/
 Saved/
+Rendered/
+__pycache__/
 .vs/
 *.sln
 *.xcodeproj

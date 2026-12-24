@@ -1,4 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+import { GLTFLoader } from "https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js?external=three";
+import { MeshoptDecoder } from "https://esm.sh/three@0.170.0/examples/jsm/libs/meshopt_decoder.module.js?external=three";
 
 const METERS_PER_LAT = 111320;
 
@@ -11,6 +13,8 @@ const state = {
   mover: null,
   moverHalo: null,
   lightNodes: [],
+  landmarks: null,
+  landmarksReady: false,
   rafTime: 0,
   isActive: false,
   disposed: false,
@@ -299,6 +303,34 @@ function addParticles(root, routeLegs, origin) {
   root.add(points);
 }
 
+function loadUnrealLandmarks(root) {
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  loader.load(
+    "./assets/hk-landmarks.opt.glb",
+    (gltf) => {
+      const landmarks = gltf.scene;
+      landmarks.name = "UE-HK-Landmarks-Export";
+      landmarks.traverse((object) => {
+        if (!object.isMesh) return;
+        object.frustumCulled = true;
+        object.castShadow = false;
+        object.receiveShadow = false;
+      });
+      root.add(landmarks);
+      state.landmarks = landmarks;
+      state.landmarksReady = true;
+      const status = document.getElementById("three-cinema-status");
+      if (status) status.textContent = "THREE.JS CINEMA · UE ASSETS + OSM";
+      state.context?.map?.triggerRepaint();
+    },
+    undefined,
+    () => {
+      const status = document.getElementById("three-cinema-status");
+      if (status) status.textContent = "THREE.JS CINEMA · OSM LIVE";
+    }
+  );
+}
+
 function setFlightState(coords, headingDeg, active = true) {
   if (!state.root || !state.context || !state.mover) return;
   const point = localPosition(coords, state.context.origin);
@@ -366,6 +398,7 @@ function createLayer(context) {
       addRoute(state.root, context.routeLegs, origin);
       addMover(state.root);
       addParticles(state.root, context.routeLegs, origin);
+      loadUnrealLandmarks(state.root);
 
       map.on("remove", () => {
         state.disposed = true;
