@@ -1921,6 +1921,227 @@
       .play-toast { transform: none !important; }
       * { scroll-behavior: auto !important; }
     }
+
+    /* Quiet cinema UI --------------------------------------------------
+       The map is the primary surface. Secondary information opens on demand
+       so the route stays visible on small screens and large displays. */
+    .app-shell,
+    .workspace,
+    .map-pane {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100dvh;
+      min-height: 0;
+      max-height: none;
+      display: block;
+    }
+
+    .app-shell { z-index: 1; }
+    .workspace { overflow: visible; }
+    .map-pane { border: 0; }
+
+    .app-header {
+      position: fixed !important;
+      top: max(12px, env(safe-area-inset-top, 0px));
+      left: max(12px, env(safe-area-inset-left, 0px));
+      right: max(12px, env(safe-area-inset-right, 0px));
+      width: auto !important;
+      min-height: 52px;
+      padding: 8px 10px 8px 12px;
+      border: 1px solid rgba(230, 197, 133, 0.28);
+      border-radius: 16px;
+      background: rgba(17, 9, 13, 0.7);
+      -webkit-backdrop-filter: blur(20px) saturate(135%);
+      backdrop-filter: blur(20px) saturate(135%);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.3);
+      z-index: 70;
+    }
+
+    .garland-svg { opacity: 0.26; }
+    .brand { gap: 9px; }
+    .wax-seal { width: 28px; height: 28px; flex-basis: 28px; }
+    .wax-seal svg { width: 14px; height: 16px; }
+    .brand-title { font-size: 0.94rem; letter-spacing: 0.01em; }
+    .brand-sub { margin-top: 1px; font-size: 0.68rem; color: rgba(245, 223, 176, 0.82); }
+
+    .header-actions { gap: 6px; }
+    .status-chip {
+      display: inline-flex !important;
+      min-height: 30px;
+      max-width: 142px;
+      padding: 0 8px;
+      border-radius: 999px;
+      background: rgba(230, 197, 133, 0.08);
+      border-color: rgba(230, 197, 133, 0.22);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .utility-btn,
+    .icon-btn {
+      min-width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border-color: rgba(230, 197, 133, 0.24);
+      background: rgba(34, 19, 25, 0.62);
+      color: var(--ink-cream);
+      font: 600 var(--text-xs)/1 var(--font-sans);
+      cursor: pointer;
+    }
+    .utility-btn {
+      padding: 0 10px;
+      white-space: nowrap;
+    }
+    .utility-btn[aria-expanded="true"],
+    .icon-btn[aria-pressed="true"] {
+      background: rgba(230, 197, 133, 0.16);
+      border-color: rgba(230, 197, 133, 0.54);
+      color: var(--brass-bright);
+    }
+
+    .map-top-left,
+    .map-camera-bar,
+    .map-legend,
+    .map-nav-stack {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-5px);
+      transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+    }
+    .map-camera-bar,
+    .map-legend { transform: translateY(5px); }
+    body.controls-open .map-top-left,
+    body.controls-open .map-camera-bar,
+    body.controls-open .map-legend,
+    body.controls-open .map-nav-stack {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+    .map-top-left { top: 82px; left: max(12px, env(safe-area-inset-left, 0px)); }
+    .map-nav-stack { top: 82px; right: max(12px, env(safe-area-inset-right, 0px)); }
+    .map-camera-bar { right: max(12px, env(safe-area-inset-right, 0px)); left: auto; bottom: 110px; }
+    .map-legend { left: max(12px, env(safe-area-inset-left, 0px)); right: auto; bottom: 110px; }
+
+    .play-toast {
+      top: 84px;
+      left: 50%;
+      right: auto;
+      max-width: min(360px, calc(100vw - 28px));
+      transform: translate(-50%, -8px) scale(0.97);
+      border-radius: 12px;
+      background: rgba(17, 9, 13, 0.84);
+    }
+    .play-toast.is-visible { transform: translate(-50%, 0) scale(1); }
+
+    .playback-dock {
+      position: fixed;
+      left: 50%;
+      right: auto;
+      bottom: max(14px, env(safe-area-inset-bottom, 0px));
+      width: min(660px, calc(100vw - 24px));
+      min-height: 58px;
+      transform: translateX(-50%);
+      padding: 8px 9px;
+      gap: 8px;
+      border: 1px solid rgba(230, 197, 133, 0.34);
+      border-radius: 16px;
+      background: rgba(17, 9, 13, 0.76);
+      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      backdrop-filter: blur(22px) saturate(140%);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
+      z-index: 72;
+    }
+    .play-btn { height: 40px; border-radius: 11px; }
+    .progress-meta { font-size: 0.7rem; }
+    .progress-slider { height: 18px; }
+    .dock-controls { gap: 3px; }
+    .dock-chip { min-width: 32px; height: 34px; border-radius: 9px; background: rgba(34, 19, 25, 0.58); }
+
+    #route-sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 78;
+      background: rgba(4, 3, 5, 0.38);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms var(--ease-out);
+    }
+    body.route-sheet-open #route-sheet-backdrop {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .timeline-pane {
+      position: fixed;
+      inset: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) auto;
+      width: min(430px, calc(100vw - 24px));
+      height: auto;
+      max-height: none;
+      padding: 14px 14px 22px;
+      border: 1px solid rgba(230, 197, 133, 0.36);
+      border-radius: 18px;
+      background: rgba(18, 9, 13, 0.94);
+      -webkit-backdrop-filter: blur(24px) saturate(140%);
+      backdrop-filter: blur(24px) saturate(140%);
+      box-shadow: -18px 0 52px rgba(0, 0, 0, 0.46);
+      overflow-y: auto;
+      opacity: 0;
+      visibility: hidden;
+      transform: translateX(calc(100% + 18px));
+      transition: transform 260ms var(--ease-out), opacity 180ms var(--ease-out), visibility 0s linear 260ms;
+      z-index: 80;
+    }
+    body.route-sheet-open .timeline-pane {
+      opacity: 1;
+      visibility: visible;
+      transform: translateX(0);
+      transition-delay: 0s;
+    }
+    .route-sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 2px 2px 12px;
+      border-bottom: 1px solid rgba(247, 239, 226, 0.1);
+    }
+    .route-sheet-kicker { margin: 0; color: var(--brass); font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; }
+    .route-sheet-title { margin: 2px 0 0; color: var(--ink-pearl); font: 700 1.08rem/1.25 var(--font-serif); }
+    .route-close-btn { flex: 0 0 auto; }
+    .timeline-pane .desktop-status-bar { display: flex !important; margin: 12px 0; }
+    .timeline-pane .sheet-banner { display: none; }
+    .timeline-list { gap: 9px; }
+    .ticket { border-radius: 11px; }
+    .ticket-detail { font-size: 0.82rem; line-height: 1.48; }
+    .ticket-footer { font-size: 0.72rem; }
+
+    .map-credit { bottom: 4px; right: 12px; opacity: 0.72; }
+
+    @media (max-width: 640px) {
+      .app-header { top: max(8px, env(safe-area-inset-top, 0px)); left: 8px; right: 8px; padding-left: 10px; }
+      .status-chip { max-width: 96px; }
+      #live-status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .utility-btn { padding-inline: 8px; }
+      .playback-dock { bottom: max(8px, env(safe-area-inset-bottom, 0px)); width: calc(100vw - 16px); }
+      .dock-step-btn { display: none; }
+      .timeline-pane {
+        inset: auto 8px max(8px, env(safe-area-inset-bottom, 0px)) 8px;
+        width: auto;
+        height: min(76dvh, 680px);
+        border-radius: 18px;
+        transform: translateY(calc(100% + 18px));
+        box-shadow: 0 -18px 52px rgba(0, 0, 0, 0.46);
+      }
+      body.route-sheet-open .timeline-pane { transform: translateY(0); }
+    }
+
+    @media (max-width: 390px) {
+      .brand-sub { display: none; }
+      .status-chip { display: none !important; }
+      .utility-btn { padding-inline: 7px; }
+      .play-btn { padding-inline: 10px; }
+    }
   </style>
 </head>
 <body>
@@ -1965,6 +2186,8 @@
           <span class="status-dot" aria-hidden="true"></span>
           <span id="live-status-text">2026/12/24</span>
         </span>
+        <button id="route-toggle-btn" class="utility-btn" type="button" aria-expanded="false" aria-controls="timeline-pane">行程</button>
+        <button id="controls-toggle-btn" class="utility-btn" type="button" aria-expanded="false" aria-controls="map">視角</button>
         <button id="snow-toggle-btn" class="icon-btn" type="button" aria-pressed="true" aria-label="開關背景雪花" title="開關背景雪花">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/>
@@ -2085,7 +2308,20 @@
         </div>
       </section>
 
+      <div id="route-sheet-backdrop" aria-hidden="true"></div>
+
       <section id="timeline-pane" class="timeline-pane" aria-label="平安夜行程門票">
+        <div class="route-sheet-head">
+          <div>
+            <p class="route-sheet-kicker">Christmas Eve · HK</p>
+            <h2 class="route-sheet-title">今晚去邊度</h2>
+          </div>
+          <button id="route-close-btn" class="icon-btn route-close-btn" type="button" aria-label="關閉行程面板" title="關閉行程面板">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18"/>
+            </svg>
+          </button>
+        </div>
         <div id="desktop-status-bar" class="desktop-status-bar">
           <span id="desktop-status-text">2026/12/24</span>
           <span>兩張同行 · 唔搭的士</span>
@@ -2375,7 +2611,28 @@
     // 2. Render Perforated Ticket Deck
     // -----------------------------
     const timelineListEl = document.getElementById("timeline-list");
+    const routeSheetEl = document.getElementById("timeline-pane");
+    const routeSheetBackdropEl = document.getElementById("route-sheet-backdrop");
+    const routeToggleBtn = document.getElementById("route-toggle-btn");
+    const routeCloseBtn = document.getElementById("route-close-btn");
+    const controlsToggleBtn = document.getElementById("controls-toggle-btn");
     const timelineItemMap = new Map();
+
+    function setRouteSheetOpen(open) {
+      document.body.classList.toggle("route-sheet-open", open);
+      routeToggleBtn?.setAttribute("aria-expanded", String(open));
+      if (map) requestAnimationFrame(() => map.resize());
+    }
+
+    function setMapControlsOpen(open) {
+      document.body.classList.toggle("controls-open", open);
+      controlsToggleBtn?.setAttribute("aria-expanded", String(open));
+    }
+
+    routeToggleBtn?.addEventListener("click", () => setRouteSheetOpen(!document.body.classList.contains("route-sheet-open")));
+    routeCloseBtn?.addEventListener("click", () => setRouteSheetOpen(false));
+    routeSheetBackdropEl?.addEventListener("click", () => setRouteSheetOpen(false));
+    controlsToggleBtn?.addEventListener("click", () => setMapControlsOpen(!document.body.classList.contains("controls-open")));
 
     function renderTimeline() {
       const frag = document.createDocumentFragment();
@@ -3071,9 +3328,10 @@
 
     function getCameraPadding() {
       if (window.innerWidth >= 960) {
-        return { left: 452, top: 56, right: 44, bottom: 122 };
+        const drawerOpen = document.body.classList.contains("route-sheet-open");
+        return { left: drawerOpen ? 452 : 36, top: 84, right: 44, bottom: 116 };
       }
-      return { left: 26, top: 62, right: 54, bottom: 72 };
+      return { left: 18, top: 72, right: 18, bottom: 92 };
     }
 
     if (typeof maplibregl !== "undefined" && hasWebGLSupport()) {
@@ -3963,7 +4221,7 @@
         if (btn) btn.setAttribute("aria-pressed", String(active));
       }
 
-      if (scroll) {
+      if (scroll && document.body.classList.contains("route-sheet-open")) {
         const li = timelineItemMap.get(stepId);
         if (li) {
           li.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: fromMap ? "center" : "nearest" });
@@ -4464,6 +4722,8 @@
       if (e.key === "Escape") {
         closeActivePopup();
         stopOrbit();
+        setMapControlsOpen(false);
+        setRouteSheetOpen(false);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         stepRelative(1);
