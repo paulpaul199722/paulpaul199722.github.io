@@ -146,7 +146,7 @@ function addLandmark(root, coords, origin, kind) {
     emissive: 0x7d4f1a,
     emissiveIntensity: 0.2,
   });
-  const wine = makeStandardMaterial(0x6b2d3b, { roughness: 0.62 });
+  const wine = makeStandardMaterial(0x173b58, { roughness: 0.62 });
   const glow = makeStandardMaterial(0xffe6a6, {
     emissive: 0xffb84a,
     emissiveIntensity: 2.4,

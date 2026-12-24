@@ -31,3 +31,7 @@ Run the Unreal Python commandlet with `tools/build_unreal_cinematic.py`, then la
 - Central / Statue Square
 
 The project is intentionally a minimal Blueprint project so it opens on macOS without a compiler toolchain.
+
+## Blender material pass
+
+`tools/retint_hk_landmarks_blender.py` imports the shared GLB into Blender 5.3, retints the former burgundy accent to `MidnightBlue`, smooths the mesh normals, exports the canonical source GLB, and then `gltf-transform optimize --compress meshopt` produces the mobile `hk-landmarks.opt.glb`. Three.js loads that optimized local file at runtime.

@@ -555,3 +555,8 @@ Upgraded `2026xmas/index.html` (live at `https://paulpaul199722.github.io/2026xm
 - Removed the desktop MP4 intro overlay and finale-triggered video playback from `index.html`. The public page no longer requests `assets/christmas-eve-cinematic.mp4` during normal use.
 - Added an automatic real-time opening flight driven by the existing MapLibre chase camera, Three.js route layer, local `hk-route.json`, and local lightweight GLB. User drag, zoom, or camera controls still take over immediately, and reduced-motion users remain paused.
 - Kept the MP4 as an optional offline Unreal export for local review. The public web contract now describes the browser as `THREE.JS CINEMA · LOCAL REAL-TIME`, with local route and GLB assets usable from GitHub Pages.
+
+## Updated: `/2026xmas/` Blender + Three.js midnight-blue art direction (2026-12-24)
+- Added a repeatable Blender 5.3 material pass at `tools/retint_hk_landmarks_blender.py`. It retints the shared landmark GLB to `MidnightBlue`, smooths mesh normals, exports the canonical local GLB, and uses `gltf-transform --compress meshopt` for the mobile asset.
+- Updated the Three.js/MapLibre palette to midnight blue, slate, ice and brass. Removed the moving heart SVG and replaced it with a neutral rotated-square navigation core plus directional pointer and ripple ring.
+- Recolored the MapLibre building ramp, roads, landuse and sky to cool blue values so the live city view no longer has the previous burgundy/pink cast. Playwright local QA confirmed 0 console errors, 0px overflow, automatic real-time flight, no MP4 request, no heart markup, no old pink hex colors, and a working optimized GLB.

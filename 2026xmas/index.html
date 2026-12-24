@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#12090d">
+  <meta name="theme-color" content="#08121e">
   <meta name="color-scheme" content="dark">
   <title>平安夜 3D 空中街景門票 · Paul &amp; Venus · 2026/12/24</title>
   <meta name="description" content="2026 年 12 月 24 日香港平安夜 3D 空中街景飛越行程與紀念門票，同 Venus 由啟德飛越維港、漫步灣仔利東街至中環皇后像廣場 22 米聖誕樹。">
@@ -18,17 +18,17 @@
 
   <style>
     :root {
-      /* Style 2: Burgundy Velvet & Antique Brass Keepsake Ticket (OKLCH + hex fallback) */
-      --bg-velvet: #12090d;
-      --bg-velvet: oklch(0.155 0.022 8);
-      --bg-sheet: #190d12;
-      --bg-sheet: oklch(0.186 0.026 8);
-      --surface-ticket: #221319;
-      --surface-ticket: oklch(0.228 0.028 10);
-      --surface-ticket-hover: #2a1820;
-      --surface-ticket-hover: oklch(0.262 0.032 10);
-      --surface-ticket-active: #311c24;
-      --surface-ticket-active: oklch(0.285 0.036 10);
+      /* Midnight blue, ice and antique brass route cinema (OKLCH + hex fallback) */
+      --bg-velvet: #08121e;
+      --bg-velvet: oklch(0.155 0.026 242);
+      --bg-sheet: #0c1a2a;
+      --bg-sheet: oklch(0.186 0.032 242);
+      --surface-ticket: #102033;
+      --surface-ticket: oklch(0.228 0.034 242);
+      --surface-ticket-hover: #152b42;
+      --surface-ticket-hover: oklch(0.262 0.04 242);
+      --surface-ticket-active: #1b3854;
+      --surface-ticket-active: oklch(0.285 0.044 242);
 
       /* Collector's #7 Snow Climax ticket (deep twilight silver-navy velvet) */
       --surface-frost: #15212d;
@@ -40,22 +40,22 @@
       --surface-pine: #152520;
       --surface-pine: oklch(0.242 0.028 168);
 
-      --surface-float: rgba(25, 13, 18, 0.88);
-      --surface-float-strong: rgba(25, 13, 18, 0.94);
+      --surface-float: rgba(12, 26, 42, 0.9);
+      --surface-float-strong: rgba(12, 26, 42, 0.96);
       --surface-float-frost: rgba(21, 33, 45, 0.92);
 
-      /* Brass, wine, verdigris, pearl */
+      /* Brass, midnight blue, verdigris, pearl */
       --brass: #e6c585;
       --brass: oklch(0.836 0.098 84);
       --brass-bright: #f5dfb0;
       --brass-soft: rgba(230, 197, 133, 0.14);
       --brass-line: rgba(230, 197, 133, 0.25);
       --brass-strong: rgba(230, 197, 133, 0.62);
-      --brass-ink: #1b1008;
+      --brass-ink: #08121e;
 
-      --crimson: #b53c4c;
-      --crimson: oklch(0.542 0.148 16);
-      --crimson-soft: rgba(181, 60, 76, 0.22);
+      --crimson: #2d789d;
+      --crimson: oklch(0.542 0.1 228);
+      --crimson-soft: rgba(45, 120, 157, 0.22);
 
       /* Distinct cool antique verdigris for MTR rails (high contrast vs burgundy + brass) */
       --mtr: #72c8d4;
@@ -75,10 +75,10 @@
       /* Three text roles (>= 4.5:1 on velvet surfaces) */
       --ink-pearl: #f7efe2;
       --ink-pearl: oklch(0.955 0.018 82);
-      --ink-cream: #d9c8c0;
-      --ink-cream: oklch(0.842 0.022 36);
-      --ink-rose-muted: #b39b9d;
-      --ink-rose-muted: oklch(0.715 0.026 8);
+      --ink-cream: #c8d7e5;
+      --ink-cream: oklch(0.842 0.028 242);
+      --ink-rose-muted: #9eb4c8;
+      --ink-rose-muted: oklch(0.715 0.03 242);
 
       /* Hairlines */
       --hairline: rgba(247, 239, 226, 0.11);
@@ -281,7 +281,7 @@
       z-index: 2;
     }
 
-    /* Crimson wax-seal emblem holding crisp gold pine silhouette */
+    /* Navigation emblem holding a crisp gold pine silhouette */
     .wax-seal {
       flex: 0 0 34px;
       display: inline-flex;
@@ -1254,7 +1254,7 @@
     }
     .badge-next {
       background: var(--crimson-soft);
-      color: #f6bec4;
+      color: #b9ddf3;
     }
 
     .ticket-title {
@@ -1405,7 +1405,7 @@
       height: 26px;
       border-radius: 6px;
       transform: rotate(45deg);
-      background: #28141c;
+      background: #0e2438;
       border: 2px solid var(--brass);
       box-shadow: 0 0 0 2px rgba(18, 9, 13, 0.88), var(--shadow-sm);
       transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
@@ -1529,7 +1529,7 @@
       display: none;
     }
 
-    /* Moving Wax-Seal Heart Medallion with Directional Pointer */
+    /* Moving navigation beacon with directional pointer */
     .mover-marker {
       position: relative;
       display: flex;
@@ -1569,6 +1569,15 @@
       inset: -6px;
       border-radius: 50%;
       border: 2px solid var(--brass);
+      pointer-events: none;
+    }
+    .mover-core {
+      width: 10px;
+      height: 10px;
+      border: 1.5px solid currentColor;
+      border-radius: 2px;
+      transform: rotate(45deg);
+      box-shadow: 0 0 0 3px rgba(217, 236, 250, 0.12), 0 0 12px currentColor;
       pointer-events: none;
     }
     @media (prefers-reduced-motion: no-preference) {
@@ -1719,7 +1728,7 @@
     @media (hover: hover) and (pointer: fine) {
       .icon-btn:hover { border-color: var(--brass-strong); color: var(--ink-pearl); background: var(--surface-ticket-hover); }
       .play-btn:hover { background: var(--brass-bright); }
-      .play-btn.is-playing:hover { background: #c54859; }
+      .play-btn.is-playing:hover { background: #397fa5; }
       .dock-chip:hover { border-color: var(--brass-strong); color: var(--brass-bright); }
       .map-pill-btn:hover { border-color: var(--brass-strong); color: var(--brass-bright); }
       .seg-btn:not([aria-pressed="true"]):hover { color: var(--brass-bright); background: rgba(230, 197, 133, 0.1); }
@@ -1904,7 +1913,7 @@
       .map-nav-stack,
       .play-toast,
       .maplibregl-popup-content {
-        background: #190d12 !important;
+        background: #0c1a2a !important;
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
       }
@@ -1913,7 +1922,7 @@
     @media (prefers-contrast: more) {
       :root {
         --hairline: rgba(247, 239, 226, 0.34);
-        --ink-rose-muted: #d2bec0;
+        --ink-rose-muted: #b8cede;
       }
     }
 
@@ -2380,8 +2389,7 @@
       eye: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
       play: '<path d="M6.5 4.2l13 7.8-13 7.8z"/>',
       pause: '<rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/>',
-      heart: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>'
-    };
+          };
 
     const FINALE_CARD_HTML = `
       <div class="finale-frame">
@@ -2392,10 +2400,10 @@
           <path d="M18 45.5Q25 49 32 45.5T46 45.5" fill="none" stroke="rgba(230,197,133,0.58)" stroke-width="1.1"/>
           <path d="M14 60Q23 64 32 60T50 60" fill="none" stroke="rgba(217,236,250,0.48)" stroke-width="1.1"/>
           <circle cx="29" cy="27" r="1.9" fill="#f5dfb0"/>
-          <circle cx="37" cy="36" r="2.1" fill="#c94f5e"/>
+          <circle cx="37" cy="36" r="2.1" fill="#78b6d6"/>
           <circle cx="24" cy="40" r="1.8" fill="#d9ecfa"/>
           <circle cx="34" cy="50" r="2.1" fill="#f5dfb0"/>
-          <circle cx="23" cy="54" r="2" fill="#c94f5e"/>
+          <circle cx="23" cy="54" r="2" fill="#78b6d6"/>
           <circle cx="42" cy="56" r="1.8" fill="#d9ecfa"/>
           <rect x="28" y="63" width="8" height="10" rx="1.5" fill="#6b442b"/>
           <ellipse cx="32" cy="74" rx="16" ry="2.8" fill="rgba(230,197,133,0.2)"/>
@@ -2819,7 +2827,7 @@
       // Stepped antique stone & brass plaza plinth
       features.push({
         type: "Feature",
-        properties: { base: 0, height: 1.6, color: "#432830" },
+        properties: { base: 0, height: 1.6, color: "#193b58" },
         geometry: { type: "Polygon", coordinates: makePolygonRing(tLat, tLng, 11.2, 16) }
       });
       features.push({
@@ -2831,7 +2839,7 @@
       // Cedar trunk
       features.push({
         type: "Feature",
-        properties: { base: 2.6, height: 5.2, color: "#683e28" },
+        properties: { base: 2.6, height: 5.2, color: "#244866" },
         geometry: { type: "Polygon", coordinates: makePolygonRing(tLat, tLng, 1.9, 10) }
       });
 
@@ -2870,7 +2878,7 @@
           });
         }
 
-        // Festive crimson & champagne bauble clusters around mid tiers
+        // Festive ice-blue & champagne bauble clusters around mid tiers
         if (i >= 1 && i <= 8 && i % 2 === 1) {
           const baubleR = radius + 0.15;
           const baubleCount = Math.max(4, 7 - Math.floor(i / 2));
@@ -2882,7 +2890,7 @@
               properties: {
                 base: Number((b + 0.45).toFixed(2)),
                 height: Number((b + 1.25).toFixed(2)),
-                color: k % 2 === 0 ? "#d94e60" : "#ffefc2"
+                color: k % 2 === 0 ? "#78b6d6" : "#ffefc2"
               },
               geometry: { type: "Polygon", coordinates: makePolygonRing(bLat, bLng, 0.46, 8) }
             });
@@ -2902,7 +2910,7 @@
         const [vLat, vLng] = PLACES[pid].coords;
         features.push({
           type: "Feature",
-          properties: { base: 0, height: 2.2, color: "#5e3640" },
+          properties: { base: 0, height: 2.2, color: "#1d4668" },
           geometry: { type: "Polygon", coordinates: makePolygonRing(vLat, vLng, 6.2, 6, Math.PI / 6) }
         });
         features.push({
@@ -3000,7 +3008,7 @@
     const EMPTY_FC = { type: "FeatureCollection", features: [] };
 
     // -----------------------------
-    // 4. Custom Burgundy Velvet & Candlelit HK 3D MapLibre Style
+    // 4. Midnight blue, ice and brass HK 3D MapLibre Style
     // -----------------------------
     const HK_LABEL_EXPR = [
       "coalesce",
@@ -3010,11 +3018,11 @@
     ];
 
     const NIGHT_SKY = {
-      "sky-color": "#0a0408",
+      "sky-color": "#06101d",
       "sky-horizon-blend": 0.46,
-      "horizon-color": "#3d1c29",
+      "horizon-color": "#1b3a56",
       "horizon-fog-blend": 0.78,
-      "fog-color": "#1a0c13",
+      "fog-color": "#0c1a2a",
       "fog-ground-blend": 0.84
     };
 
@@ -3038,13 +3046,13 @@
 
     const NIGHT_BUILDING_COLOR = [
       "interpolate", ["linear"], ["coalesce", ["get", "render_height"], 16],
-      0, "#2c1721",
-      24, "#3f212e",
-      55, "#59303e",
-      105, "#7d4951",
-      170, "#ab725c",
-      250, "#d19d6d",
-      360, "#f0ca8c"
+      0, "#102033",
+      24, "#173451",
+      55, "#24506e",
+      105, "#3f6f8f",
+      170, "#6e91a7",
+      250, "#a7b8c4",
+      360, "#d8e4e8"
     ];
 
     const SAT_BUILDING_COLOR = [
@@ -3059,7 +3067,7 @@
     function buildMapStyle() {
       return {
         version: 8,
-        name: "HK Christmas Eve Burgundy Velvet 3D",
+        name: "HK Christmas Eve Midnight Blue 3D",
         glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
         sky: NIGHT_SKY,
         light: {
@@ -3084,7 +3092,7 @@
           {
             id: "bg",
             type: "background",
-            paint: { "background-color": "#13090e" }
+            paint: { "background-color": "#08121e" }
           },
           {
             id: "esri-satellite",
@@ -3104,7 +3112,7 @@
             source: "openmaptiles",
             "source-layer": "landuse",
             paint: {
-              "fill-color": "#1a0e14",
+              "fill-color": "#0d1b2c",
               "fill-opacity": 0.85
             }
           },
@@ -3145,7 +3153,7 @@
             source: "openmaptiles",
             "source-layer": "water",
             paint: {
-              "line-color": "#584237",
+              "line-color": "#34566d",
               "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.7, 16, 1.8],
               "line-opacity": 0.7
             }
@@ -3159,7 +3167,7 @@
             filter: ["match", ["get", "class"], ["path", "service", "track", "pier"], true, false],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: {
-              "line-color": "#6c4e38",
+              "line-color": "#3f6d86",
               "line-width": ["interpolate", ["linear"], ["zoom"], 14, 1.1, 17, 3.6],
               "line-opacity": 0.72
             }
@@ -3173,7 +3181,7 @@
             filter: ["match", ["get", "class"], ["minor", "tertiary"], true, false],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: {
-              "line-color": "#26141a",
+              "line-color": "#091625",
               "line-width": ["interpolate", ["linear"], ["zoom"], 13.5, 2.2, 17, 8.2],
               "line-opacity": 0.85
             }
@@ -3187,7 +3195,7 @@
             filter: ["match", ["get", "class"], ["minor", "tertiary"], true, false],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: {
-              "line-color": "#8d6a43",
+              "line-color": "#56798f",
               "line-width": ["interpolate", ["linear"], ["zoom"], 13.5, 1.2, 17, 5.4],
               "line-opacity": 0.85
             }
@@ -3201,7 +3209,7 @@
             filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary"], true, false],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: {
-              "line-color": "#e6c585",
+              "line-color": "#9dc9dc",
               "line-width": ["interpolate", ["linear"], ["zoom"], 12, 4, 16, 13],
               "line-blur": 4,
               "line-opacity": 0.16
@@ -3216,7 +3224,7 @@
             filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary"], true, false],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: {
-              "line-color": "#231217",
+              "line-color": "#0b1a2a",
               "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.5, 16, 10.5],
               "line-opacity": 0.9
             }
@@ -3232,8 +3240,8 @@
             paint: {
               "line-color": [
                 "match", ["get", "class"],
-                ["motorway", "trunk"], "#d8ad6a",
-                "#b4894d"
+                ["motorway", "trunk"], "#8eb6c8",
+                "#638ea5"
               ],
               "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1.5, 16, 6.8],
               "line-opacity": [
@@ -3264,7 +3272,7 @@
             minzoom: 14,
             filter: ["!", ["has", "hide_3d"]],
             paint: {
-              "line-color": "#e6c585",
+              "line-color": "#9fc8d8",
               "line-width": 0.75,
               "line-opacity": 0.16
             }
@@ -3323,7 +3331,7 @@
             },
             paint: {
               "text-color": "rgba(244, 226, 198, 0.84)",
-              "text-halo-color": "#160a0f",
+              "text-halo-color": "#071321",
               "text-halo-width": 1.6
             }
           },
@@ -4401,7 +4409,7 @@
         host.style.zIndex = "12";
         const el = document.createElement("div");
         el.className = "mover-marker";
-        el.innerHTML = `<span class="mover-ring" aria-hidden="true"></span><span class="mover-heading" aria-hidden="true"></span>${ICONS.heart}`;
+        el.innerHTML = '<span class="mover-ring" aria-hidden="true"></span><span class="mover-heading" aria-hidden="true"></span><span class="mover-core" aria-hidden="true"></span>';
         host.appendChild(el);
         moverHeadingEl = el.querySelector(".mover-heading");
         moverMarker = new maplibregl.Marker({
