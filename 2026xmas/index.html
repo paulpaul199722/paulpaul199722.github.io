@@ -542,6 +542,26 @@
       gap: var(--s-2);
     }
 
+    .cinema-status {
+      display: inline-flex;
+      align-items: center;
+      min-height: 30px;
+      max-width: 190px;
+      padding: 0 9px;
+      border: 1px solid rgba(230, 197, 133, 0.24);
+      border-radius: 7px;
+      background: rgba(25, 13, 18, 0.74);
+      color: var(--brass-bright);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.035em;
+      line-height: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+    }
+
     /* Top-right Custom Brass 3D Navigation Stack (+, -, Compass) */
     .map-nav-stack {
       position: absolute;
@@ -1849,6 +1869,11 @@
       .status-chip { display: none; }
       .dock-step-btn { display: none; }
       .seg-btn { padding: 0 7px; }
+      .cinema-status {
+        max-width: 126px;
+        padding: 0 7px;
+        font-size: 9px;
+      }
     }
 
     @media (max-width: 390px) {
@@ -1964,6 +1989,7 @@
             <button id="basemap-night-btn" class="seg-btn" type="button" aria-pressed="true">午夜 3D</button>
             <button id="basemap-sat-btn" class="seg-btn" type="button" aria-pressed="false">航拍 3D</button>
           </div>
+          <span id="three-cinema-status" class="cinema-status" aria-live="polite">THREE.JS CINEMA · LOADING</span>
         </div>
 
         <div class="map-nav-stack" role="group" aria-label="地圖縮放與指南針">
@@ -3393,6 +3419,13 @@
       }, "water-label");
 
       mapReady = true;
+      window.__xmasThreeContext = {
+        map,
+        places: PLACES,
+        routeLegs: ROUTE_LEGS,
+        treeCoords: STATUE_SQUARE_TREE_COORDS
+      };
+      window.dispatchEvent(new CustomEvent("xmas:map-ready", { detail: window.__xmasThreeContext }));
       setBasemapMode(basemapMode);
       applyLeeTungCanopyMood(snowBurstActive);
       if (selectedStepId !== null) {
@@ -4273,6 +4306,9 @@
       const state = computeStateAtTime(playElapsedSec);
 
       updateMoverMarker(state.pos, state.heading);
+      if (window.__xmasThreeLayer) {
+        window.__xmasThreeLayer.setFlightState(state.pos, state.heading, isPlaying);
+      }
       updateTrailGeoJSON(state.trail);
 
       const pctInt = Math.round(state.pct * 100);
@@ -4549,5 +4585,6 @@
     setInterval(updateLiveHighlight, 30000);
   })();
   </script>
+  <script type="module" src="./three-cinema.js"></script>
 </body>
 </html>
