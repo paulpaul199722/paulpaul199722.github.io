@@ -669,7 +669,7 @@
           5.622300000002724
         ]
       ],
-      "distanceM": 947.655643880358,
+      "distanceM": 947.683,
       "durationSec": 15.7942607313393,
       "metadata": {
         "networkRouteName": "Airside 啟德 - 啟德站",
@@ -995,8 +995,18 @@
         "checksum": "fEuNaij0AQBYqAcA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22Airside+%E5%95%9F%E5%BE%B7%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1985%2C%22y%22%3A22.3298%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22%E5%95%9F%E5%BE%B7%E7%AB%99%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1943%2C%22y%22%3A22.3286%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 947.656,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 947.683,
+      "surfaceDistance3dM": 960.049,
+      "elevationGainM": 20.557,
+      "elevationLossM": 20.908,
+      "maxElevationM": 6.732,
+      "minElevationM": -2.4,
+      "coordinateCount": 106,
+      "turnCount": 11
     },
     {
       "id": "walk_exhibition_to_leetung",
@@ -1938,7 +1948,7 @@
           11.0
         ]
       ],
-      "distanceM": 1254.2052619155343,
+      "distanceM": 1254.23,
       "durationSec": 20.90342103192557,
       "metadata": {
         "networkRouteName": "會展站 - 利東街 灣仔",
@@ -2714,8 +2724,18 @@
         "checksum": "fEuNaugRCADCowUA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22%E6%9C%83%E5%B1%95%E7%AB%99%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1753%2C%22y%22%3A22.2822%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22%E5%88%A9%E6%9D%B1%E8%A1%97+%E7%81%A3%E4%BB%94%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1722%2C%22y%22%3A22.2743%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 1254.205,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 1254.23,
+      "surfaceDistance3dM": 1263.394,
+      "elevationGainM": 21.528,
+      "elevationLossM": 14.512,
+      "maxElevationM": 11.0,
+      "minElevationM": -1.275,
+      "coordinateCount": 186,
+      "turnCount": 26
     },
     {
       "id": "walk_leetung_to_lee_gardens",
@@ -4707,7 +4727,7 @@
           6.334499999997206
         ]
       ],
-      "distanceM": 2041.6950406101132,
+      "distanceM": 2041.755,
       "durationSec": 34.028250676835235,
       "metadata": {
         "networkRouteName": "利東街 灣仔 - 利園區 銅鑼灣",
@@ -6434,8 +6454,18 @@
         "checksum": "fEuNasKjBQDqxQUA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22%E5%88%A9%E6%9D%B1%E8%A1%97+%E7%81%A3%E4%BB%94%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1722%2C%22y%22%3A22.2743%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22%E5%88%A9%E5%9C%92%E5%8D%80+%E9%8A%85%E9%91%BC%E7%81%A3%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1847%2C%22y%22%3A22.2786%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 2041.695,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 2041.755,
+      "surfaceDistance3dM": 2055.388,
+      "elevationGainM": 35.17,
+      "elevationLossM": 39.835,
+      "maxElevationM": 11.0,
+      "minElevationM": -3.8,
+      "coordinateCount": 396,
+      "turnCount": 33
     },
     {
       "id": "walk_lee_gardens_to_causeway_bay",
@@ -7062,7 +7092,7 @@
           3.9591999999975087
         ]
       ],
-      "distanceM": 568.2176849022367,
+      "distanceM": 568.23,
       "durationSec": 9.470294748370613,
       "metadata": {
         "networkRouteName": "利園區 銅鑼灣 - 銅鑼灣站",
@@ -7589,8 +7619,18 @@
         "checksum": "fEuNaurFBQBiwQUA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22%E5%88%A9%E5%9C%92%E5%8D%80+%E9%8A%85%E9%91%BC%E7%81%A3%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1847%2C%22y%22%3A22.2786%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22%E9%8A%85%E9%91%BC%E7%81%A3%E7%AB%99%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1849%2C%22y%22%3A22.2802%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 568.218,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 568.23,
+      "surfaceDistance3dM": 578.735,
+      "elevationGainM": 19.21,
+      "elevationLossM": 21.586,
+      "maxElevationM": 9.169,
+      "minElevationM": -8.65,
+      "coordinateCount": 123,
+      "turnCount": 16
     },
     {
       "id": "walk_central_to_fumi",
@@ -8192,7 +8232,7 @@
           20.113299999997253
         ]
       ],
-      "distanceM": 595.5667342275004,
+      "distanceM": 595.582,
       "durationSec": 9.926112237125006,
       "metadata": {
         "networkRouteName": "中環站 - FUMI Izakaya 蘭桂坊",
@@ -8783,8 +8823,18 @@
         "checksum": "fEuNamSzAAA0KgEA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22%E4%B8%AD%E7%92%B0%E7%AB%99%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1582%2C%22y%22%3A22.2819%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22FUMI+Izakaya+%E8%98%AD%E6%A1%82%E5%9D%8A%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1556%2C%22y%22%3A22.2809%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 595.567,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 595.582,
+      "surfaceDistance3dM": 609.01,
+      "elevationGainM": 33.082,
+      "elevationLossM": 11.649,
+      "maxElevationM": 20.332,
+      "minElevationM": -1.32,
+      "coordinateCount": 118,
+      "turnCount": 18
     },
     {
       "id": "walk_fumi_to_central",
@@ -9371,7 +9421,7 @@
           -1.320000000006985
         ]
       ],
-      "distanceM": 595.5667342274999,
+      "distanceM": 595.582,
       "durationSec": 9.926112237125004,
       "metadata": {
         "networkRouteName": "FUMI Izakaya 蘭桂坊 - 中環站",
@@ -9959,8 +10009,18 @@
         "checksum": "fEuNajQqAQBkswAA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22FUMI+Izakaya+%E8%98%AD%E6%A1%82%E5%9D%8A%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1556%2C%22y%22%3A22.2809%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22%E4%B8%AD%E7%92%B0%E7%AB%99%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1582%2C%22y%22%3A22.2819%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 595.567,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 595.582,
+      "surfaceDistance3dM": 609.01,
+      "elevationGainM": 11.649,
+      "elevationLossM": 33.082,
+      "maxElevationM": 20.332,
+      "minElevationM": -1.32,
+      "coordinateCount": 115,
+      "turnCount": 19
     },
     {
       "id": "walk_wan_chai_to_leetung",
@@ -10562,7 +10622,7 @@
           11.0
         ]
       ],
-      "distanceM": 503.25978838081136,
+      "distanceM": 503.268,
       "durationSec": 8.387663139680182,
       "metadata": {
         "networkRouteName": "灣仔站 - 利東街 灣仔",
@@ -11071,8 +11131,18 @@
         "checksum": "fEuNas-iAADCowUA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22%E7%81%A3%E4%BB%94%E7%AB%99%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1732%2C%22y%22%3A22.2771%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22%E5%88%A9%E6%9D%B1%E8%A1%97+%E7%81%A3%E4%BB%94%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1722%2C%22y%22%3A22.2743%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 503.26,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 503.268,
+      "surfaceDistance3dM": 505.048,
+      "elevationGainM": 15.191,
+      "elevationLossM": 2.916,
+      "maxElevationM": 11.0,
+      "minElevationM": -1.275,
+      "coordinateCount": 118,
+      "turnCount": 13
     },
     {
       "id": "walk_leetung_to_wan_chai",
@@ -11669,7 +11739,7 @@
           -1.2749999999941792
         ]
       ],
-      "distanceM": 503.259788380811,
+      "distanceM": 503.268,
       "durationSec": 8.387663139680182,
       "metadata": {
         "networkRouteName": "利東街 灣仔 - 灣仔站",
@@ -12168,8 +12238,18 @@
         "checksum": "fEuNasKjBQDPogAA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22%E5%88%A9%E6%9D%B1%E8%A1%97+%E7%81%A3%E4%BB%94%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1722%2C%22y%22%3A22.2743%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22%E7%81%A3%E4%BB%94%E7%AB%99%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1732%2C%22y%22%3A22.2771%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 503.26,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 503.268,
+      "surfaceDistance3dM": 505.048,
+      "elevationGainM": 2.916,
+      "elevationLossM": 15.191,
+      "maxElevationM": 11.0,
+      "minElevationM": -1.275,
+      "coordinateCount": 117,
+      "turnCount": 13
     },
     {
       "id": "walk_central_to_statue_square",
@@ -12696,7 +12776,7 @@
           3.6006000000052154
         ]
       ],
-      "distanceM": 424.7949160097634,
+      "distanceM": 424.804,
       "durationSec": 7.079915266829392,
       "metadata": {
         "networkRouteName": "中環站 - 皇后像廣場 中環",
@@ -13069,8 +13149,18 @@
         "checksum": "fEuNamSzAADZPAEA",
         "sourceURL": "https://mapapi.hkmapservice.gov.hk/PedRoute/NAServer/route/solve?stops=%7B%22features%22%3A%5B%7B%22attributes%22%3A%7B%22Name%22%3A%22%E4%B8%AD%E7%92%B0%E7%AB%99%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1582%2C%22y%22%3A22.2819%2C%22z%22%3A0%7D%7D%2C%7B%22attributes%22%3A%7B%22Name%22%3A%22%E7%9A%87%E5%90%8E%E5%83%8F%E5%BB%A3%E5%A0%B4+%E4%B8%AD%E7%92%B0%22%7D%2C%22geometry%22%3A%7B%22spatialReference%22%3A%7B%22latestWkid%22%3A4326%7D%2C%22x%22%3A114.1602%2C%22y%22%3A22.2823%2C%22z%22%3A0%7D%7D%5D%7D&travelMode=3&directionsLanguage=zh-HK&outSR=4326&returnZ=true&f=json",
         "nativeCoordinateOrder": "[longitude, latitude, elevationMeters, measureMeters]",
-        "fallback": null
-      }
+        "fallback": null,
+        "officialNetworkLengthM": 424.795,
+        "routeMetricMethod": "WGS84 Vincenty inverse over every consecutive polyline pair"
+      },
+      "horizontalDistanceM": 424.804,
+      "surfaceDistance3dM": 438.09,
+      "elevationGainM": 18.255,
+      "elevationLossM": 13.335,
+      "maxElevationM": 13.481,
+      "minElevationM": -1.32,
+      "coordinateCount": 103,
+      "turnCount": 7
     },
     {
       "id": "mtr_tml_kai_tak_to_hung_hom",
@@ -13560,5 +13650,20 @@
       }
     ],
     "allPassed": true
+  },
+  "routeMetrics": {
+    "method": "WGS84 Vincenty inverse over every consecutive polyline pair",
+    "distanceField": "distanceM and horizontalDistanceM are horizontal ellipsoidal route distance, never start-to-end chord distance",
+    "surfaceDistanceField": "surfaceDistance3dM is sqrt(horizontal segment distance² + elevation delta²) summed per segment",
+    "turnDefinition": "heading change >= 30 degrees between adjacent segments >= 2 metres"
+  },
+  "walkSummary": {
+    "segmentCount": 9,
+    "horizontalDistanceM": 7434.402,
+    "surfaceDistance3dM": 7523.772,
+    "elevationGainM": 177.558,
+    "elevationLossM": 173.014,
+    "coordinateCount": 1382,
+    "turnCount": 156
   }
 }

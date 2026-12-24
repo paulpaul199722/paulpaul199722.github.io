@@ -2621,6 +2621,8 @@
         };
       });
       window.__hkSharedRoute = sharedRoute;
+      window.__hkRouteMetrics = sharedRoute.walkSummary || null;
+      window.__hkRouteMetricDefinition = sharedRoute.routeMetrics || null;
       window.__hkRouteLegs = ROUTE_LEGS;
       window.__hkRouteMapping = { expected: specs.length, mapped: specs.length - mappingFailures.length, failures: mappingFailures };
     }
