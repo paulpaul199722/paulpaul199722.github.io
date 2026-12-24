@@ -1,0 +1,13 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.9",
+  "Category": "2026xmas",
+  "Description": "Unreal cinematic source project for the Hong Kong Christmas Eve route.",
+  "TargetPlatforms": ["Mac"],
+  "Plugins": [
+    {"Name": "Niagara", "Enabled": true},
+    {"Name": "MovieRenderPipeline", "Enabled": true},
+    {"Name": "EditorScriptingUtilities", "Enabled": true},
+    {"Name": "PythonScriptPlugin", "Enabled": true}
+  ]
+}

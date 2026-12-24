@@ -1,0 +1,10 @@
+# Unreal Engine generated output
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+*.sln
+*.xcodeproj
+*.xcworkspace
+Config/DefaultInput.ini
