@@ -328,13 +328,13 @@ function loadUnrealLandmarks(root) {
       state.landmarks = landmarks;
       state.landmarksReady = true;
       const status = document.getElementById("three-cinema-status");
-      if (status) status.textContent = "THREE.JS CINEMA · UE ASSETS + OSM";
+      if (status) status.textContent = "THREE.JS CINEMA · LOCAL REAL-TIME";
       state.context?.map?.triggerRepaint();
     },
     undefined,
     () => {
       const status = document.getElementById("three-cinema-status");
-      if (status) status.textContent = "THREE.JS CINEMA · OSM LIVE";
+      if (status) status.textContent = "THREE.JS CINEMA · LOCAL REAL-TIME";
     }
   );
 }
@@ -436,7 +436,8 @@ function boot(context) {
   context.map.addLayer(layer);
   window.__xmasThreeLayer = { setFlightState };
   const status = document.getElementById("three-cinema-status");
-  if (status) status.textContent = "THREE.JS CINEMA · OSM LIVE";
+  if (status) status.textContent = "THREE.JS CINEMA · LOCAL REAL-TIME";
+  window.dispatchEvent(new CustomEvent("xmas:three-ready"));
 }
 
 function waitForContext() {

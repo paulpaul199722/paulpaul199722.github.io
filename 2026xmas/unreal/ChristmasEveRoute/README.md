@@ -4,9 +4,9 @@ This folder is the desktop rendering source for `/2026xmas/`.
 
 ## Division of work
 
-- Unreal Engine 5.9 produces the imported landmark meshes, the desktop cinematic, and deterministic Movie Render Queue frames.
-- The published page stays Three.js + MapLibre + OpenStreetMap/OpenFreeMap for real-time interaction.
-- iPhone Safari keeps the procedural Three.js fallback and only loads optional Unreal exports when the device budget allows.
+- Unreal Engine 5.9 produces the imported landmark meshes, optional offline cinematic exports, and deterministic Movie Render Queue frames.
+- The published page uses Three.js + MapLibre + OpenStreetMap/OpenFreeMap for local, real-time browser rendering. It does not open or fetch the MP4 during normal web use.
+- iPhone Safari runs the same real-time route scene with the lightweight GLB when available, then falls back to the procedural Three.js scene if the asset cannot load.
 
 ## Delivered export contract
 
@@ -14,8 +14,8 @@ This folder is the desktop rendering source for `/2026xmas/`.
 - `Content/Cinematics/ChristmasEveRoute.umap` contains the night-lit route scene and four composed camera cuts.
 - `Content/Cinematics/HKChristmasEve.uasset` is the 24fps, 240-frame level sequence.
 - `Content/Cinematics/HKChristmasEve_Render.uasset` is the 1280×720 PNG Movie Render Queue preset.
-- `assets/christmas-eve-cinematic.mp4` is encoded from the 240 UE-rendered frames and is loaded on desktop for intro and finale playback.
-- The browser loads `assets/hk-landmarks.opt.glb` through Three.js on desktop and mobile. The MP4 is hidden below 960px and with reduced motion enabled.
+- `assets/christmas-eve-cinematic.mp4` is an optional offline export encoded from the 240 UE-rendered frames. It is kept for local review and is not loaded by the public page.
+- The browser loads `assets/hk-landmarks.opt.glb` through Three.js on desktop and mobile. The opening flight and route motion are rendered in real time from the local GLB and `assets/hk-route.json`.
 - `assets/hk-route.json` is the shared, key-free WGS84 route contract. Each walk or MTR segment is converted into an editor-visible `SplineComponent` with WGS84 longitude/latitude/Z mapped to local Unreal centimetres. The same file is consumed by the web page.
 
 ## Rebuild and render
