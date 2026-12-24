@@ -2223,8 +2223,8 @@
     <main class="workspace">
       <section class="map-pane" aria-label="平安夜 3D 空中街景互動地圖">
         <div id="map"></div>
-        <video id="ue-cinema-intro" class="ue-cinema-intro" muted playsinline preload="metadata" aria-hidden="true">
-          <source src="./assets/christmas-eve-cinematic.mp4" type="video/mp4">
+        <video id="ue-cinema-intro" class="ue-cinema-intro" muted playsinline preload="none" aria-hidden="true">
+          <source data-src="./assets/christmas-eve-cinematic.mp4" type="video/mp4">
         </video>
         <div class="map-scrim" aria-hidden="true"></div>
 
@@ -2265,11 +2265,11 @@
         <div class="map-legend" aria-label="路線圖例">
           <span class="legend-item">
             <span class="legend-dash" aria-hidden="true"></span>
-            <span>步行</span>
+            <span>官方行人路網</span>
           </span>
           <span class="legend-item">
             <span class="legend-solid" aria-hidden="true"></span>
-            <span>港鐵</span>
+            <span>港鐵 MTR 路線</span>
           </span>
         </div>
 
@@ -2371,8 +2371,20 @@
   <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js" crossorigin=""></script>
 
   <script>
-  (() => {
+  (async () => {
     "use strict";
+
+    // Shared route contract generated from official CSDI/HKMapService data.
+    // The embedded itinerary remains a graceful fallback only when the local
+    // asset is unavailable during an offline preview.
+    let sharedRoute = null;
+    try {
+      const response = await fetch("./assets/hk-route.json", { cache: "no-store" });
+      if (!response.ok) throw new Error(`route asset HTTP ${response.status}`);
+      sharedRoute = await response.json();
+    } catch (error) {
+      console.warn("Shared HK route asset unavailable, using embedded fallback", error);
+    }
 
     // -----------------------------
     // 1. Unified SVG Icon Set (1.75px stroke, 0 emojis)
@@ -2418,7 +2430,7 @@
       </div>
     `;
 
-    // Exact 10 coordinates & 4 MTR waypoints preserved in [lat, lng]
+    // Venue anchors stay in [lat, lng]. Shared route legs use [lat, lng, elevationMeters].
     const PLACES = {
       airside: {
         id: "airside", name: "Airside 啟德", short: "Airside",
@@ -2564,7 +2576,7 @@
       }
     ];
 
-    const ROUTE_LEGS = [
+    let ROUTE_LEGS = [
       { id: 0, stepId: 2, mode: "walk", coords: [PLACES.airside.coords, PLACES.kaitak_mtr.coords], travelSec: 1.5 },
       { id: 1, stepId: 2, mode: "mtr", coords: [PLACES.kaitak_mtr.coords, PLACES.sungwongtoi_mtr.coords, PLACES.tokwawan_mtr.coords, PLACES.homantin_mtr.coords, PLACES.hunghom_mtr.coords], travelSec: 2.8 },
       { id: 2, stepId: 2, mode: "mtr", coords: [PLACES.hunghom_mtr.coords, [22.2932, 114.1786], PLACES.exhibition_mtr.coords], travelSec: 2.4 },
@@ -2580,6 +2592,55 @@
       { id: 12, stepId: 8, mode: "mtr", coords: [[22.27675, 114.1732], [22.2783, 114.1646], [22.28145, 114.1582]], travelSec: 2.4 },
       { id: 13, stepId: 8, mode: "walk", coords: [[22.28145, 114.1582], [22.2819, 114.1593], PLACES.statuesquare.coords], travelSec: 1.5 }
     ];
+
+    function findSharedLeg(from, to, mode) {
+      if (!sharedRoute?.legs) return null;
+      return sharedRoute.legs.find((leg) => leg.from === from && leg.to === to && leg.mode === mode) || null;
+    }
+
+    function applySharedRouteAsset() {
+      if (!sharedRoute?.legs?.length) return;
+      const specs = [
+        ["airside", "kaitak_station", "walk"],
+        ["kaitak_station", "hung_hom_station", "mtr"],
+        ["hung_hom_station", "exhibition_station", "mtr"],
+        ["exhibition_station", "leetung", "walk"],
+        ["leetung", "lee_gardens", "walk"],
+        ["lee_gardens", "causeway_bay_station", "walk"],
+        ["causeway_bay_station", "central_station", "mtr"],
+        ["central_station", "fumi", "walk"],
+        ["fumi", "central_station", "walk"],
+        ["central_station", "wan_chai_station", "mtr"],
+        ["wan_chai_station", "leetung", "walk"],
+        ["leetung", "wan_chai_station", "walk"],
+        ["wan_chai_station", "central_station", "mtr"],
+        ["central_station", "statue_square", "walk"]
+      ];
+      const mappingFailures = [];
+      ROUTE_LEGS = ROUTE_LEGS.map((fallback, index) => {
+        const [from, to, mode] = specs[index];
+        const source = findSharedLeg(from, to, mode);
+        if (!source?.coords?.length) {
+          mappingFailures.push({ index, from, to, mode });
+          return fallback;
+        }
+        return {
+          ...fallback,
+          mode,
+          coords: source.coords.map((point) => [Number(point[0]), Number(point[1]), Number(point[2] ?? 0)]),
+          travelSec: Number(source.durationSec) > 0 ? Math.max(1, Number(source.durationSec) / 2.5) : fallback.travelSec,
+          distanceM: Number(source.distanceM) || undefined,
+          routeId: source.id || `shared-${index}`,
+          routeType: source.routeType || (mode === "mtr" ? "mtr-schematic-undersea" : "official-pedestrian-network"),
+          routeSource: source.source || sharedRoute.sources?.[0]?.id || "shared-route"
+        };
+      });
+      window.__hkSharedRoute = sharedRoute;
+      window.__hkRouteLegs = ROUTE_LEGS;
+      window.__hkRouteMapping = { expected: specs.length, mapped: specs.length - mappingFailures.length, failures: mappingFailures };
+    }
+
+    applySharedRouteAsset();
 
     const PLAYBACK_EVENTS = [
       { type: "dwell", duration: 1.5, stepId: 1, legId: null, pos: PLACES.airside.coords, time: "15:30", label: "出發提醒 · Airside 啟德", mode: "walk", zoom: 16.9, pitch: 67, bearing: 214 },
@@ -2946,7 +3007,14 @@
         type: "FeatureCollection",
         features: ROUTE_LEGS.map((leg) => ({
           type: "Feature",
-          properties: { id: leg.id, stepId: leg.stepId, mode: leg.mode },
+          properties: {
+            id: leg.id,
+            stepId: leg.stepId,
+            mode: leg.mode,
+            routeType: leg.routeType || (leg.mode === "mtr" ? "mtr-schematic-undersea" : "official-pedestrian-network"),
+            source: leg.routeSource || "embedded-itinerary-fallback",
+            distanceM: leg.distanceM || null
+          },
           geometry: { type: "LineString", coordinates: leg.coords.map(toLngLat) }
         }))
       };
@@ -3332,9 +3400,18 @@
 
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const ueCinemaVideo = document.getElementById("ue-cinema-intro");
+    const ueCinemaSource = ueCinemaVideo?.querySelector("source[data-src]");
     let ueCinemaTimer = null;
+    function prepareUECinemaSource() {
+      if (!ueCinemaVideo || !ueCinemaSource || window.innerWidth < 960) return false;
+      if (!ueCinemaSource.src) {
+        ueCinemaSource.src = ueCinemaSource.dataset.src;
+        ueCinemaVideo.load();
+      }
+      return true;
+    }
     function playUECinema() {
-      if (!ueCinemaVideo || prefersReducedMotion || window.innerWidth < 960) return;
+      if (!ueCinemaVideo || prefersReducedMotion || !prepareUECinemaSource()) return;
       window.clearTimeout(ueCinemaTimer);
       document.body.classList.add("ue-cinema-intro-playing");
       ueCinemaVideo.currentTime = 0;

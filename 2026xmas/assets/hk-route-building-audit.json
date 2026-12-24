@@ -1,0 +1,3785 @@
+{
+  "schemaVersion": "hk-route-building-audit.v1",
+  "status": "review",
+  "routeAsset": "assets/hk-route.json",
+  "source": {
+    "provider": "OpenStreetMap via Overpass or map XML",
+    "endpoint": "https://api.openstreetmap.org/api/0.6/map",
+    "endpointCandidates": [
+      "https://overpass.private.coffee/api/interpreter",
+      "https://overpass.kumi.systems/api/interpreter",
+      "https://overpass-api.de/api/interpreter",
+      "https://api.openstreetmap.org/api/0.6/map"
+    ],
+    "radiusMeters": 30,
+    "sampleStride": 6,
+    "queryBatchSize": 8
+  },
+  "method": "Sample official CSDI walking polyline points and test point-in-polygon against nearby OSM building footprints. This is an audit flag, not a replacement route solver.",
+  "summary": {
+    "walkLegs": 9,
+    "samples": 241,
+    "osmBuildings": 4398,
+    "insideBuildingSamples": 129,
+    "insideByLeg": {
+      "walk_airside_to_kaitak": 12,
+      "walk_exhibition_to_leetung": 12,
+      "walk_leetung_to_lee_gardens": 21,
+      "walk_lee_gardens_to_causeway_bay": 16,
+      "walk_central_to_fumi": 16,
+      "walk_fumi_to_central": 15,
+      "walk_wan_chai_to_leetung": 10,
+      "walk_leetung_to_wan_chai": 12,
+      "walk_central_to_statue_square": 15
+    }
+  },
+  "legContext": {
+    "walk_airside_to_kaitak": {
+      "indoorOrGradeSeparatedHints": [
+        "AIRSIDE 地庫一層",
+        "啟德鐵路站C出口",
+        "啟德鐵路站大堂"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    },
+    "walk_exhibition_to_leetung": {
+      "indoorOrGradeSeparatedHints": [
+        "告士打道天橋",
+        "天橋",
+        "平台",
+        "廈門街平台",
+        "廈門街平台斜道",
+        "柯布連道天橋",
+        "海港中心平台",
+        "港灣道天橋",
+        "灣仔鐵路站A2出口",
+        "灣仔鐵路站D出口",
+        "灣仔鐵路站大堂",
+        "菲林明道天橋",
+        "香港會議展覽中心天橋"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    },
+    "walk_leetung_to_lee_gardens": {
+      "indoorOrGradeSeparatedHints": [
+        "地下",
+        "地庫二層",
+        "堅拿道天橋",
+        "廈門街平台",
+        "廈門街平台斜道",
+        "灣仔鐵路站A3出口地面",
+        "灣仔鐵路站D出口",
+        "灣仔鐵路站大堂",
+        "鵝頸街市（南座）一樓"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    },
+    "walk_lee_gardens_to_causeway_bay": {
+      "indoorOrGradeSeparatedHints": [
+        "地下",
+        "地庫一層",
+        "銅鑼灣鐵路站D3出口",
+        "銅鑼灣鐵路站D3及D4出口地庫",
+        "銅鑼灣鐵路站F2出口",
+        "銅鑼灣鐵路站F2出口地庫",
+        "銅鑼灣鐵路站大堂(東面)"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    },
+    "walk_central_to_fumi": {
+      "indoorOrGradeSeparatedHints": [
+        "一樓",
+        "中建大廈二樓",
+        "中環鐵路站大堂",
+        "二樓",
+        "地下",
+        "地庫一層",
+        "天橋",
+        "皇后大道中天橋"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    },
+    "walk_fumi_to_central": {
+      "indoorOrGradeSeparatedHints": [
+        "一樓",
+        "中建大廈二樓",
+        "中環鐵路站大堂",
+        "二樓",
+        "地下",
+        "地庫一層",
+        "天橋",
+        "皇后大道中天橋"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    },
+    "walk_wan_chai_to_leetung": {
+      "indoorOrGradeSeparatedHints": [
+        "廈門街平台",
+        "廈門街平台斜道",
+        "灣仔鐵路站D出口",
+        "灣仔鐵路站大堂"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    },
+    "walk_leetung_to_wan_chai": {
+      "indoorOrGradeSeparatedHints": [
+        "廈門街平台",
+        "廈門街平台斜道",
+        "灣仔鐵路站D出口",
+        "灣仔鐵路站大堂"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    },
+    "walk_central_to_statue_square": {
+      "indoorOrGradeSeparatedHints": [
+        "一樓",
+        "中環鐵路站H出口",
+        "中環鐵路站大堂",
+        "二樓",
+        "地下",
+        "地下一層",
+        "干諾道中隧道",
+        "歷山大廈一樓",
+        "雪廠街天橋"
+      ],
+      "hasIndoorOrGradeSeparatedHint": true
+    }
+  },
+  "hits": [
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 0,
+      "lat": 22.329912721000028,
+      "lng": 114.19859732000009,
+      "z": 5.97280000000319,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 772168466,
+          "name": "啟德 Kai Tak",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 6,
+      "lat": 22.329945920000057,
+      "lng": 114.19872212000007,
+      "z": 6.600000000005821,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 772168466,
+          "name": "啟德 Kai Tak",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 12,
+      "lat": 22.329991230000076,
+      "lng": 114.19879967000008,
+      "z": 6.600000000005821,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 772168466,
+          "name": "啟德 Kai Tak",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 18,
+      "lat": 22.33002146000007,
+      "lng": 114.1988305100001,
+      "z": -2.3999999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 764843659,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 772168466,
+          "name": "啟德 Kai Tak",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 24,
+      "lat": 22.330130840000038,
+      "lng": 114.19896354000002,
+      "z": -2.3999999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 772168466,
+          "name": "啟德 Kai Tak",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 30,
+      "lat": 22.330286990000047,
+      "lng": 114.19913428000007,
+      "z": -2.3999999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 772168466,
+          "name": "啟德 Kai Tak",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 36,
+      "lat": 22.33043949000006,
+      "lng": 114.19929172000002,
+      "z": -2.3999999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 772168466,
+          "name": "啟德 Kai Tak",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 42,
+      "lat": 22.330674980000026,
+      "lng": 114.19923525000002,
+      "z": -2.3999999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 772168466,
+          "name": "啟德 Kai Tak",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 48,
+      "lat": 22.330960058000073,
+      "lng": 114.19848503600008,
+      "z": -0.5,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1212412229,
+          "name": "AIRSIDE",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 54,
+      "lat": 22.330741678000038,
+      "lng": 114.19803104900006,
+      "z": -0.5,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1212412229,
+          "name": "AIRSIDE",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 66,
+      "lat": 22.33065800600008,
+      "lng": 114.19763865200002,
+      "z": 2.833599999998114,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1212412229,
+          "name": "AIRSIDE",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_airside_to_kaitak",
+      "index": 72,
+      "lat": 22.330826888000047,
+      "lng": 114.19744607500002,
+      "z": 3.477599999998347,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "AIRSIDE 地庫一層",
+          "啟德鐵路站C出口",
+          "啟德鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1212412229,
+          "name": "AIRSIDE",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 6,
+      "lat": 22.28122728900007,
+      "lng": 114.17522493400008,
+      "z": 9.645000000004075,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 40491153,
+          "name": null,
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 24,
+      "lat": 22.279693138000027,
+      "lng": 114.1730529670001,
+      "z": 8.855999999999767,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 510722228,
+          "name": "入境事務大樓 Immigration Tower",
+          "building": "civic"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 54,
+      "lat": 22.277783680000027,
+      "lng": 114.17325432000007,
+      "z": 4.0,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248969625,
+          "name": null,
+          "building": "transportation"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 72,
+      "lat": 22.277667930000064,
+      "lng": 114.17322088000003,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 78,
+      "lat": 22.27737798000004,
+      "lng": 114.17321016000005,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 84,
+      "lat": 22.277299910000067,
+      "lng": 114.17302387000007,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 90,
+      "lat": 22.277292420000038,
+      "lng": 114.17295450000006,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 96,
+      "lat": 22.27725023000005,
+      "lng": 114.17286442000011,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 102,
+      "lat": 22.277237080000077,
+      "lng": 114.1727288400001,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 114,
+      "lat": 22.276592210000047,
+      "lng": 114.17252761000009,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 126,
+      "lat": 22.27626617900006,
+      "lng": 114.1723637980001,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 742775146,
+          "name": null,
+          "building": "podium"
+        },
+        {
+          "id": 742775157,
+          "name": "第1座 Tower 1",
+          "building": "apartments"
+        }
+      ]
+    },
+    {
+      "legId": "walk_exhibition_to_leetung",
+      "index": 132,
+      "lat": 22.276026307000052,
+      "lng": 114.17222668500006,
+      "z": 0.7250000000058208,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "告士打道天橋",
+          "天橋",
+          "平台",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "柯布連道天橋",
+          "海港中心平台",
+          "港灣道天橋",
+          "灣仔鐵路站A2出口",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "菲林明道天橋",
+          "香港會議展覽中心天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 742775153,
+          "name": "寶藝花園 Po Ngai Garden",
+          "building": "apartments"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 54,
+      "lat": 22.27608235100007,
+      "lng": 114.17224224000006,
+      "z": 0.7250000000058208,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 742775146,
+          "name": null,
+          "building": "podium"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 60,
+      "lat": 22.276307061000068,
+      "lng": 114.17236514100011,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 742775146,
+          "name": null,
+          "building": "podium"
+        },
+        {
+          "id": 742775157,
+          "name": "第1座 Tower 1",
+          "building": "apartments"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 66,
+      "lat": 22.27645760000007,
+      "lng": 114.17246273,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 72,
+      "lat": 22.27679315000006,
+      "lng": 114.17262445000006,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 78,
+      "lat": 22.27717810000007,
+      "lng": 114.17260035000004,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 84,
+      "lat": 22.277245850000043,
+      "lng": 114.17281925000009,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 90,
+      "lat": 22.27725214000003,
+      "lng": 114.17288409000003,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 96,
+      "lat": 22.277294190000077,
+      "lng": 114.17297086000008,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 102,
+      "lat": 22.27730542000006,
+      "lng": 114.17307487000005,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 108,
+      "lat": 22.277214120000053,
+      "lng": 114.17321899000001,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 120,
+      "lat": 22.276838250000026,
+      "lng": 114.17337335000002,
+      "z": 3.779999999998836,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248968555,
+          "name": null,
+          "building": "transportation"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 144,
+      "lat": 22.27673223900007,
+      "lng": 114.17380737100007,
+      "z": 3.899199999999837,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 251814987,
+          "name": null,
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 150,
+      "lat": 22.27676169800003,
+      "lng": 114.1740912030001,
+      "z": 3.959400000007008,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 251814991,
+          "name": null,
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 264,
+      "lat": 22.278187950000074,
+      "lng": 114.1803857750001,
+      "z": 4.80000000000291,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 325909429,
+          "name": "南座 South Block",
+          "building": "civic"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 270,
+      "lat": 22.27819080300003,
+      "lng": 114.180580985,
+      "z": 7.299100000003818,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 325909429,
+          "name": "南座 South Block",
+          "building": "civic"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 306,
+      "lat": 22.278436734000024,
+      "lng": 114.18166140400001,
+      "z": 4.8070000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 26469269,
+          "name": "時代廣場 Times Square",
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 312,
+      "lat": 22.278285932000074,
+      "lng": 114.18172763900009,
+      "z": -3.8000000000029104,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 26469269,
+          "name": "時代廣場 Times Square",
+          "building": "yes"
+        },
+        {
+          "id": 199045544,
+          "name": "二座 Tower Two",
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 318,
+      "lat": 22.278532247000044,
+      "lng": 114.18245893800008,
+      "z": -3.8000000000029104,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 26469269,
+          "name": "時代廣場 Times Square",
+          "building": "yes"
+        },
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 324,
+      "lat": 22.27863008500003,
+      "lng": 114.18260257500003,
+      "z": -3.8000000000029104,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 26469269,
+          "name": "時代廣場 Times Square",
+          "building": "yes"
+        },
+        {
+          "id": 199045545,
+          "name": "一座 Tower One",
+          "building": "yes"
+        },
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 330,
+      "lat": 22.278568790000065,
+      "lng": 114.1825844760001,
+      "z": -3.8000000000029104,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 26469269,
+          "name": "時代廣場 Times Square",
+          "building": "yes"
+        },
+        {
+          "id": 199045545,
+          "name": "一座 Tower One",
+          "building": "yes"
+        },
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_lee_gardens",
+      "index": 336,
+      "lat": 22.278394436000042,
+      "lng": 114.18251934400007,
+      "z": 4.929999999993015,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫二層",
+          "堅拿道天橋",
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站A3出口地面",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂",
+          "鵝頸街市（南座）一樓"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 26469269,
+          "name": "時代廣場 Times Square",
+          "building": "yes"
+        },
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 30,
+      "lat": 22.279905704000043,
+      "lng": 114.18374514300001,
+      "z": 4.012000000002445,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 755914808,
+          "name": "希慎廣場 Hysan Place",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 36,
+      "lat": 22.27975562100005,
+      "lng": 114.18380436200005,
+      "z": -0.7599999999947613,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 755914808,
+          "name": "希慎廣場 Hysan Place",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 48,
+      "lat": 22.279920530000027,
+      "lng": 114.18416062000006,
+      "z": 1.4109999999927823,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 295102653,
+          "name": null,
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 54,
+      "lat": 22.279938610000045,
+      "lng": 114.18418379000002,
+      "z": 1.4109999999927823,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 295102653,
+          "name": null,
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 60,
+      "lat": 22.27998898000004,
+      "lng": 114.18435073,
+      "z": -8.64999999999418,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 295102653,
+          "name": null,
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 66,
+      "lat": 22.280316200000073,
+      "lng": 114.18433711000011,
+      "z": -8.64999999999418,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        },
+        {
+          "id": 294141091,
+          "name": "東角中心 East Point Centre",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 72,
+      "lat": 22.280345440000076,
+      "lng": 114.18443183000011,
+      "z": -8.64999999999418,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        },
+        {
+          "id": 294141091,
+          "name": "東角中心 East Point Centre",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 78,
+      "lat": 22.280360940000037,
+      "lng": 114.18469747000006,
+      "z": -8.64999999999418,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        },
+        {
+          "id": 294141091,
+          "name": "東角中心 East Point Centre",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 84,
+      "lat": 22.280492510000045,
+      "lng": 114.18468942000004,
+      "z": -8.64999999999418,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        },
+        {
+          "id": 294141091,
+          "name": "東角中心 East Point Centre",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 90,
+      "lat": 22.280547480000052,
+      "lng": 114.18437125000003,
+      "z": 0.375,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        },
+        {
+          "id": 294141091,
+          "name": "東角中心 East Point Centre",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 96,
+      "lat": 22.280516600000055,
+      "lng": 114.18432083000005,
+      "z": 0.375,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        },
+        {
+          "id": 294141091,
+          "name": "東角中心 East Point Centre",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 102,
+      "lat": 22.280452998000044,
+      "lng": 114.18435471100008,
+      "z": 0.7350000000005821,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        },
+        {
+          "id": 294141091,
+          "name": "東角中心 East Point Centre",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 108,
+      "lat": 22.280376885000067,
+      "lng": 114.18460598400009,
+      "z": 4.072000000000116,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        },
+        {
+          "id": 294141091,
+          "name": "東角中心 East Point Centre",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 114,
+      "lat": 22.280295720000026,
+      "lng": 114.1847764370001,
+      "z": 4.049700000003213,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 120,
+      "lat": 22.28019400200003,
+      "lng": 114.1849499010001,
+      "z": 4.064100000003236,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_lee_gardens_to_causeway_bay",
+      "index": 122,
+      "lat": 22.280195544000037,
+      "lng": 114.1849980080001,
+      "z": 3.9591999999975087,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "地下",
+          "地庫一層",
+          "銅鑼灣鐵路站D3出口",
+          "銅鑼灣鐵路站D3及D4出口地庫",
+          "銅鑼灣鐵路站F2出口",
+          "銅鑼灣鐵路站F2出口地庫",
+          "銅鑼灣鐵路站大堂(東面)"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248971549,
+          "name": "銅鑼灣 Causeway Bay",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 0,
+      "lat": 22.281902374000026,
+      "lng": 114.15820061300008,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 6,
+      "lat": 22.281965910000054,
+      "lng": 114.15801821000002,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 12,
+      "lat": 22.281827650000025,
+      "lng": 114.15786861000004,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 18,
+      "lat": 22.281811100000027,
+      "lng": 114.1578110700001,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 24,
+      "lat": 22.281768460000023,
+      "lng": 114.15777069,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 30,
+      "lat": 22.281337660000077,
+      "lng": 114.15807101900009,
+      "z": 0.16000000000349246,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 36,
+      "lat": 22.281219994000026,
+      "lng": 114.15789692800001,
+      "z": 3.7449999999953434,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 42,
+      "lat": 22.28090830700006,
+      "lng": 114.15786991700008,
+      "z": 3.7449999999953434,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 48,
+      "lat": 22.280853984000032,
+      "lng": 114.15779160700004,
+      "z": 5.5019999999931315,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 54,
+      "lat": 22.280774816000076,
+      "lng": 114.15786540600004,
+      "z": 5.5019999999931315,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 60,
+      "lat": 22.28093715500006,
+      "lng": 114.15791119900007,
+      "z": 15.55000000000291,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 66,
+      "lat": 22.28127522500006,
+      "lng": 114.15753365500007,
+      "z": 15.0,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1270638646,
+          "name": "中建大廈 Central Building",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 72,
+      "lat": 22.281313803000046,
+      "lng": 114.15746854500003,
+      "z": 17.55000000000291,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1270638646,
+          "name": "中建大廈 Central Building",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 78,
+      "lat": 22.28116288800004,
+      "lng": 114.15716674800001,
+      "z": 17.55000000000291,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1270638646,
+          "name": "中建大廈 Central Building",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 84,
+      "lat": 22.281058250000058,
+      "lng": 114.15670474100011,
+      "z": 16.880000000004657,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 233137283,
+          "name": "中匯大廈 Central Tower",
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_fumi",
+      "index": 90,
+      "lat": 22.28119188200003,
+      "lng": 114.15660442400008,
+      "z": 10.616399999998976,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 233137283,
+          "name": "中匯大廈 Central Tower",
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 30,
+      "lat": 22.28115851700005,
+      "lng": 114.15661786900012,
+      "z": 10.339999999996508,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 233137283,
+          "name": "中匯大廈 Central Tower",
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 36,
+      "lat": 22.28103442300005,
+      "lng": 114.15699022100011,
+      "z": 17.409799999993993,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 233137283,
+          "name": "中匯大廈 Central Tower",
+          "building": "yes"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 42,
+      "lat": 22.28123348500003,
+      "lng": 114.15735507900001,
+      "z": 17.55000000000291,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1270638646,
+          "name": "中建大廈 Central Building",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 48,
+      "lat": 22.281270328000062,
+      "lng": 114.15751992800006,
+      "z": 16.0,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 1270638646,
+          "name": "中建大廈 Central Building",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 54,
+      "lat": 22.281239478000032,
+      "lng": 114.15766869200002,
+      "z": 15.55000000000291,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 60,
+      "lat": 22.28072960700007,
+      "lng": 114.15791616700005,
+      "z": 15.55000000000291,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        },
+        {
+          "id": 107302749,
+          "name": "約克大廈 York House",
+          "building": "office"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 66,
+      "lat": 22.280853984000032,
+      "lng": 114.15779160700004,
+      "z": 5.501900000002934,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 72,
+      "lat": 22.28090830700006,
+      "lng": 114.15786991700008,
+      "z": 3.7449999999953434,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 78,
+      "lat": 22.281219994000026,
+      "lng": 114.15789692800001,
+      "z": 3.7449999999953434,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 84,
+      "lat": 22.281337660000077,
+      "lng": 114.15807101900009,
+      "z": 0.16000000000349246,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 90,
+      "lat": 22.281768460000023,
+      "lng": 114.15777069,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293794,
+          "name": "置地廣塲中庭 LANDMARK ATRIUM",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 96,
+      "lat": 22.281811100000027,
+      "lng": 114.1578110700001,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 102,
+      "lat": 22.281827650000025,
+      "lng": 114.15786861000004,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 108,
+      "lat": 22.281965910000054,
+      "lng": 114.15801821000002,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_fumi_to_central",
+      "index": 114,
+      "lat": 22.281902374000026,
+      "lng": 114.15820061300008,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中建大廈二樓",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地庫一層",
+          "天橋",
+          "皇后大道中天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 0,
+      "lat": 22.277103530000034,
+      "lng": 114.17319960800012,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 6,
+      "lat": 22.277167260000056,
+      "lng": 114.17323221000004,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 12,
+      "lat": 22.27731957000003,
+      "lng": 114.17320585000004,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 18,
+      "lat": 22.277296130000025,
+      "lng": 114.17298889000006,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 24,
+      "lat": 22.277284890000033,
+      "lng": 114.17288479000001,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 30,
+      "lat": 22.277248360000044,
+      "lng": 114.17284513000004,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 36,
+      "lat": 22.27723130000004,
+      "lng": 114.17266916000005,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 48,
+      "lat": 22.276568160000068,
+      "lng": 114.1725160100001,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 54,
+      "lat": 22.27632722000004,
+      "lng": 114.17238663,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 742775146,
+          "name": null,
+          "building": "podium"
+        },
+        {
+          "id": 742775157,
+          "name": "第1座 Tower 1",
+          "building": "apartments"
+        }
+      ]
+    },
+    {
+      "legId": "walk_wan_chai_to_leetung",
+      "index": 60,
+      "lat": 22.276173394000068,
+      "lng": 114.17231331400001,
+      "z": 0.7250000000058208,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 742775146,
+          "name": null,
+          "building": "podium"
+        },
+        {
+          "id": 742775157,
+          "name": "第1座 Tower 1",
+          "building": "apartments"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 54,
+      "lat": 22.27608235100007,
+      "lng": 114.17224224000006,
+      "z": 0.7250000000058208,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 742775146,
+          "name": null,
+          "building": "podium"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 60,
+      "lat": 22.276307061000068,
+      "lng": 114.17236514100011,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 742775146,
+          "name": null,
+          "building": "podium"
+        },
+        {
+          "id": 742775157,
+          "name": "第1座 Tower 1",
+          "building": "apartments"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 66,
+      "lat": 22.27645760000007,
+      "lng": 114.17246273,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 72,
+      "lat": 22.27679315000006,
+      "lng": 114.17262445000006,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 78,
+      "lat": 22.27717810000007,
+      "lng": 114.17260035000004,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 84,
+      "lat": 22.277245850000043,
+      "lng": 114.17281925000009,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 90,
+      "lat": 22.27725214000003,
+      "lng": 114.17288409000003,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148858987,
+          "name": "修頓中心 Southorn Centre",
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 96,
+      "lat": 22.277294190000077,
+      "lng": 114.17297086000008,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 102,
+      "lat": 22.27730542000006,
+      "lng": 114.17307487000005,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 108,
+      "lat": 22.277214120000053,
+      "lng": 114.17321899000001,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 114,
+      "lat": 22.27711621000003,
+      "lng": 114.1731865800001,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_leetung_to_wan_chai",
+      "index": 116,
+      "lat": 22.277103530000034,
+      "lng": 114.17319960800012,
+      "z": -1.2749999999941792,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "廈門街平台",
+          "廈門街平台斜道",
+          "灣仔鐵路站D出口",
+          "灣仔鐵路站大堂"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 148859005,
+          "name": null,
+          "building": "yes"
+        },
+        {
+          "id": 248963932,
+          "name": "灣仔 Wan Chai",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 0,
+      "lat": 22.281902374000026,
+      "lng": 114.15820061300008,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 6,
+      "lat": 22.281870000000026,
+      "lng": 114.15832613000009,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 12,
+      "lat": 22.281847450000043,
+      "lng": 114.1584124200001,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 18,
+      "lat": 22.28183604000003,
+      "lng": 114.15845521000006,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 24,
+      "lat": 22.281822740000052,
+      "lng": 114.1585051400001,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 30,
+      "lat": 22.281755890000056,
+      "lng": 114.15870187000007,
+      "z": -1.320000000006985,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 36,
+      "lat": 22.281573501000025,
+      "lng": 114.15859470700002,
+      "z": -1.1999999999970896,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293759,
+          "name": "歷山大廈 Alexandra House",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 42,
+      "lat": 22.281580895000047,
+      "lng": 114.15856416000008,
+      "z": 10.326000000000931,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293759,
+          "name": "歷山大廈 Alexandra House",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 48,
+      "lat": 22.281453501000044,
+      "lng": 114.15866712800005,
+      "z": 10.123000000006869,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293759,
+          "name": "歷山大廈 Alexandra House",
+          "building": "commercial"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 54,
+      "lat": 22.28118669500003,
+      "lng": 114.15891806200011,
+      "z": 13.480999999999767,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293788,
+          "name": "置地太子 LANDMARK PRINCE'S",
+          "building": "retail"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 60,
+      "lat": 22.28140131200007,
+      "lng": 114.15917513900001,
+      "z": 13.480999999999767,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293788,
+          "name": "置地太子 LANDMARK PRINCE'S",
+          "building": "retail"
+        },
+        {
+          "id": 107324768,
+          "name": "太子大廈 Prince's Building",
+          "building": "office"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 66,
+      "lat": 22.28128877000006,
+      "lng": 114.15919984300001,
+      "z": 8.331999999994878,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293788,
+          "name": "置地太子 LANDMARK PRINCE'S",
+          "building": "retail"
+        },
+        {
+          "id": 107324768,
+          "name": "太子大廈 Prince's Building",
+          "building": "office"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 72,
+      "lat": 22.281432471000073,
+      "lng": 114.15924268100002,
+      "z": 3.8439999999973224,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 42293788,
+          "name": "置地太子 LANDMARK PRINCE'S",
+          "building": "retail"
+        },
+        {
+          "id": 107324768,
+          "name": "太子大廈 Prince's Building",
+          "building": "office"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 78,
+      "lat": 22.281473238000046,
+      "lng": 114.15960561400004,
+      "z": 3.9407000000064727,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    },
+    {
+      "legId": "walk_central_to_statue_square",
+      "index": 84,
+      "lat": 22.281604342000037,
+      "lng": 114.15965276700001,
+      "z": 4.092000000004191,
+      "context": {
+        "indoorOrGradeSeparatedHints": [
+          "一樓",
+          "中環鐵路站H出口",
+          "中環鐵路站大堂",
+          "二樓",
+          "地下",
+          "地下一層",
+          "干諾道中隧道",
+          "歷山大廈一樓",
+          "雪廠街天橋"
+        ],
+        "hasIndoorOrGradeSeparatedHint": true
+      },
+      "buildings": [
+        {
+          "id": 248794172,
+          "name": "中環 Central",
+          "building": "train_station"
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "OSM building coverage and indoor access tags are incomplete.",
+    "A hit can represent a mapped indoor passage or grade-separated connection. Legs with indoorOrGradeSeparatedHints are expected to overlap some building footprints and still require visual review.",
+    "No public API key is used. Public OSM responses are stored locally as an audit result only."
+  ]
+}

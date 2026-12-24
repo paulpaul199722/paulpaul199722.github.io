@@ -3,3 +3,7 @@ level=/Game/Cinematics/ChristmasEveRoute
 sequence=/Game/Cinematics/HKChristmasEve
 config=/Game/Cinematics/HKChristmasEve_Render
 frames=0-240 @ 24fps
+route_json=/Users/paul/Dev/paulpaul199722.github.io/2026xmas/assets/hk-route.json
+route_source_status=loaded
+route_segments=14
+route_coordinate_system=WGS84 lon,lat,z -> HK local UE cm

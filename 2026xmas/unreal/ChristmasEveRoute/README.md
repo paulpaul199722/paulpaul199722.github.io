@@ -16,10 +16,11 @@ This folder is the desktop rendering source for `/2026xmas/`.
 - `Content/Cinematics/HKChristmasEve_Render.uasset` is the 1280×720 PNG Movie Render Queue preset.
 - `assets/christmas-eve-cinematic.mp4` is encoded from the 240 UE-rendered frames and is loaded on desktop for intro and finale playback.
 - The browser loads `assets/hk-landmarks.opt.glb` through Three.js on desktop and mobile. The MP4 is hidden below 960px and with reduced motion enabled.
+- `assets/hk-route.json` is the shared, key-free WGS84 route contract. Each walk or MTR segment is converted into an editor-visible `SplineComponent` with WGS84 longitude/latitude/Z mapped to local Unreal centimetres. The same file is consumed by the web page.
 
 ## Rebuild and render
 
-Run the Unreal Python commandlet with `tools/build_unreal_cinematic.py`, then launch the project with `HKMoviePipelineExecutor` and encode `Rendered/HKChristmasEve.%04d.png` at 24fps with FFmpeg. The checked-in `build-manifest.txt` records the Unreal asset paths and frame range.
+Run the Unreal Python commandlet with `tools/build_unreal_cinematic.py`, then launch the project with `HKMoviePipelineExecutor` and encode `Rendered/HKChristmasEve.%04d.png` at 24fps with FFmpeg. The checked-in `build-manifest.txt` records the Unreal asset paths, frame range, route JSON source and generated spline count. If the route file is unavailable, the build reports `route_source_status=missing` and keeps the older camera fallback without inventing a straight-line pedestrian route.
 
 ## Route anchors
 

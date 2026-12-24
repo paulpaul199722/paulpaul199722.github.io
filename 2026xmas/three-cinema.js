@@ -1,6 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
-import { GLTFLoader } from "https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js?external=three";
-import { MeshoptDecoder } from "https://esm.sh/three@0.170.0/examples/jsm/libs/meshopt_decoder.module.js?external=three";
+import { GLTFLoader } from "https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js?bundle";
+import { MeshoptDecoder } from "https://esm.sh/three@0.170.0/examples/jsm/libs/meshopt_decoder.module.js?bundle";
 
 const METERS_PER_LAT = 111320;
 
@@ -25,12 +25,12 @@ function toLngLat([lat, lng]) {
 }
 
 function localPosition(coords, origin) {
-  const [lat, lng] = coords;
+  const [lat, lng, elevation = 0] = coords;
   const [originLat, originLng] = origin;
   const cosLat = Math.cos(((lat + originLat) * 0.5 * Math.PI) / 180);
   return new THREE.Vector3(
     (lng - originLng) * METERS_PER_LAT * cosLat,
-    0,
+    Number.isFinite(Number(elevation)) ? Number(elevation) : 0,
     (lat - originLat) * METERS_PER_LAT
   );
 }
@@ -186,51 +186,59 @@ function addLandmark(root, coords, origin, kind) {
 }
 
 function addRoute(root, routeLegs, origin) {
-  const points = [];
-  const seen = new Set();
-  routeLegs.forEach((leg) => {
-    leg.coords.forEach((coord) => {
-      const key = `${coord[0].toFixed(6)}:${coord[1].toFixed(6)}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      const point = localPosition(coord, origin);
-      point.y = 1.2;
-      points.push(point);
-    });
-  });
-  if (points.length < 2) return;
-
-  const curve = new THREE.CatmullRomCurve3(points, false, "centripetal", 0.16);
-  const tube = new THREE.Mesh(
-    new THREE.TubeGeometry(curve, Math.min(180, points.length * 9), 0.22, 5, false),
-    makeStandardMaterial(0xe6c585, {
+  const materials = {
+    walk: makeStandardMaterial(0xe6c585, {
       emissive: 0x8a5425,
       emissiveIntensity: 0.9,
       roughness: 0.38,
       metalness: 0.24,
-    })
-  );
-  root.add(tube);
-
-  const routeNodes = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.36, 8, 6),
-    makeStandardMaterial(0x72c8d4, {
+    }),
+    mtr: makeStandardMaterial(0x72c8d4, {
       emissive: 0x217a87,
-      emissiveIntensity: 1.5,
+      emissiveIntensity: 1.25,
       roughness: 0.32,
       metalness: 0.35,
+      transparent: true,
+      opacity: 0.86,
     }),
-    points.length
-  );
-  const nodeTransform = new THREE.Object3D();
-  points.forEach((point, index) => {
-    nodeTransform.position.copy(point);
-    nodeTransform.position.y += 0.55;
-    nodeTransform.updateMatrix();
-    routeNodes.setMatrixAt(index, nodeTransform.matrix);
-  });
-  routeNodes.instanceMatrix.needsUpdate = true;
-  root.add(routeNodes);
+  };
+  const nodeMaterials = {
+    walk: makeStandardMaterial(0xffe6a6, { emissive: 0xc67525, emissiveIntensity: 1.7, roughness: 0.36, metalness: 0.22 }),
+    mtr: makeStandardMaterial(0x9be6ee, { emissive: 0x217a87, emissiveIntensity: 1.8, roughness: 0.28, metalness: 0.35 }),
+  };
+
+  for (const leg of routeLegs) {
+    if (!Array.isArray(leg.coords) || leg.coords.length < 2) continue;
+    const points = leg.coords.map((coord) => {
+      const point = localPosition(coord, origin);
+      // Route JSON carries official walking Z and intentionally schematic MTR Z.
+      // Keep both values unchanged so the web scene and UE spline share the same
+      // vertical contract. Node markers receive a small visual lift below.
+      return point;
+    });
+    const curve = new THREE.CatmullRomCurve3(points, false, "centripetal", 0.12);
+    const tube = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, Math.min(160, Math.max(24, points.length * 2)), leg.mode === "mtr" ? 0.17 : 0.2, 5, false),
+      materials[leg.mode] || materials.walk
+    );
+    tube.name = `route-${leg.mode}-${leg.id}`;
+    root.add(tube);
+
+    const nodeGeometry = new THREE.SphereGeometry(leg.mode === "mtr" ? 0.24 : 0.3, 7, 5);
+    const routeNodes = new THREE.InstancedMesh(nodeGeometry, nodeMaterials[leg.mode] || nodeMaterials.walk, Math.min(points.length, 80));
+    const transform = new THREE.Object3D();
+    const stride = Math.max(1, Math.ceil(points.length / 80));
+    let index = 0;
+    for (let i = 0; i < points.length && index < 80; i += stride) {
+      transform.position.copy(points[i]);
+      transform.position.y += 0.45;
+      transform.updateMatrix();
+      routeNodes.setMatrixAt(index++, transform.matrix);
+    }
+    routeNodes.count = index;
+    routeNodes.instanceMatrix.needsUpdate = true;
+    root.add(routeNodes);
+  }
 }
 
 function addMover(root) {
