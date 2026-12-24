@@ -357,7 +357,10 @@
       const controller = scene.screenSpaceCameraController;
       controller.minimumZoomDistance = 14;
       controller.maximumZoomDistance = 18000;
-      controller.enableCollisionDetection = false;
+      // Let Cesium keep the chase camera outside loaded Open3Dhk geometry.
+      // This is especially important in the Central/Wan Chai canyon blocks,
+      // where a fixed 15–40m tracking offset can otherwise enter a facade.
+      controller.enableCollisionDetection = true;
 
       // Mount watermark-free Esri imagery layers
       const darkProvider = new Cesium.UrlTemplateImageryProvider({
@@ -596,6 +599,7 @@
             cullRequestsWhileMovingMultiplier: 40.0,
             cullWithChildrenBounds: true,
             progressiveResolutionHeightFraction: 0.4,
+            enableCollision: true,
             customShader: this.customShaderEnabled ? this.tilesetShader : undefined,
           }
         : {
@@ -613,6 +617,7 @@
             cullRequestsWhileMovingMultiplier: 60.0,
             cullWithChildrenBounds: true,
             progressiveResolutionHeightFraction: 0.5,
+            enableCollision: true,
             customShader: this.customShaderEnabled ? this.tilesetShader : undefined,
           };
 

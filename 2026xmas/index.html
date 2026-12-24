@@ -3372,16 +3372,18 @@
           updateCameraButtonsUI();
           cesiumEngine.flyToFocusPlaces(coordsList, {
             bearing: item.bearing ?? place.bearing ?? 196,
-            pitchDeg: -35,
+            pitchDeg: -38,
             duration: 1.05
           });
         } else {
           flyToStreetscape(focusCoord, {
             bearing: item.bearing ?? place.bearing ?? 200,
             groundHkpd: place.elevationHkpd ?? 5.0,
-            rangeM: item.id === 8 ? 92 : 78,
-            heightM: item.id === 8 ? 48 : 38,
-            pitchDeg: -27,
+            // Dense Central/Wan Chai blocks need a wider, higher establishing
+            // view. Playback still uses the separate 15–40m chase camera.
+            rangeM: item.id === 8 ? 108 : 118,
+            heightM: item.id === 8 ? 58 : 64,
+            pitchDeg: -34,
             duration: 1.0
           });
         }
