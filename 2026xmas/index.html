@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@500;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css" crossorigin="">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.124.0/Build/Cesium/Widgets/widgets.css" crossorigin="">
 
   <style>
     :root {
@@ -430,8 +430,34 @@
       isolation: isolate;
     }
 
-    #map .maplibregl-canvas {
+    #map .cesium-viewer,
+    #map .cesium-viewer-cesiumWidgetContainer,
+    #map .cesium-widget,
+    #map .cesium-widget canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
       outline: none;
+    }
+
+    #map .cesium-viewer-bottom,
+    #map .cesium-credit-lightbox-overlay {
+      display: none !important;
+    }
+
+    .cesium-overlay-layer {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    #cesium-markers {
+      z-index: 16;
+    }
+
+    #cesium-popup-layer {
+      z-index: 36;
     }
 
     .map-scrim {
@@ -546,15 +572,15 @@
       display: inline-flex;
       align-items: center;
       min-height: 30px;
-      max-width: 190px;
+      max-width: 240px;
       padding: 0 9px;
       border: 1px solid rgba(230, 197, 133, 0.24);
       border-radius: 7px;
-      background: rgba(25, 13, 18, 0.74);
+      background: rgba(25, 13, 18, 0.78);
       color: var(--brass-bright);
-      font-size: 10px;
+      font-size: 11.5px;
       font-weight: 700;
-      letter-spacing: 0.035em;
+      letter-spacing: 0.025em;
       line-height: 1;
       white-space: nowrap;
       overflow: hidden;
@@ -703,9 +729,12 @@
       right: max(10px, env(safe-area-inset-right, 0px));
       bottom: 4px;
       z-index: 18;
+      max-width: calc(100vw - 20px);
+      overflow: hidden;
+      text-overflow: ellipsis;
       padding: 1px 7px;
       border-radius: 5px;
-      background: rgba(18, 9, 13, 0.72);
+      background: rgba(18, 9, 13, 0.74);
       color: var(--ink-rose-muted);
       font-size: var(--text-xs);
       line-height: 1.35;
@@ -1377,12 +1406,16 @@
       font-weight: 700;
     }
 
-    /* 3D Map HTML Pins: Unstyled outer .marker-host keeps MapLibre's exact absolute transform! */
+    /* 3D Map HTML Pins: Projected cleanly over CesiumJS via postRender */
     .marker-host {
-      display: flex;
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: none;
       align-items: center;
       justify-content: center;
       pointer-events: none;
+      will-change: transform;
     }
 
     .pin-venue-wrap {
@@ -1525,7 +1558,8 @@
       display: none;
     }
     .map-zoom-mid .pin-venue-wrap:not(.is-active) .pin-label.hide-mid-zoom,
-    .map-zoom-mid .pin-mtr:not(.is-active) .pin-label.hide-mid-zoom {
+    .map-zoom-mid .pin-mtr:not(.is-active) .pin-label.hide-mid-zoom,
+    .pin-label.is-collided {
       display: none;
     }
 
@@ -1610,11 +1644,17 @@
       100% { transform: scale(1.45); opacity: 0; }
     }
 
-    /* Gilded Velvet MapLibre Popup */
-    .maplibregl-popup {
+    /* Gilded Velvet Cesium Overlay Popup */
+    .xmas-popup {
+      position: absolute;
+      left: 0;
+      top: 0;
       z-index: 36;
+      pointer-events: auto;
+      will-change: transform;
     }
-    .maplibregl-popup-content {
+    .xmas-popup-content {
+      position: relative;
       background: rgba(25, 13, 18, 0.95);
       -webkit-backdrop-filter: blur(18px) saturate(145%);
       backdrop-filter: blur(18px) saturate(145%);
@@ -1624,33 +1664,46 @@
       box-shadow: var(--shadow-lg);
       padding: var(--s-3) var(--s-4);
       min-width: 210px;
-      max-width: 268px;
+      max-width: min(268px, calc(100vw - 24px));
       font-family: var(--font-sans);
       line-height: 1.48;
     }
-    .maplibregl-popup-anchor-bottom .maplibregl-popup-tip {
-      border-top-color: rgba(25, 13, 18, 0.95);
+    .xmas-popup-tip {
+      position: absolute;
+      left: 50%;
+      bottom: -7px;
+      width: 12px;
+      height: 12px;
+      transform: translateX(-50%) rotate(45deg);
+      background: rgba(25, 13, 18, 0.95);
+      border-right: 1px solid var(--brass-strong);
+      border-bottom: 1px solid var(--brass-strong);
     }
-    .maplibregl-popup-anchor-top .maplibregl-popup-tip {
-      border-bottom-color: rgba(25, 13, 18, 0.95);
+    .xmas-popup.is-below .xmas-popup-tip {
+      bottom: auto;
+      top: -7px;
+      border-right: 0;
+      border-bottom: 0;
+      border-left: 1px solid var(--brass-strong);
+      border-top: 1px solid var(--brass-strong);
     }
-    .maplibregl-popup-anchor-left .maplibregl-popup-tip {
-      border-right-color: rgba(25, 13, 18, 0.95);
-    }
-    .maplibregl-popup-anchor-right .maplibregl-popup-tip {
-      border-left-color: rgba(25, 13, 18, 0.95);
-    }
-    .maplibregl-popup-close-button {
-      color: var(--brass);
+    .xmas-popup-close {
+      position: absolute;
       top: 6px;
       right: 6px;
       width: 28px;
       height: 28px;
-      font-size: 18px;
+      padding: 0;
+      border: 0;
       border-radius: 6px;
+      background: transparent;
+      color: var(--brass);
+      font-size: 18px;
+      line-height: 1;
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      cursor: pointer;
     }
     .popup-time {
       font-family: var(--font-serif);
@@ -1738,7 +1791,7 @@
       .timeline-item.is-selected .ticket:hover { background: var(--surface-ticket-active); }
       .pin-venue-wrap:hover .pin-diamond { transform: rotate(45deg) scale(1.1); }
       .pin-mtr:hover .pin-mtr-dot { transform: scale(1.18); }
-      .maplibregl-popup-close-button:hover { background: var(--brass-soft); }
+      .xmas-popup-close:hover { background: var(--brass-soft); }
     }
 
     /* Desktop Full-Bleed 3D Cinema Canvas + Floating Keepsake Ticket Deck + Floating Brass Player */
@@ -1879,9 +1932,9 @@
       .dock-step-btn { display: none; }
       .seg-btn { padding: 0 7px; }
       .cinema-status {
-        max-width: 126px;
+        max-width: 132px;
         padding: 0 7px;
-        font-size: 9px;
+        font-size: 11px;
       }
     }
 
@@ -1912,7 +1965,7 @@
       .seg-group,
       .map-nav-stack,
       .play-toast,
-      .maplibregl-popup-content {
+      .xmas-popup-content {
         background: #0c1a2a !important;
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
@@ -1948,6 +2001,7 @@
 
     .app-shell { z-index: 1; }
     .workspace { overflow: visible; }
+    body.route-sheet-open .workspace { z-index: 75; }
     .map-pane { border: 0; }
 
     .app-header {
@@ -2146,15 +2200,16 @@
     }
 
     @media (max-width: 390px) {
+      .app-header { padding: 7px 8px; gap: 6px; }
+      .brand { gap: 6px; }
+      .brand-title { font-size: 0.78rem; letter-spacing: 0; }
       .brand-sub { display: none; }
       .status-chip { display: none !important; }
+      .header-actions { gap: 4px; }
       .utility-btn { padding-inline: 7px; }
       .play-btn { padding-inline: 10px; }
     }
   </style>
-  <script type="importmap">
-    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}
-  </script>
 </head>
 <body>
   <a class="skip-link" href="#timeline-pane">跳去行程門票</a>
@@ -2212,6 +2267,8 @@
     <main class="workspace">
       <section class="map-pane" aria-label="平安夜 3D 空中街景互動地圖">
         <div id="map"></div>
+        <div id="cesium-markers" class="cesium-overlay-layer" aria-label="地圖景點標記"></div>
+        <div id="cesium-popup-layer" class="cesium-overlay-layer"></div>
         <div class="map-scrim" aria-hidden="true"></div>
 
         <div id="webgl-fallback" class="webgl-fallback" hidden>
@@ -2224,7 +2281,7 @@
             <button id="basemap-night-btn" class="seg-btn" type="button" aria-pressed="true">午夜 3D</button>
             <button id="basemap-sat-btn" class="seg-btn" type="button" aria-pressed="false">航拍 3D</button>
           </div>
-          <span id="three-cinema-status" class="cinema-status" aria-live="polite">THREE.JS CINEMA · LOADING</span>
+          <span id="three-cinema-status" class="cinema-status" aria-live="polite">OPEN3DHK 實景 3D · 連線中</span>
         </div>
 
         <div class="map-nav-stack" role="group" aria-label="地圖縮放與指南針">
@@ -2281,8 +2338,8 @@
         </div>
 
         <div class="map-credit">
-          <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> ·
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OSM</a> ·
+          © 2026 地政總署 (Lands Department) ·
+          <a href="https://3d.map.gov.hk/" target="_blank" rel="noopener noreferrer">Open3Dhk / CSDI</a> ·
           <a href="https://www.esri.com/" target="_blank" rel="noopener noreferrer">Esri</a>
         </div>
       </section>
@@ -2354,7 +2411,9 @@
     </main>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js" crossorigin=""></script>
+  <script>window.CESIUM_BASE_URL = "https://cdn.jsdelivr.net/npm/cesium@1.124.0/Build/Cesium/";</script>
+  <script src="https://cdn.jsdelivr.net/npm/cesium@1.124.0/Build/Cesium/Cesium.js" crossorigin=""></script>
+  <script src="./cesium-fly.js"></script>
 
   <script>
   (async () => {
@@ -2415,75 +2474,75 @@
       </div>
     `;
 
-    // Venue anchors stay in [lat, lng]. Shared route legs use [lat, lng, elevationMeters].
+    // Venue anchors stay in [lat, lng] with real HKPD street elevations. Shared route legs use [lat, lng, elevationMeters].
     const PLACES = {
       airside: {
         id: "airside", name: "Airside 啟德", short: "Airside",
-        coords: [22.3298, 114.1985], kind: "venue", stepIds: [1, 2],
+        coords: [22.3298, 114.1985], elevationHkpd: 6.0, kind: "venue", stepIds: [1, 2],
         labelPos: "lbl-top", hideLowZoom: false, note: "15:30 集合提醒 · 16:00 出發",
         bearing: 214
       },
       kaitak_mtr: {
         id: "kaitak_mtr", name: "啟德站", short: "啟德站",
-        coords: [22.3286, 114.1943], kind: "mtr", stepIds: [2],
+        coords: [22.3286, 114.1943], elevationHkpd: 5.6, kind: "mtr", stepIds: [2],
         labelPos: "lbl-left", hideLowZoom: true, note: "屯馬綫出發往紅磡",
         bearing: 205
       },
-      sungwongtoi_mtr: { id: "sungwongtoi_mtr", coords: [22.3258, 114.1914], kind: "waypoint" },
-      tokwawan_mtr: { id: "tokwawan_mtr", coords: [22.3172, 114.1878], kind: "waypoint" },
-      homantin_mtr: { id: "homantin_mtr", coords: [22.3092, 114.1831], kind: "waypoint" },
+      sungwongtoi_mtr: { id: "sungwongtoi_mtr", coords: [22.3258, 114.1914], elevationHkpd: 5.0, kind: "waypoint" },
+      tokwawan_mtr: { id: "tokwawan_mtr", coords: [22.3172, 114.1878], elevationHkpd: 5.0, kind: "waypoint" },
+      homantin_mtr: { id: "homantin_mtr", coords: [22.3092, 114.1831], elevationHkpd: 5.0, kind: "waypoint" },
       hunghom_mtr: {
         id: "hunghom_mtr", name: "紅磡站（轉東鐵綫）", short: "紅磡轉車",
-        coords: [22.3031, 114.1815], kind: "transfer", stepIds: [2],
+        coords: [22.3031, 114.1815], elevationHkpd: 5.0, kind: "transfer", stepIds: [2],
         labelPos: "lbl-right", note: "屯馬綫轉東鐵綫過海去會展站",
         bearing: 196
       },
       exhibition_mtr: {
         id: "exhibition_mtr", name: "會展站", short: "會展站",
-        coords: [22.2822, 114.1753], kind: "mtr", stepIds: [2],
+        coords: [22.2822, 114.1753], elevationHkpd: 4.0, kind: "mtr", stepIds: [2],
         labelPos: "lbl-top", hideLowZoom: true, note: "落車後步行去灣仔利東街",
         bearing: 196
       },
       leetung: {
         id: "leetung", name: "利東街 灣仔", short: "利東街", shortIcon: "snowTiny",
-        coords: [22.2743, 114.1722], kind: "climax", stepIds: [3, 7],
+        coords: [22.2743, 114.1722], elevationHkpd: 11.0, kind: "climax", stepIds: [3, 7],
         labelPos: "lbl-bottom", hideLowZoom: false, note: "17:00 亮燈影相 · 21:00 飄雪尾場",
         bearing: 38
       },
       leegardens: {
         id: "leegardens", name: "利園區 銅鑼灣", short: "利園區",
-        coords: [22.2786, 114.1847], kind: "venue", stepIds: [4],
+        coords: [22.2786, 114.1847], elevationHkpd: 6.3, kind: "venue", stepIds: [4],
         labelPos: "lbl-right", hideLowZoom: false, note: "18:00 銅鑼灣冬日小鎮燈光騷",
         bearing: 256
       },
       cwb_mtr: {
         id: "cwb_mtr", name: "銅鑼灣站", short: "銅鑼灣站",
-        coords: [22.2802, 114.1849], kind: "mtr", stepIds: [5],
+        coords: [22.2802, 114.1849], elevationHkpd: 4.0, kind: "mtr", stepIds: [5],
         labelPos: "lbl-top", hideLowZoom: true, hideMidZoom: true, note: "港島綫往中環站",
         bearing: 274
       },
       wanchai_mtr: {
         id: "wanchai_mtr", name: "灣仔站", short: "灣仔站",
-        coords: [22.2771, 114.1732], kind: "mtr", stepIds: [7, 8],
+        coords: [22.2771, 114.1732], elevationHkpd: 4.0, kind: "mtr", stepIds: [7, 8],
         labelPos: "lbl-right", hideLowZoom: true, hideMidZoom: true, note: "出入利東街飄雪尾場",
         bearing: 190
       },
-      admiralty_mtr: { id: "admiralty_mtr", coords: [22.2788, 114.1646], kind: "waypoint" },
+      admiralty_mtr: { id: "admiralty_mtr", coords: [22.2788, 114.1646], elevationHkpd: 4.0, kind: "waypoint" },
       central_mtr: {
         id: "central_mtr", name: "中環站", short: "中環站",
-        coords: [22.2819, 114.1582], kind: "mtr", stepIds: [5, 7, 8],
+        coords: [22.2819, 114.1582], elevationHkpd: 4.0, kind: "mtr", stepIds: [5, 7, 8],
         labelPos: "lbl-bottom", hideLowZoom: true, hideMidZoom: true, note: "蘭桂坊及皇后像廣場樞紐",
         bearing: 282
       },
       fumi: {
         id: "fumi", name: "FUMI Izakaya 蘭桂坊", short: "FUMI JOE",
-        coords: [22.2809, 114.1556], kind: "venue", stepIds: [6],
+        coords: [22.2809, 114.1556], elevationHkpd: 20.1, kind: "venue", stepIds: [6],
         labelPos: "lbl-left", hideLowZoom: true, note: "19:00 晚餐 · 入座即落單，20:25 埋單",
         bearing: 36
       },
       statuesquare: {
         id: "statuesquare", name: "皇后像廣場 中環", short: "皇后像廣場",
-        coords: [22.2823, 114.1602], kind: "tree", stepIds: [8],
+        coords: [22.2823, 114.1602], elevationHkpd: 3.6, kind: "tree", stepIds: [8],
         labelPos: "lbl-top", hideLowZoom: false, note: "22 米聖誕樹 · 開到凌晨 1:30",
         bearing: 205
       }
@@ -2609,11 +2668,18 @@
           mappingFailures.push({ index, from, to, mode });
           return fallback;
         }
+        const rawDur = Number(source.durationSec);
+        const travelSec =
+          rawDur > 0
+            ? mode === "mtr"
+              ? Math.min(4.8, Math.max(2.4, rawDur / 80))
+              : Math.min(14.0, Math.max(2.2, rawDur / 2.5))
+            : fallback.travelSec;
         return {
           ...fallback,
           mode,
           coords: source.coords.map((point) => [Number(point[0]), Number(point[1]), Number(point[2] ?? 0)]),
-          travelSec: Number(source.durationSec) > 0 ? Math.max(1, Number(source.durationSec) / 2.5) : fallback.travelSec,
+          travelSec,
           distanceM: Number(source.distanceM) || undefined,
           routeId: source.id || `shared-${index}`,
           routeType: source.routeType || (mode === "mtr" ? "mtr-schematic-undersea" : "official-pedestrian-network"),
@@ -2630,26 +2696,26 @@
     applySharedRouteAsset();
 
     const PLAYBACK_EVENTS = [
-      { type: "dwell", duration: 1.5, stepId: 1, legId: null, pos: PLACES.airside.coords, time: "15:30", label: "出發提醒 · Airside 啟德", mode: "walk", zoom: 16.9, pitch: 67, bearing: 214 },
-      { type: "travel", duration: ROUTE_LEGS[0].travelSec, stepId: 2, legId: 0, time: "16:00", label: "低空飛過啟德去港鐵站", mode: "walk", zoom: 17.0, pitch: 68 },
-      { type: "travel", duration: ROUTE_LEGS[1].travelSec, stepId: 2, legId: 1, time: "16:05", label: "沿屯馬綫飛向紅磡", mode: "mtr", zoom: 15.2, pitch: 64 },
-      { type: "travel", duration: ROUTE_LEGS[2].travelSec, stepId: 2, legId: 2, time: "16:16", label: "飛越維港天際綫 → 會展站", mode: "mtr", zoom: 15.1, pitch: 67 },
-      { type: "travel", duration: ROUTE_LEGS[3].travelSec, stepId: 2, legId: 3, time: "16:23", label: "穿越灣仔街景去利東街", mode: "walk", zoom: 17.1, pitch: 69 },
-      { type: "dwell", duration: 2.1, stepId: 3, legId: 3, pos: PLACES.leetung.coords, time: "16:30–17:45", label: "利東街聖誕燈飾影相（17:00 亮燈）", mode: "walk", zoom: 17.3, pitch: 58, bearing: 38, orbitSweep: 26 },
-      { type: "travel", duration: ROUTE_LEGS[4].travelSec, stepId: 4, legId: 4, time: "17:45", label: "漫步灣仔街景往銅鑼灣利園區", mode: "walk", zoom: 16.9, pitch: 68 },
-      { type: "dwell", duration: 1.9, stepId: 4, legId: 4, pos: PLACES.leegardens.coords, time: "17:45–18:30", label: "銅鑼灣冬日小鎮（18:00 燈光騷）", mode: "walk", zoom: 17.2, pitch: 67, bearing: 256, orbitSweep: 24 },
-      { type: "travel", duration: ROUTE_LEGS[5].travelSec, stepId: 5, legId: 5, time: "18:30", label: "步行去銅鑼灣站", mode: "walk", zoom: 17.0, pitch: 67 },
-      { type: "travel", duration: ROUTE_LEGS[6].travelSec, stepId: 5, legId: 6, time: "18:35", label: "港島綫掠過銅鑼灣至中環高樓", mode: "mtr", zoom: 15.4, pitch: 66 },
-      { type: "travel", duration: ROUTE_LEGS[7].travelSec, stepId: 5, legId: 7, time: "18:48", label: "飛入中環蘭桂坊（唔搭的士）", mode: "walk", zoom: 17.3, pitch: 68 },
-      { type: "dwell", duration: 2.2, stepId: 6, legId: 7, pos: PLACES.fumi.coords, time: "19:00–20:35", label: "FUMI JOE 晚餐（20:25 埋單）", mode: "walk", zoom: 17.5, pitch: 68, bearing: 36, orbitSweep: 28 },
-      { type: "travel", duration: ROUTE_LEGS[8].travelSec, stepId: 7, legId: 8, time: "20:35", label: "步行返中環站", mode: "walk", zoom: 17.1, pitch: 67 },
-      { type: "travel", duration: ROUTE_LEGS[9].travelSec, stepId: 7, legId: 9, time: "20:42", label: "港島綫：中環 → 灣仔站", mode: "mtr", zoom: 15.4, pitch: 65 },
-      { type: "travel", duration: ROUTE_LEGS[10].travelSec, stepId: 7, legId: 10, time: "20:54", label: "轉入利東街迎接飄雪尾場", mode: "walk", zoom: 17.3, pitch: 69 },
-      { type: "dwell", duration: 4.2, stepId: 7, legId: 10, pos: PLACES.leetung.coords, time: "21:00 飄雪尾場", label: "利東街飄雪尾場（全晚重點）", mode: "snow", zoom: 17.3, pitch: 58, bearing: 38, orbitSweep: 48, snowBurst: true },
-      { type: "travel", duration: ROUTE_LEGS[11].travelSec, stepId: 8, legId: 11, time: "21:16", label: "步行返灣仔站", mode: "walk", zoom: 16.9, pitch: 65 },
-      { type: "travel", duration: ROUTE_LEGS[12].travelSec, stepId: 8, legId: 12, time: "21:20", label: "港島綫飛返中環摩天大廈群", mode: "mtr", zoom: 15.5, pitch: 64 },
-      { type: "travel", duration: ROUTE_LEGS[13].travelSec, stepId: 8, legId: 13, time: "21:26", label: "直飛中環皇后像廣場", mode: "walk", zoom: 17.1, pitch: 64 },
-      { type: "dwell", duration: 4.0, stepId: 8, legId: 13, pos: STATUE_SQUARE_TREE_COORDS, time: "21:30–00:30", label: "中環冬日小鎮 · 22 米聖誕樹環繞", mode: "tree", zoom: 17.4, pitch: 62, bearing: 198, orbitSweep: 160 }
+      { type: "dwell", duration: 1.8, stepId: 1, legId: null, pos: [...PLACES.airside.coords, PLACES.airside.elevationHkpd], time: "15:30", label: "出發提醒 · Airside 啟德", mode: "walk", bearing: 214, orbitSweep: 18 },
+      { type: "travel", duration: ROUTE_LEGS[0].travelSec, stepId: 2, legId: 0, time: "16:00", label: "低空飛過啟德去港鐵站", mode: "walk" },
+      { type: "travel", duration: ROUTE_LEGS[1].travelSec, stepId: 2, legId: 1, time: "16:05", label: "沿屯馬綫飛向紅磡", mode: "mtr" },
+      { type: "travel", duration: ROUTE_LEGS[2].travelSec, stepId: 2, legId: 2, time: "16:16", label: "飛越維港天際綫 → 會展站", mode: "mtr" },
+      { type: "travel", duration: ROUTE_LEGS[3].travelSec, stepId: 2, legId: 3, time: "16:23", label: "穿越灣仔街景去利東街", mode: "walk" },
+      { type: "dwell", duration: 2.3, stepId: 3, legId: 3, pos: [...PLACES.leetung.coords, PLACES.leetung.elevationHkpd], time: "16:30–17:45", label: "利東街聖誕燈飾影相（17:00 亮燈）", mode: "walk", bearing: 38, orbitSweep: 28 },
+      { type: "travel", duration: ROUTE_LEGS[4].travelSec, stepId: 4, legId: 4, time: "17:45", label: "漫步灣仔街景往銅鑼灣利園區", mode: "walk" },
+      { type: "dwell", duration: 2.1, stepId: 4, legId: 4, pos: [...PLACES.leegardens.coords, PLACES.leegardens.elevationHkpd], time: "17:45–18:30", label: "銅鑼灣冬日小鎮（18:00 燈光騷）", mode: "walk", bearing: 256, orbitSweep: 26 },
+      { type: "travel", duration: ROUTE_LEGS[5].travelSec, stepId: 5, legId: 5, time: "18:30", label: "步行去銅鑼灣站", mode: "walk" },
+      { type: "travel", duration: ROUTE_LEGS[6].travelSec, stepId: 5, legId: 6, time: "18:35", label: "港島綫掠過銅鑼灣至中環高樓", mode: "mtr" },
+      { type: "travel", duration: ROUTE_LEGS[7].travelSec, stepId: 5, legId: 7, time: "18:48", label: "飛入中環蘭桂坊（唔搭的士）", mode: "walk" },
+      { type: "dwell", duration: 2.4, stepId: 6, legId: 7, pos: [...PLACES.fumi.coords, PLACES.fumi.elevationHkpd], time: "19:00–20:35", label: "FUMI JOE 晚餐（20:25 埋單）", mode: "walk", bearing: 36, orbitSweep: 30 },
+      { type: "travel", duration: ROUTE_LEGS[8].travelSec, stepId: 7, legId: 8, time: "20:35", label: "步行返中環站", mode: "walk" },
+      { type: "travel", duration: ROUTE_LEGS[9].travelSec, stepId: 7, legId: 9, time: "20:42", label: "港島綫：中環 → 灣仔站", mode: "mtr" },
+      { type: "travel", duration: ROUTE_LEGS[10].travelSec, stepId: 7, legId: 10, time: "20:54", label: "轉入利東街迎接飄雪尾場", mode: "walk" },
+      { type: "dwell", duration: 4.4, stepId: 7, legId: 10, pos: [...PLACES.leetung.coords, PLACES.leetung.elevationHkpd], time: "21:00 飄雪尾場", label: "利東街飄雪尾場（全晚重點）", mode: "snow", bearing: 38, orbitSweep: 48, snowBurst: true },
+      { type: "travel", duration: ROUTE_LEGS[11].travelSec, stepId: 8, legId: 11, time: "21:16", label: "步行返灣仔站", mode: "walk" },
+      { type: "travel", duration: ROUTE_LEGS[12].travelSec, stepId: 8, legId: 12, time: "21:20", label: "港島綫飛返中環摩天大廈群", mode: "mtr" },
+      { type: "travel", duration: ROUTE_LEGS[13].travelSec, stepId: 8, legId: 13, time: "21:26", label: "直飛中環皇后像廣場", mode: "walk" },
+      { type: "dwell", duration: 4.5, stepId: 8, legId: 13, pos: [...STATUE_SQUARE_TREE_COORDS, PLACES.statuesquare.elevationHkpd], time: "21:30–00:30", label: "中環冬日小鎮 · 22 米聖誕樹環繞", mode: "tree", bearing: 198, orbitSweep: 145 }
     ];
 
     let totalPlaySec = 0;
@@ -2695,7 +2761,7 @@
     function setRouteSheetOpen(open) {
       document.body.classList.toggle("route-sheet-open", open);
       routeToggleBtn?.setAttribute("aria-expanded", String(open));
-      if (map) requestAnimationFrame(() => map.resize());
+      if (cesiumEngine) requestAnimationFrame(() => cesiumEngine.resize());
     }
 
     function setMapControlsOpen(open) {
@@ -2767,604 +2833,12 @@
     renderTimeline();
 
     // -----------------------------
-    // 3. Procedural 3D Landmark GeoJSON Builders (Pure MapLibre Fill-Extrusion)
-    // -----------------------------
-    const METERS_PER_LAT = 111320;
-    function metersOffset(lat, lng, eastM, northM) {
-      const mPerLng = METERS_PER_LAT * Math.cos((lat * Math.PI) / 180);
-      return [lng + eastM / mPerLng, lat + northM / METERS_PER_LAT];
-    }
-
-    function makePolygonRing(lat, lng, radiusM, sides = 16, rotRad = 0) {
-      const ring = [];
-      for (let i = 0; i < sides; i++) {
-        const a = rotRad + (i / sides) * Math.PI * 2;
-        ring.push(metersOffset(lat, lng, Math.cos(a) * radiusM, Math.sin(a) * radiusM));
-      }
-      ring.push(ring[0]);
-      return [ring];
-    }
-
-    function makeStarRing(lat, lng, outerM, innerM, points = 5, rotRad = Math.PI / 2) {
-      const ring = [];
-      const total = points * 2;
-      for (let i = 0; i < total; i++) {
-        const r = i % 2 === 0 ? outerM : innerM;
-        const a = rotRad + (i / total) * Math.PI * 2;
-        ring.push(metersOffset(lat, lng, Math.cos(a) * r, Math.sin(a) * r));
-      }
-      ring.push(ring[0]);
-      return [ring];
-    }
-
-    function makeOrientedRect(lat, lng, lengthM, widthM, bearingDegVal, offsetAlongM = 0, offsetAcrossM = 0) {
-      const rad = (bearingDegVal * Math.PI) / 180;
-      const sinB = Math.sin(rad);
-      const cosB = Math.cos(rad);
-      const halfL = lengthM * 0.5;
-      const halfW = widthM * 0.5;
-      const corners = [
-        [-halfL, -halfW],
-        [halfL, -halfW],
-        [halfL, halfW],
-        [-halfL, halfW]
-      ];
-      const ring = corners.map(([al, ac]) => {
-        const a = al + offsetAlongM;
-        const c = ac + offsetAcrossM;
-        const east = a * sinB + c * cosB;
-        const north = a * cosB - c * sinB;
-        return metersOffset(lat, lng, east, north);
-      });
-      ring.push(ring[0]);
-      return [ring];
-    }
-
-    function build3DLandmarksGeoJSON() {
-      const features = [];
-
-      // A. 22-Metre Glowing 3D Christmas Tree standing in open Statue Square plaza
-      const [tLat, tLng] = STATUE_SQUARE_TREE_COORDS;
-
-      // Stepped antique stone & brass plaza plinth
-      features.push({
-        type: "Feature",
-        properties: { base: 0, height: 1.6, color: "#193b58" },
-        geometry: { type: "Polygon", coordinates: makePolygonRing(tLat, tLng, 11.2, 16) }
-      });
-      features.push({
-        type: "Feature",
-        properties: { base: 1.6, height: 2.6, color: "#f6dfa8" },
-        geometry: { type: "Polygon", coordinates: makePolygonRing(tLat, tLng, 9.8, 16) }
-      });
-
-      // Cedar trunk
-      features.push({
-        type: "Feature",
-        properties: { base: 2.6, height: 5.2, color: "#244866" },
-        geometry: { type: "Polygon", coordinates: makePolygonRing(tLat, tLng, 1.9, 10) }
-      });
-
-      // 12 lush tapered evergreen pine tiers rising to 22.0m
-      const TIERS = 12;
-      const baseStart = 4.2;
-      const treeTop = 22.0;
-      const tierStep = (treeTop - baseStart) / TIERS;
-      const pinePalette = [
-        "#154032", "#184b3a", "#1c5643", "#20614b",
-        "#256d54", "#2a785d", "#2f8466", "#359070",
-        "#3b9c7a", "#42a884", "#4ab58f", "#54c29a"
-      ];
-
-      for (let i = 0; i < TIERS; i++) {
-        const frac = i / TIERS;
-        const radius = 8.8 * (1 - frac * 0.89);
-        const b = baseStart + i * tierStep;
-        const h = baseStart + (i + 1) * tierStep + 0.12;
-        features.push({
-          type: "Feature",
-          properties: { base: Number(b.toFixed(2)), height: Number(h.toFixed(2)), color: pinePalette[i] },
-          geometry: { type: "Polygon", coordinates: makePolygonRing(tLat, tLng, radius, 16, i * 0.19) }
-        });
-
-        // Glowing golden fairy-light garland ribbons on every 2nd tier
-        if (i % 2 === 0 && i < TIERS - 1) {
-          features.push({
-            type: "Feature",
-            properties: {
-              base: Number((b + 0.32).toFixed(2)),
-              height: Number((b + 0.78).toFixed(2)),
-              color: i % 4 === 0 ? "#f6dfa8" : "#ffeec2"
-            },
-            geometry: { type: "Polygon", coordinates: makePolygonRing(tLat, tLng, radius + 0.24, 16, i * 0.19) }
-          });
-        }
-
-        // Festive ice-blue & champagne bauble clusters around mid tiers
-        if (i >= 1 && i <= 8 && i % 2 === 1) {
-          const baubleR = radius + 0.15;
-          const baubleCount = Math.max(4, 7 - Math.floor(i / 2));
-          for (let k = 0; k < baubleCount; k++) {
-            const ang = (k / baubleCount) * Math.PI * 2 + i * 0.7;
-            const [bLng, bLat] = metersOffset(tLat, tLng, Math.cos(ang) * baubleR, Math.sin(ang) * baubleR);
-            features.push({
-              type: "Feature",
-              properties: {
-                base: Number((b + 0.45).toFixed(2)),
-                height: Number((b + 1.25).toFixed(2)),
-                color: k % 2 === 0 ? "#78b6d6" : "#ffefc2"
-              },
-              geometry: { type: "Polygon", coordinates: makePolygonRing(bLat, bLng, 0.46, 8) }
-            });
-          }
-        }
-      }
-
-      // Radiant 3D Golden Star Finial (22.0m -> 26.8m)
-      features.push({
-        type: "Feature",
-        properties: { base: 21.8, height: 26.8, color: "#fff5cf" },
-        geometry: { type: "Polygon", coordinates: makeStarRing(tLat, tLng, 2.35, 0.96, 5) }
-      });
-
-      // B. Subtle 3D Brass Venue Plinths for Key Stops
-      for (const pid of ["airside", "leegardens", "fumi"]) {
-        const [vLat, vLng] = PLACES[pid].coords;
-        features.push({
-          type: "Feature",
-          properties: { base: 0, height: 2.2, color: "#1d4668" },
-          geometry: { type: "Polygon", coordinates: makePolygonRing(vLat, vLng, 6.2, 6, Math.PI / 6) }
-        });
-        features.push({
-          type: "Feature",
-          properties: { base: 2.2, height: 2.9, color: "#e6c585" },
-          geometry: { type: "Polygon", coordinates: makePolygonRing(vLat, vLng, 4.9, 6, Math.PI / 6) }
-        });
-      }
-
-      return { type: "FeatureCollection", features };
-    }
-
-    function buildLeeTungCanopyGeoJSON() {
-      const features = [];
-      const [ltLat, ltLng] = PLACES.leetung.coords;
-      const aveBearing = 162;
-
-      // Twin festive gateway light pillars framing Lee Tung Avenue entrance
-      for (const side of [-1, 1]) {
-        features.push({
-          type: "Feature",
-          properties: { base: 0, height: 22.0, kind: "arch" },
-          geometry: { type: "Polygon", coordinates: makeOrientedRect(ltLat, ltLng, 2.8, 2.8, aveBearing, -42, side * 6.5) }
-        });
-        features.push({
-          type: "Feature",
-          properties: { base: 0, height: 22.0, kind: "arch" },
-          geometry: { type: "Polygon", coordinates: makeOrientedRect(ltLat, ltLng, 2.8, 2.8, aveBearing, 42, side * 6.5) }
-        });
-      }
-
-      // 7 glowing floating festive lantern / frost archway ribs spanning Lee Tung Avenue canyon
-      for (let i = -3; i <= 3; i++) {
-        const offsetAlong = i * 14.0;
-        features.push({
-          type: "Feature",
-          properties: { base: 14.5, height: 18.2, kind: "arch" },
-          geometry: { type: "Polygon", coordinates: makeOrientedRect(ltLat, ltLng, 3.2, 15.0, aveBearing, offsetAlong, 0) }
-        });
-      }
-      // Glowing overhead lantern spine spanning Lee Tung Avenue
-      features.push({
-        type: "Feature",
-        properties: { base: 15.6, height: 18.4, kind: "spine" },
-        geometry: { type: "Polygon", coordinates: makeOrientedRect(ltLat, ltLng, 94, 3.0, aveBearing, 0, 0) }
-      });
-      // Luminous snow-crystal finial spire rising above Lee Tung Avenue (intensifies during #7 snow climax)
-      features.push({
-        type: "Feature",
-        properties: { base: 18.4, height: 42.0, kind: "beacon" },
-        geometry: { type: "Polygon", coordinates: makeStarRing(ltLat, ltLng, 5.2, 2.1, 6, 0) }
-      });
-
-      return { type: "FeatureCollection", features };
-    }
-
-    function buildGroundGlowGeoJSON() {
-      const [tLat, tLng] = STATUE_SQUARE_TREE_COORDS;
-      const [ltLat, ltLng] = PLACES.leetung.coords;
-      return {
-        type: "FeatureCollection",
-        features: [
-          {
-            type: "Feature",
-            properties: { kind: "tree-halo" },
-            geometry: { type: "Point", coordinates: [tLng, tLat] }
-          },
-          {
-            type: "Feature",
-            properties: { kind: "leetung-halo" },
-            geometry: { type: "Point", coordinates: [ltLng, ltLat] }
-          }
-        ]
-      };
-    }
-
-    function buildRoutesGeoJSON() {
-      return {
-        type: "FeatureCollection",
-        features: ROUTE_LEGS.map((leg) => ({
-          type: "Feature",
-          properties: {
-            id: leg.id,
-            stepId: leg.stepId,
-            mode: leg.mode,
-            routeType: leg.routeType || (leg.mode === "mtr" ? "mtr-schematic-undersea" : "official-pedestrian-network"),
-            source: leg.routeSource || "embedded-itinerary-fallback",
-            distanceM: leg.distanceM || null
-          },
-          geometry: { type: "LineString", coordinates: leg.coords.map(toLngLat) }
-        }))
-      };
-    }
-
-    const EMPTY_FC = { type: "FeatureCollection", features: [] };
-
-    // -----------------------------
-    // 4. Midnight blue, ice and brass HK 3D MapLibre Style
-    // -----------------------------
-    const HK_LABEL_EXPR = [
-      "coalesce",
-      ["get", "name:zh-Hant"],
-      ["get", "name:zh"],
-      ["get", "name"]
-    ];
-
-    const NIGHT_SKY = {
-      "sky-color": "#06101d",
-      "sky-horizon-blend": 0.46,
-      "horizon-color": "#1b3a56",
-      "horizon-fog-blend": 0.78,
-      "fog-color": "#0c1a2a",
-      "fog-ground-blend": 0.84
-    };
-
-    const FROST_SKY = {
-      "sky-color": "#0a1421",
-      "sky-horizon-blend": 0.5,
-      "horizon-color": "#233f5b",
-      "horizon-fog-blend": 0.78,
-      "fog-color": "#142436",
-      "fog-ground-blend": 0.84
-    };
-
-    const SAT_SKY = {
-      "sky-color": "#091323",
-      "sky-horizon-blend": 0.45,
-      "horizon-color": "#2b3e59",
-      "horizon-fog-blend": 0.72,
-      "fog-color": "#152338",
-      "fog-ground-blend": 0.82
-    };
-
-    const NIGHT_BUILDING_COLOR = [
-      "interpolate", ["linear"], ["coalesce", ["get", "render_height"], 16],
-      0, "#102033",
-      24, "#173451",
-      55, "#24506e",
-      105, "#3f6f8f",
-      170, "#6e91a7",
-      250, "#a7b8c4",
-      360, "#d8e4e8"
-    ];
-
-    const SAT_BUILDING_COLOR = [
-      "interpolate", ["linear"], ["coalesce", ["get", "render_height"], 14],
-      0, "#243242",
-      60, "#3b4f66",
-      140, "#647a91",
-      260, "#9c8d7a",
-      380, "#d8bd8d"
-    ];
-
-    function buildMapStyle() {
-      return {
-        version: 8,
-        name: "HK Christmas Eve Midnight Blue 3D",
-        glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
-        sky: NIGHT_SKY,
-        light: {
-          anchor: "viewport",
-          color: "#ffe4be",
-          intensity: 0.62,
-          position: [1.4, 210, 42]
-        },
-        sources: {
-          openmaptiles: {
-            type: "vector",
-            url: "https://tiles.openfreemap.org/planet"
-          },
-          "esri-sat": {
-            type: "raster",
-            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-            tileSize: 256,
-            maxzoom: 18
-          }
-        },
-        layers: [
-          {
-            id: "bg",
-            type: "background",
-            paint: { "background-color": "#08121e" }
-          },
-          {
-            id: "esri-satellite",
-            type: "raster",
-            source: "esri-sat",
-            layout: { visibility: "none" },
-            paint: {
-              "raster-opacity": 1,
-              "raster-brightness-max": 0.92,
-              "raster-contrast": 0.08,
-              "raster-saturation": -0.06
-            }
-          },
-          {
-            id: "landuse-base",
-            type: "fill",
-            source: "openmaptiles",
-            "source-layer": "landuse",
-            paint: {
-              "fill-color": "#0d1b2c",
-              "fill-opacity": 0.85
-            }
-          },
-          {
-            id: "landcover-green",
-            type: "fill",
-            source: "openmaptiles",
-            "source-layer": "landcover",
-            filter: ["match", ["get", "class"], ["wood", "grass"], true, false],
-            paint: {
-              "fill-color": "#14221d",
-              "fill-opacity": 0.85
-            }
-          },
-          {
-            id: "park-fill",
-            type: "fill",
-            source: "openmaptiles",
-            "source-layer": "park",
-            paint: {
-              "fill-color": "#182a22",
-              "fill-opacity": 0.82
-            }
-          },
-          {
-            id: "water-fill",
-            type: "fill",
-            source: "openmaptiles",
-            "source-layer": "water",
-            paint: {
-              "fill-color": "#0c141e",
-              "fill-opacity": 1
-            }
-          },
-          {
-            id: "water-shoreline",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "water",
-            paint: {
-              "line-color": "#34566d",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.7, 16, 1.8],
-              "line-opacity": 0.7
-            }
-          },
-          {
-            id: "road-pedestrian",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "transportation",
-            minzoom: 14,
-            filter: ["match", ["get", "class"], ["path", "service", "track", "pier"], true, false],
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": "#3f6d86",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 14, 1.1, 17, 3.6],
-              "line-opacity": 0.72
-            }
-          },
-          {
-            id: "road-minor-casing",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "transportation",
-            minzoom: 13.5,
-            filter: ["match", ["get", "class"], ["minor", "tertiary"], true, false],
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": "#091625",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 13.5, 2.2, 17, 8.2],
-              "line-opacity": 0.85
-            }
-          },
-          {
-            id: "road-minor",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "transportation",
-            minzoom: 13.5,
-            filter: ["match", ["get", "class"], ["minor", "tertiary"], true, false],
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": "#56798f",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 13.5, 1.2, 17, 5.4],
-              "line-opacity": 0.85
-            }
-          },
-          {
-            id: "road-major-glow",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "transportation",
-            minzoom: 12,
-            filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary"], true, false],
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": "#9dc9dc",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 12, 4, 16, 13],
-              "line-blur": 4,
-              "line-opacity": 0.16
-            }
-          },
-          {
-            id: "road-major-casing",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "transportation",
-            minzoom: 12,
-            filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary"], true, false],
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": "#0b1a2a",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.5, 16, 10.5],
-              "line-opacity": 0.9
-            }
-          },
-          {
-            id: "road-major",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "transportation",
-            minzoom: 12,
-            filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary"], true, false],
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": [
-                "match", ["get", "class"],
-                ["motorway", "trunk"], "#8eb6c8",
-                "#638ea5"
-              ],
-              "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1.5, 16, 6.8],
-              "line-opacity": [
-                "case",
-                ["==", ["get", "brunnel"], "tunnel"], 0.36,
-                0.92
-              ]
-            }
-          },
-          {
-            id: "rail-lines",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "transportation",
-            minzoom: 12,
-            filter: ["match", ["get", "class"], ["rail", "transit"], true, false],
-            paint: {
-              "line-color": "#5ea8b4",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.8, 16, 2],
-              "line-opacity": 0.28
-            }
-          },
-          {
-            id: "building-footprint-edge",
-            type: "line",
-            source: "openmaptiles",
-            "source-layer": "building",
-            minzoom: 14,
-            filter: ["!", ["has", "hide_3d"]],
-            paint: {
-              "line-color": "#9fc8d8",
-              "line-width": 0.75,
-              "line-opacity": 0.16
-            }
-          },
-          {
-            id: "building-3d",
-            type: "fill-extrusion",
-            source: "openmaptiles",
-            "source-layer": "building",
-            minzoom: 12,
-            filter: ["!", ["has", "hide_3d"]],
-            paint: {
-              "fill-extrusion-color": NIGHT_BUILDING_COLOR,
-              "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-              "fill-extrusion-height": [
-                "interpolate", ["linear"], ["zoom"],
-                12, ["*", ["coalesce", ["get", "render_height"], 14], 0.88],
-                13.2, ["coalesce", ["get", "render_height"], 14]
-              ],
-              "fill-extrusion-opacity": 0.94,
-              "fill-extrusion-vertical-gradient": true
-            }
-          },
-          {
-            id: "water-label",
-            type: "symbol",
-            source: "openmaptiles",
-            "source-layer": "water_name",
-            minzoom: 11.5,
-            layout: {
-              "text-field": HK_LABEL_EXPR,
-              "text-font": ["Noto Sans Regular"],
-              "text-size": ["interpolate", ["linear"], ["zoom"], 12, 12, 15, 15],
-              "text-letter-spacing": 0.22
-            },
-            paint: {
-              "text-color": "rgba(230, 197, 133, 0.56)",
-              "text-halo-color": "#0b121b",
-              "text-halo-width": 1.4
-            }
-          },
-          {
-            id: "road-labels",
-            type: "symbol",
-            source: "openmaptiles",
-            "source-layer": "transportation_name",
-            minzoom: 15.2,
-            filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary"], true, false],
-            layout: {
-              "symbol-placement": "line",
-              "text-field": HK_LABEL_EXPR,
-              "text-font": ["Noto Sans Regular"],
-              "text-size": ["interpolate", ["linear"], ["zoom"], 15.2, 11.5, 17.5, 13],
-              "text-max-angle": 25,
-              "symbol-spacing": 580
-            },
-            paint: {
-              "text-color": "rgba(244, 226, 198, 0.84)",
-              "text-halo-color": "#071321",
-              "text-halo-width": 1.6
-            }
-          },
-          {
-            id: "place-labels",
-            type: "symbol",
-            source: "openmaptiles",
-            "source-layer": "place",
-            minzoom: 11.5,
-            maxzoom: 16.2,
-            filter: ["match", ["get", "class"], ["city", "town", "suburb", "quarter", "neighbourhood"], true, false],
-            layout: {
-              "text-field": HK_LABEL_EXPR,
-              "text-font": ["Noto Sans Bold"],
-              "text-size": ["interpolate", ["linear"], ["zoom"], 12, 12, 15, 14],
-              "text-padding": 14
-            },
-            paint: {
-              "text-color": "rgba(247, 239, 226, 0.78)",
-              "text-halo-color": "#14090e",
-              "text-halo-width": 1.8
-            }
-          }
-        ]
-      };
-    }
-
-    // -----------------------------
-    // 5. Initialize MapLibre GL JS 3D Aerial Streetscape
+    // 3. Initialize CesiumJS Open3Dhk 3D Aerial Engine, Markers & Controls
     // -----------------------------
     const mapEl = document.getElementById("map");
+    const markersLayerEl = document.getElementById("cesium-markers");
+    const popupLayerEl = document.getElementById("cesium-popup-layer");
+    const statusBadgeEl = document.getElementById("three-cinema-status");
     const webglFallbackEl = document.getElementById("webgl-fallback");
     const compassNeedleEl = document.getElementById("compass-needle");
     const basemapNightBtn = document.getElementById("basemap-night-btn");
@@ -3376,169 +2850,19 @@
     const zoomOutBtn = document.getElementById("zoom-out-btn");
     const compassBtn = document.getElementById("compass-btn");
 
-    function hasWebGLSupport() {
-      try {
-        const c = document.createElement("canvas");
-        return Boolean(window.WebGLRenderingContext && (c.getContext("webgl2") || c.getContext("webgl")));
-      } catch (_) {
-        return false;
-      }
-    }
-
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let realtimeOpeningStarted = false;
 
-    let map = null;
-    let mapReady = false;
+    let cesiumEngine = null;
+    let cesiumReady = false;
     let basemapMode = "night"; // "night" | "satellite"
     let cameraViewMode = "overview"; // "street" | "overview"
     let isOrbiting = false;
-    let orbitRafId = 0;
-    let orbitDelayTimer = null;
-    let orbitLastTs = 0;
-    let orbitTargetLngLat = toLngLat(STATUE_SQUARE_TREE_COORDS);
-    let activePopup = null;
-    let climaxRippleMarker = null;
     const markerMap = new Map();
     const sharedClickIdx = new Map();
 
-    const allRouteBounds = typeof maplibregl !== "undefined" ? new maplibregl.LngLatBounds() : null;
-    if (allRouteBounds) {
-      for (const leg of ROUTE_LEGS) {
-        for (const c of leg.coords) allRouteBounds.extend(toLngLat(c));
-      }
-    }
-
-    function getCameraPadding() {
-      if (window.innerWidth >= 960) {
-        const drawerOpen = document.body.classList.contains("route-sheet-open");
-        return { left: drawerOpen ? 452 : 36, top: 84, right: 44, bottom: 116 };
-      }
-      return { left: 18, top: 72, right: 18, bottom: 92 };
-    }
-
-    if (typeof maplibregl !== "undefined" && hasWebGLSupport()) {
-      try {
-        map = new maplibregl.Map({
-          container: "map",
-          style: buildMapStyle(),
-          center: [114.1755, 22.296],
-          zoom: 13.4,
-          pitch: 50,
-          bearing: -18,
-          minZoom: 11.5,
-          maxZoom: 19.2,
-          maxPitch: 85,
-          canvasContextAttributes: { antialias: true },
-          attributionControl: false,
-          localIdeographFontFamily: "'PingFang HK', 'Noto Sans TC', 'Hiragino Sans', 'Microsoft JhengHei', sans-serif"
-        });
-      } catch (_) {
-        map = null;
-      }
-    }
-
-    if (!map) {
-      webglFallbackEl.hidden = false;
-    }
-
-    function syncCompassUI() {
-      if (!map || !compassNeedleEl) return;
-      compassNeedleEl.style.transform = `rotate(${-map.getBearing()}deg)`;
-    }
-
-    function updateZoomLabelClass() {
-      if (!map) return;
-      const z = map.getZoom();
-      mapEl.classList.toggle("map-zoom-low", z < 14.1);
-      mapEl.classList.toggle("map-zoom-mid", z >= 14.1 && z < 15.2);
-    }
-
-    function applySkyAtmosphere() {
-      if (!map || !mapReady) return;
-      const targetSky = basemapMode === "satellite"
-        ? SAT_SKY
-        : snowBurstActive
-          ? FROST_SKY
-          : NIGHT_SKY;
-      try {
-        if (typeof map.setSky === "function") map.setSky(targetSky);
-      } catch (_) {}
-      try {
-        if (typeof map.setLight === "function") {
-          map.setLight({
-            anchor: "viewport",
-            color: snowBurstActive && basemapMode === "night" ? "#d4e8ff" : "#ffe0b8",
-            intensity: basemapMode === "satellite" ? 0.42 : snowBurstActive ? 0.54 : 0.5,
-            position: [1.3, 210, 36]
-          });
-        }
-      } catch (_) {}
-    }
-
-    function applyLeeTungCanopyMood(frostActive) {
-      if (!map || !mapReady) return;
-      if (!map.getLayer("leetung-canopy-3d")) return;
-      map.setPaintProperty("leetung-canopy-3d", "fill-extrusion-color", frostActive
-        ? ["match", ["get", "kind"], "beacon", "#e4f4ff", "spine", "#c8e6fb", "#b3dcf8"]
-        : ["match", ["get", "kind"], "beacon", "#ffe7b0", "spine", "#f5dfb0", "#e6c585"]);
-      map.setPaintProperty("leetung-canopy-3d", "fill-extrusion-opacity", frostActive ? 0.96 : 0.86);
-      if (map.getLayer("ground-glow")) {
-        map.setPaintProperty("ground-glow", "circle-color", [
-          "match", ["get", "kind"],
-          "tree-halo", "#f5dfb0",
-          frostActive ? "#b8e1ff" : "#e6c585"
-        ]);
-        map.setPaintProperty("ground-glow", "circle-opacity", [
-          "match", ["get", "kind"],
-          "tree-halo", 0.34,
-          frostActive ? 0.42 : 0.22
-        ]);
-      }
-    }
-
-    function setBasemapMode(mode) {
-      basemapMode = mode;
-      basemapNightBtn.setAttribute("aria-pressed", String(mode === "night"));
-      basemapSatBtn.setAttribute("aria-pressed", String(mode === "satellite"));
-      if (!map || !mapReady) return;
-
-      const isSat = mode === "satellite";
-      map.setLayoutProperty("esri-satellite", "visibility", isSat ? "visible" : "none");
-
-      const nightOnlyFills = [
-        ["landuse-base", 0.85],
-        ["landcover-green", 0.85],
-        ["park-fill", 0.82],
-        ["water-fill", 1]
-      ];
-      for (const [lid, nightOpacity] of nightOnlyFills) {
-        if (map.getLayer(lid)) map.setPaintProperty(lid, "fill-opacity", isSat ? 0 : nightOpacity);
-      }
-
-      const nightRoadLayers = [
-        ["water-shoreline", 0.7],
-        ["road-pedestrian", 0.72],
-        ["road-minor-casing", 0.85],
-        ["road-minor", 0.85],
-        ["road-major-casing", 0.9],
-        ["road-major", 0.92]
-      ];
-      for (const [lid, nightOpacity] of nightRoadLayers) {
-        if (map.getLayer(lid)) {
-          map.setPaintProperty(lid, "line-opacity", isSat ? (lid === "road-major" ? 0.38 : 0.14) : nightOpacity);
-        }
-      }
-
-      if (map.getLayer("building-3d")) {
-        map.setPaintProperty("building-3d", "fill-extrusion-color", isSat ? SAT_BUILDING_COLOR : NIGHT_BUILDING_COLOR);
-        map.setPaintProperty("building-3d", "fill-extrusion-opacity", isSat ? 0.54 : 0.94);
-      }
-      if (map.getLayer("building-footprint-edge")) {
-        map.setPaintProperty("building-footprint-edge", "line-opacity", isSat ? 0.32 : 0.16);
-      }
-
-      applySkyAtmosphere();
+    function syncCompassUI(headingDeg = 0) {
+      if (!compassNeedleEl) return;
+      compassNeedleEl.style.transform = `rotate(${-headingDeg}deg)`;
     }
 
     function updateCameraButtonsUI() {
@@ -3548,262 +2872,26 @@
     }
 
     function stopOrbit() {
-      if (orbitDelayTimer) {
-        clearTimeout(orbitDelayTimer);
-        orbitDelayTimer = null;
-      }
-      if (!isOrbiting) return;
+      if (!isOrbiting && (!cesiumEngine || !cesiumEngine.isOrbiting)) return;
       isOrbiting = false;
-      if (orbitRafId) {
-        cancelAnimationFrame(orbitRafId);
-        orbitRafId = 0;
-      }
+      if (cesiumEngine) cesiumEngine.stopOrbit();
       updateCameraButtonsUI();
     }
 
-    function startOrbitAround(lngLat, zoom = 17.5, pitch = 67) {
-      if (!map || prefersReducedMotion) return;
-      if (isPlaying) pausePlayback();
-      stopOrbit();
-      orbitTargetLngLat = lngLat;
-      isOrbiting = true;
-      cameraViewMode = "street";
-      updateCameraButtonsUI();
-
-      map.easeTo({
-        center: lngLat,
-        zoom,
-        pitch,
-        padding: getCameraPadding(),
-        duration: 650,
-        easing: (t) => 1 - Math.pow(1 - t, 3)
-      });
-
-      orbitDelayTimer = setTimeout(() => {
-        orbitDelayTimer = null;
-        if (!isOrbiting) return;
-        orbitLastTs = 0;
-        const step = (ts) => {
-          if (!isOrbiting || !map) return;
-          const dt = orbitLastTs ? Math.min((ts - orbitLastTs) / 1000, 0.06) : 0.016;
-          orbitLastTs = ts;
-          const nextBearing = normalizeAngle(map.getBearing() + dt * 13.5);
-          map.jumpTo({
-            center: orbitTargetLngLat,
-            bearing: nextBearing,
-            pitch: map.getPitch(),
-            zoom: map.getZoom(),
-            padding: getCameraPadding()
-          });
-          syncCompassUI();
-          orbitRafId = requestAnimationFrame(step);
-        };
-        orbitRafId = requestAnimationFrame(step);
-      }, 660);
-    }
-
-    function mount3DMapLayers() {
-      if (!map || mapReady) return;
-
-      // 1. Ground radial glows under Statue Square tree & Lee Tung Ave
-      map.addSource("ground-glow-src", { type: "geojson", data: buildGroundGlowGeoJSON() });
-      map.addLayer({
-        id: "ground-glow",
-        type: "circle",
-        source: "ground-glow-src",
-        paint: {
-          "circle-radius": ["interpolate", ["exponential", 2], ["zoom"], 13, 12, 16, 42, 18, 120],
-          "circle-color": ["match", ["get", "kind"], "tree-halo", "#f5dfb0", "#e6c585"],
-          "circle-blur": 0.9,
-          "circle-opacity": ["match", ["get", "kind"], "tree-halo", 0.34, 0.22]
-        }
-      }, "building-3d");
-
-      // 2. Glowing Route Ribbons (Walk dashed warm brass + MTR solid luminous verdigris)
-      map.addSource("routes-src", { type: "geojson", data: buildRoutesGeoJSON() });
-
-      map.addLayer({
-        id: "route-mtr-glow",
-        type: "line",
-        source: "routes-src",
-        filter: ["==", ["get", "mode"], "mtr"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": "#72c8d4",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 8, 17, 15],
-          "line-blur": 5,
-          "line-opacity": 0.28
-        }
-      }, "building-3d");
-
-      map.addLayer({
-        id: "route-walk-glow",
-        type: "line",
-        source: "routes-src",
-        filter: ["==", ["get", "mode"], "walk"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": "#e6c585",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 7, 17, 13],
-          "line-blur": 5,
-          "line-opacity": 0.26
-        }
-      }, "building-3d");
-
-      map.addLayer({
-        id: "route-mtr-line",
-        type: "line",
-        source: "routes-src",
-        filter: ["==", ["get", "mode"], "mtr"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": "#72c8d4",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 3.2, 17, 5.4],
-          "line-opacity": 0.92
-        }
-      }, "building-3d");
-
-      map.addLayer({
-        id: "route-walk-line",
-        type: "line",
-        source: "routes-src",
-        filter: ["==", ["get", "mode"], "walk"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": "#e6c585",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.8, 17, 4.4],
-          "line-dasharray": [2.2, 2.2],
-          "line-opacity": 0.94
-        }
-      }, "building-3d");
-
-      // 3. Highlighted Active Leg(s)
-      map.addSource("active-route-src", { type: "geojson", data: EMPTY_FC });
-      map.addLayer({
-        id: "route-active-glow",
-        type: "line",
-        source: "active-route-src",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": ["match", ["get", "mode"], "mtr", "#b8edf4", "#fff0ca"],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 10, 17, 18],
-          "line-blur": 6,
-          "line-opacity": 0.42
-        }
-      }, "building-3d");
-      map.addLayer({
-        id: "route-active-line",
-        type: "line",
-        source: "active-route-src",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": ["match", ["get", "mode"], "mtr", "#c8f4fa", "#fff2cd"],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 4.2, 17, 6.2],
-          "line-opacity": 0.98
-        }
-      }, "building-3d");
-
-      // 4. Animated Flight Trail
-      map.addSource("trail-src", { type: "geojson", data: EMPTY_FC });
-      map.addLayer({
-        id: "route-trail-glow",
-        type: "line",
-        source: "trail-src",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": "#f5dfb0",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 9, 17, 15],
-          "line-blur": 6,
-          "line-opacity": 0.36
-        }
-      }, "building-3d");
-      map.addLayer({
-        id: "route-trail-line",
-        type: "line",
-        source: "trail-src",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": "#fff2cc",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 3.6, 17, 5.4],
-          "line-opacity": 0.98
-        }
-      }, "building-3d");
-
-      // 5. Procedural 3D 22m Statue Square Christmas Tree & Venue Plinths (true depth-sorted with HK buildings!)
-      map.addSource("landmarks-3d-src", { type: "geojson", data: build3DLandmarksGeoJSON() });
-      map.addLayer({
-        id: "landmarks-3d",
-        type: "fill-extrusion",
-        source: "landmarks-3d-src",
-        paint: {
-          "fill-extrusion-color": ["get", "color"],
-          "fill-extrusion-base": ["get", "base"],
-          "fill-extrusion-height": ["get", "height"],
-          "fill-extrusion-opacity": 0.98,
-          "fill-extrusion-vertical-gradient": true
-        }
-      }, "water-label");
-
-      // 6. Lee Tung Ave 3D Floating Lantern / Frost Canopy
-      map.addSource("leetung-canopy-src", { type: "geojson", data: buildLeeTungCanopyGeoJSON() });
-      map.addLayer({
-        id: "leetung-canopy-3d",
-        type: "fill-extrusion",
-        source: "leetung-canopy-src",
-        paint: {
-          "fill-extrusion-color": ["match", ["get", "kind"], "beacon", "#ffe7b0", "spine", "#f5dfb0", "#e6c585"],
-          "fill-extrusion-base": ["get", "base"],
-          "fill-extrusion-height": ["get", "height"],
-          "fill-extrusion-opacity": 0.86,
-          "fill-extrusion-vertical-gradient": false
-        }
-      }, "water-label");
-
-      mapReady = true;
-      window.__xmasThreeContext = {
-        map,
-        places: PLACES,
-        routeLegs: ROUTE_LEGS,
-        treeCoords: STATUE_SQUARE_TREE_COORDS
-      };
-      window.dispatchEvent(new CustomEvent("xmas:map-ready", { detail: window.__xmasThreeContext }));
-      setBasemapMode(basemapMode);
-      applyLeeTungCanopyMood(snowBurstActive);
-      if (selectedStepId !== null) {
-        const curItem = ITINERARY.find((s) => s.id === selectedStepId);
-        if (curItem) highlightLegs(curItem.legIds || []);
-      }
-      window.dispatchEvent(new CustomEvent("xmas:map-ready-for-realtime"));
+    function setBasemapMode(mode) {
+      basemapMode = mode === "satellite" ? "satellite" : "night";
+      basemapNightBtn.setAttribute("aria-pressed", String(basemapMode === "night"));
+      basemapSatBtn.setAttribute("aria-pressed", String(basemapMode === "satellite"));
+      if (cesiumEngine) cesiumEngine.setBasemapMode(basemapMode);
     }
 
     function setClimaxRipple(active) {
-      applySkyAtmosphere();
-      applyLeeTungCanopyMood(active);
-      if (!map) return;
-      if (active) {
-        if (!climaxRippleMarker) {
-          const host = document.createElement("div");
-          host.className = "marker-host";
-          host.style.zIndex = "1";
-          const ring = document.createElement("div");
-          ring.className = "snow-ripple-ring";
-          host.appendChild(ring);
-          climaxRippleMarker = new maplibregl.Marker({
-            element: host,
-            anchor: "center",
-            pitchAlignment: "map"
-          }).setLngLat(toLngLat(PLACES.leetung.coords)).addTo(map);
-          host.removeAttribute("role");
-          host.removeAttribute("tabindex");
-          host.setAttribute("aria-hidden", "true");
-        }
-      } else if (climaxRippleMarker) {
-        climaxRippleMarker.remove();
-        climaxRippleMarker = null;
+      if (cesiumEngine) {
+        cesiumEngine.setSnowMood(active);
+        cesiumEngine.setClimaxRipple(active);
       }
     }
 
-    // Build Venue & MTR HTML Markers (inner button inside unstyled .marker-host)
     function createMarkerElement(place, isActive) {
       const labelPosCls = place.labelPos ? ` ${place.labelPos}` : "";
       const zoomCls = `${place.hideLowZoom ? " hide-low-zoom" : ""}${place.hideMidZoom ? " hide-mid-zoom" : ""}`;
@@ -3867,46 +2955,29 @@
     }
 
     function closeActivePopup() {
-      if (activePopup) {
-        activePopup.remove();
-        activePopup = null;
-      }
+      if (cesiumEngine) cesiumEngine.closePopup();
     }
 
     function openPlacePopup(placeId) {
-      if (!map) return;
+      if (!cesiumEngine) return;
       const entry = markerMap.get(placeId);
       if (!entry) return;
-      closeActivePopup();
-
-      const popup = new maplibregl.Popup({
-        closeButton: true,
-        closeOnClick: true,
-        offset: 22,
-        maxWidth: "268px"
-      })
-        .setLngLat(toLngLat(entry.place.coords))
-        .setHTML(buildPopupHtml(entry.place, selectedStepId))
-        .addTo(map);
-
-      const el = popup.getElement();
-      if (el) {
-        el.querySelectorAll("[data-popup-step]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const sid = Number(btn.getAttribute("data-popup-step"));
-            selectStep(sid, { fromMap: true, fly: true, openPlaceId: entry.place.id, triggerSnow: sid === 7 });
+      cesiumEngine.showPopup(
+        entry.place,
+        buildPopupHtml(entry.place, selectedStepId),
+        (popupEl) => {
+          popupEl.querySelectorAll("[data-popup-step]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const sid = Number(btn.getAttribute("data-popup-step"));
+              selectStep(sid, { fromMap: true, fly: true, openPlaceId: entry.place.id, triggerSnow: sid === 7 });
+            });
           });
-        });
-      }
-
-      popup.on("close", () => {
-        if (activePopup === popup) activePopup = null;
-      });
-      activePopup = popup;
+        }
+      );
     }
 
     function mountMarkers() {
-      if (!map) return;
+      if (!cesiumEngine) return;
       for (const place of Object.values(PLACES)) {
         if (place.kind === "waypoint") continue;
 
@@ -3942,87 +3013,77 @@
           selectStep(chosenId, { fromMap: true, fly: false, openPlaceId: place.id, triggerSnow: chosenId === 7 });
         });
 
-        const marker = new maplibregl.Marker({
-          element: host,
-          anchor: "center",
-          pitchAlignment: "viewport",
-          rotationAlignment: "viewport"
-        }).setLngLat(toLngLat(place.coords)).addTo(map);
-        host.removeAttribute("role");
-        host.removeAttribute("tabindex");
-
-        markerMap.set(place.id, { place, marker, el });
+        cesiumEngine.registerMarker(place, host, el);
+        markerMap.set(place.id, { place, host, el });
       }
     }
 
     function fitOverview(animate = true) {
-      if (!map) return;
+      if (!cesiumEngine) return;
       stopOrbit();
       cameraViewMode = "overview";
       updateCameraButtonsUI();
-
-      const isDesktop = window.innerWidth >= 960;
-      if (isDesktop) {
-        map.easeTo({
-          center: [114.1782, 22.2975],
-          zoom: 13.35,
-          pitch: 56,
-          bearing: -16,
-          padding: getCameraPadding(),
-          duration: animate && !prefersReducedMotion ? 950 : 0
-        });
-      } else if (allRouteBounds) {
-        map.fitBounds(allRouteBounds, {
-          padding: { top: 64, right: 56, bottom: 72, left: 26 },
-          pitch: 52,
-          bearing: -14,
-          maxZoom: 13.1,
-          duration: animate && !prefersReducedMotion ? 950 : 0
-        });
-      }
+      cesiumEngine.fitOverview(animate);
     }
 
     function flyToStreetscape(latLng, opts = {}) {
-      if (!map) return;
-      const isMobile = window.innerWidth < 960;
-      const { zoom = 17.1, pitch = 63, bearing = 200, duration = 950 } = opts;
+      if (!cesiumEngine) return;
       stopOrbit();
       cameraViewMode = "street";
       updateCameraButtonsUI();
-
-      map.flyTo({
-        center: toLngLat(latLng),
-        zoom: isMobile ? Math.min(zoom, 16.6) : zoom,
-        pitch: isMobile ? Math.min(pitch, 58) : pitch,
-        bearing,
-        padding: getCameraPadding(),
-        duration: prefersReducedMotion ? 0 : duration,
-        curve: 1.32,
-        essential: true
-      });
+      cesiumEngine.flyToStreetscape(latLng, opts);
     }
 
-    if (map) {
-      mountMarkers();
-      map.on("style.load", mount3DMapLayers);
-      map.on("zoom", updateZoomLabelClass);
-      map.on("rotate", syncCompassUI);
-      map.on("move", syncCompassUI);
+    function startOrbitAround(latLng, opts = {}) {
+      if (!cesiumEngine || prefersReducedMotion) return;
+      if (isPlaying) pausePlayback();
+      stopOrbit();
+      const started = cesiumEngine.startOrbitAround(latLng, opts);
+      if (started) {
+        isOrbiting = true;
+        cameraViewMode = "street";
+        updateCameraButtonsUI();
+      }
+    }
 
-      const handleUserMapTakeover = (e) => {
-        if (!e || !e.originalEvent) return;
-        stopOrbit();
-        if (isPlaying) {
-          userInteractedDuringPlay = true;
-          followBtn.hidden = false;
+    if (typeof window.XmasCesiumEngine === "function") {
+      cesiumEngine = new window.XmasCesiumEngine({
+        container: mapEl,
+        markersLayerEl,
+        popupLayerEl,
+        statusEl: statusBadgeEl,
+        places: PLACES,
+        treeCoords: STATUE_SQUARE_TREE_COORDS,
+        routeLegs: ROUTE_LEGS,
+        prefersReducedMotion,
+        onCameraChange: ({ headingDeg }) => {
+          syncCompassUI(headingDeg);
+        },
+        onUserInteract: () => {
+          if (isOrbiting) {
+            isOrbiting = false;
+            updateCameraButtonsUI();
+          }
+          if (isPlaying) {
+            userInteractedDuringPlay = true;
+            followBtn.hidden = false;
+          }
+        },
+        onCanvasClick: () => {
+          closeActivePopup();
         }
-      };
-      map.on("dragstart", handleUserMapTakeover);
-      map.on("rotatestart", handleUserMapTakeover);
-      map.on("pitchstart", handleUserMapTakeover);
-      map.on("zoomstart", handleUserMapTakeover);
-      updateZoomLabelClass();
-      syncCompassUI();
+      });
+      cesiumReady = cesiumEngine.init();
+    }
+
+    if (cesiumReady) {
+      mountMarkers();
+      setBasemapMode("night");
+      syncCompassUI(342);
+    } else {
+      cesiumEngine = null;
+      webglFallbackEl.hidden = false;
+      if (statusBadgeEl) statusBadgeEl.textContent = "WebGL 3D 暫未啟用";
     }
 
     basemapNightBtn.addEventListener("click", () => setBasemapMode("night"));
@@ -4045,9 +3106,11 @@
       const place = PLACES[item.placeId];
       const focusCoord = item.id === 8 ? STATUE_SQUARE_TREE_COORDS : place.coords;
       flyToStreetscape(focusCoord, {
-        zoom: item.zoom || 17.1,
-        pitch: item.pitch || 62,
-        bearing: item.bearing ?? place.bearing ?? 200
+        bearing: item.bearing ?? place.bearing ?? 200,
+        groundHkpd: place.elevationHkpd ?? 5.0,
+        rangeM: item.id === 8 ? 90 : 78,
+        heightM: item.id === 8 ? 48 : 38,
+        pitchDeg: -27
       });
     });
 
@@ -4059,25 +3122,31 @@
       const item = ITINERARY.find((s) => s.id === selectedStepId) || ITINERARY[7];
       const place = PLACES[item.placeId];
       const focusCoord = item.id === 8 ? STATUE_SQUARE_TREE_COORDS : place.coords;
-      startOrbitAround(toLngLat(focusCoord), item.id === 8 ? 17.4 : 17.0, 62);
+      startOrbitAround(focusCoord, {
+        groundHkpd: place.elevationHkpd ?? 5.0,
+        rangeM: item.id === 8 ? 92 : 76,
+        heightM: item.id === 8 ? 48 : 40,
+        pitchDeg: -27,
+        startHeadingDeg: item.bearing ?? place.bearing ?? 200
+      });
     });
 
     zoomInBtn.addEventListener("click", () => {
-      if (!map) return;
+      if (!cesiumEngine) return;
       stopOrbit();
-      map.zoomIn({ duration: 240 });
+      cesiumEngine.zoomIn();
     });
 
     zoomOutBtn.addEventListener("click", () => {
-      if (!map) return;
+      if (!cesiumEngine) return;
       stopOrbit();
-      map.zoomOut({ duration: 240 });
+      cesiumEngine.zoomOut();
     });
 
     compassBtn.addEventListener("click", () => {
-      if (!map) return;
+      if (!cesiumEngine) return;
       stopOrbit();
-      map.easeTo({ bearing: 0, duration: 420 });
+      cesiumEngine.resetNorth();
     });
 
     // -----------------------------
@@ -4220,7 +3289,7 @@
 
     window.addEventListener("resize", () => {
       resizeSnowCanvas();
-      if (map) map.resize();
+      if (cesiumEngine) cesiumEngine.resize();
     });
 
     document.addEventListener("visibilitychange", () => {
@@ -4245,32 +3314,8 @@
     }
 
     function highlightLegs(legIds) {
-      if (!map || !mapReady) return;
-      const hasFocus = Array.isArray(legIds) && legIds.length > 0;
-
-      map.setPaintProperty("route-mtr-line", "line-opacity", hasFocus ? 0.24 : 0.92);
-      map.setPaintProperty("route-walk-line", "line-opacity", hasFocus ? 0.24 : 0.94);
-      map.setPaintProperty("route-mtr-glow", "line-opacity", hasFocus ? 0.06 : 0.28);
-      map.setPaintProperty("route-walk-glow", "line-opacity", hasFocus ? 0.06 : 0.26);
-
-      const activeSource = map.getSource("active-route-src");
-      if (!activeSource) return;
-
-      if (!hasFocus) {
-        activeSource.setData(EMPTY_FC);
-        return;
-      }
-
-      activeSource.setData({
-        type: "FeatureCollection",
-        features: ROUTE_LEGS
-          .filter((leg) => legIds.includes(leg.id))
-          .map((leg) => ({
-            type: "Feature",
-            properties: { id: leg.id, mode: leg.mode },
-            geometry: { type: "LineString", coordinates: leg.coords.map(toLngLat) }
-          }))
-      });
+      if (!cesiumEngine) return;
+      cesiumEngine.highlightLegs(legIds || []);
     }
 
     function refreshMarkerStates(stepId) {
@@ -4318,36 +3363,34 @@
       if (triggerSnow || item.isClimax) setSnowBurst(true, isPlaying ? 0 : 7000);
       else if (!isPlaying) setSnowBurst(false);
 
-      if (fly && map) {
+      if (fly && cesiumEngine) {
         const place = PLACES[item.placeId];
         const focusCoord = item.id === 8 ? STATUE_SQUARE_TREE_COORDS : place.coords;
         if (item.mode === "mtr" && item.focusPlaces && item.focusPlaces.length > 2) {
-          const b = new maplibregl.LngLatBounds();
-          for (const pid of item.focusPlaces) b.extend(toLngLat(PLACES[pid].coords));
+          const coordsList = item.focusPlaces.map((pid) => PLACES[pid].coords);
           cameraViewMode = "street";
           updateCameraButtonsUI();
-          map.fitBounds(b, {
-            padding: getCameraPadding(),
-            pitch: item.pitch || 60,
+          cesiumEngine.flyToFocusPlaces(coordsList, {
             bearing: item.bearing ?? place.bearing ?? 196,
-            maxZoom: 15.8,
-            duration: prefersReducedMotion ? 0 : 950
+            pitchDeg: -35,
+            duration: 1.05
           });
         } else {
           flyToStreetscape(focusCoord, {
-            zoom: item.zoom || 17.1,
-            pitch: item.pitch || 62,
             bearing: item.bearing ?? place.bearing ?? 200,
-            duration: 950
+            groundHkpd: place.elevationHkpd ?? 5.0,
+            rangeM: item.id === 8 ? 92 : 78,
+            heightM: item.id === 8 ? 48 : 38,
+            pitchDeg: -27,
+            duration: 1.0
           });
         }
       }
 
       const popupTargetId = openPlaceId || item.placeId;
-      // Show map popup when clicking a map marker directly; clicking a ticket card keeps the 3D landmark 100% unobstructed
       const shouldShowPopup = openPopup && fromMap;
       cancelPendingPopup();
-      if (map && shouldShowPopup && !isPlaying && !fromPlayback) {
+      if (cesiumEngine && shouldShowPopup && !isPlaying && !fromPlayback) {
         if (fly) {
           popupOpenTimer = setTimeout(() => {
             popupOpenTimer = null;
@@ -4362,7 +3405,7 @@
     }
 
     // -----------------------------
-    // 8. Cinematic 3D Sky Chase-Cam Playback Engine
+    // 8. Cinematic 3D Pedestrian Chase-Cam Playback Engine
     // -----------------------------
     const playBtn = document.getElementById("play-btn");
     const playIcon = document.getElementById("play-icon");
@@ -4389,100 +3432,7 @@
     let lastAnnouncedEventIdx = -1;
     let lastHeadingDeg = 214;
     let userInteractedDuringPlay = false;
-    let moverMarker = null;
-    let moverHeadingEl = null;
     let toastSwapTimer = null;
-
-    // Smoothly damped 3D drone chase-cam state
-    const camState = {
-      initialized: false,
-      lng: PLACES.airside.coords[1],
-      lat: PLACES.airside.coords[0],
-      zoom: 16.9,
-      pitch: 67,
-      bearing: 214
-    };
-
-    function updateMoverMarker(pos, headingDeg) {
-      if (!map) return;
-      if (!moverMarker) {
-        const host = document.createElement("div");
-        host.className = "marker-host";
-        host.style.zIndex = "12";
-        const el = document.createElement("div");
-        el.className = "mover-marker";
-        el.innerHTML = '<span class="mover-ring" aria-hidden="true"></span><span class="mover-heading" aria-hidden="true"></span><span class="mover-core" aria-hidden="true"></span>';
-        host.appendChild(el);
-        moverHeadingEl = el.querySelector(".mover-heading");
-        moverMarker = new maplibregl.Marker({
-          element: host,
-          anchor: "center",
-          pitchAlignment: "viewport",
-          rotationAlignment: "viewport"
-        }).setLngLat(toLngLat(pos)).addTo(map);
-        host.removeAttribute("role");
-        host.removeAttribute("tabindex");
-        host.setAttribute("aria-hidden", "true");
-      } else {
-        moverMarker.setLngLat(toLngLat(pos));
-      }
-      if (moverHeadingEl) {
-        const relHeading = headingDeg - map.getBearing();
-        moverHeadingEl.style.transform = `rotate(${relHeading}deg)`;
-      }
-    }
-
-    function updateTrailGeoJSON(trailCoords) {
-      if (!map || !mapReady) return;
-      const src = map.getSource("trail-src");
-      if (!src) return;
-      if (!trailCoords || trailCoords.length < 2) {
-        src.setData(EMPTY_FC);
-        return;
-      }
-      src.setData({
-        type: "FeatureCollection",
-        features: [{
-          type: "Feature",
-          properties: {},
-          geometry: { type: "LineString", coordinates: trailCoords.map(toLngLat) }
-        }]
-      });
-    }
-
-    function bearingDeg(from, to) {
-      const dLng = (to[1] - from[1]) * Math.cos(((from[0] + to[0]) * 0.5) * Math.PI / 180);
-      const dLat = to[0] - from[0];
-      if (Math.hypot(dLng, dLat) < 1e-6) return lastHeadingDeg;
-      return normalizeAngle((Math.atan2(dLng, dLat) * 180) / Math.PI);
-    }
-
-    function interpolatePolylineWithHeading(coords, t) {
-      if (coords.length === 1) return { pos: coords[0], heading: lastHeadingDeg };
-      const clamped = Math.max(0, Math.min(1, t));
-      const segLens = [];
-      let total = 0;
-      for (let i = 0; i < coords.length - 1; i++) {
-        const d = Math.hypot(coords[i + 1][0] - coords[i][0], coords[i + 1][1] - coords[i][1]);
-        segLens.push(d);
-        total += d;
-      }
-      let target = clamped * total;
-      for (let i = 0; i < segLens.length; i++) {
-        if (target <= segLens[i] || i === segLens.length - 1) {
-          const frac = segLens[i] === 0 ? 1 : target / segLens[i];
-          return {
-            pos: [
-              coords[i][0] + (coords[i + 1][0] - coords[i][0]) * frac,
-              coords[i][1] + (coords[i + 1][1] - coords[i][1]) * frac
-            ],
-            heading: bearingDeg(coords[i], coords[i + 1])
-          };
-        }
-        target -= segLens[i];
-      }
-      return { pos: coords[coords.length - 1], heading: lastHeadingDeg };
-    }
 
     function computeStateAtTime(sec) {
       const clamped = Math.max(0, Math.min(totalPlaySec, sec));
@@ -4491,50 +3441,34 @@
       const ev = PLAYBACK_EVENTS[idx];
       const localT = ev.duration > 0 ? Math.max(0, Math.min(1, (clamped - ev.startSec) / ev.duration)) : 1;
 
-      const sample = ev.type === "travel"
-        ? interpolatePolylineWithHeading(ROUTE_LEGS[ev.legId].coords, localT)
-        : { pos: ev.pos, heading: ev.bearing ?? lastHeadingDeg };
-      lastHeadingDeg = sample.heading;
+      let pos = ev.pos || [...PLACES.airside.coords, PLACES.airside.elevationHkpd];
+      let heading = ev.bearing ?? lastHeadingDeg;
+      let currentLegTrail = [];
 
-      // Compute ideal 3D aerial camera pose for this exact instant
-      let targetBearing = sample.heading;
-      if (ev.type === "dwell") {
-        const baseB = ev.bearing ?? sample.heading;
-        targetBearing = normalizeAngle(baseB + (ev.orbitSweep || 0) * localT);
+      if (ev.type === "travel" && cesiumEngine) {
+        const sampled = cesiumEngine.sampleLegAtProgress(ev.legId, localT, lastHeadingDeg);
+        pos = sampled.pos;
+        heading = sampled.heading;
+        currentLegTrail = sampled.trailCoords;
+      } else if (ev.type === "travel") {
+        const coords = ROUTE_LEGS[ev.legId].coords;
+        const cIdx = Math.min(coords.length - 1, Math.floor(localT * (coords.length - 1)));
+        pos = coords[cIdx];
       }
+      lastHeadingDeg = heading;
 
-      const trail = [];
+      const trailSegments = [];
       for (let i = 0; i <= idx; i++) {
         const e = PLAYBACK_EVENTS[i];
         if (e.type !== "travel") {
-          if (i === 0) trail.push(e.pos);
+          if (i === 0) trailSegments.push({ coord: e.pos, mode: "walk" });
           continue;
         }
-        const coords = ROUTE_LEGS[e.legId].coords;
+        const leg = ROUTE_LEGS[e.legId];
         if (i < idx) {
-          for (const c of coords) trail.push(c);
+          for (const c of leg.coords) trailSegments.push({ coord: c, mode: leg.mode });
         } else {
-          const segLens = [];
-          let total = 0;
-          for (let j = 0; j < coords.length - 1; j++) {
-            segLens.push(Math.hypot(coords[j + 1][0] - coords[j][0], coords[j + 1][1] - coords[j][1]));
-            total += segLens[j];
-          }
-          trail.push(coords[0]);
-          let remain = localT * total;
-          for (let j = 0; j < segLens.length; j++) {
-            if (remain >= segLens[j]) {
-              trail.push(coords[j + 1]);
-              remain -= segLens[j];
-            } else {
-              const f = segLens[j] === 0 ? 0 : remain / segLens[j];
-              trail.push([
-                coords[j][0] + (coords[j + 1][0] - coords[j][0]) * f,
-                coords[j][1] + (coords[j + 1][1] - coords[j][1]) * f
-              ]);
-              break;
-            }
-          }
+          for (const c of currentLegTrail) trailSegments.push({ coord: c, mode: leg.mode });
         }
       }
 
@@ -4542,12 +3476,9 @@
         idx,
         ev,
         localT,
-        pos: sample.pos,
-        heading: sample.heading,
-        targetBearing,
-        targetZoom: ev.zoom || 16.8,
-        targetPitch: ev.pitch || 67,
-        trail,
+        pos,
+        heading,
+        trailSegments,
         pct: clamped / totalPlaySec
       };
     }
@@ -4604,54 +3535,13 @@
       }
     }
 
-    function applyChaseCamera(state, dt, snapImmediate) {
-      if (!map || userInteractedDuringPlay) return;
-      cameraViewMode = "street";
-      updateCameraButtonsUI();
-
-      // Subtle forward look-ahead during flight so looming skyscrapers fill the skyline
-      const lookAheadM = state.ev.type === "travel" ? (state.ev.mode === "mtr" ? 130 : 38) : 0;
-      const rad = (state.targetBearing * Math.PI) / 180;
-      const [aimLng, aimLat] = lookAheadM > 0
-        ? metersOffset(state.pos[0], state.pos[1], Math.sin(rad) * lookAheadM, Math.cos(rad) * lookAheadM)
-        : toLngLat(state.pos);
-
-      if (snapImmediate || !camState.initialized) {
-        camState.lng = aimLng;
-        camState.lat = aimLat;
-        camState.zoom = state.targetZoom;
-        camState.pitch = state.targetPitch;
-        camState.bearing = state.targetBearing;
-        camState.initialized = true;
-      } else {
-        const kPos = 1 - Math.exp(-5.4 * dt);
-        const kAng = 1 - Math.exp(-3.4 * dt);
-        const kZoom = 1 - Math.exp(-3.6 * dt);
-        camState.lng += (aimLng - camState.lng) * kPos;
-        camState.lat += (aimLat - camState.lat) * kPos;
-        camState.zoom += (state.targetZoom - camState.zoom) * kZoom;
-        camState.pitch += (state.targetPitch - camState.pitch) * kZoom;
-        camState.bearing = normalizeAngle(camState.bearing + shortestAngleDelta(camState.bearing, state.targetBearing) * kAng);
-      }
-
-      map.jumpTo({
-        center: [camState.lng, camState.lat],
-        zoom: camState.zoom,
-        pitch: camState.pitch,
-        bearing: camState.bearing,
-        padding: getCameraPadding()
-      });
-      syncCompassUI();
-    }
-
     function renderPlaybackFrame(dt = 0.016, snapCamera = false) {
       const state = computeStateAtTime(playElapsedSec);
 
-      updateMoverMarker(state.pos, state.heading);
-      if (window.__xmasThreeLayer) {
-        window.__xmasThreeLayer.setFlightState(state.pos, state.heading, isPlaying);
+      if (cesiumEngine) {
+        cesiumEngine.setMoverState(state.pos, state.ev.mode, state.heading, true);
+        cesiumEngine.updateTrail(state.trailSegments);
       }
-      updateTrailGeoJSON(state.trail);
 
       const pctInt = Math.round(state.pct * 100);
       progressSlider.value = String(Math.round(state.pct * 1000));
@@ -4676,7 +3566,11 @@
         setSnowBurst(Boolean(state.ev.snowBurst), 0);
       }
 
-      applyChaseCamera(state, dt, snapCamera);
+      if (cesiumEngine && !userInteractedDuringPlay) {
+        cameraViewMode = "street";
+        updateCameraButtonsUI();
+        cesiumEngine.applyChaseCamera(state, dt, snapCamera);
+      }
     }
 
     function tickPlayback(ts) {
@@ -4711,14 +3605,8 @@
       userInteractedDuringPlay = false;
       followBtn.hidden = true;
       lastPlayTs = 0;
-      if (map) {
-        const c = map.getCenter();
-        camState.lng = c.lng;
-        camState.lat = c.lat;
-        camState.zoom = map.getZoom();
-        camState.pitch = map.getPitch();
-        camState.bearing = map.getBearing();
-        camState.initialized = true;
+      if (cesiumEngine) {
+        cesiumEngine.syncChaseFromCurrentCamera();
       }
       syncPlayButtonUI();
       renderPlaybackFrame(0.016, false);
@@ -4740,12 +3628,14 @@
       lastAnnouncedEventIdx = -1;
       lastHeadingDeg = 214;
       userInteractedDuringPlay = false;
-      camState.initialized = false;
       followBtn.hidden = true;
       hidePlayToast();
       setSnowBurst(false);
-      updateTrailGeoJSON([]);
-      if (moverMarker) { moverMarker.remove(); moverMarker = null; moverHeadingEl = null; }
+      if (cesiumEngine) {
+        cesiumEngine.resetChaseState();
+        cesiumEngine.updateTrail([]);
+        cesiumEngine.setMoverState(null, "walk", 214, false);
+      }
       progressSlider.value = "0";
       progressSlider.style.setProperty("--pct", "0%");
       progressPct.textContent = "0%";
@@ -4798,7 +3688,7 @@
     followBtn.addEventListener("click", () => {
       userInteractedDuringPlay = false;
       followBtn.hidden = true;
-      if (moverMarker) renderPlaybackFrame(0.016, true);
+      renderPlaybackFrame(0.016, true);
     });
 
     document.addEventListener("keydown", (e) => {
@@ -4927,22 +3817,7 @@
     fitOverview(false);
     updateLiveHighlight();
     setInterval(updateLiveHighlight, 30000);
-
-    function startLocalRealtimeOpening() {
-      if (realtimeOpeningStarted || prefersReducedMotion || !map || !mapReady || isPlaying) return;
-      realtimeOpeningStarted = true;
-      window.setTimeout(() => {
-        if (!map || isPlaying || userInteractedDuringPlay) return;
-        startPlayback();
-      }, 420);
-    }
-
-    window.addEventListener("xmas:three-ready", startLocalRealtimeOpening, { once: true });
-    window.addEventListener("xmas:map-ready-for-realtime", () => {
-      if (window.__xmasThreeLayer) startLocalRealtimeOpening();
-    }, { once: true });
   })();
   </script>
-  <script type="module" src="./three-cinema.js"></script>
 </body>
 </html>
