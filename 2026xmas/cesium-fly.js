@@ -16,6 +16,138 @@
   const DEFAULT_WALK_RIBBON_LIFT_M = 2.0;
   const MTR_ALTITUDE_M = 14.0;
   const METERS_PER_LAT = 111320;
+  const VALID_QUALITY_MODES = new Set(["eco", "balanced", "high", "off"]);
+  const STATUS_QUALITY_OFF = "實景 3D 已關閉 · 極速底圖模式";
+
+  function normalizeQualityMode(mode) {
+    if (typeof mode !== "string") return null;
+    const normalized = mode.trim().toLowerCase();
+    return VALID_QUALITY_MODES.has(normalized) ? normalized : null;
+  }
+
+  function getQualityPreset(mode, isMobile) {
+    if (mode === "off") {
+      return {
+        resolutionScaleCap: isMobile ? 1.0 : 1.5,
+        tileset: null,
+      };
+    }
+    if (mode === "balanced") {
+      return {
+        resolutionScaleCap: 1.15,
+        tileset: {
+          maximumScreenSpaceError: 16,
+          cacheBytes: 224 * 1024 * 1024,
+          maximumCacheOverflowBytes: 96 * 1024 * 1024,
+          dynamicScreenSpaceError: true,
+          dynamicScreenSpaceErrorDensity: 0.0002,
+          dynamicScreenSpaceErrorFactor: 1.8,
+          dynamicScreenSpaceErrorHeightFalloff: 0.25,
+          skipLevelOfDetail: true,
+          baseScreenSpaceError: 1024,
+          skipScreenSpaceErrorFactor: 16,
+          skipLevels: 1,
+          immediatelyLoadDesiredLevelOfDetail: false,
+          loadSiblings: false,
+          cullRequestsWhileMoving: true,
+          cullRequestsWhileMovingMultiplier: 60.0,
+          cullWithChildrenBounds: true,
+          progressiveResolutionHeightFraction: 0.4,
+          foveatedScreenSpaceError: true,
+          foveatedConeSize: 0.4,
+          foveatedTimeDelay: 0.15,
+          enableCollision: !isMobile,
+        },
+      };
+    }
+    if (mode === "high") {
+      return {
+        resolutionScaleCap: isMobile ? 1.25 : 1.5,
+        tileset: {
+          maximumScreenSpaceError: 10,
+          cacheBytes: 512 * 1024 * 1024,
+          maximumCacheOverflowBytes: 256 * 1024 * 1024,
+          dynamicScreenSpaceError: true,
+          dynamicScreenSpaceErrorDensity: 0.00278,
+          dynamicScreenSpaceErrorFactor: 4.0,
+          dynamicScreenSpaceErrorHeightFalloff: 0.25,
+          skipLevelOfDetail: true,
+          baseScreenSpaceError: 1024,
+          skipScreenSpaceErrorFactor: 16,
+          skipLevels: 1,
+          immediatelyLoadDesiredLevelOfDetail: false,
+          loadSiblings: false,
+          cullRequestsWhileMoving: true,
+          cullRequestsWhileMovingMultiplier: 60.0,
+          cullWithChildrenBounds: true,
+          progressiveResolutionHeightFraction: 0.5,
+          foveatedScreenSpaceError: false,
+          foveatedConeSize: 0.1,
+          foveatedTimeDelay: 0.2,
+          enableCollision: !isMobile,
+        },
+      };
+    }
+    // "eco" (mobile default)
+    return {
+      resolutionScaleCap: 1.0,
+      tileset: {
+        maximumScreenSpaceError: 22,
+        cacheBytes: 160 * 1024 * 1024,
+        maximumCacheOverflowBytes: 96 * 1024 * 1024,
+        dynamicScreenSpaceError: true,
+        dynamicScreenSpaceErrorDensity: 0.00025,
+        dynamicScreenSpaceErrorFactor: 2.0,
+        dynamicScreenSpaceErrorHeightFalloff: 0.25,
+        skipLevelOfDetail: true,
+        baseScreenSpaceError: 1024,
+        skipScreenSpaceErrorFactor: 16,
+        skipLevels: 1,
+        immediatelyLoadDesiredLevelOfDetail: false,
+        loadSiblings: false,
+        cullRequestsWhileMoving: true,
+        cullRequestsWhileMovingMultiplier: 80.0,
+        cullWithChildrenBounds: true,
+        progressiveResolutionHeightFraction: 0.3,
+        foveatedScreenSpaceError: true,
+        foveatedConeSize: 0.4,
+        foveatedTimeDelay: 0.15,
+        enableCollision: false,
+      },
+    };
+  }
+
+  function applyTilesetPresetProperties(tileset, presetTileset) {
+    if (!tileset || !presetTileset) return;
+    const mutableKeys = [
+      "maximumScreenSpaceError",
+      "cacheBytes",
+      "maximumCacheOverflowBytes",
+      "dynamicScreenSpaceError",
+      "dynamicScreenSpaceErrorDensity",
+      "dynamicScreenSpaceErrorFactor",
+      "dynamicScreenSpaceErrorHeightFalloff",
+      "skipLevelOfDetail",
+      "baseScreenSpaceError",
+      "skipScreenSpaceErrorFactor",
+      "skipLevels",
+      "immediatelyLoadDesiredLevelOfDetail",
+      "loadSiblings",
+      "cullRequestsWhileMoving",
+      "cullRequestsWhileMovingMultiplier",
+      "progressiveResolutionHeightFraction",
+      "foveatedScreenSpaceError",
+      "foveatedConeSize",
+      "foveatedTimeDelay",
+      "enableCollision",
+    ];
+    for (const key of mutableKeys) {
+      if (presetTileset[key] === undefined) continue;
+      try {
+        tileset[key] = presetTileset[key];
+      } catch (_) {}
+    }
+  }
 
   function normalizeAngle(deg) {
     return ((deg % 360) + 360) % 360;
@@ -209,8 +341,12 @@
       this.onCameraChange = options.onCameraChange || (() => {});
       this.onUserInteract = options.onUserInteract || (() => {});
       this.onCanvasClick = options.onCanvasClick || (() => {});
+      this.onTilesLoadProgress =
+        typeof options.onTilesLoadProgress === "function" ? options.onTilesLoadProgress : null;
 
       this.isMobile = detectMobileTier();
+      const requestedQuality = normalizeQualityMode(options.qualityMode);
+      this.qualityMode = requestedQuality || (this.isMobile ? "eco" : "high");
       this.hkpdToWgs84OffsetM = DEFAULT_HKPD_TO_WGS84_OFFSET_M;
       this.walkRibbonLiftM = DEFAULT_WALK_RIBBON_LIFT_M;
       this.basemapMode = "night";
@@ -228,17 +364,34 @@
       this.tilesetLoaded = false;
       this.tilesetOffline = false;
       this.disposed = false;
+      this._tilesetLoadSeq = 0;
+      this._tilesetLoading = false;
+      this._tilesLoadedCount = 0;
+      this._lastProgressPending = -1;
+      this._lastProgressLoading = null;
+      this._lastProgressLoaded = -1;
+      this._foveatedSettleTimer = 0;
+      this._processingPumpTimer = 0;
+      this._pumpStaleTicks = 0;
+      this._lastTilesPending = 0;
+      this._lastTilesProcessing = 0;
+      this._defaultMaxRequests = null;
+      this._defaultMaxRequestsPerServer = null;
 
       // Route & landmark entity registries
       this.legEntities = new Map();
       this.highlightedLegIds = [];
       this.trailCartesians = [];
       this.trailEntity = null;
+      this.trailCollection = null;
+      this.trailPolyline = null;
       this.landmarkEntities = [];
       this.canopyEntities = [];
       this.canopyHaloEntity = null;
       this.moverCoreEntity = null;
       this.moverHaloEntity = null;
+      this.moverCorePrimitive = null;
+      this.moverHaloPrimitive = null;
       this.moverActive = false;
       this.moverPosCartesian = Cesium.Cartesian3.fromDegrees(
         this.places.airside.coords[1],
@@ -247,6 +400,8 @@
       );
       this.moverHeadingDeg = 214;
       this.moverPulseStartMs = performance.now();
+      this._scratchEnuMatrix = new Cesium.Matrix4();
+      this._scratchScaleVec = new Cesium.Cartesian3();
 
       // Overlay marker & popup registries
       this.projectedMarkers = new Map();
@@ -256,6 +411,14 @@
       this.scratchWin = new Cesium.Cartesian2();
       this.scratchDiff = new Cesium.Cartesian3();
       this.occluder = null;
+      this.cachedViewportW = 0;
+      this.cachedViewportH = 0;
+      this._lastViewMatrix = new Cesium.Matrix4();
+      this._lastProjMatrix = new Cesium.Matrix4();
+      this._hasLastCamMatrices = false;
+      this._overlayDirty = true;
+      this._lastRippleDisplay = "";
+      this._lastRippleTransform = "";
       this._lastReportedHeading = -999;
       this._lastZoomBucket = "";
 
@@ -291,6 +454,12 @@
       try {
         Cesium.Ion.defaultAccessToken = "";
 
+        if (Cesium.RequestScheduler) {
+          this._defaultMaxRequests = Cesium.RequestScheduler.maximumRequests;
+          this._defaultMaxRequestsPerServer = Cesium.RequestScheduler.maximumRequestsPerServer;
+        }
+        this._applyRequestSchedulerLimits();
+
         const hiddenCredits = document.createElement("div");
         hiddenCredits.style.display = "none";
         hiddenCredits.setAttribute("aria-hidden", "true");
@@ -309,6 +478,8 @@
           infoBox: false,
           selectionIndicator: false,
           shouldAnimate: false,
+          requestRenderMode: true,
+          maximumRenderTimeChange: Infinity,
           skyBox: false,
           skyAtmosphere: new Cesium.SkyAtmosphere(),
           creditContainer: hiddenCredits,
@@ -328,6 +499,7 @@
       }
 
       const scene = this.viewer.scene;
+      this._updateCachedViewportSize();
       this._applyResolutionScale();
 
       // Fix sun clock at Hong Kong midday (12:30 HKT) so any lit 3D entities stay softly illuminated
@@ -353,14 +525,29 @@
         scene.postProcessStages.fxaa.enabled = !this.isMobile;
       }
 
-      // Constrain camera interaction to Hong Kong comfortable range
+      // Constrain camera interaction to Hong Kong comfortable range & tune mobile vs desktop
       const controller = scene.screenSpaceCameraController;
       controller.minimumZoomDistance = 14;
       controller.maximumZoomDistance = 18000;
-      // Let Cesium keep the chase camera outside loaded Open3Dhk geometry.
-      // This is especially important in the Central/Wan Chai canyon blocks,
-      // where a fixed 15–40m tracking offset can otherwise enter a facade.
-      controller.enableCollisionDetection = true;
+      this._applyDeviceSceneLimits();
+
+      if (scene.globe.tileLoadProgressEvent) {
+        scene.globe.tileLoadProgressEvent.addEventListener(() => {
+          if (!this.disposed) this.requestRender();
+        });
+      }
+
+      if (this.viewer.camera && this.viewer.camera.moveEnd) {
+        this.viewer.camera.moveEnd.addEventListener(() => {
+          if (this.disposed) return;
+          this._pumpStaleTicks = 0;
+          this.requestRender();
+          this._scheduleFoveatedSettleRender();
+          if (this._lastTilesProcessing > 0) {
+            this._scheduleProcessingPump();
+          }
+        });
+      }
 
       // Mount watermark-free Esri imagery layers
       const darkProvider = new Cesium.UrlTemplateImageryProvider({
@@ -400,21 +587,216 @@
       this._applyAtmosphere();
       this._exposeGlobalHandle();
       this.loadOpen3DhkTileset();
+      this.requestRender();
 
       return true;
+    }
+
+    requestRender() {
+      if (this.viewer && !this.disposed && this.viewer.scene) {
+        this.viewer.scene.requestRender();
+      }
+    }
+
+    getQualityMode() {
+      return this.qualityMode;
+    }
+
+    setQualityMode(mode) {
+      const normalized = normalizeQualityMode(mode);
+      if (!normalized) return this.qualityMode;
+      const prevMode = this.qualityMode;
+      this.qualityMode = normalized;
+
+      if (!this.viewer || this.disposed) {
+        return this.qualityMode;
+      }
+
+      this._applyResolutionScale();
+      this._applyDeviceSceneLimits();
+
+      if (normalized === "off") {
+        this._unloadTilesetForOffMode();
+        return this.qualityMode;
+      }
+
+      if (this.tileset) {
+        const preset = getQualityPreset(normalized, this.isMobile);
+        if (preset.tileset) {
+          applyTilesetPresetProperties(this.tileset, preset.tileset);
+          if (typeof this.tileset.trimLoadedTiles === "function") {
+            try {
+              this.tileset.trimLoadedTiles();
+            } catch (_) {}
+          }
+        }
+        if (!this.tilesetOffline) {
+          this._renderStatusFromData();
+        }
+        this.requestRender();
+        this._scheduleFoveatedSettleRender();
+      } else if (!this._tilesetLoading || prevMode === "off") {
+        this.loadOpen3DhkTileset();
+      }
+
+      return this.qualityMode;
+    }
+
+    _applyRequestSchedulerLimits() {
+      if (!Cesium.RequestScheduler) return;
+      if (this.isMobile) {
+        Cesium.RequestScheduler.maximumRequests = 6;
+        Cesium.RequestScheduler.maximumRequestsPerServer = 4;
+      } else {
+        if (Number.isFinite(this._defaultMaxRequests)) {
+          Cesium.RequestScheduler.maximumRequests = this._defaultMaxRequests;
+        }
+        if (Number.isFinite(this._defaultMaxRequestsPerServer)) {
+          Cesium.RequestScheduler.maximumRequestsPerServer = this._defaultMaxRequestsPerServer;
+        }
+      }
+    }
+
+    _applyDeviceSceneLimits() {
+      if (!this.viewer || !this.viewer.scene) return;
+      const scene = this.viewer.scene;
+      scene.globe.maximumScreenSpaceError = this.isMobile ? 4 : 2;
+      scene.globe.tileCacheSize = this.isMobile ? 32 : 100;
+      if (scene.screenSpaceCameraController) {
+        scene.screenSpaceCameraController.enableCollisionDetection = !this.isMobile;
+      }
+    }
+
+    _updateCachedViewportSize() {
+      const w = this.container ? this.container.clientWidth : 0;
+      const h = this.container ? this.container.clientHeight : 0;
+      this.cachedViewportW = w || window.innerWidth || 375;
+      this.cachedViewportH = h || window.innerHeight || 667;
     }
 
     _applyResolutionScale() {
       if (!this.viewer) return;
       this.isMobile = detectMobileTier();
       const dpr = window.devicePixelRatio || 1;
-      this.viewer.resolutionScale = Math.min(dpr, this.isMobile ? 1.25 : 1.75);
+      const preset = getQualityPreset(this.qualityMode, this.isMobile);
+      this.viewer.resolutionScale = Math.min(dpr, preset.resolutionScaleCap);
+    }
+
+    _clearFoveatedTimer() {
+      if (this._foveatedSettleTimer) {
+        window.clearTimeout(this._foveatedSettleTimer);
+        this._foveatedSettleTimer = 0;
+      }
+    }
+
+    _clearProcessingPump() {
+      if (this._processingPumpTimer) {
+        window.clearTimeout(this._processingPumpTimer);
+        this._processingPumpTimer = 0;
+      }
+    }
+
+    _scheduleProcessingPump() {
+      if (this._processingPumpTimer || this.disposed || !this.viewer || !this.tileset) {
+        return;
+      }
+      // Bail only after 20 consecutive unchanged ticks (~2.0s of zero progress)
+      if (this._pumpStaleTicks >= 20) {
+        this._lastTilesProcessing = 0;
+        this._emitTilesLoadProgress(0, false);
+        return;
+      }
+      this._processingPumpTimer = window.setTimeout(() => {
+        this._processingPumpTimer = 0;
+        if (this.disposed || !this.viewer || !this.tileset) return;
+        if (this._lastTilesProcessing <= 0) {
+          this._pumpStaleTicks = 0;
+          return;
+        }
+        this._pumpStaleTicks += 1;
+        this.requestRender();
+        if (this._lastTilesProcessing > 0) {
+          this._scheduleProcessingPump();
+        }
+      }, 100);
+    }
+
+    _scheduleFoveatedSettleRender() {
+      this._clearFoveatedTimer();
+      if (this.disposed || !this.viewer || !this.tileset || !this.tileset.foveatedScreenSpaceError) {
+        return;
+      }
+      const delayMs = Math.max(
+        160,
+        Math.round((Number(this.tileset.foveatedTimeDelay) || 0.15) * 1000) + 50
+      );
+      this._foveatedSettleTimer = window.setTimeout(() => {
+        this._foveatedSettleTimer = 0;
+        if (!this.disposed && this.viewer) {
+          this.requestRender();
+        }
+      }, delayMs);
+    }
+
+    _emitTilesLoadProgress(pendingRequests, isLoading) {
+      const pending = Math.max(0, Math.round(Number(pendingRequests) || 0));
+      const loading = Boolean(isLoading);
+      const loaded = Math.max(0, Math.round(this._tilesLoadedCount || 0));
+      if (
+        this._lastProgressPending === pending &&
+        this._lastProgressLoading === loading &&
+        this._lastProgressLoaded === loaded
+      ) {
+        return;
+      }
+      this._lastProgressPending = pending;
+      this._lastProgressLoading = loading;
+      this._lastProgressLoaded = loaded;
+      if (this.onTilesLoadProgress) {
+        try {
+          this.onTilesLoadProgress({
+            pendingRequests: pending,
+            isLoading: loading,
+            tilesLoadedCount: loaded,
+          });
+        } catch (_) {}
+      }
+    }
+
+    _unloadTilesetForOffMode() {
+      this._tilesetLoadSeq += 1;
+      this._tilesetLoading = false;
+      this._clearFoveatedTimer();
+      this._clearProcessingPump();
+      this._pumpStaleTicks = 0;
+      this._lastTilesPending = 0;
+      this._lastTilesProcessing = 0;
+      if (this.tileset && this.viewer && this.viewer.scene) {
+        try {
+          this.viewer.scene.primitives.remove(this.tileset);
+        } catch (_) {}
+      }
+      this.tileset = null;
+      this.tilesetLoaded = false;
+      this.tilesetOffline = false;
+      this._tilesLoadedCount = 0;
+      this._emitTilesLoadProgress(0, false);
+      this._updateStatusBadge(STATUS_QUALITY_OFF);
+      this.requestRender();
     }
 
     resize() {
       if (!this.viewer || this.disposed) return;
       this._applyResolutionScale();
+      this._applyRequestSchedulerLimits();
+      this._applyDeviceSceneLimits();
+      this._updateCachedViewportSize();
+      if (this.activePopup) {
+        this.activePopup.dimsDirty = true;
+      }
+      this._overlayDirty = true;
       this.viewer.resize();
+      this.requestRender();
     }
 
     hkpdToWgs84(hkpdZ) {
@@ -542,17 +924,45 @@
     async loadOpen3DhkTileset(explicitUrl = null) {
       if (!this.viewer || this.disposed) return;
 
+      if (explicitUrl === null && this.qualityMode === "off") {
+        this._unloadTilesetForOffMode();
+        return;
+      }
+      if (explicitUrl !== null && this.qualityMode === "off") {
+        this.qualityMode = this.isMobile ? "eco" : "high";
+        this._applyResolutionScale();
+      }
+
+      const loadSeq = ++this._tilesetLoadSeq;
+      this._tilesetLoading = true;
+      this._clearFoveatedTimer();
+      this._clearProcessingPump();
+      this._pumpStaleTicks = 0;
+      this._lastTilesPending = 0;
+      this._lastTilesProcessing = 0;
       this.tilesetLoaded = false;
       this.tilesetOffline = false;
       this.statusData = null;
+      this._tilesLoadedCount = 0;
       this._updateStatusBadge("OPEN3DHK 實景 3D · 連線中");
 
       const resolvedUrl = explicitUrl !== null ? explicitUrl : await this._resolveTilesetUrl();
+      if (
+        this.disposed ||
+        !this.viewer ||
+        loadSeq !== this._tilesetLoadSeq ||
+        this.qualityMode === "off"
+      ) {
+        return;
+      }
       this.tilesetUrl = resolvedUrl || DEFAULT_TILESET_URL;
 
       if (!resolvedUrl) {
+        this._tilesetLoading = false;
         this.tilesetOffline = true;
+        this._emitTilesLoadProgress(0, false);
         this._updateStatusBadge("實景網格離線 · 衛星底圖模式");
+        this.requestRender();
         return;
       }
 
@@ -561,9 +971,9 @@
 
       // Non-blocking best-effort status.json fetch (4s timeout)
       const statusPromise = fetchJsonWithTimeout(this.statusUrl, 4000).then((data) => {
-        if (this.disposed || !data) return;
+        if (this.disposed || !data || loadSeq !== this._tilesetLoadSeq) return;
         this.statusData = data;
-        if (!this.tilesetOffline) {
+        if (!this.tilesetOffline && this.qualityMode !== "off") {
           this._renderStatusFromData();
         }
       });
@@ -581,78 +991,130 @@
       }
       this._syncTilesetShaderUniforms();
 
-      const tilesetOpts = this.isMobile
-        ? {
-            maximumScreenSpaceError: 16,
-            cacheBytes: 160 * 1024 * 1024,
-            maximumCacheOverflowBytes: 96 * 1024 * 1024,
-            dynamicScreenSpaceError: true,
-            dynamicScreenSpaceErrorDensity: 0.002,
-            dynamicScreenSpaceErrorFactor: 3.5,
-            skipLevelOfDetail: true,
-            baseScreenSpaceError: 1024,
-            skipScreenSpaceErrorFactor: 16,
-            skipLevels: 1,
-            immediatelyLoadDesiredLevelOfDetail: false,
-            loadSiblings: false,
-            cullRequestsWhileMoving: true,
-            cullRequestsWhileMovingMultiplier: 40.0,
-            cullWithChildrenBounds: true,
-            progressiveResolutionHeightFraction: 0.4,
-            enableCollision: true,
-            customShader: this.customShaderEnabled ? this.tilesetShader : undefined,
-          }
-        : {
-            maximumScreenSpaceError: 10,
-            cacheBytes: 512 * 1024 * 1024,
-            maximumCacheOverflowBytes: 256 * 1024 * 1024,
-            dynamicScreenSpaceError: true,
-            dynamicScreenSpaceErrorDensity: 0.00278,
-            dynamicScreenSpaceErrorFactor: 4.0,
-            skipLevelOfDetail: true,
-            baseScreenSpaceError: 1024,
-            skipScreenSpaceErrorFactor: 16,
-            skipLevels: 1,
-            cullRequestsWhileMoving: true,
-            cullRequestsWhileMovingMultiplier: 60.0,
-            cullWithChildrenBounds: true,
-            progressiveResolutionHeightFraction: 0.5,
-            enableCollision: true,
-            customShader: this.customShaderEnabled ? this.tilesetShader : undefined,
-          };
+      const preset = getQualityPreset(this.qualityMode, this.isMobile);
+      const tilesetOpts = {
+        ...(preset.tileset || getQualityPreset(this.isMobile ? "eco" : "high", this.isMobile).tileset),
+        customShader: this.customShaderEnabled ? this.tilesetShader : undefined,
+      };
 
       try {
         const tileset = await Cesium.Cesium3DTileset.fromUrl(resolvedUrl, tilesetOpts);
-        if (this.disposed || !this.viewer) {
+        if (
+          this.disposed ||
+          !this.viewer ||
+          loadSeq !== this._tilesetLoadSeq ||
+          this.qualityMode === "off"
+        ) {
           tileset.destroy();
           return;
         }
+        this._tilesetLoading = false;
         this.tileset = this.viewer.scene.primitives.add(tileset);
         this.tilesetLoaded = true;
         this.tilesetOffline = false;
 
-        // Swallow individual missing child tile failures silently
-        if (this.tileset.tileFailed) {
-          this.tileset.tileFailed.addEventListener(() => {});
+        // Re-apply active preset in case user switched quality mode mid-load
+        const currentPreset = getQualityPreset(this.qualityMode, this.isMobile);
+        if (currentPreset.tileset) {
+          applyTilesetPresetProperties(this.tileset, currentPreset.tileset);
         }
-        if (this.tileset.allTilesLoaded) {
-          this.tileset.allTilesLoaded.addEventListener(() => {
-            if (!this.disposed && !this.tilesetOffline) {
-              this._renderStatusFromData();
+
+        // Swallow individual missing child tile failures silently and keep scheduler draining
+        if (this.tileset.tileFailed) {
+          this.tileset.tileFailed.addEventListener(() => {
+            if (!this.disposed && this.tileset === tileset) {
+              this._pumpStaleTicks = 0;
+              this.requestRender();
             }
           });
         }
+        if (this.tileset.tileLoad) {
+          this.tileset.tileLoad.addEventListener(() => {
+            if (this.disposed || this.tileset !== tileset) return;
+            this._tilesLoadedCount += 1;
+            this._pumpStaleTicks = 0;
+            this.requestRender();
+          });
+        }
+        if (this.tileset.tileUnload) {
+          this.tileset.tileUnload.addEventListener(() => {
+            if (this.disposed || this.tileset !== tileset) return;
+            this._tilesLoadedCount = Math.max(0, this._tilesLoadedCount - 1);
+          });
+        }
+        if (this.tileset.initialTilesLoaded) {
+          this.tileset.initialTilesLoaded.addEventListener(() => {
+            if (!this.disposed && this.tileset === tileset) {
+              this._pumpStaleTicks = 0;
+              this.requestRender();
+            }
+          });
+        }
+        if (this.tileset.loadProgress) {
+          this.tileset.loadProgress.addEventListener(
+            (numberOfPendingRequests, numberOfTilesProcessing) => {
+              if (this.disposed || this.tileset !== tileset) return;
+              const reqPending = Math.max(0, Number(numberOfPendingRequests || 0));
+              const processing = Math.max(0, Number(numberOfTilesProcessing || 0));
+              const changed =
+                reqPending !== this._lastTilesPending ||
+                processing !== this._lastTilesProcessing;
+              this._lastTilesPending = reqPending;
+              this._lastTilesProcessing = processing;
+              if (changed) {
+                this._pumpStaleTicks = 0;
+              }
+              const pending = reqPending + processing;
+              this._emitTilesLoadProgress(pending, pending > 0);
+              if (processing > 0) {
+                this._scheduleProcessingPump();
+              } else {
+                this._clearProcessingPump();
+                this._pumpStaleTicks = 0;
+              }
+              this.requestRender();
+            }
+          );
+        }
+        if (this.tileset.allTilesLoaded) {
+          this.tileset.allTilesLoaded.addEventListener(() => {
+            if (this.disposed || this.tileset !== tileset) return;
+            this._lastTilesPending = 0;
+            this._lastTilesProcessing = 0;
+            this._clearProcessingPump();
+            this._pumpStaleTicks = 0;
+            this._emitTilesLoadProgress(0, false);
+            if (!this.tilesetOffline && this.qualityMode !== "off") {
+              this._renderStatusFromData();
+            }
+            this.requestRender();
+          });
+        }
+
+        this.requestRender();
+        this._scheduleFoveatedSettleRender();
 
         await statusPromise;
-        this._renderStatusFromData();
+        if (!this.disposed && loadSeq === this._tilesetLoadSeq && this.qualityMode !== "off") {
+          this._renderStatusFromData();
+        }
       } catch (_) {
+        if (this.disposed || loadSeq !== this._tilesetLoadSeq) return;
+        this._tilesetLoading = false;
         this.tilesetLoaded = false;
         this.tilesetOffline = true;
+        this._tilesLoadedCount = 0;
+        this._emitTilesLoadProgress(0, false);
         this._updateStatusBadge("實景網格離線 · 衛星底圖模式");
+        this.requestRender();
       }
     }
 
     _renderStatusFromData() {
+      if (this.qualityMode === "off") {
+        this._updateStatusBadge(STATUS_QUALITY_OFF);
+        return;
+      }
       const counts = parseStatusCounts(this.statusData);
       if (counts) {
         if (counts.ready >= counts.total && counts.total > 0) {
@@ -682,6 +1144,7 @@
       if (this.tileset) {
         this.tileset.customShader = this.customShaderEnabled ? this.tilesetShader : undefined;
       }
+      this.requestRender();
     }
 
     _applyAtmosphere() {
@@ -710,6 +1173,7 @@
       }
 
       this._syncTilesetShaderUniforms();
+      this.requestRender();
     }
 
     setBasemapMode(mode) {
@@ -725,6 +1189,7 @@
       this._updateCanopyMaterials();
       this._updateTrailMaterial();
       this._updateMoverMood();
+      this.requestRender();
     }
 
     _makeRouteMaterial(mode, isHighlighted, isDimmed) {
@@ -800,43 +1265,47 @@
 
       if (this.trailEntity) {
         this.viewer.entities.remove(this.trailEntity);
+        this.trailEntity = null;
       }
-      this.trailEntity = this.viewer.entities.add({
-        name: "route-flight-trail",
-        show: false,
-        polyline: {
-          positions: new Cesium.CallbackProperty(() => this.trailCartesians, false),
-          width: this.isMobile ? 9 : 11,
-          arcType: Cesium.ArcType.NONE,
-          material: this._makeTrailMaterial(),
-          depthFailMaterial: new Cesium.PolylineGlowMaterialProperty({
-            glowPower: 0.24,
-            color: Cesium.Color.fromCssColorString("#f5dfb0").withAlpha(0.55),
-          }),
-        },
+      if (this.trailCollection) {
+        try {
+          this.viewer.scene.primitives.remove(this.trailCollection);
+        } catch (_) {}
+        this.trailCollection = null;
+        this.trailPolyline = null;
+      }
+      // Use PolylineCollection instead of CallbackProperty so idle requestRenderMode drops to 0fps
+      // and active playback updates synchronously without Entity worker rebuild churn.
+      this.trailCollection = this.viewer.scene.primitives.add(
+        new Cesium.PolylineCollection()
+      );
+      this.trailPolyline = this.trailCollection.add({
+        show: this.trailCartesians.length >= 2,
+        positions: this.trailCartesians,
+        width: this.isMobile ? 9 : 11,
+        material: this._makeTrailPrimitiveMaterial(),
       });
 
       if (this.highlightedLegIds.length > 0) {
         this.highlightLegs(this.highlightedLegIds);
       }
+      this.requestRender();
     }
 
-    _makeTrailMaterial() {
+    _makeTrailPrimitiveMaterial() {
       const hex = this.snowMoodActive ? "#d9ecfa" : "#fff2cc";
-      return new Cesium.PolylineGlowMaterialProperty({
+      return Cesium.Material.fromType("PolylineGlow", {
         glowPower: 0.36,
         color: Cesium.Color.fromCssColorString(hex).withAlpha(0.98),
       });
     }
 
     _updateTrailMaterial() {
-      if (!this.trailEntity || !this.trailEntity.polyline) return;
-      this.trailEntity.polyline.material = this._makeTrailMaterial();
-      const depthHex = this.snowMoodActive ? "#b8e1ff" : "#f5dfb0";
-      this.trailEntity.polyline.depthFailMaterial = new Cesium.PolylineGlowMaterialProperty({
-        glowPower: 0.24,
-        color: Cesium.Color.fromCssColorString(depthHex).withAlpha(0.55),
-      });
+      if (!this.trailPolyline || !this.trailPolyline.material) return;
+      const hex = this.snowMoodActive ? "#d9ecfa" : "#fff2cc";
+      this.trailPolyline.material.uniforms.color =
+        Cesium.Color.fromCssColorString(hex).withAlpha(0.98);
+      this.requestRender();
     }
 
     highlightLegs(legIds) {
@@ -858,13 +1327,18 @@
         poly.material = this._makeRouteMaterial(entry.leg.mode, isHi, isDim);
         poly.depthFailMaterial = this._makeRouteDepthFailMaterial(entry.leg.mode, isHi, isDim);
       }
+      this._overlayDirty = true;
+      this.requestRender();
     }
 
     updateTrail(trailSegments) {
-      if (!this.trailEntity) return;
+      if (!this.trailPolyline) return;
       if (!Array.isArray(trailSegments) || trailSegments.length < 2) {
+        const wasVisible = this.trailPolyline.show || this.trailCartesians.length > 0;
         this.trailCartesians = [];
-        this.trailEntity.show = false;
+        this.trailPolyline.show = false;
+        this.trailPolyline.positions = [];
+        if (wasVisible) this.requestRender();
         return;
       }
 
@@ -874,7 +1348,9 @@
         cartesians.push(Cesium.Cartesian3.fromDegrees(seg.coord[1], seg.coord[0], alt));
       }
       this.trailCartesians = cartesians;
-      this.trailEntity.show = cartesians.length >= 2;
+      this.trailPolyline.positions = cartesians;
+      this.trailPolyline.show = cartesians.length >= 2;
+      this.requestRender();
     }
 
     _buildLandmarks() {
@@ -1131,53 +1607,137 @@
 
     _buildFlightBeacon() {
       if (!this.viewer) return;
+      const primitives = this.viewer.scene.primitives;
 
-      const posProp = new Cesium.CallbackProperty(() => this.moverPosCartesian, false);
-      const pulseProp = new Cesium.CallbackProperty(() => {
-        const t = (performance.now() - this.moverPulseStartMs) * 0.0045;
-        const s = 2.2 + Math.sin(t) * 0.45;
-        return new Cesium.Cartesian3(s, s, s * 0.35);
-      }, false);
+      if (this.moverCorePrimitive) {
+        try {
+          primitives.remove(this.moverCorePrimitive);
+        } catch (_) {}
+        this.moverCorePrimitive = null;
+      }
+      if (this.moverHaloPrimitive) {
+        try {
+          primitives.remove(this.moverHaloPrimitive);
+        } catch (_) {}
+        this.moverHaloPrimitive = null;
+      }
 
-      this.moverCoreEntity = this.viewer.entities.add({
-        name: "flight-beacon-core",
-        show: false,
-        position: posProp,
-        ellipsoid: {
-          radii: new Cesium.Cartesian3(1.05, 1.05, 1.05),
-          material: Cesium.Color.fromCssColorString("#ffecc2"),
-        },
-      });
+      // Mutable-modelMatrix Primitives avoid CallbackProperty tick churn under requestRenderMode: true
+      const vertexFormat = Cesium.MaterialAppearance.MaterialSupport.BASIC.vertexFormat;
+      this.moverCorePrimitive = primitives.add(
+        new Cesium.Primitive({
+          geometryInstances: new Cesium.GeometryInstance({
+            geometry: new Cesium.EllipsoidGeometry({
+              radii: new Cesium.Cartesian3(1.0, 1.0, 1.0),
+              stackPartitions: 12,
+              slicePartitions: 16,
+              vertexFormat,
+            }),
+          }),
+          appearance: new Cesium.MaterialAppearance({
+            material: Cesium.Material.fromType("Color", {
+              color: Cesium.Color.fromCssColorString("#ffecc2"),
+            }),
+            materialSupport: Cesium.MaterialAppearance.MaterialSupport.BASIC,
+            flat: true,
+            translucent: false,
+            closed: true,
+          }),
+          modelMatrix: Cesium.Matrix4.IDENTITY.clone(),
+          asynchronous: false,
+          show: false,
+        })
+      );
 
-      this.moverHaloEntity = this.viewer.entities.add({
-        name: "flight-beacon-halo",
-        show: false,
-        position: posProp,
-        ellipsoid: {
-          radii: pulseProp,
-          material: Cesium.Color.fromCssColorString("#e6c585").withAlpha(0.45),
-        },
-      });
+      this.moverHaloPrimitive = primitives.add(
+        new Cesium.Primitive({
+          geometryInstances: new Cesium.GeometryInstance({
+            geometry: new Cesium.EllipsoidGeometry({
+              radii: new Cesium.Cartesian3(1.0, 1.0, 1.0),
+              stackPartitions: 12,
+              slicePartitions: 16,
+              vertexFormat,
+            }),
+          }),
+          appearance: new Cesium.MaterialAppearance({
+            material: Cesium.Material.fromType("Color", {
+              color: Cesium.Color.fromCssColorString("#e6c585").withAlpha(0.45),
+            }),
+            materialSupport: Cesium.MaterialAppearance.MaterialSupport.BASIC,
+            flat: true,
+            translucent: true,
+            closed: true,
+          }),
+          modelMatrix: Cesium.Matrix4.IDENTITY.clone(),
+          asynchronous: false,
+          show: false,
+        })
+      );
+
+      this._updateMoverMood();
     }
 
     _updateMoverMood() {
-      if (!this.moverCoreEntity || !this.moverHaloEntity) return;
       const coreHex = this.snowMoodActive ? "#eef8ff" : "#ffecc2";
       const haloHex = this.snowMoodActive ? "#a8d8fa" : "#e6c585";
-      this.moverCoreEntity.ellipsoid.material = Cesium.Color.fromCssColorString(coreHex);
-      this.moverHaloEntity.ellipsoid.material =
-        Cesium.Color.fromCssColorString(haloHex).withAlpha(0.46);
+      if (this.moverCorePrimitive && this.moverCorePrimitive.appearance?.material) {
+        this.moverCorePrimitive.appearance.material.uniforms.color =
+          Cesium.Color.fromCssColorString(coreHex);
+      }
+      if (this.moverHaloPrimitive && this.moverHaloPrimitive.appearance?.material) {
+        this.moverHaloPrimitive.appearance.material.uniforms.color =
+          Cesium.Color.fromCssColorString(haloHex).withAlpha(0.46);
+      }
+      this.requestRender();
     }
 
     setMoverState(coord, mode, headingDeg, visible) {
-      this.moverActive = Boolean(visible);
+      const nextActive = Boolean(visible);
+      const visibilityChanged = this.moverActive !== nextActive;
+      this.moverActive = nextActive;
       this.moverHeadingDeg = headingDeg;
-      if (this.moverCoreEntity) this.moverCoreEntity.show = this.moverActive;
-      if (this.moverHaloEntity) this.moverHaloEntity.show = this.moverActive;
-      if (!this.moverActive || !coord) return;
+      if (this.moverCorePrimitive) this.moverCorePrimitive.show = this.moverActive;
+      if (this.moverHaloPrimitive) this.moverHaloPrimitive.show = this.moverActive;
+      if (!this.moverActive || !coord) {
+        if (visibilityChanged) this.requestRender();
+        return;
+      }
 
       const alt = this.routePointToWgs84Alt(coord, mode) + (mode === "mtr" ? 2.5 : 2.6);
-      this.moverPosCartesian = Cesium.Cartesian3.fromDegrees(coord[1], coord[0], alt);
+      Cesium.Cartesian3.fromDegrees(
+        coord[1],
+        coord[0],
+        alt,
+        Cesium.Ellipsoid.WGS84,
+        this.moverPosCartesian
+      );
+      Cesium.Transforms.eastNorthUpToFixedFrame(
+        this.moverPosCartesian,
+        Cesium.Ellipsoid.WGS84,
+        this._scratchEnuMatrix
+      );
+
+      if (this.moverCorePrimitive) {
+        Cesium.Cartesian3.fromElements(1.05, 1.05, 1.05, this._scratchScaleVec);
+        Cesium.Matrix4.multiplyByScale(
+          this._scratchEnuMatrix,
+          this._scratchScaleVec,
+          this.moverCorePrimitive.modelMatrix
+        );
+      }
+
+      if (this.moverHaloPrimitive) {
+        const t = (performance.now() - this.moverPulseStartMs) * 0.0045;
+        const s = 2.2 + Math.sin(t) * 0.45;
+        Cesium.Cartesian3.fromElements(s, s, s * 0.35, this._scratchScaleVec);
+        Cesium.Matrix4.multiplyByScale(
+          this._scratchEnuMatrix,
+          this._scratchScaleVec,
+          this.moverHaloPrimitive.modelMatrix
+        );
+      }
+
+      this.requestRender();
     }
 
     // -----------------------------
@@ -1193,6 +1753,8 @@
       this._buildRoutes();
       this._buildLandmarks();
       this._refreshProjectedAnchors();
+      this._overlayDirty = true;
+      this.requestRender();
     }
 
     // -----------------------------
@@ -1221,7 +1783,11 @@
         worldPos: anchor,
         lastDisplay: "",
         lastTransform: "",
+        lastActive: null,
+        lastCollided: null,
       });
+      this._overlayDirty = true;
+      this.requestRender();
     }
 
     _computePlaceAnchorCartesian(place) {
@@ -1260,6 +1826,8 @@
           host.appendChild(ring);
           this.markersLayerEl.appendChild(host);
           this.climaxRippleHost = host;
+          this._lastRippleDisplay = "";
+          this._lastRippleTransform = "";
         }
         const ltZ = this.getPlaceGroundWgs84("leetung");
         this.climaxRippleWorld = Cesium.Cartesian3.fromDegrees(
@@ -1271,7 +1839,11 @@
         this.climaxRippleHost.remove();
         this.climaxRippleHost = null;
         this.climaxRippleWorld = null;
+        this._lastRippleDisplay = "";
+        this._lastRippleTransform = "";
       }
+      this._overlayDirty = true;
+      this.requestRender();
     }
 
     showPopup(place, htmlContent, onBind) {
@@ -1303,18 +1875,27 @@
       }
 
       this.popupLayerEl.appendChild(wrap);
+      const rect = wrap.getBoundingClientRect();
       this.activePopup = {
         place,
         el: wrap,
         worldPos: this._computePlaceAnchorCartesian(place),
+        cachedW: rect.width || 0,
+        cachedH: rect.height || 0,
+        dimsDirty: !(rect.width > 0 && rect.height > 0),
+        lastDisplay: "",
+        lastTransform: "",
+        lastPlaceBelow: null,
       };
       this._projectPopup();
+      this.requestRender();
     }
 
     closePopup() {
       if (this.activePopup) {
         this.activePopup.el.remove();
         this.activePopup = null;
+        this.requestRender();
       }
     }
 
@@ -1334,7 +1915,7 @@
         this.scratchWin
       );
       if (!win || !Number.isFinite(win.x) || !Number.isFinite(win.y)) return null;
-      return { x: win.x, y: win.y };
+      return win;
     }
 
     _projectPopup() {
@@ -1342,19 +1923,39 @@
       if (this.occluder) {
         this.occluder.cameraPosition = this.viewer.camera.positionWC;
       }
-      const pt = this._projectWorldPoint(this.activePopup.worldPos, this.occluder);
-      const el = this.activePopup.el;
+      const popup = this.activePopup;
+      const pt = this._projectWorldPoint(popup.worldPos, this.occluder);
+      const el = popup.el;
       if (!pt) {
-        if (el.style.display !== "none") el.style.display = "none";
+        if (popup.lastDisplay !== "none") {
+          el.style.display = "none";
+          popup.lastDisplay = "none";
+        }
         return;
       }
 
-      if (el.style.display !== "block") el.style.display = "block";
-      const vw = this.container.clientWidth || window.innerWidth;
-      const vh = this.container.clientHeight || window.innerHeight;
-      const rect = el.getBoundingClientRect();
-      const cardW = rect.width || Math.min(268, vw - 24);
-      const cardH = rect.height || 180;
+      if (popup.lastDisplay !== "block") {
+        el.style.display = "block";
+        popup.lastDisplay = "block";
+      }
+
+      if (this.cachedViewportW <= 0 || this.cachedViewportH <= 0) {
+        this._updateCachedViewportSize();
+      }
+      const vw = this.cachedViewportW;
+      const vh = this.cachedViewportH;
+
+      // Read popup dimensions only on initial open or viewport resize (zero per-frame layout thrash)
+      if (popup.dimsDirty || popup.cachedW <= 0 || popup.cachedH <= 0) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          popup.cachedW = rect.width;
+          popup.cachedH = rect.height;
+          popup.dimsDirty = false;
+        }
+      }
+      const cardW = popup.cachedW || Math.min(268, vw - 24);
+      const cardH = popup.cachedH || 180;
 
       const minX = cardW * 0.5 + 12;
       const maxX = Math.max(minX, vw - cardW * 0.5 - 12);
@@ -1364,7 +1965,10 @@
       const dockClearance = 84;
       const preferAboveTop = pt.y - 24 - cardH;
       const placeBelow = preferAboveTop < headerClearance;
-      el.classList.toggle("is-below", placeBelow);
+      if (popup.lastPlaceBelow !== placeBelow) {
+        el.classList.toggle("is-below", placeBelow);
+        popup.lastPlaceBelow = placeBelow;
+      }
 
       let anchorY;
       let yOffsetPct;
@@ -1381,25 +1985,57 @@
       }
 
       const tf = `translate3d(${Math.round(clampedX)}px, ${Math.round(anchorY)}px, 0) translate(-50%, ${yOffsetPct})`;
-      if (this.activePopup.lastTransform !== tf) {
+      if (popup.lastTransform !== tf) {
         el.style.transform = tf;
-        this.activePopup.lastTransform = tf;
+        popup.lastTransform = tf;
       }
     }
 
     _onPostRender() {
       const scene = this.viewer.scene;
       const camera = scene.camera;
-      const carto = camera.positionCartographic;
-      const camAlt = carto ? carto.height : 2000;
-      const headingDeg = normalizeAngle(Cesium.Math.toDegrees(camera.heading));
 
-      if (Math.abs(shortestAngleDelta(this._lastReportedHeading, headingDeg)) > 0.08) {
-        this._lastReportedHeading = headingDeg;
-        this.onCameraChange({ headingDeg, altitudeM: camAlt });
+      const cameraChanged =
+        !this._hasLastCamMatrices ||
+        !Cesium.Matrix4.equals(this._lastViewMatrix, camera.viewMatrix) ||
+        !Cesium.Matrix4.equals(this._lastProjMatrix, camera.frustum.projectionMatrix);
+
+      let markerStateChanged = this._overlayDirty;
+      if (!markerStateChanged && this.markersLayerEl) {
+        for (const entry of this.projectedMarkers.values()) {
+          if (entry.buttonEl.classList.contains("is-active") !== entry.lastActive) {
+            markerStateChanged = true;
+            break;
+          }
+        }
       }
 
-      if (!this.markersLayerEl) return;
+      const popupNeedsRefresh = Boolean(this.activePopup && this.activePopup.dimsDirty);
+      if (!cameraChanged && !markerStateChanged && !popupNeedsRefresh) {
+        return;
+      }
+
+      if (cameraChanged) {
+        Cesium.Matrix4.clone(camera.viewMatrix, this._lastViewMatrix);
+        Cesium.Matrix4.clone(camera.frustum.projectionMatrix, this._lastProjMatrix);
+        this._hasLastCamMatrices = true;
+      }
+      this._overlayDirty = false;
+
+      const carto = camera.positionCartographic;
+      const camAlt = carto ? carto.height : 2000;
+      if (cameraChanged) {
+        const headingDeg = normalizeAngle(Cesium.Math.toDegrees(camera.heading));
+        if (Math.abs(shortestAngleDelta(this._lastReportedHeading, headingDeg)) > 0.08) {
+          this._lastReportedHeading = headingDeg;
+          this.onCameraChange({ headingDeg, altitudeM: camAlt });
+        }
+      }
+
+      if (!this.markersLayerEl) {
+        if (this.activePopup) this._projectPopup();
+        return;
+      }
 
       // Altitude-based progressive label decluttering matching existing CSS classes
       const zoomBucket = camAlt > 2200 ? "low" : camAlt > 950 ? "mid" : "high";
@@ -1412,11 +2048,16 @@
       if (this.occluder) {
         this.occluder.cameraPosition = camera.positionWC;
       }
-      const vw = this.container.clientWidth || window.innerWidth;
-      const vh = this.container.clientHeight || window.innerHeight;
+      if (this.cachedViewportW <= 0 || this.cachedViewportH <= 0) {
+        this._updateCachedViewportSize();
+      }
+      const vw = this.cachedViewportW;
+      const vh = this.cachedViewportH;
 
       const visibleEntries = [];
       for (const entry of this.projectedMarkers.values()) {
+        const isActive = entry.buttonEl.classList.contains("is-active");
+        entry.lastActive = isActive;
         const pt = this._projectWorldPoint(entry.worldPos, this.occluder);
         if (!pt || pt.x < -56 || pt.x > vw + 56 || pt.y < -56 || pt.y > vh + 56) {
           if (entry.lastDisplay !== "none") {
@@ -1440,7 +2081,7 @@
           entry,
           x: rx,
           y: ry,
-          isActive: entry.buttonEl.classList.contains("is-active"),
+          isActive,
         });
       }
 
@@ -1455,7 +2096,10 @@
         const labelEl = item.entry.labelEl;
         if (!labelEl) continue;
         if (item.isActive) {
-          labelEl.classList.remove("is-collided");
+          if (item.entry.lastCollided !== false) {
+            labelEl.classList.remove("is-collided");
+            item.entry.lastCollided = false;
+          }
           placedLabels.push(item);
           continue;
         }
@@ -1466,21 +2110,30 @@
             break;
           }
         }
-        labelEl.classList.toggle("is-collided", collided);
+        if (item.entry.lastCollided !== collided) {
+          labelEl.classList.toggle("is-collided", collided);
+          item.entry.lastCollided = collided;
+        }
         if (!collided) placedLabels.push(item);
       }
 
       if (this.climaxRippleHost && this.climaxRippleWorld) {
         const rpt = this._projectWorldPoint(this.climaxRippleWorld, this.occluder);
         if (!rpt || rpt.x < -120 || rpt.x > vw + 120 || rpt.y < -120 || rpt.y > vh + 120) {
-          if (this.climaxRippleHost.style.display !== "none") {
+          if (this._lastRippleDisplay !== "none") {
             this.climaxRippleHost.style.display = "none";
+            this._lastRippleDisplay = "none";
           }
         } else {
-          if (this.climaxRippleHost.style.display !== "flex") {
+          if (this._lastRippleDisplay !== "flex") {
             this.climaxRippleHost.style.display = "flex";
+            this._lastRippleDisplay = "flex";
           }
-          this.climaxRippleHost.style.transform = `translate3d(${Math.round(rpt.x)}px, ${Math.round(rpt.y)}px, 0) translate(-50%, -50%)`;
+          const rtf = `translate3d(${Math.round(rpt.x)}px, ${Math.round(rpt.y)}px, 0) translate(-50%, -50%)`;
+          if (this._lastRippleTransform !== rtf) {
+            this.climaxRippleHost.style.transform = rtf;
+            this._lastRippleTransform = rtf;
+          }
         }
       }
 
@@ -1629,6 +2282,7 @@
           roll: 0.0,
         },
       });
+      this.requestRender();
     }
 
     fitOverview(animate = true) {
@@ -1637,11 +2291,11 @@
 
       const isMobile = this.isMobile;
       // Dramatic oblique 3D aerial view overlooking Victoria Harbour from Central to Kai Tak
-      const camLat = isMobile ? 22.226 : 22.244;
-      const camLng = isMobile ? 114.205 : 114.194;
-      const camAlt = isMobile ? 6000 : 3900;
-      const heading = Cesium.Math.toRadians(isMobile ? 345 : 342);
-      const pitch = Cesium.Math.toRadians(isMobile ? -39 : -34);
+      const camLat = isMobile ? 22.222 : 22.244;
+      const camLng = isMobile ? 114.167 : 114.194;
+      const camAlt = isMobile ? 6150 : 3900;
+      const heading = Cesium.Math.toRadians(isMobile ? 6 : 342);
+      const pitch = Cesium.Math.toRadians(isMobile ? -42 : -34);
 
       const duration = animate && !this.prefersReducedMotion ? 1.15 : 0;
       if (duration <= 0) {
@@ -1649,12 +2303,15 @@
           destination: Cesium.Cartesian3.fromDegrees(camLng, camLat, camAlt),
           orientation: { heading, pitch, roll: 0.0 },
         });
+        this.requestRender();
+        this._scheduleFoveatedSettleRender();
       } else {
         this.viewer.camera.flyTo({
           destination: Cesium.Cartesian3.fromDegrees(camLng, camLat, camAlt),
           orientation: { heading, pitch, roll: 0.0 },
           duration,
         });
+        this.requestRender();
       }
     }
 
@@ -1663,13 +2320,13 @@
       this.stopOrbit();
 
       const {
-        bearing = 200,
         rangeM = this.isMobile ? 96 : 82,
         heightM = this.isMobile ? 52 : 42,
         pitchDeg = -27,
-        duration = 1.0,
         groundHkpd = 5.0,
       } = opts;
+      const bearing = opts.bearing ?? opts.headingDeg ?? 200;
+      const duration = opts.animate === false ? 0 : (opts.duration ?? 1.0);
 
       const groundZ = Math.max(1.0, this.hkpdToWgs84(groundHkpd));
       const hRad = (bearing * Math.PI) / 180;
@@ -1692,8 +2349,11 @@
       };
       if (dur <= 0) {
         this.viewer.camera.setView(targetOpts);
+        this.requestRender();
+        this._scheduleFoveatedSettleRender();
       } else {
         this.viewer.camera.flyTo({ ...targetOpts, duration: dur });
+        this.requestRender();
       }
     }
 
@@ -1743,8 +2403,11 @@
       };
       if (dur <= 0) {
         this.viewer.camera.setView(targetOpts);
+        this.requestRender();
+        this._scheduleFoveatedSettleRender();
       } else {
         this.viewer.camera.flyTo({ ...targetOpts, duration: dur });
+        this.requestRender();
       }
     }
 
@@ -1794,6 +2457,7 @@
             roll: 0.0,
           },
         });
+        this.requestRender();
         this.orbitRafId = requestAnimationFrame(tick);
       };
 
@@ -1808,6 +2472,7 @@
         cancelAnimationFrame(this.orbitRafId);
         this.orbitRafId = 0;
       }
+      this._scheduleFoveatedSettleRender();
     }
 
     zoomIn() {
@@ -1816,6 +2481,8 @@
       const carto = this.viewer.camera.positionCartographic;
       const alt = carto ? carto.height : 200;
       this.viewer.camera.zoomIn(clamp(alt * 0.34, 14, 1400));
+      this.requestRender();
+      this._scheduleFoveatedSettleRender();
     }
 
     zoomOut() {
@@ -1824,6 +2491,8 @@
       const carto = this.viewer.camera.positionCartographic;
       const alt = carto ? carto.height : 200;
       this.viewer.camera.zoomOut(clamp(alt * 0.48, 18, 2200));
+      this.requestRender();
+      this._scheduleFoveatedSettleRender();
     }
 
     resetNorth() {
@@ -1845,8 +2514,14 @@
           roll: 0.0,
         },
       };
-      if (dur <= 0) camera.setView(targetOpts);
-      else camera.flyTo({ ...targetOpts, duration: dur });
+      if (dur <= 0) {
+        camera.setView(targetOpts);
+        this.requestRender();
+        this._scheduleFoveatedSettleRender();
+      } else {
+        camera.flyTo({ ...targetOpts, duration: dur });
+        this.requestRender();
+      }
     }
 
     getCameraState() {
@@ -1874,6 +2549,9 @@
         get isMobile() {
           return self.isMobile;
         },
+        get qualityMode() {
+          return self.qualityMode;
+        },
         get tilesetUrl() {
           return self.tilesetUrl;
         },
@@ -1895,6 +2573,9 @@
         get walkLiftM() {
           return self.walkRibbonLiftM;
         },
+        setQualityMode: (mode) => self.setQualityMode(mode),
+        getQualityMode: () => self.getQualityMode(),
+        requestRender: () => self.requestRender(),
         setDatumOffset: (offsetM, walkLiftM) => self.setDatumOffset(offsetM, walkLiftM),
         setBasemapMode: (mode) => self.setBasemapMode(mode),
         getBasemapMode: () => self.basemapMode,

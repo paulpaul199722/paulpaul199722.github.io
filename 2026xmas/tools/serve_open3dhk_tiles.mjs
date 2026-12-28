@@ -32,6 +32,15 @@ const ATTRIBUTION =
 const EMPTY_HK_SPHERE = [-2418000, 5386000, 2404000, 5000];
 const MASTER_ROOT_GEOMETRIC_ERROR = 8000;
 
+const MAX_BUFFER_READ_BYTES = 4 * 1024 * 1024;
+const DEFAULT_LRU_MAX_BYTES = 64 * 1024 * 1024;
+const GZIP_BINARY_LEVEL = 4;
+const GZIP_JSON_LEVEL = 6;
+const GZIP_MIN_BINARY_BYTES = 512;
+const GZIP_SAVINGS_RATIO = 0.9;
+
+const COMPRESSIBLE_3D_EXTS = new Set(['.b3dm', '.glb', '.cmpt', '.i3dm', '.pnts']);
+
 const SIG_LFH = 0x04034b50;
 const SIG_CD = 0x02014b50;
 const SIG_EOCD = 0x06054b50;
@@ -64,6 +73,119 @@ function getContentType(entryPath) {
 
 function isJsonContentType(contentType) {
   return contentType.startsWith('application/json') || contentType.startsWith('model/gltf+json');
+}
+
+function isCompressible3DAsset(entryPath) {
+  return COMPRESSIBLE_3D_EXTS.has(path.extname(entryPath).toLowerCase());
+}
+
+function gzipAsync(buf, options) {
+  return new Promise((resolve, reject) => {
+    zlib.gzip(buf, options, (err, out) => (err ? reject(err) : resolve(out)));
+  });
+}
+
+function patchMissingGeometricError(node, fallbackError) {
+  if (!node || typeof node !== 'object') return false;
+  let patched = false;
+  let currentError = fallbackError;
+  if (typeof node.geometricError === 'number' && Number.isFinite(node.geometricError)) {
+    currentError = node.geometricError;
+  } else {
+    node.geometricError = currentError;
+    patched = true;
+  }
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      if (patchMissingGeometricError(child, currentError)) {
+        patched = true;
+      }
+    }
+  }
+  return patched;
+}
+
+function createEntryLruCache(maxBytes) {
+  const entries = new Map();
+  let totalBytes = 0;
+  let hits = 0;
+  let misses = 0;
+
+  function calcBytes(item) {
+    return (item.rawBuf?.length || 0) + (item.gzBuf?.length || 0);
+  }
+
+  function evictToFit(neededBytes) {
+    while (totalBytes + neededBytes > maxBytes && entries.size > 0) {
+      const oldestKey = entries.keys().next().value;
+      const oldestVal = entries.get(oldestKey);
+      entries.delete(oldestKey);
+      totalBytes -= oldestVal.bytes;
+    }
+  }
+
+  return {
+    get(key) {
+      const val = entries.get(key);
+      if (!val) {
+        misses += 1;
+        return undefined;
+      }
+      entries.delete(key);
+      entries.set(key, val);
+      hits += 1;
+      return val;
+    },
+    set(key, item) {
+      const bytes = calcBytes(item);
+      if (entries.has(key)) {
+        totalBytes -= entries.get(key).bytes;
+        entries.delete(key);
+      }
+      if (maxBytes <= 0 || bytes > maxBytes) {
+        return;
+      }
+      evictToFit(bytes);
+      item.bytes = bytes;
+      entries.set(key, item);
+      totalBytes += bytes;
+    },
+    updateBytes(key, item) {
+      if (!entries.has(key)) return;
+      const prev = entries.get(key);
+      totalBytes -= prev.bytes;
+      entries.delete(key);
+      const nextBytes = calcBytes(item);
+      if (maxBytes <= 0 || nextBytes > maxBytes) {
+        return;
+      }
+      evictToFit(nextBytes);
+      item.bytes = nextBytes;
+      entries.set(key, item);
+      totalBytes += nextBytes;
+    },
+    deleteByPrefix(prefix) {
+      for (const [k, val] of [...entries.entries()]) {
+        if (k.startsWith(prefix)) {
+          entries.delete(k);
+          totalBytes -= val.bytes;
+        }
+      }
+    },
+    clear() {
+      entries.clear();
+      totalBytes = 0;
+    },
+    stats() {
+      return {
+        entries: entries.size,
+        bytes: totalBytes,
+        maxBytes,
+        hits,
+        misses,
+      };
+    },
+  };
 }
 
 function acceptsGzip(req) {
@@ -583,6 +705,9 @@ export function createTileServer(options = {}) {
   const rescanIntervalMs = Number(
     options.rescanIntervalMs ?? process.env.RESCAN_INTERVAL_MS ?? 10000,
   );
+  const lruMaxBytes = Number(
+    options.lruMaxBytes ?? process.env.LRU_MAX_BYTES ?? DEFAULT_LRU_MAX_BYTES,
+  );
   const acceptValidZips = Boolean(
     options.acceptValidZips ??
       (process.env.ACCEPT_VALID_ZIPS === '1' || process.argv.includes('--accept-valid-zips')),
@@ -597,15 +722,20 @@ export function createTileServer(options = {}) {
 
   /** @type {Map<string, any>} */
   const mountedTiles = new Map();
+  const entryCache = createEntryLruCache(
+    Number.isFinite(lruMaxBytes) && lruMaxBytes >= 0 ? lruMaxBytes : DEFAULT_LRU_MAX_BYTES,
+  );
+  const inflightReads = new Map();
+  const inflightGzips = new Map();
   let manifestMap = new Map();
   let latestScanAt = new Date().toISOString();
   let lastMountSignature = '';
   let isScanning = false;
   let scanTimer = null;
 
-  let cachedMaster = buildMasterPayload([], new Map());
+  let cachedMaster = buildMasterPayload([], new Map(), false);
 
-  function buildMasterPayload(tilesList, manifest) {
+  function buildMasterPayload(tilesList, manifest, allTargetReady = false) {
     const ordered = [...tilesList].sort((a, b) => {
       const oa = manifest.get(a.tile)?.order ?? 9999;
       const ob = manifest.get(b.tile)?.order ?? 9999;
@@ -659,6 +789,8 @@ export function createTileServer(options = {}) {
     const etag = makeEtagFromBuffer(jsonBuf);
     return {
       readyCount: ordered.length,
+      allTargetReady: Boolean(allTargetReady),
+      cacheControl: allTargetReady ? 'public, max-age=300' : 'no-cache, max-age=0',
       jsonBuf,
       gzipBuf,
       etag,
@@ -733,22 +865,6 @@ export function createTileServer(options = {}) {
           if (exceedsRoot) {
             finalSphere = computeEnclosingSphere(childSpheres);
             finalBoundingVolume = { sphere: finalSphere };
-            // Also patch the served tile root tileset.json so Cesium does not
-            // frustum-cull valid buildings near tile boundaries on close fly-throughs.
-            const patchedJson = {
-              ...tsJson,
-              asset: { ...(tsJson.asset || {}), gltfUpAxis: tsJson.asset?.gltfUpAxis || 'Z' },
-              root: {
-                ...root,
-                boundingVolume: { sphere: finalSphere },
-              },
-            };
-            const patchedBuf = Buffer.from(JSON.stringify(patchedJson));
-            tileObj.patchedEntries.set(tsName, {
-              jsonBuf: patchedBuf,
-              gzipBuf: zlib.gzipSync(patchedBuf),
-              etag: makeEtagFromBuffer(patchedBuf),
-            });
           }
         }
         const topErr =
@@ -760,6 +876,28 @@ export function createTileServer(options = {}) {
             ? root.geometricError
             : 0;
         const geometricError = Math.max(topErr, rootErr) || 1000;
+        const fallbackRootErr = rootErr || topErr || geometricError;
+        // Patch missing nested geometricError (e.g. Open3Dhk kara tiles omit it on root children)
+        // so CesiumJS does not emit console warnings while keeping exact parent fallback semantics.
+        const geoErrPatched = patchMissingGeometricError(root, fallbackRootErr);
+
+        if (exceedsRoot || geoErrPatched) {
+          // Patch served root tileset.json (boundingVolume enclosure and/or missing geometricError).
+          const patchedJson = {
+            ...tsJson,
+            asset: { ...(tsJson.asset || {}), gltfUpAxis: tsJson.asset?.gltfUpAxis || 'Z' },
+            root: {
+              ...root,
+              ...(exceedsRoot ? { boundingVolume: { sphere: finalSphere } } : {}),
+            },
+          };
+          const patchedBuf = Buffer.from(JSON.stringify(patchedJson));
+          tileObj.patchedEntries.set(tsName, {
+            jsonBuf: patchedBuf,
+            gzipBuf: zlib.gzipSync(patchedBuf),
+            etag: makeEtagFromBuffer(patchedBuf),
+          });
+        }
 
         tileObj.masterChildren.push({
           sphere: finalSphere,
@@ -857,6 +995,7 @@ export function createTileServer(options = {}) {
         try {
           const mounted = await mountTile(tileId, zipPath, zipStat, readyInfo, readyMtimeMs);
           if (existing) {
+            entryCache.deleteByPrefix(`${tileId}:`);
             await closeTileHandle(existing);
           }
           mountedTiles.set(tileId, mounted);
@@ -875,20 +1014,35 @@ export function createTileServer(options = {}) {
       for (const [tileId, existing] of [...mountedTiles.entries()]) {
         if (!seenTiles.has(tileId)) {
           mountedTiles.delete(tileId);
+          entryCache.deleteByPrefix(`${tileId}:`);
           await closeTileHandle(existing);
           log(`Unmounted tile ${tileId}`);
         }
       }
 
-      const mountSig = [...mountedTiles.values()]
-        .map((t) => `${t.tile}:${t.size}:${t.mtimeMs}:${t.readyMtimeMs}`)
-        .sort()
-        .join('|');
+      const allKnownIds = new Set([
+        ...manifestMap.keys(),
+        ...zipFiles.map((f) => f.slice(0, -4)).filter((id) => /^[A-Za-z0-9._-]+$/.test(id)),
+        ...mountedTiles.keys(),
+      ]);
+      const allTargetReady =
+        mountedTiles.size > 0 &&
+        allKnownIds.size > 0 &&
+        [...allKnownIds].every((id) => mountedTiles.has(id));
+
+      const mountSig =
+        `${allTargetReady ? 'ready' : 'partial'}|` +
+        [...mountedTiles.values()]
+          .map((t) => `${t.tile}:${t.size}:${t.mtimeMs}:${t.readyMtimeMs}`)
+          .sort()
+          .join('|');
 
       if (mountSig !== lastMountSignature) {
         lastMountSignature = mountSig;
-        cachedMaster = buildMasterPayload([...mountedTiles.values()], manifestMap);
-        log(`Master /tileset.json rebuilt (${cachedMaster.readyCount} ready tile(s))`);
+        cachedMaster = buildMasterPayload([...mountedTiles.values()], manifestMap, allTargetReady);
+        log(
+          `Master /tileset.json rebuilt (${cachedMaster.readyCount} ready tile(s), cache=${cachedMaster.cacheControl})`,
+        );
       }
 
       latestScanAt = new Date().toISOString();
@@ -1007,6 +1161,7 @@ export function createTileServer(options = {}) {
       masterTilesetUrl: '/tileset.json',
       attribution: ATTRIBUTION,
       scannedAt: latestScanAt,
+      cache: entryCache.stats(),
     };
   }
 
@@ -1141,6 +1296,77 @@ export function createTileServer(options = {}) {
     return { start, end };
   }
 
+  async function loadBufferedStoreEntry(
+    tile,
+    entry,
+    cacheKey,
+    dataOffset,
+    { wantGzip, isJson, is3dCompressible },
+  ) {
+    let item = entryCache.get(cacheKey);
+    if (!item) {
+      let readPromise = inflightReads.get(cacheKey);
+      if (!readPromise) {
+        readPromise = (async () => {
+          const fh = tile.fh;
+          if (!fh) {
+            throw new Error(`Tile handle closed for ${tile.tile}`);
+          }
+          const rawBuf = Buffer.allocUnsafe(entry.compSize);
+          await readExact(fh, rawBuf, entry.compSize, dataOffset);
+          const created = {
+            rawBuf,
+            gzBuf: null,
+            gzChecked: false,
+            bytes: rawBuf.length,
+          };
+          entryCache.set(cacheKey, created);
+          return created;
+        })().finally(() => {
+          inflightReads.delete(cacheKey);
+        });
+        inflightReads.set(cacheKey, readPromise);
+      }
+      item = await readPromise;
+    }
+
+    if (wantGzip && !entry.skipGzip) {
+      if (item.gzChecked) {
+        return { rawBuf: item.rawBuf, gzBuf: item.gzBuf };
+      }
+      let gzPromise = inflightGzips.get(cacheKey);
+      if (!gzPromise) {
+        gzPromise = (async () => {
+          const level = isJson ? GZIP_JSON_LEVEL : GZIP_BINARY_LEVEL;
+          const gzCandidate = await gzipAsync(item.rawBuf, { level });
+          const worthGzip = isJson
+            ? gzCandidate.length < item.rawBuf.length
+            : item.rawBuf.length >= GZIP_MIN_BINARY_BYTES &&
+              gzCandidate.length < item.rawBuf.length * GZIP_SAVINGS_RATIO;
+          if (worthGzip) {
+            item.gzBuf = gzCandidate;
+            item.gzChecked = true;
+            entryCache.updateBytes(cacheKey, item);
+          } else {
+            item.gzBuf = null;
+            item.gzChecked = true;
+            if (is3dCompressible) {
+              entry.skipGzip = true;
+            }
+          }
+          return item;
+        })().finally(() => {
+          inflightGzips.delete(cacheKey);
+        });
+        inflightGzips.set(cacheKey, gzPromise);
+      }
+      const updated = await gzPromise;
+      return { rawBuf: updated.rawBuf, gzBuf: updated.gzBuf };
+    }
+
+    return { rawBuf: item.rawBuf, gzBuf: null };
+  }
+
   async function handleTileEntryRequest(req, res, tileId, entryPath) {
     if (!/^[A-Za-z0-9._-]+$/.test(tileId)) {
       return sendError(req, res, 400, 'Invalid tile identifier');
@@ -1174,7 +1400,10 @@ export function createTileServer(options = {}) {
 
     const contentType = getContentType(entryPath);
     const isJson = isJsonContentType(contentType);
+    const is3dCompressible = isCompressible3DAsset(entryPath);
+    const isNegotiable = isJson || is3dCompressible;
     const etag = `"${tileId}-${entry.crc32.toString(16)}-${entry.uncompSize}-${entry.localHeaderOffset.toString(16)}"`;
+    const cacheKey = `${tileId}:${tile.mtimeMs}:${entryPath}`;
 
     const extraHeaders = {
       'Content-Type': contentType,
@@ -1182,7 +1411,7 @@ export function createTileServer(options = {}) {
       ETag: etag,
       'Accept-Ranges': entry.method === 0 ? 'bytes' : 'none',
     };
-    if (isJson) {
+    if (isNegotiable) {
       extraHeaders.Vary = 'Accept-Encoding';
     }
     applyBaseHeaders(res, extraHeaders);
@@ -1220,6 +1449,11 @@ export function createTileServer(options = {}) {
           res.end();
           return;
         }
+        const cached = entryCache.get(cacheKey);
+        if (cached?.rawBuf) {
+          res.end(cached.rawBuf.subarray(range.start, range.end + 1));
+          return;
+        }
         const rs = fs.createReadStream(tile.zipPath, {
           start: dataOffset + range.start,
           end: dataOffset + range.end,
@@ -1237,7 +1471,51 @@ export function createTileServer(options = {}) {
       }
     }
 
-    const useGzip = isJson && acceptsGzip(req);
+    const wantGzip = isNegotiable && acceptsGzip(req) && !entry.skipGzip;
+
+    // Fast path: read normal <= 4 MB STORE entries directly via pre-opened tile.fh
+    // with 64 MB in-memory LRU cache and adaptive gzip compression.
+    if (entry.method === 0 && entry.compSize <= MAX_BUFFER_READ_BYTES) {
+      try {
+        const { rawBuf, gzBuf } = await loadBufferedStoreEntry(tile, entry, cacheKey, dataOffset, {
+          wantGzip,
+          isJson,
+          is3dCompressible,
+        });
+        if (res.destroyed || res.writableEnded) {
+          return;
+        }
+        if (wantGzip && gzBuf) {
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Content-Length', String(gzBuf.length));
+          res.statusCode = 200;
+          if (req.method === 'HEAD') {
+            res.end();
+          } else {
+            res.end(gzBuf);
+          }
+          return;
+        }
+        res.setHeader('Content-Length', String(rawBuf.length));
+        res.statusCode = 200;
+        if (req.method === 'HEAD') {
+          res.end();
+        } else {
+          res.end(rawBuf);
+        }
+        return;
+      } catch (err) {
+        log(`Buffered read error (${tileId}/${entryPath}): ${err.message}`);
+        if (!res.headersSent) {
+          return sendError(req, res, 500, 'Archive read error');
+        }
+        res.destroy();
+        return;
+      }
+    }
+
+    // Streaming fallback for > 4 MB or DEFLATE entries.
+    const useGzip = wantGzip;
 
     if (req.method === 'HEAD') {
       if (!useGzip) {
@@ -1266,7 +1544,7 @@ export function createTileServer(options = {}) {
 
     if (useGzip) {
       res.setHeader('Content-Encoding', 'gzip');
-      const gzip = zlib.createGzip({ level: 6 });
+      const gzip = zlib.createGzip({ level: isJson ? GZIP_JSON_LEVEL : GZIP_BINARY_LEVEL });
       streams.push(gzip);
       pipelineTail = pipelineTail.pipe(gzip);
     } else {
@@ -1347,7 +1625,7 @@ export function createTileServer(options = {}) {
           jsonBuf: cachedMaster.jsonBuf,
           gzipBuf: cachedMaster.gzipBuf,
           etag: cachedMaster.etag,
-          cacheControl: 'no-cache, max-age=0',
+          cacheControl: cachedMaster.cacheControl,
         });
         return;
       }
@@ -1414,6 +1692,7 @@ export function createTileServer(options = {}) {
       clearInterval(scanTimer);
       scanTimer = null;
     }
+    entryCache.clear();
     await new Promise((resolve) => server.close(() => resolve()));
     for (const tile of mountedTiles.values()) {
       await closeTileHandle(tile);
